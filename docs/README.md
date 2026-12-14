@@ -1,0 +1,32 @@
+# ScreenMind 文档导航
+
+本目录集中管理 ScreenMind 的所有正式项目文档。新增文档前请先检查是否可以直接更新已有文档，避免文档分散和重复。
+
+## 核心文档索引
+
+| 文档名称 | 文档路径 | 文档用途 | 何时需要阅读 | 何时需要更新 |
+| :--- | :--- | :--- | :--- | :--- |
+| 项目目录与文件管理规范 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | 权威目录结构、文件分类、命名规范、临时文件与 Git 规则 | 新增/移动文件、拆分模块或开始新会话前 | 增删一级目录、新增 SwiftPM Target 或调整文件管理规范时 |
+| 产品与技术架构设计 | [ARCHITECTURE.md](ARCHITECTURE.md) | 产品愿景、五大模块技术方案、SQLite Schema、权限矩阵与快捷键设计 | 理解业务需求、设计模块接口、实现新引擎前 | 核心架构、表结构、权限矩阵或默认快捷键发生变更时 |
+| 开发路线图 | [ROADMAP.md](ROADMAP.md) | M0–M4 迭代里程碑规划与各阶段验收标准 | 规划阶段性工作、核对里程碑范围时 | 里程碑完成、范围调整或新增阶段时 |
+| 当前任务与进度 | [TASKS.md](TASKS.md) | 当前迭代正在推进的具体任务清单 | 接手开发、查看当前进度与下一步任务时 | 完成任务、拆分新任务或切换里程碑时 |
+| UI 设计规范与主题系统 | [features/ui-design-system.md](features/ui-design-system.md) | 苹果极简黑白灰（主主题）与柑橘冰霜（备选主题）Token、双栏 OCR/AI 与 Snipaste 工具条规范 | 开发任何 UI 浮窗、按钮、配色或交互布局前 | 调整主题色板、新增主题或变更核心界面布局时 |
+| AI Agent 协作规范 | [../AGENTS.md](../AGENTS.md) | 面向 AI Coding Agent 的精简规则、常用命令与 Skill 索引 | 每次 AI 会话开始开发前 | 构建命令、工程底线或 Agent 协作规则变更时 |
+| 项目介绍与快速启动 | [../README.md](../README.md) | 面向开发者的项目总览与本地构建运行指南 | 首次了解项目或搭建本地环境时 | 启动方式、环境要求或核心功能列表变化时 |
+| 版本变更记录 | [../CHANGELOG.md](../CHANGELOG.md) | 按版本记录新增、修改、修复与破坏性变更 | 发版前或回顾历史变更时 | 完成有用户/工程感知的阶段性变更或发布新版本时 |
+
+## Agent 工程 Skill 配置（`docs/agents/`）
+
+| 文档名称 | 文档路径 | 文档用途 | 何时需要阅读 | 何时需要更新 |
+| :--- | :--- | :--- | :--- | :--- |
+| Issue Tracker 规范 | [agents/issue-tracker.md](agents/issue-tracker.md) | 约定本地 Markdown 票据存放位置（`.scratch/<feature>/`）与状态格式 | 使用 `to-spec`、`to-tickets`、`triage`、`wayfinder` 时 | 切换 Issue 追踪方式（如迁至 GitHub Issues）时 |
+| 分诊标签映射 | [agents/triage-labels.md](agents/triage-labels.md) | 5 个标准分诊角色与本项目标签字符串的映射表 | 执行 Issue 分诊或更新票据状态时 | 调整分诊标签命名时 |
+| 领域文档约定 | [agents/domain.md](agents/domain.md) | 约定 `GLOSSARY.md` 与 `docs/adr/` 的单上下文布局及消费规则 | 探索领域术语、记录或查阅 ADR 时 | 调整领域文档布局时 |
+
+## 按需创建的规划目录（当前尚未创建）
+
+以下目录将在实际产生对应文档时按需创建，不预先放置空文件：
+- `docs/adr/`：重要技术与架构决策记录（命名如 `0001-use-system-sqlite3.md`）
+- `docs/features/`：单个复杂功能的详细设计文档（命名如 `clipboard-fts5.md`）
+- `docs/guides/`：开发、权限调试、签名与发布操作指南
+- `docs/archive/`：已过时但仍需保留历史参考的归档文档

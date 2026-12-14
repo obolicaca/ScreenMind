@@ -1,0 +1,43 @@
+# ScreenMind
+
+macOS 原生菜单栏效率工具（Swift 6 + SwiftUI + AppKit，macOS 14.0+，纯 SwiftPM 工程）。
+
+围绕「**所见即所捕获，所捕获即所问答**」整合五大核心能力：
+- **截图与贴图**：区域/窗口选区、基础标注、无边框置顶贴图（Pin）
+- **本地 + AI 增强 OCR**：默认 Apple Vision 离线识别，复杂公式/表格/代码可一键切换视觉模型增强
+- **剪贴板记忆**：SQLite FTS5 全文检索、隐私过滤、图片后台自动 OCR、键盘优先悬浮粘贴
+- **悬浮 AI 问答**：可置顶流式 Markdown 多轮对话，BYOK 多模型 + 本地模型，支持抓当前窗口直接问 AI
+- **屏幕录制**：基于 ScreenCaptureKit 的 MP4 / GIF 录制，支持系统内录声音 + 麦克风
+
+## 快速开始
+
+### 环境要求
+- macOS 14.0 (Sonoma) 及以上（Apple Silicon `arm64`）
+- Swift 6+ Command Line Tools（无需安装 `Xcode.app`）
+
+### 常用命令
+
+```bash
+# 编译 SwiftPM 工程
+swift build
+
+# 编译、组装并 ad-hoc 签名 build/ScreenMind.app
+./scripts/bundle-app.sh
+
+# 编译、打包并直接启动 ScreenMind.app
+./scripts/run.sh
+
+# 运行单元测试（需要完整 Xcode.app 提供 XCTest；纯 CLT 环境下不可用）
+swift test
+```
+
+## 文档导航
+
+所有正式文档均位于 [`docs/`](docs/README.md)：
+- [文档总索引](docs/README.md)
+- [项目目录与文件管理规范](docs/PROJECT_STRUCTURE.md)
+- [产品与技术架构设计](docs/ARCHITECTURE.md)
+- [开发路线图](docs/ROADMAP.md)
+- [当前任务与进度](docs/TASKS.md)
+- [AI Agent 协作规范](AGENTS.md)
+- [版本变更记录](CHANGELOG.md)

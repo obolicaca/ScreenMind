@@ -1,0 +1,55 @@
+# macOS & OS files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Local temporary workspace (all disposable Agent files)
+.tmp/
+
+# SwiftPM & Xcode caches
+.build/
+.swiftpm/
+Packages/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+
+# Build & release artifacts
+build/
+dist/
+*.app/
+*.dmg
+*.pkg
+
+# Logs & test coverage
+logs/
+*.log
+coverage/
+*.profdata
+*.xcresult/
+
+# Local databases & runtime data
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+
+# Local env, secrets & signing keys
+.env
+.env.*
+*.p12
+*.mobileprovision
+*.key
+*.pem
+
+# Personal editor configs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
