@@ -57,8 +57,47 @@
 
 ---
 
+## 进行中：Phase 2C + Phase 4（子 PRD 03 完整闭环 — 双栏 OCR、Pi 风格纯 Swift 6 多模态 AI、翻译对照、联网检索、原生 MCP 与抓窗口问 AI）
+
+> 架构决策见 [ADR-0005](adr/0005-pi-style-swift-ai-harness-and-mcp.md)；详细规格与任务拆解见 `.scratch/sub-prd-03-ocr-ai-mcp/spec.md`。
+
+- [ ] **T1：`ScreenMindCore` 扩展（`#if DEBUG` LocalProxy 隔离 / Keychain MCP 凭据 / 领域错误）与 `ScreenMindStorage` SQLite3 WAL v1 底座**
+  - [ ] 升级 `Package.swift` 链接 `Vision` 及测试目标依赖
+  - [ ] 在 `AppSettings` 落地 `#if DEBUG` 与 `Release` 默认端点隔离（ADR-0004）、自定义搜索引擎模板、翻译语言与双栏几何持久化
+  - [ ] 扩展 `KeychainStore`（MCP 环境变量密钥）与 `ScreenMindError`（OCR / AI / 搜索 / MCP 错误）
+  - [ ] 在 `ScreenMindStorage` 落地 SQLite3 WAL + `PRAGMA user_version` v1 线性迁移（5 表 + FTS5 `trigram` 同步触发器 + 4 条内置快捷指令种子 + `media/ai/` 附件托管）
+  - [ ] 补全 `ScreenMindCoreTests` 与 `ScreenMindStorageTests`（TDD 全绿）
+- [ ] **T2：`OCREngine` Apple Vision 离线识别与纯函数文本管线**
+  - [ ] 移除 `OCREngine` 中的 VLM 网络耦合，严格保持离线纯净度（ADR-0003）
+  - [ ] 实现 `VNRecognizeTextRequest`（`.accurate`、简繁中/英/日/韩自动检测）与行块坐标/耗时统计
+  - [ ] 实现 `OCRTextProcessor`（智能段落断行合并与恢复、空白清理、关键词提取与多搜索引擎 URL 构造器）
+  - [ ] 补全 `OCREngineTests`（合成中英文图像真实 Vision 识别 + 文本管线单测）
+- [ ] **T3：`AIEngine` Layer 1（Pi 风格 `ProviderGateway` & `SSEParser`）与 Layer 3（`WebSearchService`）**
+  - [ ] 实现零依赖 `SSEParser` 与 4 家原生流式适配器（OpenAI 兼容/LocalProxy、Anthropic Claude、Google Gemini、Ollama）
+  - [ ] 支持 `GET /v1/models` 模型自动拉取、多模态 Base64 图片、`reasoning_content`/`thinking_delta` 推理流与 `tool_calls` 增量拼装
+  - [ ] 实现 `WebSearchService`（Tavily / Perplexity Sonar / Brave / SearXNG / MCP 搜索）与 `[1][2]` 引用角标生成
+  - [ ] 补全 `AIEngineTests`（`URLProtocol` Mock 全协议流式单测与联网解析单测）
+- [ ] **T4：`AIEngine` Layer 4（零依赖原生 MCP 客户端）与 Layer 2（Pi 风格 `AgentLoop` / 翻译 / VLM）**
+  - [ ] 实现 `StdioMCPTransport`（进程组强回收防孤儿进程）与 `StreamableHTTPMCPTransport`（`Mcp-Session-Id` + JSON/SSE 双兼容）
+  - [ ] 实现 `MCPConfigStore`（`mcp-servers.json` + 标准 `mcp.json` 导入并自动剥离敏感键转存 Keychain）与写入类工具判定器
+  - [ ] 实现 Pi 风格透明事件流 `AgentLoop`（`ToolApprovalGate` 只读放行/写入确认、轮次上限、协作取消）、`TranslationService` 与 `VLMOCRService`
+  - [ ] 补全 `AIEngineTests`（真实子进程 STDIO 握手与进程退出验证、HTTP MCP、`mcp.json` Keychain 剥离、`AgentLoop` 门禁批准/拒绝/取消测试）
+- [ ] **T5：`ScreenMindApp` 1:1 严格等宽双栏工作台与左栏 OCR 全套交互**
+  - [ ] 实现 `OCRAISplitWindowController`（`1080pt` 默认 / `920pt` 最小、`32%–68%` 拖拽中线、顶栏分段器中缝与分割线像素级锁死同步跟随、设置平滑切换与置顶）
+  - [ ] 实现共享原生 `NativeMarkdownView`（标题/列表/表格/带一键复制代码块）
+  - [ ] 实现 `LeftOCRWorkbenchView`（38pt 等高单行工具栏、三视图、断行合并、清空格、字号、TTS、`⌘F` 页内查找、原图抽屉、划词多引擎搜索、双模式 `.md/.txt` 导出、VLM 增强按钮与底部状态条）
+- [ ] **T6：`ScreenMindApp` 右栏流式 AI 问答 / 翻译对照与偏好设置联调升级**
+  - [ ] 实现 `RightAIChatPaneView`（可折叠思考过程、流式 Markdown、`[1][2]` 可点击引用角标、MCP 工具状态卡与原生写入确认弹窗、4 枚快捷指令与自定义管理、历史会话切换、最近 5 条剪贴板引用上弹浮层）
+  - [ ] 实现 `RightTranslationPaneView`（引擎/源目标语种互换/翻译风格/流式译文/TTS/复制/重译）
+  - [ ] 升级 `SettingsWindowView`（大模型真实拉取模型与连通性测试、MCP 服务器增删改与 `mcp.json` 导入、搜索 SearXNG 与自定义划词模板、OCR 翻译默认项）
+- [ ] **T7：`⌥⌘A` 抓活动窗口悬浮 AI 卡片、全链路联动、本机 LocalProxy 实测、Code Review 与 `.output` 交付**
+  - [ ] 在 `SelectionOverlayController` 增加 `.ocrCapture` 松手直识模式，实现 `ActiveWindowAIPanel`（支持「展开至双栏问答 ↗」无损迁移）
+  - [ ] 在 `AppCoordinator` 打通 `⇧⌘O`、`⌥⌘A`、截图/贴图 OCR/AI 回调与退出时 MCP 子进程组全量清理
+  - [ ] 完成全量 TDD 回归测试、本机 LocalProxy（`http://127.0.0.1:8000/v1` + `openai/gpt-4o`）真实多模态/推理/VLM 实测与双轴 Code Review
+  - [ ] 打包 Release 版本至 `.output/ScreenMind.app`、签名与启动冒烟验证，更新全部文档与 `CHANGELOG.md`
+
+---
+
 ## 后续待开发阶段（按依赖路线图顺排）
-- [ ] **Phase 2C（子 PRD 03 前半：本地离线 OCR）**：在 `OCREngine` 实现 `VNRecognizeTextRequest` 离线识别与 `ScreenMindApp` 1:1 等宽双栏 OCR 窗口
-- [ ] **Phase 3（子 PRD 04：超级剪贴板）**：在 `ScreenMindStorage` + `ClipboardEngine` 实现 SQLite3 + FTS5、后台图片 OCR、`480pt / 960pt` 浮窗、隐私过滤与自动粘贴
-- [ ] **Phase 4（子 PRD 03 后半：AI 问答 / 翻译 / 联网 / MCP）**：在 `AIEngine` 实现多提供商 SSE 流式对话（含本机 LocalProxy `openai/gpt-4o` 实测）、翻译对照、联网搜索、MCP 与 `⌥⌘A` 抓窗口问 AI
+- [ ] **Phase 3（子 PRD 04：超级剪贴板）**：在 `ClipboardEngine` 实现 0.35s 轮询、密码管理器黑名单、后台图片 OCR、`480pt / 960pt` 折叠/等宽双栏浮窗与自动粘贴（直接复用已落地的 `ScreenMindStorage` v1 SQLite + FTS5 底座）
 - [ ] **Phase 5（子 PRD 05：屏幕录制与导出）**：在 `RecorderEngine` 实现区域/全屏录屏、系统音+麦克风、多段拼接时间轴、GIF/MP4 导出、删除与双模式保存
