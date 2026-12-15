@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let coordinator = AppCoordinator()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        terminateOlderDuplicateInstances()
         NSApp.setActivationPolicy(.accessory)
         configurePopover()
         setupStatusBarItem()
@@ -27,10 +28,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.popover.performClose(nil)
         }
         coordinator.start()
+
+        // Immediately surface the menu bar Control Center popover on launch so double-clicking
+        // `ScreenMind.app` in Finder gives instant, unmistakable visual feedback (even for LSUIElement apps).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            self?.presentMainEntryUI(showStartupToast: true)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        presentMainEntryUI(showStartupToast: false)
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         coordinator.shutdown()
+    }
+
+    private func terminateOlderDuplicateInstances() {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return }
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        for running in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID) {
+            if running.processIdentifier != currentPID {
+                running.terminate()
+            }
+        }
     }
 
     private func configurePopover() {
@@ -42,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupStatusBarItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
             button.image = BrandIcons.menuBarTemplateImage()
             button.imagePosition = .imageOnly
@@ -51,6 +73,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.action = #selector(togglePopover(_:))
         }
         statusItem = item
+    }
+
+    private func presentMainEntryUI(showStartupToast: Bool) {
+        coordinator.refreshRuntimeStatus()
+        if let button = statusItem?.button,
+           let buttonWindow = button.window,
+           buttonWindow.frame.width > 0 {
+            if !popover.isShown {
+                popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            // Fallback when the macOS menu bar is crowded / clipped behind a MacBook notch
+            coordinator.openSettings(tab: .appearance)
+        }
+
+        if showStartupToast {
+            ToastHUD.shared.show(
+                "ScreenMind 已启动（顶部菜单栏）· 按 ⇧⌘A 截图",
+                systemImage: "crop",
+                palette: coordinator.settingsStore.settings.theme.palette,
+                duration: 2.4
+            )
+        }
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {

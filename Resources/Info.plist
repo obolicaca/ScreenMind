@@ -8,6 +8,8 @@
     <string>ScreenMind</string>
     <key>CFBundleExecutable</key>
     <string>ScreenMind</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>com.screenmind.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

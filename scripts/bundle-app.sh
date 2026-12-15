@@ -31,6 +31,9 @@ cp "$ROOT_DIR/Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 
 if [[ -d "$ROOT_DIR/Resources/Assets" ]]; then
   cp -R "$ROOT_DIR/Resources/Assets" "$RESOURCES_DIR/Assets"
+  if [[ -f "$ROOT_DIR/Resources/Assets/AppIcon.icns" ]]; then
+    cp "$ROOT_DIR/Resources/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+  fi
 fi
 
 echo "==> Signing ${BUNDLE_DIR} (ad-hoc)..."
