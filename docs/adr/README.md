@@ -10,6 +10,7 @@
 | [0002](0002-system-sqlite3-fts5-trigram.md) | 采用系统内置 `libsqlite3` + WAL + FTS5（`trigram`）与磁盘分离存储 | 提议中（待确认） | `ScreenMindStorage`、`ClipboardEngine` |
 | [0003](0003-acyclic-engines-and-coordinator-seam.md) | 强制业务引擎横向零耦合，通过 `AppCoordinator` 编排跨引擎联动 | 提议中（待确认） | 全部业务引擎、`ScreenMindApp` |
 | [0004](0004-keychain-secrets-and-debug-endpoint-isolation.md) | 密钥严格托管于 macOS Keychain，本地联调端点（LocalProxy）通过 `#if DEBUG` 隔离 | 提议中（待确认） | `ScreenMindCore`、`AIEngine` |
+| [0005](0005-pi-style-swift-ai-harness-and-mcp.md) | 采用「Pi 风格」纯 Swift 6 轻量 AI Harness 与零依赖原生 MCP 客户端 | **已采纳** | `AIEngine`、`ScreenMindCore`、`ScreenMindApp` |
 
 ## 新增 ADR 规范
 - 仅记录具有长期影响、修改成本较高或存在明显备选方案的架构决策。
