@@ -2,58 +2,6 @@ import Foundation
 import ScreenMindCore
 import ScreenMindStorage
 
-public enum AIProviderKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case claude
-    case openAI
-    case gemini
-    case openAICompatible
-    case ollama
-    case lmStudio
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .claude: "Anthropic Claude"
-        case .openAI: "OpenAI"
-        case .gemini: "Google Gemini"
-        case .openAICompatible: "OpenAI 兼容（LocalProxy / DeepSeek / OpenRouter）"
-        case .ollama: "Ollama 本地离线模型"
-        case .lmStudio: "LM Studio 本地模型"
-        }
-    }
-}
-
-public enum AIMessageRole: String, Codable, Sendable {
-    case system
-    case user
-    case assistant
-}
-
-public struct AIMessage: Identifiable, Equatable, Codable, Sendable {
-    public let id: UUID
-    public let role: AIMessageRole
-    public let content: String
-    public let imagePNGData: Data?
-
-    public init(id: UUID = UUID(), role: AIMessageRole, content: String, imagePNGData: Data? = nil) {
-        self.id = id
-        self.role = role
-        self.content = content
-        self.imagePNGData = imagePNGData
-    }
-}
-
-public struct AIStreamChunk: Equatable, Sendable {
-    public let deltaText: String
-    public let isFinished: Bool
-
-    public init(deltaText: String, isFinished: Bool = false) {
-        self.deltaText = deltaText
-        self.isFinished = isFinished
-    }
-}
-
 public enum MCPTransportKind: String, Codable, Sendable {
     case stdio
     case streamableHTTP
@@ -89,41 +37,62 @@ public struct MCPToolDefinition: Equatable, Codable, Sendable {
     public let toolName: String
     public let description: String
     public let isMutating: Bool
+    public let inputSchemaJSON: String?
 
-    public init(serverName: String, toolName: String, description: String, isMutating: Bool = false) {
+    public init(
+        serverName: String,
+        toolName: String,
+        description: String,
+        isMutating: Bool = false,
+        inputSchemaJSON: String? = nil
+    ) {
         self.serverName = serverName
         self.toolName = toolName
         self.description = description
         self.isMutating = isMutating
+        self.inputSchemaJSON = inputSchemaJSON
     }
 }
 
-public protocol AIProvider: Sendable {
-    var kind: AIProviderKind { get }
-    var modelName: String { get }
-    func fetchAvailableModels() async throws -> [String]
-    func streamChat(
-        messages: [AIMessage],
-        tools: [MCPToolDefinition]
-    ) -> AsyncThrowingStream<AIStreamChunk, Error>
-}
-
-/// Skeleton coordinator for Sub-PRD 03 (`AIEngine`).
-/// Real OpenAI-Compatible (including local LocalProxy http://127.0.0.1:8000/v1), Claude, Gemini, Ollama, and MCP clients will be filled in Phase 4 (M3).
 public actor AIEngineService {
     private let keychain: KeychainStore
+    public nonisolated let gateway: ProviderGateway
+    public nonisolated let webSearch: WebSearchService
 
-    public init(keychain: KeychainStore = KeychainStore()) {
+    public init(
+        keychain: KeychainStore = KeychainStore(),
+        session: URLSession = .shared,
+        mcpSearchHandler: WebSearchService.MCPSearchHandler? = nil
+    ) {
         self.keychain = keychain
+        self.gateway = ProviderGateway(session: session, keychain: keychain)
+        self.webSearch = WebSearchService(
+            session: session,
+            keychain: keychain,
+            mcpSearchHandler: mcpSearchHandler
+        )
     }
 
     public func testConnection(provider: AIProviderKind, baseURL: String, modelName: String) async throws -> String {
-        NSLog("[ScreenMind][AIEngine] Reserved seam: testConnection(%@, %@, %@)", provider.rawValue, baseURL, modelName)
-        return "接口预留就绪（将在 Phase 4 接入真实网络连通性测试）"
+        let config = AIProviderConfig(
+            kind: provider,
+            baseURL: baseURL,
+            modelName: modelName
+        )
+        return try await gateway.testConnection(config: config)
     }
 
     public func fetchModels(provider: AIProviderKind, baseURL: String) async throws -> [String] {
-        NSLog("[ScreenMind][AIEngine] Reserved seam: fetchModels(%@, %@)", provider.rawValue, baseURL)
-        return ["openai/gpt-4o"]
+        let infos = try await fetchModelInfos(provider: provider, baseURL: baseURL)
+        return infos.map(\.id)
+    }
+
+    public func fetchModelInfos(provider: AIProviderKind, baseURL: String) async throws -> [AIModelInfo] {
+        let config = AIProviderConfig(
+            kind: provider,
+            baseURL: baseURL,
+            modelName: ""
+        )
+        return try await gateway.fetchModels(config: config)
     }
 }
