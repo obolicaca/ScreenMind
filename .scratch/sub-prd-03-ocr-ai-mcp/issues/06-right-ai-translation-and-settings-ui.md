@@ -1,6 +1,6 @@
 # Issue 06: Right Pane AI Chat, Translation Mode, Write-Tool Approval & Settings Upgrade
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-03-ocr-ai-mcp/spec.md
 Blocked by: 05
 

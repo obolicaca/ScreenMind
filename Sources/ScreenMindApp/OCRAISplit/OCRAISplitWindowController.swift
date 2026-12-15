@@ -1,0 +1,402 @@
+import AppKit
+import CaptureEngine
+import OCREngine
+import ScreenMindCore
+import SwiftUI
+
+/// Controls the 1:1 strictly equal-width dual-pane OCR / AI / Translation main window (`FR-01`).
+@MainActor
+final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
+    let viewModel: OCRAISplitViewModel
+    private unowned let coordinator: AppCoordinator
+    private var window: NSWindow?
+    private var savedSplitFrameSize: NSSize = NSSize(width: 1080, height: 700)
+    private var keyEventMonitor: Any?
+
+    init(coordinator: AppCoordinator) {
+        self.coordinator = coordinator
+        self.viewModel = OCRAISplitViewModel(coordinator: coordinator)
+        super.init()
+
+        viewModel.onPinnedStateChanged = { [weak self] pinned in
+            self?.window?.level = pinned ? .floating : .normal
+        }
+        viewModel.onInlineSettingsToggled = { [weak self] showingSettings in
+            self?.animateWindowWidth(forInlineSettings: showingSettings)
+        }
+    }
+
+    private func removeKeyEventMonitor() {
+        if let monitor = keyEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyEventMonitor = nil
+        }
+    }
+
+    func present(
+        asset: CapturedImageAsset,
+        ocrResult: OCRResult?,
+        initialRightMode: SplitRightPaneMode = .aiChat,
+        autoPrompt: String? = nil,
+        prefilledMessages: [ChatDisplayMessage]? = nil
+    ) {
+        viewModel.syncDefaultsFromSettings()
+        viewModel.loadCaptureAndOCR(
+            asset: asset,
+            ocrResult: ocrResult,
+            initialRightMode: initialRightMode,
+            autoPrompt: autoPrompt,
+            prefilledMessages: prefilledMessages
+        )
+        showWindow()
+    }
+
+    func showWindow() {
+        let win = ensureWindow()
+        win.level = viewModel.isWindowPinned ? .floating : .normal
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func closeWindow() {
+        viewModel.stopAllTasks()
+        removeKeyEventMonitor()
+        window?.close()
+    }
+
+    private func ensureWindow() -> NSWindow {
+        if let existing = window {
+            return existing
+        }
+
+        let settings = coordinator.settingsStore.settings
+        let width = settings.rememberWindowGeometry ? max(920, settings.splitWindowWidth) : 1080
+        let height = settings.rememberWindowGeometry ? max(560, settings.splitWindowHeight) : 700
+        savedSplitFrameSize = NSSize(width: width, height: height)
+
+        let rootView = OCRAISplitRootView(
+            viewModel: viewModel,
+            coordinator: coordinator,
+            settingsStore: coordinator.settingsStore
+        )
+        let hosting = NSHostingController(rootView: rootView)
+
+        let created = NSWindow(contentViewController: hosting)
+        created.title = "识别结果"
+        created.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        created.titleVisibility = .hidden
+        created.titlebarAppearsTransparent = true
+        created.isMovableByWindowBackground = false
+        created.setContentSize(NSSize(width: width, height: height))
+        created.minSize = NSSize(width: 920, height: 560)
+        created.center()
+        created.isReleasedWhenClosed = false
+        created.delegate = self
+        self.window = created
+
+        installLocalKeyboardShortcuts(for: created)
+        return created
+    }
+
+    private func installLocalKeyboardShortcuts(for targetWindow: NSWindow) {
+        guard keyEventMonitor == nil else { return }
+        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak targetWindow] event in
+            guard let self, let targetWindow, NSApp.keyWindow === targetWindow else { return event }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+            if flags == .command && chars == "f" && !self.viewModel.isShowingInlineSettings {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    self.viewModel.showFindDrawer = true
+                }
+                return nil
+            }
+            if flags == .command && chars == "," {
+                self.viewModel.toggleInlineSettings()
+                return nil
+            }
+            if event.keyCode == 53 { // Escape
+                if self.viewModel.isShowingInlineSettings {
+                    self.viewModel.toggleInlineSettings()
+                    return nil
+                }
+                if self.viewModel.showFindDrawer {
+                    self.viewModel.findQuery = ""
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        self.viewModel.showFindDrawer = false
+                    }
+                    return nil
+                }
+            }
+            return event
+        }
+    }
+
+    private func animateWindowWidth(forInlineSettings showingSettings: Bool) {
+        guard let window else { return }
+        var frame = window.frame
+        if showingSettings {
+            savedSplitFrameSize = frame.size
+            let targetWidth: CGFloat = 790
+            let targetHeight: CGFloat = max(560, min(frame.height, 600))
+            window.minSize = NSSize(width: 720, height: 520)
+            let deltaX = (frame.width - targetWidth) / 2.0
+            let deltaY = (frame.height - targetHeight) / 2.0
+            frame = NSRect(
+                x: frame.origin.x + deltaX,
+                y: frame.origin.y + deltaY,
+                width: targetWidth,
+                height: targetHeight
+            )
+            window.setFrame(frame, display: true, animate: true)
+        } else {
+            let targetWidth = max(920, savedSplitFrameSize.width)
+            let targetHeight = max(560, savedSplitFrameSize.height)
+            window.minSize = NSSize(width: 920, height: 560)
+            let deltaX = (frame.width - targetWidth) / 2.0
+            let deltaY = (frame.height - targetHeight) / 2.0
+            frame = NSRect(
+                x: frame.origin.x + deltaX,
+                y: frame.origin.y + deltaY,
+                width: targetWidth,
+                height: targetHeight
+            )
+            window.setFrame(frame, display: true, animate: true)
+        }
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowDidResize(_ notification: Notification) {
+        guard let window, !viewModel.isShowingInlineSettings else { return }
+        let size = window.contentLayoutRect.size
+        savedSplitFrameSize = window.frame.size
+        if coordinator.settingsStore.settings.rememberWindowGeometry {
+            coordinator.settingsStore.settings.splitWindowWidth = Double(size.width)
+            coordinator.settingsStore.settings.splitWindowHeight = Double(size.height)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        viewModel.stopAllTasks()
+    }
+}
+
+/// Root SwiftUI shell for the 1:1 equal-split window with custom 44pt center-seam-locked titlebar.
+struct OCRAISplitRootView: View {
+    @ObservedObject var viewModel: OCRAISplitViewModel
+    @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var settingsStore: SettingsStore
+
+    @State private var dragStartRatio: Double?
+
+    private var palette: ThemePalette {
+        settingsStore.settings.theme.palette
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                unifiedTitlebar(totalWidth: geo.size.width)
+                Divider()
+
+                if viewModel.isShowingInlineSettings {
+                    SettingsWindowView(coordinator: coordinator)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    splitWorkspace(totalWidth: geo.size.width)
+                }
+            }
+        }
+        .background(Color(hex: palette.bgWindowHex))
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    // MARK: - Unified 44pt Titlebar (Pixel-Locked Center Seam)
+
+    private func unifiedTitlebar(totalWidth: CGFloat) -> some View {
+        let segmentedWidth: CGFloat = 196
+        let centerX = SplitPaneLayoutMath.segmentedCenterX(
+            totalWidth: totalWidth,
+            ratio: viewModel.splitRatio,
+            segmentedWidth: segmentedWidth
+        )
+
+        return ZStack {
+            Color(hex: palette.bgWindowHex)
+
+            // Left title area (leaves 76pt for native macOS traffic light buttons)
+            HStack(spacing: 8) {
+                Spacer().frame(width: 72)
+
+                if viewModel.isShowingInlineSettings {
+                    Button {
+                        viewModel.toggleInlineSettings()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("返回识别结果")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: palette.bgCanvasHex))
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Text("偏好设置")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                } else {
+                    Text("识别结果")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                }
+
+                Spacer()
+
+                // Right unified window controls: Settings + Pin
+                HStack(spacing: 6) {
+                    Button {
+                        viewModel.toggleInlineSettings()
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(
+                                viewModel.isShowingInlineSettings
+                                    ? Color(hex: palette.accentPrimaryHex)
+                                    : Color(hex: palette.textPrimaryHex).opacity(0.8)
+                            )
+                            .frame(width: 28, height: 28)
+                            .background(viewModel.isShowingInlineSettings ? Color(hex: palette.accentSoftHex) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("偏好设置 (⌘,)")
+
+                    Button {
+                        viewModel.toggleWindowPinned()
+                    } label: {
+                        Image(systemName: viewModel.isWindowPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(
+                                viewModel.isWindowPinned
+                                    ? Color(hex: palette.accentPrimaryHex)
+                                    : Color(hex: palette.textPrimaryHex).opacity(0.8)
+                            )
+                            .frame(width: 28, height: 28)
+                            .background(viewModel.isWindowPinned ? Color(hex: palette.accentSoftHex) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help(viewModel.isWindowPinned ? "取消窗口置顶" : "窗口置顶悬浮")
+                }
+                .padding(.trailing, 12)
+            }
+
+            // Center-seam pixel-locked segmented switch (`AI 问答 | 翻译对照`)
+            if !viewModel.isShowingInlineSettings {
+                modeSegmentedControl
+                    .frame(width: segmentedWidth, height: 30)
+                    .position(x: centerX, y: 22)
+            }
+        }
+        .frame(height: 44)
+    }
+
+    private var modeSegmentedControl: some View {
+        HStack(spacing: 0) {
+            ForEach(SplitRightPaneMode.allCases) { mode in
+                let selected = viewModel.rightMode == mode
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        viewModel.rightMode = mode
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: mode.symbolName)
+                            .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                        Text(mode.title)
+                            .font(.system(size: 12.2, weight: selected ? .semibold : .regular))
+                    }
+                    .foregroundStyle(
+                        selected ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex)
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(selected ? Color(hex: palette.bgWindowHex) : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Color(hex: palette.bgCanvasHex))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Strict 1:1 Split Body + Draggable 5pt Divider
+
+    private func splitWorkspace(totalWidth: CGFloat) -> some View {
+        let leftWidth = SplitPaneLayoutMath.leftPaneWidth(totalWidth: totalWidth, ratio: viewModel.splitRatio)
+        let rightWidth = max(0, totalWidth - leftWidth - SplitPaneLayoutMath.dividerWidth)
+
+        return HStack(spacing: 0) {
+            LeftOCRWorkbenchView(viewModel: viewModel, settingsStore: settingsStore)
+                .frame(width: leftWidth)
+
+            // Draggable 5pt vertical divider (32%–68%)
+            ZStack {
+                Color(hex: palette.bgPaneAltHex)
+                Rectangle()
+                    .fill(Color.black.opacity(0.08))
+                    .frame(width: 1)
+            }
+            .frame(width: SplitPaneLayoutMath.dividerWidth)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                if hovering {
+                    NSCursor.resizeLeftRight.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        if dragStartRatio == nil {
+                            dragStartRatio = viewModel.splitRatio
+                        }
+                        let start = dragStartRatio ?? viewModel.splitRatio
+                        let usable = max(1, totalWidth - SplitPaneLayoutMath.dividerWidth)
+                        let nextRatio = start + Double(value.translation.width / usable)
+                        viewModel.persistSplitRatio(nextRatio, windowWidth: totalWidth)
+                    }
+                    .onEnded { _ in
+                        dragStartRatio = nil
+                    }
+            )
+
+            rightPaneSlot
+                .frame(width: rightWidth)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var rightPaneSlot: some View {
+        switch viewModel.rightMode {
+        case .aiChat:
+            RightAIChatPaneView(viewModel: viewModel, settingsStore: settingsStore)
+        case .translation:
+            RightTranslationPaneView(viewModel: viewModel, settingsStore: settingsStore)
+        }
+    }
+}

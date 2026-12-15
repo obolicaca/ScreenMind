@@ -1,6 +1,6 @@
 # Issue 05: 1:1 Equal-Split Window, Center-Seam Titlebar & Left OCR Workbench UI
 
-Status: claimed
+Status: resolved
 Spec: .scratch/sub-prd-03-ocr-ai-mcp/spec.md
 Blocked by: 01, 02, 04
 

@@ -1,0 +1,613 @@
+import AppKit
+import CaptureEngine
+import OCREngine
+import ScreenMindCore
+import SwiftUI
+
+/// Left column of the 1:1 equal-split workbench (`FR-02`):
+/// 38pt icon toolbar, collapsible original image drawer, `⌘F` find bar,
+/// Plain / Markdown / Code views, and bottom status bar with restore-original control.
+struct LeftOCRWorkbenchView: View {
+    @ObservedObject var viewModel: OCRAISplitViewModel
+    @ObservedObject var settingsStore: SettingsStore
+
+    @State private var showSearchPopover = false
+    @State private var showExportPopover = false
+
+    private var palette: ThemePalette {
+        settingsStore.settings.theme.palette
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            leftToolbar
+
+            if let errorBanner = viewModel.ocrErrorBanner {
+                errorBannerView(errorBanner)
+            }
+
+            if viewModel.showFindDrawer {
+                findDrawerBar
+            }
+
+            if viewModel.showOriginalImageDrawer, let asset = viewModel.capturedAsset {
+                originalImageDrawer(asset: asset)
+            }
+
+            mainContentCard
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .background(Color(hex: palette.bgPaneAltHex))
+    }
+
+    // MARK: - Single-Row 38pt Rounded Icon Toolbar
+
+    private var leftToolbar: some View {
+        HStack(spacing: 3) {
+            // 1. View modes
+            toolbarIconButton(
+                symbol: "text.alignleft",
+                tooltip: "纯文本视图",
+                active: viewModel.textViewMode == .plainText
+            ) {
+                viewModel.textViewMode = .plainText
+            }
+            toolbarIconButton(
+                symbol: "doc.richtext",
+                tooltip: "Markdown 实时渲染视图",
+                active: viewModel.textViewMode == .markdown
+            ) {
+                viewModel.textViewMode = .markdown
+            }
+            toolbarIconButton(
+                symbol: "chevron.left.forwardslash.chevron.right",
+                tooltip: "代码块等宽视图",
+                active: viewModel.textViewMode == .code
+            ) {
+                viewModel.textViewMode = .code
+            }
+
+            toolbarDivider
+
+            // 2. Text cleaning & assist
+            toolbarIconButton(
+                symbol: "text.line.first.and.arrowtriangle.forward",
+                tooltip: viewModel.isLineBreakMerged ? "恢复原始换行" : "智能合并段落断行",
+                active: viewModel.isLineBreakMerged
+            ) {
+                viewModel.toggleMergeLineBreaks()
+            }
+            toolbarIconButton(
+                symbol: "wand.and.rays",
+                tooltip: "智能清理多余空格",
+                active: false
+            ) {
+                viewModel.cleanExtraWhitespace()
+            }
+            toolbarIconButton(
+                symbol: "textformat.size",
+                tooltip: "循环切换字号（当前 \(Int(viewModel.fontSize))pt）",
+                active: false
+            ) {
+                viewModel.cycleFontSize()
+            }
+            toolbarIconButton(
+                symbol: viewModel.isSpeakingLeft ? "speaker.slash.fill" : "speaker.wave.2",
+                tooltip: viewModel.isSpeakingLeft ? "停止系统语音朗读" : "系统 TTS 语音朗读",
+                active: viewModel.isSpeakingLeft
+            ) {
+                viewModel.toggleSpeakLeftOCR()
+            }
+            toolbarIconButton(
+                symbol: "doc.text.magnifyingglass",
+                tooltip: "页内查找 (⌘F)",
+                active: viewModel.showFindDrawer
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    viewModel.showFindDrawer.toggle()
+                }
+            }
+
+            toolbarDivider
+
+            // 3. Original image & re-capture
+            toolbarIconButton(
+                symbol: "photo",
+                tooltip: "展开 / 折叠原始截图对照抽屉",
+                active: viewModel.showOriginalImageDrawer
+            ) {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    viewModel.showOriginalImageDrawer.toggle()
+                }
+            }
+            .disabled(viewModel.capturedAsset == nil)
+
+            toolbarIconButton(
+                symbol: "viewfinder",
+                tooltip: "重新框选识别 (⇧⌘O)",
+                active: false
+            ) {
+                viewModel.onRequestRecaptureOCR?()
+            }
+
+            toolbarDivider
+
+            // 4. Selection multi-engine search
+            toolbarIconButton(
+                symbol: "magnifyingglass",
+                tooltip: "划词多搜索引擎直达",
+                active: showSearchPopover
+            ) {
+                showSearchPopover.toggle()
+            }
+            .popover(isPresented: $showSearchPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                selectionSearchPopover
+            }
+
+            // 5. Output & handoff
+            toolbarIconButton(
+                symbol: "doc.on.doc",
+                tooltip: "复制全部文字 (⌘C)",
+                active: false
+            ) {
+                viewModel.copyAllOCRText()
+            }
+            toolbarIconButton(
+                symbol: "character.book.closed",
+                tooltip: "送去右侧翻译对照",
+                active: false
+            ) {
+                viewModel.sendToRightTranslation()
+            }
+            toolbarIconButton(
+                symbol: "bubble.left.and.text.bubble.right",
+                tooltip: "送去右侧 AI 问答",
+                active: false
+            ) {
+                viewModel.sendToRightAIChat()
+            }
+            toolbarIconButton(
+                symbol: "square.and.arrow.down",
+                tooltip: "导出文本 (.md / .txt，支持默认路径与路径窗口)",
+                active: showExportPopover
+            ) {
+                showExportPopover.toggle()
+            }
+            .popover(isPresented: $showExportPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                exportOptionsPopover
+            }
+
+            Spacer(minLength: 4)
+
+            // 6. Primary VLM AI Visual Enhance button
+            Button {
+                viewModel.runVLMVisualEnhance()
+            } label: {
+                ZStack {
+                    if viewModel.isRunningVLMOCR {
+                        ProgressView()
+                            .controlSize(.small)
+                            .colorInvert()
+                            .scaleEffect(0.72)
+                    } else {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(width: 28, height: 26)
+                .background(Color(hex: palette.accentPrimaryHex))
+                .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil)
+            .help("AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 38)
+        .background(Color(hex: palette.bgWindowHex))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var toolbarDivider: some View {
+        Rectangle()
+            .fill(Color.black.opacity(0.08))
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, 2)
+    }
+
+    private func toolbarIconButton(
+        symbol: String,
+        tooltip: String,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                .foregroundStyle(
+                    active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex).opacity(0.84)
+                )
+                .frame(width: 24, height: 24)
+                .background(active ? Color(hex: palette.accentSoftHex) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(tooltip)
+    }
+
+    // MARK: - Popovers
+
+    private var selectionSearchPopover: some View {
+        let keyword = viewModel.currentSearchKeyword()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                Text(keyword.isEmpty ? "暂无关键词" : "搜索：「\(String(keyword.prefix(26)))」")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(BuiltInSearchEngine.allCases) { engine in
+                    Button {
+                        showSearchPopover = false
+                        viewModel.openBuiltInSearch(engine)
+                    } label: {
+                        HStack {
+                            Text(engine.displayName)
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if !settingsStore.settings.customSearchEngines.isEmpty {
+                    Divider().padding(.vertical, 4)
+                    ForEach(settingsStore.settings.customSearchEngines) { custom in
+                        Button {
+                            showSearchPopover = false
+                            viewModel.openCustomSearch(custom)
+                        } label: {
+                            HStack {
+                                Text(custom.name)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: 224)
+    }
+
+    private var exportOptionsPopover: some View {
+        let defaultPath = settingsStore.settings.displayPath(for: .ocrText)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("导出 OCR 文本")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .padding(.horizontal, 6)
+            Text("默认目录：\(defaultPath)")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 6)
+
+            Divider()
+
+            exportMenuRow(title: "一键保存为 Markdown (.md)", subtitle: "按全局导出方式保存", icon: "doc.richtext") {
+                showExportPopover = false
+                viewModel.exportOCRText(fileExtension: "md", overrideMode: nil)
+            }
+            exportMenuRow(title: "一键保存为纯文本 (.txt)", subtitle: "按全局导出方式保存", icon: "doc.plaintext") {
+                showExportPopover = false
+                viewModel.exportOCRText(fileExtension: "txt", overrideMode: nil)
+            }
+            Divider()
+            exportMenuRow(title: "另存为 .md（弹出路径窗口）…", subtitle: "自由选择本机目录", icon: "folder") {
+                showExportPopover = false
+                viewModel.exportOCRText(fileExtension: "md", overrideMode: .askEveryTime)
+            }
+            exportMenuRow(title: "另存为 .txt（弹出路径窗口）…", subtitle: "自由选择本机目录", icon: "folder") {
+                showExportPopover = false
+                viewModel.exportOCRText(fileExtension: "txt", overrideMode: .askEveryTime)
+            }
+        }
+        .padding(10)
+        .frame(width: 256)
+    }
+
+    private func exportMenuRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .frame(width: 16)
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12.2, weight: .medium))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    Text(subtitle)
+                        .font(.system(size: 10.2))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Collapsible Drawers
+
+    private func errorBannerView(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: palette.statusDangerHex))
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .lineLimit(2)
+            Spacer()
+            Button {
+                viewModel.ocrErrorBanner = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color(hex: palette.statusDangerHex).opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var findDrawerBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            TextField("在识别文本中查找…", text: $viewModel.findQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.2))
+
+            if !viewModel.findQuery.isEmpty {
+                let count = viewModel.findMatchCount
+                Text(count == 0 ? "0 匹配" : "\(viewModel.activeFindMatchIndex + 1) / \(count)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                Button {
+                    viewModel.navigateFindMatch(delta: -1)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .disabled(count == 0)
+                Button {
+                    viewModel.navigateFindMatch(delta: 1)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .disabled(count == 0)
+            }
+
+            Button {
+                viewModel.findQuery = ""
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    viewModel.showFindDrawer = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color(hex: palette.bgWindowHex))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(Color.black.opacity(0.09), lineWidth: 1)
+        )
+    }
+
+    private func originalImageDrawer(asset: CapturedImageAsset) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(
+                    "原始截图对照（\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px）",
+                    systemImage: "photo"
+                )
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.showOriginalImageDrawer = false
+                    }
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                }
+                .buttonStyle(.plain)
+                .help("折叠原图")
+            }
+
+            Image(nsImage: asset.makeNSImage())
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: 158)
+                .background(Color(hex: palette.bgCanvasHex))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .padding(9)
+        .background(Color(hex: palette.bgWindowHex))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Main Content Card + Status Bar
+
+    private var mainContentCard: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                switch viewModel.textViewMode {
+                case .plainText:
+                    OCRPlainTextEditor(
+                        text: $viewModel.ocrText,
+                        selectedText: $viewModel.selectedOCRText,
+                        fontSize: viewModel.fontSize,
+                        isMonospace: false,
+                        palette: palette,
+                        findQuery: viewModel.showFindDrawer ? viewModel.findQuery : "",
+                        activeMatchIndex: viewModel.activeFindMatchIndex
+                    )
+
+                case .code:
+                    OCRPlainTextEditor(
+                        text: $viewModel.ocrText,
+                        selectedText: $viewModel.selectedOCRText,
+                        fontSize: viewModel.fontSize,
+                        isMonospace: true,
+                        palette: palette,
+                        findQuery: viewModel.showFindDrawer ? viewModel.findQuery : "",
+                        activeMatchIndex: viewModel.activeFindMatchIndex
+                    )
+                    .background(Color(hex: palette.bgCanvasHex).opacity(0.42))
+
+                case .markdown:
+                    ScrollView {
+                        if viewModel.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            emptyTextPlaceholder
+                        } else {
+                            NativeMarkdownView(
+                                markdown: viewModel.ocrText,
+                                palette: palette,
+                                baseFontSize: viewModel.fontSize
+                            )
+                            .padding(14)
+                        }
+                    }
+                }
+
+                if viewModel.isRunningLocalOCR {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.regular)
+                        Text("Apple Vision 本地离线识别中…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    }
+                    .padding(16)
+                    .background(Color(hex: palette.bgWindowHex).opacity(0.95))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                    )
+                } else if viewModel.ocrText.isEmpty && viewModel.textViewMode != .markdown {
+                    emptyTextPlaceholder
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            // Bottom Minimal Status Bar
+            HStack(spacing: 8) {
+                Text(viewModel.statusBarSummary)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    viewModel.restoreInitialOCRText()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(
+                            viewModel.canRestoreInitialOCRText
+                                ? Color(hex: palette.textPrimaryHex)
+                                : Color(hex: palette.textSecondaryHex).opacity(0.45)
+                        )
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+                .disabled(!viewModel.canRestoreInitialOCRText)
+                .help("还原初始识别原文")
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(Color(hex: palette.bgPaneAltHex))
+        }
+        .background(Color(hex: palette.bgWindowHex))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var emptyTextPlaceholder: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "text.viewfinder")
+                .font(.system(size: 22))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.5))
+            Text("暂未识别到文字，可点击上方 ✨ 使用 VLM 视觉增强或直接键入内容")
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

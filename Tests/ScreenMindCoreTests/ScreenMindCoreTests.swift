@@ -65,4 +65,32 @@ struct ScreenMindCoreTests {
         let mcpErr = ScreenMindError.mcpToolExecutionFailed("权限被拒绝")
         #expect(mcpErr.errorDescription?.contains("MCP") == true)
     }
+
+    @Test("SplitPaneLayoutMath pixel-locks titlebar segmented center seam to divider at 50% and during 32%–68% drag")
+    func splitPaneLayoutCenterSeam() {
+        let defaultWidth: CGFloat = 1080
+        let centerAtHalf = SplitPaneLayoutMath.segmentedCenterX(
+            totalWidth: defaultWidth,
+            ratio: 0.5,
+            segmentedWidth: 198
+        )
+        let dividerAtHalf = SplitPaneLayoutMath.dividerCenterX(totalWidth: defaultWidth, ratio: 0.5)
+        #expect(abs(centerAtHalf - dividerAtHalf) < 0.01)
+        #expect(abs(dividerAtHalf - 540) <= 1.0)
+
+        // Clamps extreme ratios to 0.32...0.68
+        #expect(SplitPaneLayoutMath.clampedRatio(0.10, totalWidth: 1080) == 0.32)
+        #expect(SplitPaneLayoutMath.clampedRatio(0.95, totalWidth: 1080) == 0.68)
+
+        // Tracks drag smoothly at 0.42
+        let divider42 = SplitPaneLayoutMath.dividerCenterX(totalWidth: 1080, ratio: 0.42)
+        let seg42 = SplitPaneLayoutMath.segmentedCenterX(totalWidth: 1080, ratio: 0.42, segmentedWidth: 198)
+        #expect(abs(seg42 - divider42) < 0.01)
+
+        // Find-in-page UTF-16 ranges handle CJK & case-insensitive ASCII cleanly
+        let ranges = SplitPaneLayoutMath.findMatchNSRanges(in: "Hello ScreenMind, screenmind 识字", query: "screenmind")
+        #expect(ranges.count == 2)
+        #expect(ranges[0].location == 6)
+        #expect(ranges[1].location == 18)
+    }
 }
