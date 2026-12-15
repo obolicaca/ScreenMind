@@ -67,11 +67,11 @@
   - [x] 扩展 `KeychainStore`（MCP 环境变量密钥）与 `ScreenMindError`（OCR / AI / 搜索 / MCP 错误）
   - [x] 在 `ScreenMindStorage` 落地 SQLite3 WAL + `PRAGMA user_version` v1 线性迁移（5 表 + FTS5 `trigram` 同步触发器 + 4 条内置快捷指令种子 + `media/ai/` 附件托管）
   - [x] 补全 `ScreenMindCoreTests` 与 `ScreenMindStorageTests`（TDD 全绿）
-- [ ] **T2：`OCREngine` Apple Vision 离线识别与纯函数文本管线**
-  - [ ] 移除 `OCREngine` 中的 VLM 网络耦合，严格保持离线纯净度（ADR-0003）
-  - [ ] 实现 `VNRecognizeTextRequest`（`.accurate`、简繁中/英/日/韩自动检测）与行块坐标/耗时统计
-  - [ ] 实现 `OCRTextProcessor`（智能段落断行合并与恢复、空白清理、关键词提取与多搜索引擎 URL 构造器）
-  - [ ] 补全 `OCREngineTests`（合成中英文图像真实 Vision 识别 + 文本管线单测）
+- [x] **T2：`OCREngine` Apple Vision 离线识别与纯函数文本管线**
+  - [x] 移除 `OCREngine` 中的 VLM 网络耦合，严格保持离线纯净度（ADR-0003）
+  - [x] 实现 `VNRecognizeTextRequest`（`.accurate`、简繁中/英/日/韩自动检测）与行块坐标/耗时统计
+  - [x] 实现 `OCRTextProcessor`（智能段落断行合并与恢复、空白清理、关键词提取与多搜索引擎 URL 构造器）
+  - [x] 补全 `OCREngineTests`（合成中英文图像真实 Vision 识别 + 文本管线单测）
 - [ ] **T3：`AIEngine` Layer 1（Pi 风格 `ProviderGateway` & `SSEParser`）与 Layer 3（`WebSearchService`）**
   - [ ] 实现零依赖 `SSEParser` 与 4 家原生流式适配器（OpenAI 兼容/LocalProxy、Anthropic Claude、Google Gemini、Ollama）
   - [ ] 支持 `GET /v1/models` 模型自动拉取、多模态 Base64 图片、`reasoning_content`/`thinking_delta` 推理流与 `tool_calls` 增量拼装

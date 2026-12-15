@@ -1,6 +1,6 @@
 # Issue 02: Apple Vision Offline OCR Engine & Text Processing Pipeline
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-03-ocr-ai-mcp/spec.md
 Blocked by: 01
 
