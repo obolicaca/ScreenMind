@@ -30,9 +30,12 @@ ScreenMind/
 │
 ├── Sources/                         # 正式业务源代码（SwiftPM Target）
 │   ├── ScreenMindApp/               # 应用入口（@main）、菜单栏、浮窗 UI、设置页
-│   ├── ScreenMindCore/              # 跨模块共享：领域模型、常量、权限、Keychain、全局热键
+│   │   ├── Overlay/                 # 全屏多屏选区覆盖层、放大镜、双层悬浮工具条与调色板
+│   │   ├── Pin/                     # 无边框桌面贴图（Pin）、Space 原地标注与 5 组右键菜单
+│   │   └── Shared/                  # 跨页面共享 UI（ToastHUD、AnnotationCanvasInteractor）
+│   ├── ScreenMindCore/              # 跨模块共享：领域模型、日志、错误、权限、Keychain、全局热键、导出
 │   ├── ScreenMindStorage/           # 本地存储：SQLite3 + FTS5、媒体文件与自动清理器
-│   ├── CaptureEngine/               # 截图、窗口检测、选区覆盖层、标注渲染、贴图（Pin）
+│   ├── CaptureEngine/               # 截图与贴图引擎（Capture/ 快照与变换 + Annotation/ 矢量标注与渲染）
 │   ├── OCREngine/                   # Apple Vision 本地 OCR、VLM AI 增强识别适配
 │   ├── ClipboardEngine/             # 剪贴板监听、隐私过滤、去重、后台 OCR 队列、模拟粘贴
 │   ├── AIEngine/                    # 多模型提供商协议、SSE 流式解析、快捷指令
@@ -43,9 +46,10 @@ ScreenMind/
 │   ├── ScreenMind.entitlements      # 非沙盒权限声明
 │   └── Assets/                      # （规划中，按需创建）菜单栏图标与应用图标资源
 │
-├── Tests/                           # 正式自动化测试（SwiftPM Test Target）
+├── Tests/                           # 正式自动化测试（SwiftPM Test Target，基于 Swift Testing）
 │   ├── ScreenMindCoreTests/         # ScreenMindCore 单元测试
 │   ├── ScreenMindStorageTests/      # ScreenMindStorage 单元测试与 SQLite/FTS5 集成测试
+│   ├── CaptureEngineTests/          # CaptureEngine 坐标/吸附/取色/矢量渲染/Pin 变换单元测试
 │   ├── OCREngineTests/              # OCREngine 单元测试
 │   ├── AIEngineTests/               # AIEngine 单元测试与流式解析测试
 │   └── Fixtures/                    # （规划中，按需创建）测试图片、样例文本、Mock 响应
@@ -53,15 +57,25 @@ ScreenMind/
 ├── scripts/                         # 可长期复用的工程脚本
 │   ├── bundle-app.sh                # 编译并组装/ad-hoc 签名 build/ScreenMind.app
 │   ├── run.sh                       # 编译、打包并启动 ScreenMind.app
+│   ├── test.sh                      # 兼容纯 CLT 与 Xcode 环境的 Swift Testing 自动化测试入口
 │   └── package-dmg.sh               # （规划中，M4 按需创建）DMG 打包与 Homebrew Cask 脚本
 │
 ├── docs/                            # 正式项目文档
 │   ├── README.md                    # 文档总索引与导航
 │   ├── PROJECT_STRUCTURE.md         # 本规范：目录结构与文件管理权威文档
 │   ├── PRD.md                       # 产品需求总纲（Master PRD）与分步开发导航
-│   ├── ARCHITECTURE.md              # 产品愿景与技术架构设计文档
-│   ├── ROADMAP.md                   # M0–M4 里程碑路线图
+│   ├── ARCHITECTURE.md              # 系统架构总览（分层、数据流、并发与风险清单）
+│   ├── ROADMAP.md                   # 依赖驱动分阶段开发路线图（Phase 1–5）
 │   ├── TASKS.md                     # 当前迭代任务与进度
+│   ├── architecture/                # 深度技术架构分册
+│   │   ├── tech-stack.md            # 技术选型、备选对比与风险评估
+│   │   ├── module-design.md         # 模块边界、依赖 DAG、接口契约与 A/B/C 公共能力分级
+│   │   └── data-model.md            # ER 图、SQLite3+FTS5 Schema、迁移与磁盘生命周期
+│   ├── adr/                         # 架构决策记录（ADR，NNNN-kebab-case.md）
+│   │   ├── README.md                # ADR 索引与新增规范
+│   │   └── 0001-*.md ~ 0004-*.md    # 关键技术栈、存储、解耦与安全决策记录
+│   ├── guides/                      # 工程开发、调试与发布指南
+│   │   └── development-guide.md     # CLT 工具链、Swift 6 并发、测试与多 Agent 协作指南
 │   ├── features/                    # 模块级详细子 PRD 与 UI 设计规范
 │   │   ├── ui-design-system.md      # 双主题配色 Token 与视觉规范
 │   │   ├── prd-menubar-and-settings.md
@@ -70,8 +84,6 @@ ScreenMind/
 │   │   ├── prd-super-clipboard.md
 │   │   └── prd-screen-recording.md
 │   ├── agents/                      # 工程 Skill 配置文件（issue-tracker / triage / domain）
-│   ├── adr/                         # （规划中，按需创建）架构决策记录（ADR）
-│   ├── guides/                      # （规划中，按需创建）开发、权限调试、签名发布指南
 │   └── archive/                     # （规划中，按需创建）已过时但需留档的历史文档
 │
 ├── .scratch/                        # （规划中，按需创建）本地 Markdown Issue Tracker（见 docs/agents/issue-tracker.md）
@@ -85,6 +97,7 @@ ScreenMind/
 │   └── data/                        # 临时抓取数据、测试 JSON/图片样本
 │
 ├── build/                           # 本地打包产物（build/ScreenMind.app，Git 忽略）
+├── .output/                         # 阶段交付成品输出目录（.output/ScreenMind.app，Git 忽略）
 ├── dist/                            # （规划中，按需生成）正式分发产物如 DMG（Git 忽略）
 ├── logs/                            # （规划中，按需生成）本地运行日志（Git 忽略）
 └── coverage/                        # （规划中，按需生成）测试覆盖率报告（Git 忽略）

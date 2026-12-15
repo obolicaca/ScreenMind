@@ -1,9 +1,11 @@
 import AIEngine
-import XCTest
+import Testing
 
-final class AIEngineTests: XCTestCase {
-    func testProviderKinds() {
-        XCTAssertEqual(AIProviderKind.allCases.count, 6)
-        XCTAssertFalse(AIStreamChunk(deltaText: "hello").isFinished)
+@Suite("AIEngine Baseline")
+struct AIEngineTests {
+    @Test("AI provider kinds and stream chunk defaults match spec")
+    func providerKinds() {
+        #expect(AIProviderKind.allCases.count == 6)
+        #expect(!AIStreamChunk(deltaText: "hello").isFinished)
     }
 }

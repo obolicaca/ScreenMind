@@ -21,8 +21,10 @@ let package = Package(
         .target(
             name: "ScreenMindCore",
             linkerSettings: [
+                .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("Carbon"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("Security")
             ]
@@ -36,7 +38,14 @@ let package = Package(
         ),
         .target(
             name: "CaptureEngine",
-            dependencies: ["ScreenMindCore"]
+            dependencies: ["ScreenMindCore"],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreImage"),
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("UniformTypeIdentifiers")
+            ]
         ),
         .target(
             name: "OCREngine",
@@ -75,6 +84,10 @@ let package = Package(
         .testTarget(
             name: "ScreenMindStorageTests",
             dependencies: ["ScreenMindStorage"]
+        ),
+        .testTarget(
+            name: "CaptureEngineTests",
+            dependencies: ["CaptureEngine", "ScreenMindCore"]
         ),
         .testTarget(
             name: "OCREngineTests",

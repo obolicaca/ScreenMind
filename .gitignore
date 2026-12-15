@@ -20,6 +20,7 @@ DerivedData/
 # Build & release artifacts
 build/
 dist/
+.output/
 *.app/
 *.dmg
 *.pkg

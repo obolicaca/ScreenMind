@@ -1,10 +1,12 @@
 import OCREngine
-import XCTest
+import Testing
 
-final class OCREngineTests: XCTestCase {
-    func testDefaultLanguages() {
+@Suite("OCREngine Baseline")
+struct OCREngineTests {
+    @Test("Default OCR languages include Simplified Chinese and English")
+    func defaultLanguages() {
         let service = OCRService()
-        XCTAssertTrue(service.preferredLanguages.contains("zh-Hans"))
-        XCTAssertTrue(service.preferredLanguages.contains("en-US"))
+        #expect(service.preferredLanguages.contains("zh-Hans"))
+        #expect(service.preferredLanguages.contains("en-US"))
     }
 }

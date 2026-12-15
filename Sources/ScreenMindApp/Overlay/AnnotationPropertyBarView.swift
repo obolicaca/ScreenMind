@@ -1,0 +1,477 @@
+import AppKit
+import CaptureEngine
+import ScreenMindCore
+import SwiftUI
+
+/// Strictly single-row dynamic secondary property bar (`FR-02.2`).
+/// Features a fixed `68pt × 24pt` anti-jitter single-dot scroll indicator, slender `3pt` opacity slider,
+/// 5 high-frequency color presets + curated color palette popover, and obsidian-ink eraser controls.
+struct AnnotationPropertyBarView: View {
+    @ObservedObject var editorState: AnnotationEditorState
+    @State private var didRecordOpacityUndo: Bool = false
+
+    private var palette: ThemePalette { editorState.palette }
+
+    var body: some View {
+        if let tool = editorState.activeTool, editorState.isPropertyBarExpanded {
+            HStack(spacing: 8) {
+                switch tool {
+                case .shape:
+                    singleDotIndicator(
+                        value: editorState.style.lineWidth,
+                        minVal: 1,
+                        maxVal: 18,
+                        color: editorState.style.color,
+                        tooltip: "滚轮调节线宽：\(Int(editorState.style.lineWidth))px"
+                    )
+                    barDivider
+                    shapeGeometrySegment
+                    barDivider
+                    shapeFillModeSegment
+                    barDivider
+                    slenderOpacitySlider
+                    barDivider
+                    colorPresetsGroup
+
+                case .lineArrow:
+                    singleDotIndicator(
+                        value: editorState.style.lineWidth,
+                        minVal: 1,
+                        maxVal: 18,
+                        color: editorState.style.color,
+                        tooltip: "滚轮调节线宽：\(Int(editorState.style.lineWidth))px"
+                    )
+                    barDivider
+                    lineStyleSegment
+                    barDivider
+                    slenderOpacitySlider
+                    barDivider
+                    colorPresetsGroup
+
+                case .pen, .highlighter:
+                    singleDotIndicator(
+                        value: editorState.style.lineWidth,
+                        minVal: 1,
+                        maxVal: 18,
+                        color: editorState.style.color,
+                        tooltip: "滚轮调节笔触：\(Int(editorState.style.lineWidth))px"
+                    )
+                    barDivider
+                    slenderOpacitySlider
+                    barDivider
+                    colorPresetsGroup
+
+                case .gaussianBlur:
+                    blurIntensitySegment
+                    barDivider
+                    singleDotIndicator(
+                        value: editorState.style.blurRadius,
+                        minVal: 4,
+                        maxVal: 42,
+                        color: AnnotationRGBA(hex: palette.textPrimaryHex),
+                        tooltip: "滚轮微调模糊强度：\(Int(editorState.style.blurRadius))"
+                    )
+
+                case .stepCounter:
+                    stepCounterControls
+                    barDivider
+                    stepSizeControls
+                    barDivider
+                    colorPresetsGroup
+
+                case .text:
+                    fontSizeControls
+                    barDivider
+                    slenderOpacitySlider
+                    barDivider
+                    colorPresetsGroup
+
+                case .eraser:
+                    eraserModeSegment
+                    barDivider
+                    singleDotIndicator(
+                        value: editorState.style.eraserDiameter,
+                        minVal: 3,
+                        maxVal: 48,
+                        color: AnnotationPalette.eraserInk,
+                        isDashedRing: editorState.style.eraserMode == .wholeObject,
+                        tooltip: "滚轮调节橡皮范围：\(Int(editorState.style.eraserDiameter))px"
+                    )
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(Color(hex: palette.bgWindowHex).opacity(0.98))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.black.opacity(0.11), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            .fixedSize()
+        }
+    }
+
+    // MARK: - Fixed 68pt x 24pt Anti-Jitter Single-Dot Scroll Indicator (FR-02.2 Iron Rule)
+
+    private func singleDotIndicator(
+        value: CGFloat,
+        minVal: CGFloat,
+        maxVal: CGFloat,
+        color: AnnotationRGBA,
+        isDashedRing: Bool = false,
+        tooltip: String
+    ) -> some View {
+        let ratio = min(1, max(0, (value - minVal) / max(1, maxVal - minVal)))
+        let dotDiameter = 4.0 + ratio * 14.0
+
+        return ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color(hex: palette.bgCanvasHex))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                )
+
+            // Strictly ONE centered proportional dot inside the fixed 68pt x 24pt container (FR-02.2)
+            if isDashedRing {
+                Circle()
+                    .stroke(
+                        Color(nsColor: color.nsColor),
+                        style: StrokeStyle(lineWidth: 1.4, dash: [2.5, 2])
+                    )
+                    .frame(width: dotDiameter, height: dotDiameter)
+            } else {
+                Circle()
+                    .fill(Color(nsColor: color.nsColor))
+                    .frame(width: dotDiameter, height: dotDiameter)
+            }
+
+            // Captures mouse/trackpad scroll directly over the fixed indicator box without any scale bounce
+            ScrollWheelCatcherView { deltaY, isPrecise, isMomentum in
+                editorState.handleScrollWheel(deltaY: deltaY, isPrecise: isPrecise, isMomentum: isMomentum)
+            }
+        }
+        .frame(width: 68, height: 24)
+        .help(tooltip)
+    }
+
+    // MARK: - Shape Sub-Controls
+
+    private var shapeGeometrySegment: some View {
+        HStack(spacing: 3) {
+            iconChoiceButton(symbol: "square", active: editorState.style.shapeGeometry == .rectangle, help: "矩形") {
+                editorState.updateStyle { $0.shapeGeometry = .rectangle }
+            }
+            iconChoiceButton(symbol: "circle", active: editorState.style.shapeGeometry == .ellipse, help: "圆形 / 椭圆") {
+                editorState.updateStyle { $0.shapeGeometry = .ellipse }
+            }
+        }
+    }
+
+    private var shapeFillModeSegment: some View {
+        HStack(spacing: 3) {
+            iconChoiceButton(symbol: "square", active: editorState.style.shapeFillMode == .solidStroke, help: "实线描边") {
+                editorState.updateStyle { $0.shapeFillMode = .solidStroke }
+            }
+            iconChoiceButton(symbol: "square.dashed", active: editorState.style.shapeFillMode == .dashedStroke, help: "虚线描边") {
+                editorState.updateStyle { $0.shapeFillMode = .dashedStroke }
+            }
+            iconChoiceButton(symbol: "square.fill", active: editorState.style.shapeFillMode == .filled, help: "纯色填充") {
+                editorState.updateStyle { $0.shapeFillMode = .filled }
+            }
+        }
+    }
+
+    // MARK: - Line & Arrow 5-Style Selector
+
+    private var lineStyleSegment: some View {
+        HStack(spacing: 3) {
+            lineChoice(.solidArrow, symbol: "arrow.up.right", help: "实线箭头")
+            lineChoice(.dashedArrow, symbol: "arrow.up.right.dotted.rectangle", help: "虚线箭头")
+            lineChoice(.solidLine, symbol: "line.diagonal", help: "纯实线")
+            lineChoice(.dashedLine, symbol: "line.3.horizontal.decrease", help: "纯虚线")
+            lineChoice(.doubleArrow, symbol: "arrow.up.left.and.arrow.down.right", help: "双向箭头")
+        }
+    }
+
+    private func lineChoice(_ style: LineArrowStyle, symbol: String, help: String) -> some View {
+        iconChoiceButton(symbol: symbol, active: editorState.style.lineArrowStyle == style, help: help) {
+            editorState.updateStyle { $0.lineArrowStyle = style }
+        }
+    }
+
+    // MARK: - Blur Controls
+
+    private var blurIntensitySegment: some View {
+        HStack(spacing: 4) {
+            ForEach(BlurIntensityPreset.allCases, id: \.self) { preset in
+                let isSelected = abs(editorState.style.blurRadius - preset.radius) <= 2.5
+                Button {
+                    editorState.updateStyle { $0.blurRadius = preset.radius }
+                } label: {
+                    Text(preset.displayName)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                        .padding(.horizontal, 7)
+                        .frame(height: 22)
+                        .background(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Step Counter & Text Controls
+
+    private var stepCounterControls: some View {
+        HStack(spacing: 6) {
+            Text("下一序号")
+                .font(.system(size: 11))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+
+            Text("\(editorState.document.nextStepNumber)")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Color(nsColor: editorState.style.color.nsColor))
+                .clipShape(Circle())
+
+            Button("重置为 1") {
+                editorState.resetStepCounter()
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(Color(hex: palette.bgCanvasHex))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var stepSizeControls: some View {
+        HStack(spacing: 3) {
+            ForEach([(label: "小", pt: 14), (label: "中", pt: 18), (label: "大", pt: 23)], id: \.pt) { item in
+                let isSelected = abs(editorState.style.fontSize - CGFloat(item.pt)) <= 2
+                Button {
+                    editorState.updateStyle { $0.fontSize = CGFloat(item.pt) }
+                } label: {
+                    Text(item.label)
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                        .frame(width: 24, height: 22)
+                        .background(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var fontSizeControls: some View {
+        HStack(spacing: 4) {
+            ForEach([13, 16, 20, 26], id: \.self) { pt in
+                let isSelected = Int(editorState.style.fontSize.rounded()) == pt
+                Button {
+                    editorState.updateStyle { $0.fontSize = CGFloat(pt) }
+                } label: {
+                    Text("\(pt)")
+                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .monospaced))
+                        .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                        .frame(width: 26, height: 22)
+                        .background(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Eraser Dual-Mode Controls (Unified Obsidian Ink #1D1D1F)
+
+    private var eraserModeSegment: some View {
+        HStack(spacing: 4) {
+            ForEach(EraserMode.allCases, id: \.self) { mode in
+                let isSelected = editorState.style.eraserMode == mode
+                Button {
+                    editorState.updateStyle { $0.eraserMode = mode }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: mode == .partial ? "circle" : "circle.dashed")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(mode.displayName)
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
+                    }
+                    .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(isSelected ? Color(nsColor: AnnotationPalette.eraserInk.nsColor) : Color(hex: palette.bgCanvasHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: - Slender Opacity Slider (3pt track + 10pt white-center thumb)
+
+    private var slenderOpacitySlider: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "circle.lefthalf.filled")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+
+            GeometryReader { geo in
+                let minOp: CGFloat = 0.2
+                let maxOp: CGFloat = 1.0
+                let progress = min(1, max(0, (editorState.style.opacity - minOp) / (maxOp - minOp)))
+                let thumbX = progress * max(1, geo.size.width - 10)
+
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.black.opacity(0.12))
+                        .frame(height: 3)
+                    Capsule()
+                        .fill(Color(hex: palette.accentPrimaryHex))
+                        .frame(width: thumbX + 5, height: 3)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 10, height: 10)
+                        .overlay(
+                            Circle().stroke(Color(hex: palette.accentPrimaryHex), lineWidth: 1.5)
+                        )
+                        .offset(x: thumbX)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            let ratio = min(1, max(0, value.location.x / max(1, geo.size.width)))
+                            let nextOpacity = minOp + ratio * (maxOp - minOp)
+                            let shouldPushUndo = !didRecordOpacityUndo
+                            didRecordOpacityUndo = true
+                            editorState.updateStyle(recordUndo: shouldPushUndo) { $0.opacity = nextOpacity }
+                        }
+                        .onEnded { _ in
+                            didRecordOpacityUndo = false
+                        }
+                )
+            }
+            .frame(width: 58, height: 22)
+        }
+        .help("不透明度：\(Int((editorState.style.opacity * 100).rounded()))%")
+    }
+
+    // MARK: - 5 High-Frequency Colors + Curated Palette Trigger
+
+    private var colorPresetsGroup: some View {
+        HStack(spacing: 5) {
+            ForEach(AnnotationPalette.quickPresets, id: \.self) { color in
+                let isSelected = color.hexString == editorState.style.color.hexString
+                Button {
+                    editorState.updateStyle { $0.color = color }
+                } label: {
+                    Circle()
+                        .fill(Color(nsColor: color.nsColor))
+                        .frame(width: 15, height: 15)
+                        .overlay(
+                            Circle().stroke(
+                                isSelected ? Color(hex: palette.accentPrimaryHex) : Color.black.opacity(0.16),
+                                lineWidth: isSelected ? 2 : 1
+                            )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(color.hexString)
+            }
+
+            Button {
+                editorState.colorPopoverVisible.toggle()
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(
+                            AngularGradient(
+                                colors: [.red, .orange, .yellow, .green, .blue, .purple, .red],
+                                center: .center
+                            )
+                        )
+                        .frame(width: 16, height: 16)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 6, height: 6)
+                }
+                .overlay(
+                    Circle().stroke(Color.black.opacity(0.18), lineWidth: 1)
+                )
+            }
+            .buttonStyle(.plain)
+            .help("更多颜色、系统取色器与 HEX 输入")
+            .popover(isPresented: $editorState.colorPopoverVisible, arrowEdge: .bottom) {
+                ColorPalettePopoverView(
+                    selectedColor: editorState.style.color,
+                    palette: palette,
+                    onSelect: { picked in
+                        editorState.updateStyle { $0.color = picked }
+                    },
+                    onDismiss: {
+                        editorState.colorPopoverVisible = false
+                    }
+                )
+            }
+        }
+    }
+
+    // MARK: - Reusable Micro-Controls
+
+    private var barDivider: some View {
+        Rectangle()
+            .fill(Color.black.opacity(0.10))
+            .frame(width: 1, height: 16)
+    }
+
+    private func iconChoiceButton(
+        symbol: String,
+        active: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(active ? .white : Color(hex: palette.textPrimaryHex))
+                .frame(width: 24, height: 22)
+                .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// AppKit bridge catching raw `scrollWheel` events (including `hasPreciseScrollingDeltas` & `momentumPhase`)
+/// directly on the `68pt × 24pt` single-dot indicator.
+private struct ScrollWheelCatcherView: NSViewRepresentable {
+    let onScroll: (CGFloat, Bool, Bool) -> Void
+
+    func makeNSView(context: Context) -> ScrollCatcherNSView {
+        let view = ScrollCatcherNSView()
+        view.onScroll = onScroll
+        return view
+    }
+
+    func updateNSView(_ nsView: ScrollCatcherNSView, context: Context) {
+        nsView.onScroll = onScroll
+    }
+
+    final class ScrollCatcherNSView: NSView {
+        var onScroll: ((CGFloat, Bool, Bool) -> Void)?
+
+        override func scrollWheel(with event: NSEvent) {
+            onScroll?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, event.momentumPhase != [])
+        }
+    }
+}

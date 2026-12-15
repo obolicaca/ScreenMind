@@ -1,10 +1,15 @@
 import ScreenMindCore
-import XCTest
+import Testing
 
-final class ScreenMindCoreTests: XCTestCase {
-    func testDefaultHotkeyActions() {
-        XCTAssertEqual(HotkeyAction.allCases.count, 6)
-        XCTAssertEqual(HotkeyAction.captureArea.defaultShortcutDescription, "⇧⌘A")
-        XCTAssertEqual(HotkeyAction.askActiveWindow.defaultShortcutDescription, "⌥⌘A")
+@Suite("ScreenMindCore Baseline")
+struct ScreenMindCoreTests {
+    @Test("Default hotkey actions match finalized 8 Carbon hotkeys")
+    func defaultHotkeyActions() {
+        #expect(HotkeyAction.allCases.count == 8)
+        #expect(HotkeyAction.captureArea.defaultShortcutDescription == "⇧⌘A")
+        #expect(HotkeyAction.askActiveWindow.defaultShortcutDescription == "⌥⌘A")
+        #expect(HotkeyAction.togglePins.defaultShortcutDescription == "⌥⌘P")
+        #expect(HotkeyAction.repeatLastCapture.defaultShortcutDescription == "⌃⇧⌘A")
+        #expect(HotkeyAction.colorPicker.defaultShortcutDescription == "⌃⌘C")
     }
 }
