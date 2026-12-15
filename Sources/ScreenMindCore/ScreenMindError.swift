@@ -65,7 +65,11 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
         case .aiConfigurationMissing:
             return "请前往「偏好设置 → 大模型」配置服务商 Base URL、模型名称与 Keychain API Key。"
         case .aiNetworkFailed:
+            #if DEBUG
             return "请检查网络连接、代理端口（如本机 LocalProxy / Ollama 是否已启动）或 API Key 权限。"
+            #else
+            return "请检查网络连接、自定义 Base URL、本地模型服务（如 Ollama / LM Studio）或 API Key 权限。"
+            #endif
         case .webSearchFailed:
             return "请前往「偏好设置 → 搜索与联网」检查检索服务 API Key 或服务地址。"
         case .mcpConnectionFailed:

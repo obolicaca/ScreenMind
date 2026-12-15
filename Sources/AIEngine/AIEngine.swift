@@ -110,6 +110,10 @@ public actor AIEngineService {
         await mcpManager.shutdownAll()
     }
 
+    public nonisolated func terminateAllSubprocessesSynchronously() {
+        StdioMCPProcessRegistry.shared.terminateAllSynchronously()
+    }
+
     // MARK: - Default MCP Search Wiring
 
     private static func makeMCPSearchHandler(

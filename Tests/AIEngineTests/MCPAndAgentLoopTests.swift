@@ -288,7 +288,7 @@ struct MCPConfigStoreTests {
 
 // MARK: - Slice 3: StdioMCPTransport Real Subprocess JSON-RPC 2.0
 
-@Suite("StdioMCPTransport Subprocess JSON-RPC 2.0 & Process Cleanup")
+@Suite("StdioMCPTransport Subprocess JSON-RPC 2.0 & Process Cleanup", .serialized)
 struct StdioMCPTransportTests {
     private static let mockMCPPythonScript = """
     import json, os, sys
@@ -452,6 +452,24 @@ struct StdioMCPTransportTests {
 
         await transport.disconnect()
         #expect(kill(pid, 0) != 0)
+    }
+
+    @Test("StdioMCPProcessRegistry synchronously terminates all active STDIO subprocesses on app quit")
+    func synchronousAppExitTeardownLeavesZeroOrphans() async throws {
+        let transport = StdioMCPTransport(
+            serverName: "quit-check",
+            command: "/usr/bin/python3",
+            args: ["-u", "-c", Self.mockMCPPythonScript],
+            timeoutSeconds: 5
+        )
+        try await transport.connect()
+        let pid = try #require(await transport.activeProcessIdentifier())
+        #expect(kill(pid, 0) == 0)
+
+        // Simulates synchronous `applicationWillTerminate` teardown path without awaiting actor hops
+        StdioMCPProcessRegistry.shared.terminateAllSynchronously()
+        #expect(kill(pid, 0) != 0)
+        #expect(await transport.activeProcessIdentifier() == nil)
     }
 }
 

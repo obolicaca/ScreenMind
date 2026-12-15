@@ -106,6 +106,8 @@ final class AppCoordinator: ObservableObject {
         splitWindowController.closeWindow()
         activeWindowAIController.close()
         hotKeyManager.unregisterAll()
+        // Synchronous STDIO MCP child teardown guarantees zero orphan subprocesses before applicationWillTerminate returns.
+        aiService.terminateAllSubprocessesSynchronously()
         Task {
             await aiService.shutdown()
             await clipboardService.stopMonitoring()
@@ -420,7 +422,8 @@ final class AppCoordinator: ObservableObject {
         splitWindowController.present(
             asset: asset,
             ocrResult: nil,
-            initialRightMode: .aiChat
+            initialRightMode: .aiChat,
+            focusComposer: true
         )
     }
 

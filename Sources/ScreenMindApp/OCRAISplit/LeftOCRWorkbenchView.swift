@@ -46,143 +46,146 @@ struct LeftOCRWorkbenchView: View {
     // MARK: - Single-Row 38pt Rounded Icon Toolbar
 
     private var leftToolbar: some View {
-        HStack(spacing: 3) {
-            // 1. View modes
-            toolbarIconButton(
-                symbol: "text.alignleft",
-                tooltip: "纯文本视图",
-                active: viewModel.textViewMode == .plainText
-            ) {
-                viewModel.textViewMode = .plainText
-            }
-            toolbarIconButton(
-                symbol: "doc.richtext",
-                tooltip: "Markdown 实时渲染视图",
-                active: viewModel.textViewMode == .markdown
-            ) {
-                viewModel.textViewMode = .markdown
-            }
-            toolbarIconButton(
-                symbol: "chevron.left.forwardslash.chevron.right",
-                tooltip: "代码块等宽视图",
-                active: viewModel.textViewMode == .code
-            ) {
-                viewModel.textViewMode = .code
-            }
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 3) {
+                    // 1. View modes
+                    toolbarIconButton(
+                        symbol: "text.alignleft",
+                        tooltip: "纯文本视图",
+                        active: viewModel.textViewMode == .plainText
+                    ) {
+                        viewModel.textViewMode = .plainText
+                    }
+                    toolbarIconButton(
+                        symbol: "doc.richtext",
+                        tooltip: "Markdown 实时渲染视图",
+                        active: viewModel.textViewMode == .markdown
+                    ) {
+                        viewModel.textViewMode = .markdown
+                    }
+                    toolbarIconButton(
+                        symbol: "chevron.left.forwardslash.chevron.right",
+                        tooltip: "代码块等宽视图",
+                        active: viewModel.textViewMode == .code
+                    ) {
+                        viewModel.textViewMode = .code
+                    }
 
-            toolbarDivider
+                    toolbarDivider
 
-            // 2. Text cleaning & assist
-            toolbarIconButton(
-                symbol: "text.line.first.and.arrowtriangle.forward",
-                tooltip: viewModel.isLineBreakMerged ? "恢复原始换行" : "智能合并段落断行",
-                active: viewModel.isLineBreakMerged
-            ) {
-                viewModel.toggleMergeLineBreaks()
-            }
-            toolbarIconButton(
-                symbol: "wand.and.rays",
-                tooltip: "智能清理多余空格",
-                active: false
-            ) {
-                viewModel.cleanExtraWhitespace()
-            }
-            toolbarIconButton(
-                symbol: "textformat.size",
-                tooltip: "循环切换字号（当前 \(Int(viewModel.fontSize))pt）",
-                active: false
-            ) {
-                viewModel.cycleFontSize()
-            }
-            toolbarIconButton(
-                symbol: viewModel.isSpeakingLeft ? "speaker.slash.fill" : "speaker.wave.2",
-                tooltip: viewModel.isSpeakingLeft ? "停止系统语音朗读" : "系统 TTS 语音朗读",
-                active: viewModel.isSpeakingLeft
-            ) {
-                viewModel.toggleSpeakLeftOCR()
-            }
-            toolbarIconButton(
-                symbol: "doc.text.magnifyingglass",
-                tooltip: "页内查找 (⌘F)",
-                active: viewModel.showFindDrawer
-            ) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    viewModel.showFindDrawer.toggle()
+                    // 2. Text cleaning & assist
+                    toolbarIconButton(
+                        symbol: "text.line.first.and.arrowtriangle.forward",
+                        tooltip: viewModel.isLineBreakMerged ? "恢复原始换行" : "智能合并段落断行",
+                        active: viewModel.isLineBreakMerged
+                    ) {
+                        viewModel.toggleMergeLineBreaks()
+                    }
+                    toolbarIconButton(
+                        symbol: "wand.and.rays",
+                        tooltip: "智能清理多余空格",
+                        active: false
+                    ) {
+                        viewModel.cleanExtraWhitespace()
+                    }
+                    toolbarIconButton(
+                        symbol: "textformat.size",
+                        tooltip: "循环切换字号（当前 \(Int(viewModel.fontSize))pt）",
+                        active: false
+                    ) {
+                        viewModel.cycleFontSize()
+                    }
+                    toolbarIconButton(
+                        symbol: viewModel.isSpeakingLeft ? "speaker.slash.fill" : "speaker.wave.2",
+                        tooltip: viewModel.isSpeakingLeft ? "停止系统语音朗读" : "系统 TTS 语音朗读",
+                        active: viewModel.isSpeakingLeft
+                    ) {
+                        viewModel.toggleSpeakLeftOCR()
+                    }
+                    toolbarIconButton(
+                        symbol: "doc.text.magnifyingglass",
+                        tooltip: "页内查找 (⌘F)",
+                        active: viewModel.showFindDrawer
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            viewModel.showFindDrawer.toggle()
+                        }
+                    }
+
+                    toolbarDivider
+
+                    // 3. Original image & re-capture
+                    toolbarIconButton(
+                        symbol: "photo",
+                        tooltip: "展开 / 折叠原始截图对照抽屉",
+                        active: viewModel.showOriginalImageDrawer
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            viewModel.showOriginalImageDrawer.toggle()
+                        }
+                    }
+                    .disabled(viewModel.capturedAsset == nil)
+
+                    toolbarIconButton(
+                        symbol: "viewfinder",
+                        tooltip: "重新框选识别 (⇧⌘O)",
+                        active: false
+                    ) {
+                        viewModel.onRequestRecaptureOCR?()
+                    }
+
+                    toolbarDivider
+
+                    // 4. Selection multi-engine search
+                    toolbarIconButton(
+                        symbol: "magnifyingglass",
+                        tooltip: "划词多搜索引擎直达",
+                        active: showSearchPopover
+                    ) {
+                        showSearchPopover.toggle()
+                    }
+                    .popover(isPresented: $showSearchPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        selectionSearchPopover
+                    }
+
+                    // 5. Output & handoff
+                    toolbarIconButton(
+                        symbol: "doc.on.doc",
+                        tooltip: "复制全部文字 (⌘C)",
+                        active: false
+                    ) {
+                        viewModel.copyAllOCRText()
+                    }
+                    toolbarIconButton(
+                        symbol: "character.book.closed",
+                        tooltip: "送去右侧翻译对照",
+                        active: false
+                    ) {
+                        viewModel.sendToRightTranslation()
+                    }
+                    toolbarIconButton(
+                        symbol: "bubble.left.and.text.bubble.right",
+                        tooltip: "送去右侧 AI 问答",
+                        active: false
+                    ) {
+                        viewModel.sendToRightAIChat()
+                    }
+                    toolbarIconButton(
+                        symbol: "square.and.arrow.down",
+                        tooltip: "导出文本 (.md / .txt，支持默认路径与路径窗口)",
+                        active: showExportPopover
+                    ) {
+                        showExportPopover.toggle()
+                    }
+                    .popover(isPresented: $showExportPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                        exportOptionsPopover
+                    }
                 }
+                .padding(.vertical, 2)
             }
 
-            toolbarDivider
-
-            // 3. Original image & re-capture
-            toolbarIconButton(
-                symbol: "photo",
-                tooltip: "展开 / 折叠原始截图对照抽屉",
-                active: viewModel.showOriginalImageDrawer
-            ) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    viewModel.showOriginalImageDrawer.toggle()
-                }
-            }
-            .disabled(viewModel.capturedAsset == nil)
-
-            toolbarIconButton(
-                symbol: "viewfinder",
-                tooltip: "重新框选识别 (⇧⌘O)",
-                active: false
-            ) {
-                viewModel.onRequestRecaptureOCR?()
-            }
-
-            toolbarDivider
-
-            // 4. Selection multi-engine search
-            toolbarIconButton(
-                symbol: "magnifyingglass",
-                tooltip: "划词多搜索引擎直达",
-                active: showSearchPopover
-            ) {
-                showSearchPopover.toggle()
-            }
-            .popover(isPresented: $showSearchPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                selectionSearchPopover
-            }
-
-            // 5. Output & handoff
-            toolbarIconButton(
-                symbol: "doc.on.doc",
-                tooltip: "复制全部文字 (⌘C)",
-                active: false
-            ) {
-                viewModel.copyAllOCRText()
-            }
-            toolbarIconButton(
-                symbol: "character.book.closed",
-                tooltip: "送去右侧翻译对照",
-                active: false
-            ) {
-                viewModel.sendToRightTranslation()
-            }
-            toolbarIconButton(
-                symbol: "bubble.left.and.text.bubble.right",
-                tooltip: "送去右侧 AI 问答",
-                active: false
-            ) {
-                viewModel.sendToRightAIChat()
-            }
-            toolbarIconButton(
-                symbol: "square.and.arrow.down",
-                tooltip: "导出文本 (.md / .txt，支持默认路径与路径窗口)",
-                active: showExportPopover
-            ) {
-                showExportPopover.toggle()
-            }
-            .popover(isPresented: $showExportPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                exportOptionsPopover
-            }
-
-            Spacer(minLength: 4)
-
-            // 6. Primary VLM AI Visual Enhance button
+            // 6. Primary VLM AI Visual Enhance button pinned at trailing edge
             Button {
                 viewModel.runVLMVisualEnhance()
             } label: {

@@ -38,6 +38,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         ocrResult: OCRResult?,
         initialRightMode: SplitRightPaneMode = .aiChat,
         autoPrompt: String? = nil,
+        focusComposer: Bool = false,
         prefilledMessages: [ChatDisplayMessage]? = nil
     ) {
         viewModel.syncDefaultsFromSettings()
@@ -46,6 +47,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
             ocrResult: ocrResult,
             initialRightMode: initialRightMode,
             autoPrompt: autoPrompt,
+            focusComposer: focusComposer,
             prefilledMessages: prefilledMessages
         )
         showWindow()

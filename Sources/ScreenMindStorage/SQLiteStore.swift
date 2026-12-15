@@ -41,31 +41,7 @@ public actor SQLiteStore: StorageManaging {
     // MARK: - Lifecycle & Migrations
 
     public func initializeSchema() async throws {
-        let handle = try openDatabaseIfNeeded()
-        try execute("PRAGMA journal_mode = WAL;", on: handle)
-        try execute("PRAGMA foreign_keys = ON;", on: handle)
-        try execute("PRAGMA synchronous = NORMAL;", on: handle)
-        try execute("PRAGMA busy_timeout = 5000;", on: handle)
-
-        let currentVersion = try readUserVersion(on: handle)
-        if currentVersion < SchemaMigration.latestVersion {
-            do {
-                try execute("BEGIN IMMEDIATE TRANSACTION;", on: handle)
-                if currentVersion < 1 {
-                    for sql in SchemaMigration.v1Statements {
-                        try execute(sql, on: handle)
-                    }
-                    try seedBuiltinPrompts(on: handle)
-                    try execute("PRAGMA user_version = 1;", on: handle)
-                }
-                try execute("COMMIT TRANSACTION;", on: handle)
-            } catch {
-                try? execute("ROLLBACK TRANSACTION;", on: handle)
-                createBackupIfPossible()
-                throw error
-            }
-        }
-        isInitialized = true
+        _ = try ensureReady()
     }
 
     public func currentSchemaVersion() async throws -> Int {
@@ -195,6 +171,17 @@ public actor SQLiteStore: StorageManaging {
         guard !ids.isEmpty else { return }
         let handle = try ensureReady()
         let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+
+        let mediaPaths = queryClipboardMediaPaths(
+            sql: "SELECT media_path, thumb_path FROM clipboard_items WHERE id IN (\(placeholders));",
+            bind: { stmt in
+                for (idx, id) in ids.enumerated() {
+                    bindText(stmt, index: Int32(idx + 1), value: id.uuidString)
+                }
+            },
+            on: handle
+        )
+
         let sql = "DELETE FROM clipboard_items WHERE id IN (\(placeholders));"
         var stmt: OpaquePointer?
         try prepare(sql, on: handle, statement: &stmt)
@@ -203,14 +190,21 @@ public actor SQLiteStore: StorageManaging {
             bindText(stmt, index: Int32(idx + 1), value: id.uuidString)
         }
         try stepDone(stmt, on: handle)
+        removeMediaFiles(relativePaths: mediaPaths)
     }
 
     public func clearClipboard(includePinned: Bool) async throws {
         let handle = try ensureReady()
+        let selectSQL = includePinned
+            ? "SELECT media_path, thumb_path FROM clipboard_items;"
+            : "SELECT media_path, thumb_path FROM clipboard_items WHERE is_pinned = 0;"
+        let mediaPaths = queryClipboardMediaPaths(sql: selectSQL, bind: { _ in }, on: handle)
+
         let sql = includePinned
             ? "DELETE FROM clipboard_items;"
             : "DELETE FROM clipboard_items WHERE is_pinned = 0;"
         try execute(sql, on: handle)
+        removeMediaFiles(relativePaths: mediaPaths)
     }
 
     public func pruneExpiredClipboard(retentionDays: Int, maxItems: Int) async throws -> Int {
@@ -220,15 +214,34 @@ public actor SQLiteStore: StorageManaging {
 
         var deleted = 0
         do {
+            let expiredMedia = queryClipboardMediaPaths(
+                sql: "SELECT media_path, thumb_path FROM clipboard_items WHERE is_pinned = 0 AND last_used_at < ?;",
+                bind: { sqlite3_bind_int64($0, 1, cutoffMs) },
+                on: handle
+            )
             var stmt: OpaquePointer?
             try prepare("DELETE FROM clipboard_items WHERE is_pinned = 0 AND last_used_at < ?;", on: handle, statement: &stmt)
             defer { sqlite3_finalize(stmt) }
             sqlite3_bind_int64(stmt, 1, cutoffMs)
             try stepDone(stmt, on: handle)
             deleted += Int(sqlite3_changes(handle))
+            removeMediaFiles(relativePaths: expiredMedia)
         }
 
         if maxItems > 0 {
+            let overflowMedia = queryClipboardMediaPaths(
+                sql: """
+                SELECT media_path, thumb_path FROM clipboard_items
+                WHERE id IN (
+                    SELECT id FROM clipboard_items
+                    WHERE is_pinned = 0
+                    ORDER BY last_used_at DESC
+                    LIMIT -1 OFFSET ?
+                );
+                """,
+                bind: { sqlite3_bind_int($0, 1, Int32(maxItems)) },
+                on: handle
+            )
             let overflowSQL = """
             DELETE FROM clipboard_items
             WHERE id IN (
@@ -244,6 +257,7 @@ public actor SQLiteStore: StorageManaging {
             sqlite3_bind_int(stmt, 1, Int32(maxItems))
             try stepDone(stmt, on: handle)
             deleted += Int(sqlite3_changes(handle))
+            removeMediaFiles(relativePaths: overflowMedia)
         }
         return deleted
     }
@@ -521,20 +535,50 @@ public actor SQLiteStore: StorageManaging {
             if version < SchemaMigration.latestVersion {
                 try execute("BEGIN IMMEDIATE TRANSACTION;", on: handle)
                 do {
-                    for sql in SchemaMigration.v1Statements {
-                        try execute(sql, on: handle)
+                    if version < 1 {
+                        for sql in SchemaMigration.v1Statements {
+                            try execute(sql, on: handle)
+                        }
+                        try seedBuiltinPrompts(on: handle)
+                        try execute("PRAGMA user_version = 1;", on: handle)
                     }
-                    try seedBuiltinPrompts(on: handle)
-                    try execute("PRAGMA user_version = 1;", on: handle)
                     try execute("COMMIT TRANSACTION;", on: handle)
                 } catch {
                     try? execute("ROLLBACK TRANSACTION;", on: handle)
+                    createBackupIfPossible()
                     throw error
                 }
             }
             isInitialized = true
         }
         return handle
+    }
+
+    private func queryClipboardMediaPaths(
+        sql: String,
+        bind: (OpaquePointer?) -> Void,
+        on handle: OpaquePointer
+    ) -> [String] {
+        var stmt: OpaquePointer?
+        guard (try? prepare(sql, on: handle, statement: &stmt)) != nil else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        bind(stmt)
+        var paths: [String] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let media = columnString(stmt, index: 0), !media.isEmpty { paths.append(media) }
+            if let thumb = columnString(stmt, index: 1), !thumb.isEmpty { paths.append(thumb) }
+        }
+        return paths
+    }
+
+    private func removeMediaFiles(relativePaths: [String]) {
+        let fm = FileManager.default
+        for rel in relativePaths {
+            let fileURL = baseDirectoryURL.appendingPathComponent(rel)
+            if fm.fileExists(atPath: fileURL.path) {
+                try? fm.removeItem(at: fileURL)
+            }
+        }
     }
 
     private func openDatabaseIfNeeded() throws -> OpaquePointer {

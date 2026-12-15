@@ -111,8 +111,8 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         let ranges = SplitPaneLayoutMath.findMatchNSRanges(in: textView.string, query: findQuery)
         guard !ranges.isEmpty else { return }
 
-        let passiveHighlight = NSColor.systemYellow.withAlphaComponent(0.32)
-        let activeHighlight = NSColor.systemOrange.withAlphaComponent(0.55)
+        let passiveHighlight = NSColor(Color(hex: palette.highlightMatchHex)).withAlphaComponent(0.36)
+        let activeHighlight = NSColor(Color(hex: palette.highlightActiveMatchHex)).withAlphaComponent(0.56)
         let clampedActive = min(max(0, activeMatchIndex), ranges.count - 1)
 
         for (index, range) in ranges.enumerated() {

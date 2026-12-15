@@ -1,6 +1,6 @@
 # Spec: 子 PRD 03 完整闭环 — 双栏离线/VLM OCR、Pi 风格纯 Swift 6 多模态 AI 问答、翻译对照、联网检索、MCP 扩展与抓窗口问 AI
 
-Status: ready-for-agent
+Status: resolved
 Spec-ID: sub-prd-03-ocr-ai-mcp
 Related-PRD: docs/features/prd-ocr-and-ai-split.md
 Related-ADRs: ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005

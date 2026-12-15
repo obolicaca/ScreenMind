@@ -157,5 +157,20 @@ struct ScreenMindStorageTests {
         let shortHits = try await store.searchClipboard(query: "AI", limit: 10)
         #expect(shortHits.count == 1)
         #expect(shortHits.first?.contentHash == "hash-img-2")
+
+        // Deleting a clipboard record removes its associated media file on disk
+        let imgRel = try await store.saveClipboardMediaImage(pngData: Data([0x89, 0x50, 0x4E, 0x47]))
+        let mediaRec = ClipboardRecord(
+            contentType: "image",
+            contentHash: "hash-media-cleanup",
+            mediaRelativePath: imgRel,
+            sourceAppName: "ScreenMind"
+        )
+        try await store.upsertClipboard(mediaRec)
+        let loadedBefore = try await store.loadMediaData(relativePath: imgRel)
+        #expect(loadedBefore.count == 4)
+        try await store.deleteClipboard(ids: [mediaRec.id])
+        let loadedAfter = try? await store.loadMediaData(relativePath: imgRel)
+        #expect(loadedAfter == nil)
     }
 }

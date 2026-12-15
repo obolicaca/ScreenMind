@@ -57,7 +57,7 @@
 
 ---
 
-## 进行中：Phase 2C + Phase 4（子 PRD 03 完整闭环 — 双栏 OCR、Pi 风格纯 Swift 6 多模态 AI、翻译对照、联网检索、原生 MCP 与抓窗口问 AI）
+## 已完成：Phase 2C + Phase 4（子 PRD 03 完整闭环 — 双栏 OCR、Pi 风格纯 Swift 6 多模态 AI、翻译对照、联网检索、原生 MCP 与抓窗口问 AI）
 
 > 架构决策见 [ADR-0005](adr/0005-pi-style-swift-ai-harness-and-mcp.md)；详细规格与任务拆解见 `.scratch/sub-prd-03-ocr-ai-mcp/spec.md`。
 
@@ -78,23 +78,23 @@
   - [x] 实现 `WebSearchService`（Tavily / Perplexity Sonar / Brave / SearXNG / MCP 搜索）与 `[1][2]` 引用角标生成
   - [x] 补全 `AIEngineTests`（`URLProtocol` Mock 全协议流式单测与联网解析单测）
 - [x] **T4：`AIEngine` Layer 4（零依赖原生 MCP 客户端）与 Layer 2（Pi 风格 `AgentLoop` / 翻译 / VLM）**
-  - [x] 实现 `StdioMCPTransport`（进程组强回收防孤儿进程）与 `StreamableHTTPMCPTransport`（`Mcp-Session-Id` + JSON/SSE 双兼容）
+  - [x] 实现 `StdioMCPTransport`（进程级同步强回收防孤儿进程）与 `StreamableHTTPMCPTransport`（`Mcp-Session-Id` + JSON/SSE 双兼容）
   - [x] 实现 `MCPConfigStore`（`mcp-servers.json` + 标准 `mcp.json` 导入并自动剥离敏感键转存 Keychain）与写入类工具判定器
   - [x] 实现 Pi 风格透明事件流 `AgentLoop`（`ToolApprovalGate` 只读放行/写入确认、轮次上限、协作取消）、`TranslationService` 与 `VLMOCRService`
-  - [x] 补全 `AIEngineTests`（真实子进程 STDIO 握手与进程退出验证、HTTP MCP、`mcp.json` Keychain 剥离、`AgentLoop` 门禁批准/拒绝/取消测试）
+  - [x] 补全 `AIEngineTests`（真实子进程 STDIO 握手与退出同步回收验证、HTTP MCP、`mcp.json` Keychain 剥离、`AgentLoop` 门禁批准/拒绝/取消测试）
 - [x] **T5：`ScreenMindApp` 1:1 严格等宽双栏工作台与左栏 OCR 全套交互**
   - [x] 实现 `OCRAISplitWindowController`（`1080pt` 默认 / `920pt` 最小、`32%–68%` 拖拽中线、顶栏分段器中缝与分割线像素级锁死同步跟随、设置平滑切换与置顶）
   - [x] 实现共享原生 `NativeMarkdownView`（标题/列表/表格/带一键复制代码块）
-  - [x] 实现 `LeftOCRWorkbenchView`（38pt 等高单行工具栏、三视图、断行合并、清空格、字号、TTS、`⌘F` 页内查找、原图抽屉、划词多引擎搜索、双模式 `.md/.txt` 导出、VLM 增强按钮与底部状态条）
+  - [x] 实现 `LeftOCRWorkbenchView`（38pt 等高防溢出单行工具栏、三视图、断行合并、清空格、字号、TTS、`⌘F` 页内查找、原图抽屉、划词多引擎搜索、双模式 `.md/.txt` 导出、VLM 增强按钮与底部状态条）
 - [x] **T6：`ScreenMindApp` 右栏流式 AI 问答 / 翻译对照与偏好设置联调升级**
-  - [x] 实现 `RightAIChatPaneView`（可折叠思考过程、流式 Markdown、`[1][2]` 可点击引用角标、MCP 工具状态卡与原生写入确认弹窗、4 枚快捷指令与自定义管理、历史会话切换、最近 5 条剪贴板引用上弹浮层）
-  - [x] 实现 `RightTranslationPaneView`（引擎/源目标语种互换/翻译风格/流式译文/TTS/复制/重译）
-  - [x] 升级 `SettingsWindowView`（大模型真实拉取模型与连通性测试、MCP 服务器增删改与 `mcp.json` 导入、搜索 SearXNG 与自定义划词模板、OCR 翻译默认项）
-- [ ] **T7：`⌥⌘A` 抓活动窗口悬浮 AI 卡片、全链路联动、本机 LocalProxy 实测、Code Review 与 `.output` 交付**
-  - [ ] 在 `SelectionOverlayController` 增加 `.ocrCapture` 松手直识模式，实现 `ActiveWindowAIPanel`（支持「展开至双栏问答 ↗」无损迁移）
-  - [ ] 在 `AppCoordinator` 打通 `⇧⌘O`、`⌥⌘A`、截图/贴图 OCR/AI 回调与退出时 MCP 子进程组全量清理
-  - [ ] 完成全量 TDD 回归测试、本机 LocalProxy（`http://127.0.0.1:8000/v1` + `openai/gpt-4o`）真实多模态/推理/VLM 实测与双轴 Code Review
-  - [ ] 打包 Release 版本至 `.output/ScreenMind.app`、签名与启动冒烟验证，更新全部文档与 `CHANGELOG.md`
+  - [x] 实现 `RightAIChatPaneView`（可折叠思考过程、流式 Markdown、`[1][2]` 可点击引用角标、MCP 工具状态卡与防挂起原生写入确认弹窗、4 枚快捷指令与增删改管理、历史会话切换、带真实应用图标的最近 5 条剪贴板引用上弹浮层）
+  - [x] 实现 `RightTranslationPaneView`（翻译引擎切换/源目标语种互换/翻译风格/流式译文/TTS/复制/重译）
+  - [x] 升级 `SettingsWindowView`（大模型各服务商独立配置/真实拉取模型与连通性测试、MCP 服务器增删改启停与 `mcp.json` 导入、搜索 SearXNG 与自定义划词模板、OCR 翻译默认项）
+- [x] **T7：`⌥⌘A` 抓活动窗口悬浮 AI 卡片、全链路联动、本机 LocalProxy 实测、Code Review 与 `.output` 交付**
+  - [x] 在 `SelectionOverlayController` 增加 `.ocrCapture` 松手直识模式，实现自适应高度 `ActiveWindowAIController`（支持「展开至双栏问答 ↗」无损迁移）
+  - [x] 在 `AppCoordinator` 打通 `⇧⌘O`、`⌥⌘A`、截图/贴图 OCR/AI 回调与退出时 STDIO MCP 子进程同步全量清理
+  - [x] 完成全量 TDD 回归测试（84/84 通过）、本机 LocalProxy（`http://127.0.0.1:8000/v1` + `openai/gpt-4o`）真实多模态/推理/VLM/翻译实测与双轴 Code Review 缺陷清零
+  - [x] 打包 Release 版本至 `.output/ScreenMind.app`、签名与启动冒烟验证，同步 `docs/PROJECT_STRUCTURE.md` 与 `CHANGELOG.md`
 
 ---
 

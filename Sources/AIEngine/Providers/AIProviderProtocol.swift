@@ -157,4 +157,48 @@ enum ProviderHelpers {
         let ms = Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
         return max(1, ms)
     }
+
+    /// Shared SSE byte-stream consumer used by OpenAI-compatible, Anthropic, and Gemini providers.
+    /// Calls `handleEvent` for every parsed `SSEEvent`; returning `true` stops streaming early.
+    /// Returns `true` if `handleEvent` stopped early, or `false` if the stream reached natural EOF.
+    static func consumeSSEStream(
+        bytes: URLSession.AsyncBytes,
+        handleEvent: (SSEEvent) throws -> Bool
+    ) async throws -> Bool {
+        var sseParser = SSEParser()
+        var chunkBuffer: [UInt8] = []
+        chunkBuffer.reserveCapacity(512)
+
+        func drain(_ events: [SSEEvent]) throws -> Bool {
+            for sseEvent in events {
+                if try handleEvent(sseEvent) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            chunkBuffer.append(byte)
+            if byte == 0x0A || chunkBuffer.count >= 1024 {
+                let events = sseParser.feed(Data(chunkBuffer))
+                chunkBuffer.removeAll(keepingCapacity: true)
+                if try drain(events) {
+                    return true
+                }
+            }
+        }
+
+        if !chunkBuffer.isEmpty {
+            let events = sseParser.feed(Data(chunkBuffer))
+            chunkBuffer.removeAll(keepingCapacity: true)
+            if try drain(events) {
+                return true
+            }
+        }
+
+        let trailing = sseParser.finish()
+        return try drain(trailing)
+    }
 }

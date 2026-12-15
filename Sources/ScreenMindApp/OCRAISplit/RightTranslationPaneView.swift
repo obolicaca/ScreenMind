@@ -31,109 +31,127 @@ struct RightTranslationPaneView: View {
     // MARK: - Single-Row 38pt Rounded Toolbar (Equal Height to Left OCR Toolbar)
 
     private var translationToolbar: some View {
-        HStack(spacing: 5) {
-            // Source -> Swap -> Target
-            Picker("", selection: $viewModel.translationSourceLanguage) {
-                ForEach(sourceLanguages, id: \.self) { lang in
-                    Text(lang).tag(lang)
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    Picker("", selection: $viewModel.translationEngine) {
+                        ForEach(TranslationEngineOption.allCases) { engine in
+                            Text(engine.displayName).tag(engine)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 88)
+                    .help("切换翻译引擎模式")
+
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(width: 1, height: 16)
+
+                    Picker("", selection: $viewModel.translationSourceLanguage) {
+                        ForEach(sourceLanguages, id: \.self) { lang in
+                            Text(lang).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 82)
+
+                    Button {
+                        viewModel.swapTranslationLanguages()
+                    } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
+                            .frame(width: 24, height: 24)
+                            .background(Color(hex: palette.bgCanvasHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("互换源语种与目标语种")
+
+                    Picker("", selection: $viewModel.translationTargetLanguage) {
+                        ForEach(targetLanguages, id: \.self) { lang in
+                            Text(lang).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 82)
+
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(width: 1, height: 16)
+
+                    Picker("", selection: $viewModel.translationStyle) {
+                        ForEach(TranslationStyle.allCases) { style in
+                            Text(shortStyleTitle(style)).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 86)
+                    .help("翻译风格：\(viewModel.translationStyle.displayName)")
                 }
+                .padding(.vertical, 2)
             }
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 84)
 
-            Button {
-                viewModel.swapTranslationLanguages()
-            } label: {
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
-                    .frame(width: 24, height: 24)
-                    .background(Color(hex: palette.bgCanvasHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .help("互换源语种与目标语种")
-
-            Picker("", selection: $viewModel.translationTargetLanguage) {
-                ForEach(targetLanguages, id: \.self) { lang in
-                    Text(lang).tag(lang)
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 84)
-
-            Rectangle()
-                .fill(Color.black.opacity(0.08))
-                .frame(width: 1, height: 16)
-
-            Picker("", selection: $viewModel.translationStyle) {
-                ForEach(TranslationStyle.allCases) { style in
-                    Text(shortStyleTitle(style)).tag(style)
-                }
-            }
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 92)
-            .help("翻译风格：\(viewModel.translationStyle.displayName)")
-
-            Spacer(minLength: 4)
-
-            Button {
-                viewModel.toggleSpeakTranslation()
-            } label: {
-                Image(systemName: viewModel.isSpeakingTranslation ? "speaker.slash.fill" : "speaker.wave.2")
-                    .font(.system(size: 12.2))
-                    .foregroundStyle(
-                        viewModel.isSpeakingTranslation
-                            ? Color(hex: palette.accentPrimaryHex)
-                            : Color(hex: palette.textPrimaryHex).opacity(0.84)
-                    )
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .disabled(viewModel.translatedText.isEmpty)
-            .help(viewModel.isSpeakingTranslation ? "停止朗读译文" : "朗读译文")
-
-            Button {
-                viewModel.copyTranslation()
-            } label: {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 12.2))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .disabled(viewModel.translatedText.isEmpty)
-            .help("复制译文")
-
-            if viewModel.isTranslating {
+            HStack(spacing: 3) {
                 Button {
-                    viewModel.stopTranslation()
+                    viewModel.toggleSpeakTranslation()
                 } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color(hex: palette.statusDangerHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Image(systemName: viewModel.isSpeakingTranslation ? "speaker.slash.fill" : "speaker.wave.2")
+                        .font(.system(size: 12.2))
+                        .foregroundStyle(
+                            viewModel.isSpeakingTranslation
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textPrimaryHex).opacity(0.84)
+                        )
+                        .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("停止翻译")
-            } else {
+                .disabled(viewModel.translatedText.isEmpty)
+                .help(viewModel.isSpeakingTranslation ? "停止朗读译文" : "朗读译文")
+
                 Button {
-                    viewModel.triggerTranslation()
+                    viewModel.copyTranslation()
                 } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.8, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 26, height: 26)
-                        .background(Color(hex: palette.accentPrimaryHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 12.2))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
+                        .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("立即同步翻译左侧原文")
+                .disabled(viewModel.translatedText.isEmpty)
+                .help("复制译文")
+
+                if viewModel.isTranslating {
+                    Button {
+                        viewModel.stopTranslation()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Color(hex: palette.statusDangerHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("停止翻译")
+                } else {
+                    Button {
+                        viewModel.triggerTranslation()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.8, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Color(hex: palette.accentPrimaryHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("立即同步翻译左侧原文")
+                }
             }
         }
         .padding(.horizontal, 8)
@@ -215,7 +233,7 @@ struct RightTranslationPaneView: View {
             Divider()
 
             HStack {
-                Text("大模型翻译 · \(viewModel.activeModelName.isEmpty ? "未配置模型" : viewModel.activeModelName) · \(viewModel.translationStyle.displayName)")
+                Text("\(viewModel.translationEngine.displayName) · \(viewModel.activeModelName.isEmpty ? "未配置模型" : viewModel.activeModelName) · \(viewModel.translationStyle.displayName)")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
                     .lineLimit(1)

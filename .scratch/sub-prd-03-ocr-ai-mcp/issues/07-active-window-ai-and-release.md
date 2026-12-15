@@ -1,6 +1,6 @@
 # Issue 07: Active Window AI Panel (⌥⌘A), Full Coordinator Wiring, Live LocalProxy Test, Code Review & .output Release
 
-Status: claimed
+Status: resolved
 Spec: .scratch/sub-prd-03-ocr-ai-mcp/spec.md
 Blocked by: 06
 

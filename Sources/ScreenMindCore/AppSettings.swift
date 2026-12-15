@@ -251,12 +251,26 @@ public struct AppSettings: Equatable, Codable, Sendable {
         }
     }
 
+    public mutating func switchActiveProvider(to newProviderID: String) {
+        let previousID = defaultAIProviderID
+        if previousID != newProviderID {
+            let trimmedPrevURL = customAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPrevURL.isEmpty {
+                providerBaseURLs[previousID] = trimmedPrevURL
+            }
+            let trimmedPrevModel = defaultAIModelName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPrevModel.isEmpty {
+                providerDefaultModels[previousID] = trimmedPrevModel
+            }
+        }
+        defaultAIProviderID = newProviderID
+        customAIBaseURL = resolvedBaseURL(for: newProviderID)
+        defaultAIModelName = resolvedModelName(for: newProviderID)
+    }
+
     public func resolvedBaseURL(for providerID: String) -> String {
         if let stored = providerBaseURLs[providerID], !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return stored
-        }
-        if providerID == defaultAIProviderID, !customAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return customAIBaseURL
         }
         switch providerID {
         case "claude": return "https://api.anthropic.com"
@@ -264,7 +278,14 @@ public struct AppSettings: Equatable, Codable, Sendable {
         case "gemini": return "https://generativelanguage.googleapis.com"
         case "ollama": return "http://127.0.0.1:11434"
         case "lmStudio": return "http://127.0.0.1:1234/v1"
-        default: return customAIBaseURL
+        case "openAICompatible":
+            if defaultAIProviderID == "openAICompatible",
+               !customAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return customAIBaseURL
+            }
+            return Self.defaultCustomAIBaseURLForBuild
+        default:
+            return ""
         }
     }
 
@@ -272,16 +293,20 @@ public struct AppSettings: Equatable, Codable, Sendable {
         if let stored = providerDefaultModels[providerID], !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return stored
         }
-        if providerID == defaultAIProviderID {
-            return defaultAIModelName
-        }
         switch providerID {
         case "claude": return "claude-3-7-sonnet-latest"
         case "openAI": return "gpt-4o"
         case "gemini": return "gemini-2.5-flash"
         case "ollama": return "qwen2.5:7b"
         case "lmStudio": return "local-model"
-        default: return defaultAIModelName
+        case "openAICompatible":
+            if defaultAIProviderID == "openAICompatible",
+               !defaultAIModelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return defaultAIModelName
+            }
+            return Self.defaultAIModelNameForBuild
+        default:
+            return ""
         }
     }
 }

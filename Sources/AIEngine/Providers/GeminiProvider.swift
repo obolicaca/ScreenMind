@@ -106,55 +106,23 @@ public struct GeminiProvider: AIProvider {
                         )
                     }
 
-                    var sseParser = SSEParser()
                     var accumulator = GeminiStreamAccumulator()
-                    var chunkBuffer: [UInt8] = []
-                    chunkBuffer.reserveCapacity(512)
-
-                    func handleSSEEvents(_ sseEvents: [SSEEvent]) throws -> Bool {
-                        for sseEvent in sseEvents {
-                            if sseEvent.isDone {
-                                for event in accumulator.finalize() {
-                                    continuation.yield(event)
-                                }
-                                return true
-                            }
-                            let events = try accumulator.processPayload(sseEvent.data)
-                            for event in events {
+                    let stoppedEarly = try await ProviderHelpers.consumeSSEStream(bytes: bytes) { sseEvent in
+                        if sseEvent.isDone {
+                            for event in accumulator.finalize() {
                                 continuation.yield(event)
                             }
+                            return true
+                        }
+                        for event in try accumulator.processPayload(sseEvent.data) {
+                            continuation.yield(event)
                         }
                         return false
                     }
 
-                    var stopped = false
-                    for try await byte in bytes {
-                        try Task.checkCancellation()
-                        chunkBuffer.append(byte)
-                        if byte == 0x0A || chunkBuffer.count >= 1024 {
-                            let sseEvents = sseParser.feed(Data(chunkBuffer))
-                            chunkBuffer.removeAll(keepingCapacity: true)
-                            if try handleSSEEvents(sseEvents) {
-                                stopped = true
-                                break
-                            }
-                        }
-                    }
-
-                    if !stopped {
-                        if !chunkBuffer.isEmpty {
-                            let sseEvents = sseParser.feed(Data(chunkBuffer))
-                            chunkBuffer.removeAll(keepingCapacity: true)
-                            stopped = try handleSSEEvents(sseEvents)
-                        }
-                        if !stopped {
-                            let trailing = sseParser.finish()
-                            stopped = try handleSSEEvents(trailing)
-                        }
-                        if !stopped {
-                            for event in accumulator.finalize() {
-                                continuation.yield(event)
-                            }
+                    if !stoppedEarly {
+                        for event in accumulator.finalize() {
+                            continuation.yield(event)
                         }
                     }
 

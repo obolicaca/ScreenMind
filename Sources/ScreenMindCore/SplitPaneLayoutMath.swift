@@ -1,9 +1,9 @@
 import CoreGraphics
 import Foundation
 
-/// Pure layout math for the 1:1 equal-split OCR / AI window (`FR-01.1`),
-/// ensuring pixel-locked alignment between the titlebar segmented control's center seam
-/// and the draggable vertical split divider.
+/// Pure layout math shared by 1:1 equal-split workbenches (OCR/AI split in Sub-PRD 03
+/// and Recording Playback/Export split in Sub-PRD 05), ensuring pixel-locked alignment
+/// between the titlebar segmented control's center seam and the draggable vertical split divider.
 public enum SplitPaneLayoutMath: Sendable {
     public static let minRatio: Double = 0.32
     public static let maxRatio: Double = 0.68

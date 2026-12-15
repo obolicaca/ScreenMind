@@ -2,8 +2,41 @@ import Darwin
 import Foundation
 import ScreenMindCore
 
+/// Process-wide synchronous teardown registry so `applicationWillTerminate` can deterministically
+/// reap all running STDIO MCP child processes before the app exits (`Spec #29`).
+public final class StdioMCPProcessRegistry: @unchecked Sendable {
+    public static let shared = StdioMCPProcessRegistry()
+
+    private let lock = NSLock()
+    private var entries: [ObjectIdentifier: () -> Void] = [:]
+
+    private init() {}
+
+    func register(key: ObjectIdentifier, terminate: @escaping () -> Void) {
+        lock.lock()
+        entries[key] = terminate
+        lock.unlock()
+    }
+
+    func unregister(key: ObjectIdentifier) {
+        lock.lock()
+        entries.removeValue(forKey: key)
+        lock.unlock()
+    }
+
+    public func terminateAllSynchronously() {
+        lock.lock()
+        let snapshot = Array(entries.values)
+        entries.removeAll()
+        lock.unlock()
+        for terminate in snapshot {
+            terminate()
+        }
+    }
+}
+
 /// Zero-dependency native STDIO MCP JSON-RPC 2.0 transport built on `Foundation.Process` + `Pipe`.
-/// Guarantees deterministic child process-group teardown on `disconnect()` and `deinit` so zero orphan/zombie processes remain.
+/// Guarantees deterministic child process-group teardown on `disconnect()`, `deinit`, and synchronous app quit.
 public actor StdioMCPTransport: MCPTransport {
     private enum ReadEvent: Sendable {
         case line(Data)
@@ -80,6 +113,9 @@ public actor StdioMCPTransport: MCPTransport {
             self.stderrPipe = stderr
             self.childPID = process.processIdentifier
             lock.unlock()
+            StdioMCPProcessRegistry.shared.register(key: ObjectIdentifier(self)) { [weak self] in
+                self?.terminateSynchronouslyForDeinit()
+            }
         }
 
         func pid() -> Int32? {
@@ -98,6 +134,7 @@ public actor StdioMCPTransport: MCPTransport {
         }
 
         func detach() -> (process: Process?, stdin: Pipe?, stdout: Pipe?, stderr: Pipe?, pid: Int32?) {
+            StdioMCPProcessRegistry.shared.unregister(key: ObjectIdentifier(self))
             lock.lock()
             defer { lock.unlock() }
             let snapshot = (process, stdinPipe, stdoutPipe, stderrPipe, childPID)

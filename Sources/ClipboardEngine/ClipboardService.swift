@@ -62,23 +62,23 @@ public actor ClipboardService: ClipboardManaging {
     }
 
     public func ingestCapturedImage(pngData: Data, pixelSize: CGSize, sourceAppName: String) async {
+        // Background image OCR queue and media thumbnail generation belong to Sub-PRD 04 (Phase 3);
+        // here we record lightweight metadata only so zero orphaned image files accumulate early.
         let hash = sha256Hex(pngData)
+        let record = ClipboardRecord(
+            contentType: "image",
+            contentHash: hash,
+            textContent: nil,
+            ocrText: nil,
+            mediaRelativePath: nil,
+            sourceAppBundleID: AppConstants.bundleIdentifier,
+            sourceAppName: sourceAppName,
+            metaSummary: "PNG \(Int(pixelSize.width))×\(Int(pixelSize.height))"
+        )
         do {
-            let mediaPath = try await storage.saveClipboardMediaImage(pngData: pngData)
-            let ocrResult = try? await ocr.recognizeLocal(imageData: pngData)
-            let record = ClipboardRecord(
-                contentType: "image",
-                contentHash: hash,
-                textContent: nil,
-                ocrText: ocrResult?.text.isEmpty == false ? ocrResult?.text : nil,
-                mediaRelativePath: mediaPath,
-                sourceAppBundleID: AppConstants.bundleIdentifier,
-                sourceAppName: sourceAppName,
-                metaSummary: "PNG \(Int(pixelSize.width))×\(Int(pixelSize.height))"
-            )
             try await storage.upsertClipboard(record)
         } catch {
-            AppLogger.clipboard.error("Failed to persist captured image into clipboard storage: \(error.localizedDescription, privacy: .public)")
+            AppLogger.clipboard.error("Failed to persist captured image record: \(error.localizedDescription, privacy: .public)")
         }
     }
 

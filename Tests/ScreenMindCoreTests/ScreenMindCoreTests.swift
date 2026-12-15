@@ -93,4 +93,26 @@ struct ScreenMindCoreTests {
         #expect(ranges[0].location == 6)
         #expect(ranges[1].location == 18)
     }
+
+    @Test("Switching AI providers preserves each provider's Base URL and model without cross-leaking")
+    func providerSwitchDoesNotLeakBaseURL() {
+        var settings = AppSettings()
+        settings.defaultAIProviderID = "openAICompatible"
+        settings.customAIBaseURL = "http://127.0.0.1:8000/v1"
+        settings.defaultAIModelName = "openai/gpt-4o"
+
+        // Switching to Claude must resolve Anthropic's official endpoint, NOT 127.0.0.1:8000/v1
+        settings.switchActiveProvider(to: "claude")
+        #expect(settings.customAIBaseURL == "https://api.anthropic.com")
+        #expect(settings.defaultAIModelName == "claude-3-7-sonnet-latest")
+
+        // Switching to Ollama resolves Ollama localhost
+        settings.switchActiveProvider(to: "ollama")
+        #expect(settings.customAIBaseURL == "http://127.0.0.1:11434")
+
+        // Switching back to openAICompatible restores the previously saved LocalProxy URL & model
+        settings.switchActiveProvider(to: "openAICompatible")
+        #expect(settings.customAIBaseURL == "http://127.0.0.1:8000/v1")
+        #expect(settings.defaultAIModelName == "openai/gpt-4o")
+    }
 }

@@ -104,55 +104,23 @@ public struct OpenAICompatibleProvider: AIProvider {
                         )
                     }
 
-                    var sseParser = SSEParser()
                     var accumulator = OpenAIStreamAccumulator()
-                    var chunkBuffer: [UInt8] = []
-                    chunkBuffer.reserveCapacity(512)
-
-                    func handleSSEEvents(_ sseEvents: [SSEEvent]) throws -> Bool {
-                        for sseEvent in sseEvents {
-                            if sseEvent.isDone {
-                                for event in accumulator.finalize() {
-                                    continuation.yield(event)
-                                }
-                                return true
-                            }
-                            let parsedEvents = try accumulator.processPayload(sseEvent.data)
-                            for event in parsedEvents {
+                    let finishedEarly = try await ProviderHelpers.consumeSSEStream(bytes: bytes) { sseEvent in
+                        if sseEvent.isDone {
+                            for event in accumulator.finalize() {
                                 continuation.yield(event)
                             }
+                            return true
+                        }
+                        for event in try accumulator.processPayload(sseEvent.data) {
+                            continuation.yield(event)
                         }
                         return false
                     }
 
-                    var finishedViaDone = false
-                    for try await byte in bytes {
-                        try Task.checkCancellation()
-                        chunkBuffer.append(byte)
-                        if byte == 0x0A || chunkBuffer.count >= 1024 {
-                            let sseEvents = sseParser.feed(Data(chunkBuffer))
-                            chunkBuffer.removeAll(keepingCapacity: true)
-                            if try handleSSEEvents(sseEvents) {
-                                finishedViaDone = true
-                                break
-                            }
-                        }
-                    }
-
-                    if !finishedViaDone {
-                        if !chunkBuffer.isEmpty {
-                            let sseEvents = sseParser.feed(Data(chunkBuffer))
-                            chunkBuffer.removeAll(keepingCapacity: true)
-                            finishedViaDone = try handleSSEEvents(sseEvents)
-                        }
-                        if !finishedViaDone {
-                            let trailingEvents = sseParser.finish()
-                            finishedViaDone = try handleSSEEvents(trailingEvents)
-                        }
-                        if !finishedViaDone {
-                            for event in accumulator.finalize() {
-                                continuation.yield(event)
-                            }
+                    if !finishedEarly {
+                        for event in accumulator.finalize() {
+                            continuation.yield(event)
                         }
                     }
 
