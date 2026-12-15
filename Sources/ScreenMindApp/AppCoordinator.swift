@@ -31,6 +31,22 @@ final class AppCoordinator: ObservableObject {
     let selectionOverlayController: SelectionOverlayController
     let pinWindowManager: PinWindowManager
 
+    // Sub-PRD 03 UI controllers
+    lazy var splitWindowController: OCRAISplitWindowController = {
+        let controller = OCRAISplitWindowController(coordinator: self)
+        controller.viewModel.onRequestRecaptureOCR = { [weak self] in
+            self?.trigger(.ocrArea)
+        }
+        controller.viewModel.onRequestOpenSuperClipboard = { [weak self] in
+            self?.trigger(.clipboardHistory)
+        }
+        return controller
+    }()
+
+    lazy var activeWindowAIController: ActiveWindowAIController = {
+        ActiveWindowAIController(coordinator: self)
+    }()
+
     @Published var selectedSettingsTab: SettingsTab = .appearance
     @Published var permissions: PermissionSnapshot
     @Published var frontmostAppName: String = "桌面"
@@ -87,8 +103,11 @@ final class AppCoordinator: ObservableObject {
     func shutdown() {
         selectionOverlayController.dismiss()
         pinWindowManager.closeAllPins()
+        splitWindowController.closeWindow()
+        activeWindowAIController.close()
         hotKeyManager.unregisterAll()
         Task {
+            await aiService.shutdown()
             await clipboardService.stopMonitoring()
         }
     }
@@ -163,10 +182,7 @@ final class AppCoordinator: ObservableObject {
                 routeAssetToOCR(focusedPin.makeCurrentExportAsset())
                 return
             }
-            presentModuleStub(
-                title: "双栏 OCR 与翻译 / 问答 (⇧⌘O)",
-                subtitle: "已连接 OCREngine.recognizeLocal() 预留接口，将在 Phase 2C（子 PRD 03 前半）填充 1:1 等宽双栏 Apple Vision 识字窗口。"
-            )
+            startCaptureSession(mode: .ocrCapture)
 
         case .askActiveWindow:
             // If a Pin panel currently holds focus, send that Pin directly to AI (`FR-03.3`)
@@ -174,10 +190,7 @@ final class AppCoordinator: ObservableObject {
                 routeAssetToAI(focusedPin.makeCurrentExportAsset())
                 return
             }
-            presentModuleStub(
-                title: "抓取当前窗口并问 AI (⌥⌘A)",
-                subtitle: "已检测到前台窗口：\(frontmostAppName)。CaptureEngine.captureFrontmostWindow() 已就绪，将在 Phase 4（子 PRD 03）接入 LocalProxy 等多模态模型。"
-            )
+            startActiveWindowAIFlow()
 
         case .recordScreen:
             presentModuleStub(
@@ -363,29 +376,120 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func routeAssetToOCR(_ asset: CapturedImageAsset) {
-        let sizeText = "\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height))"
-        if let pngData = asset.pngData() {
-            Task { [ocrService] in
-                do {
-                    _ = try await ocrService.recognizeLocal(imageData: pngData)
-                } catch {
-                    AppLogger.ocr.error("OCR handoff failed: \(error.localizedDescription, privacy: .public)")
+        let palette = settingsStore.settings.theme.palette
+        guard let pngData = asset.pngData() else {
+            ToastHUD.shared.show("图像编码失败，无法执行 OCR", systemImage: "exclamationmark.triangle", palette: palette)
+            return
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.ocrService.recognizeLocal(imageData: pngData)
+                if self.settingsStore.settings.autoCopyAfterOCR && !result.text.isEmpty {
+                    let finalText = self.settingsStore.settings.mergeOCRLineBreaksByDefault
+                        ? OCRTextProcessor.mergeParagraphLineBreaks(result.text)
+                        : result.text
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(finalText, forType: .string)
+                    await self.clipboardService.ingestCapturedText(finalText, sourceAppName: AppConstants.appName)
                 }
+                self.lastStatusBanner = "Vision OCR 完成（\(result.durationMilliseconds)ms · \(result.text.count) 字符）"
+                self.splitWindowController.present(
+                    asset: asset,
+                    ocrResult: result,
+                    initialRightMode: .aiChat
+                )
+            } catch {
+                AppLogger.ocr.error("OCR recognition failed: \(error.localizedDescription, privacy: .public)")
+                self.splitWindowController.present(
+                    asset: asset,
+                    ocrResult: OCRResult(text: "", durationMilliseconds: 0),
+                    initialRightMode: .aiChat
+                )
+                self.splitWindowController.viewModel.ocrErrorBanner = error.localizedDescription
             }
         }
-        presentModuleStub(
-            title: "已携带截图进入 OCR（\(sizeText) px）",
-            subtitle: "CaptureEngine 已将 2x Retina 合成图传入 AppCoordinator → OCREngine 接缝；Phase 2C（子 PRD 03 前半）完成后将直接打开 1:1 等宽双栏 OCR 识字窗口。"
-        )
     }
 
     private func routeAssetToAI(_ asset: CapturedImageAsset) {
         let sizeText = "\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height))"
         AppLogger.ai.info("AI handoff received captured asset (\(sizeText, privacy: .public) px)")
-        presentModuleStub(
-            title: "已携带截图送入 AI 问答（\(sizeText) px）",
-            subtitle: "CaptureEngine 已将 2x Retina 合成图传至 AppCoordinator（不覆盖系统剪贴板）；Phase 4（子 PRD 03 后半）完成后将直接打开多模态流式问答窗口。"
+        lastStatusBanner = "已携带截图进入双栏 AI 问答（\(sizeText) px）"
+        splitWindowController.present(
+            asset: asset,
+            ocrResult: nil,
+            initialRightMode: .aiChat
         )
+    }
+
+    func expandActiveWindowToSplitWindow(
+        asset: CapturedImageAsset,
+        ocrResult: OCRResult?,
+        messages: [ChatDisplayMessage]
+    ) {
+        splitWindowController.present(
+            asset: asset,
+            ocrResult: ocrResult,
+            initialRightMode: .aiChat,
+            prefilledMessages: messages
+        )
+    }
+
+    private func startActiveWindowAIFlow() {
+        let currentPermissions = permissionChecker.currentStatus()
+        permissions = currentPermissions
+        guard currentPermissions.screenRecording else {
+            presentScreenRecordingPermissionAlert()
+            return
+        }
+
+        let targetAppName = frontmostAppName
+        let onlyFrontmost = settingsStore.settings.activeWindowAIOnlyFrontmost
+        let palette = settingsStore.settings.theme.palette
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                var captured = try await self.captureService.captureFrontmostWindow()
+                if captured == nil && !onlyFrontmost {
+                    let displays = try await self.captureService.captureAllDisplays()
+                    let mouse = NSEvent.mouseLocation
+                    if let display = displays.first(where: { $0.appKitFrame.contains(mouse) }) ?? displays.first {
+                        captured = CapturedImageAsset(
+                            cgImage: display.cgImage,
+                            logicalSize: display.appKitFrame.size,
+                            backingScaleFactor: display.backingScaleFactor,
+                            sourceTitle: targetAppName
+                        )
+                    }
+                }
+
+                guard let asset = captured else {
+                    ToastHUD.shared.show(
+                        "未检测到可抓取的前台活动窗口，请先切换至目标软件后重试",
+                        systemImage: "macwindow",
+                        palette: palette
+                    )
+                    return
+                }
+
+                var ocrResult: OCRResult?
+                if let png = asset.pngData() {
+                    ocrResult = try? await self.ocrService.recognizeLocal(imageData: png)
+                }
+                self.lastStatusBanner = "已抓取活动窗口：\(asset.sourceTitle ?? targetAppName)"
+                self.activeWindowAIController.present(
+                    asset: asset,
+                    ocrResult: ocrResult,
+                    sourceAppName: asset.sourceTitle ?? targetAppName
+                )
+            } catch {
+                AppLogger.ai.error("Active window capture failed: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("抓取活动窗口失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            }
+        }
     }
 
     private func routeRegionToRecorder(_ region: CaptureRegionDescriptor) {

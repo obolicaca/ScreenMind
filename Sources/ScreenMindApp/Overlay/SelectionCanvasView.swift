@@ -5,6 +5,7 @@ import ScreenMindCore
 
 enum SelectionOverlayMode {
     case areaCapture
+    case ocrCapture
     case repeatRegion(CaptureRegionDescriptor)
     case colorPickerOnly
 }
@@ -22,6 +23,7 @@ protocol SelectionCanvasDelegate: AnyObject {
     func canvasDidRequestComplete(on canvas: SelectionCanvasView)
     func canvasDidRequestCopyOnly(on canvas: SelectionCanvasView)
     func canvasDidRequestSave(on canvas: SelectionCanvasView, overrideMode: ExportSaveMode?)
+    func canvasDidRequestInstantOCR(on canvas: SelectionCanvasView)
     func canvasDidPickColor(_ color: SampledColor, format: ColorCopyFormat, finishSession: Bool)
     func canvasDidRequestCancel()
 }
@@ -489,9 +491,17 @@ final class SelectionCanvasView: NSView {
                 selectionRect = winRect
                 phase = .selected
                 invalidateSelectionBaseCache()
-                delegate?.canvasDidActivateSelection(on: self, selectionRectInFlippedDisplay: selectionRect)
+                if case .ocrCapture = mode {
+                    delegate?.canvasDidRequestInstantOCR(on: self)
+                } else {
+                    delegate?.canvasDidActivateSelection(on: self, selectionRectInFlippedDisplay: selectionRect)
+                }
             } else if phase == .selected, selectionRect.width >= 8, selectionRect.height >= 8 {
-                delegate?.canvasDidActivateSelection(on: self, selectionRectInFlippedDisplay: selectionRect)
+                if case .ocrCapture = mode {
+                    delegate?.canvasDidRequestInstantOCR(on: self)
+                } else {
+                    delegate?.canvasDidActivateSelection(on: self, selectionRectInFlippedDisplay: selectionRect)
+                }
             } else {
                 phase = .selecting
                 selectionRect = .zero
