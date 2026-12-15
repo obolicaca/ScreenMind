@@ -155,6 +155,10 @@ ScreenMind/
   5. **本地模型**（Ollama `/api/chat` 与 LM Studio OpenAI 兼容端点）
 - **密钥管理**：所有 API Key 仅存储在 macOS **Keychain**（`Security.framework`），绝不写入明文配置文件或 SQLite。
 - **快捷指令（Quick Prompts）**：内置「翻译为中文」「解释代码」「总结要点」「提取表格/Markdown」「诊断报错」，支持用户增删改。
+- **联网融合搜索与 MCP 扩展**：
+  - 支持传统多搜索引擎快捷直达（左栏 OCR 选中词一键跳转 Google / Bing / 百度 / GitHub / Stack Overflow / 知乎 / 自定义引擎）。
+  - 支持右栏 AI 联网融合搜索（Tavily / Perplexity / Brave / SearXNG 等，回答附带可点击来源引用角标）。
+  - 支持 **MCP（Model Context Protocol）** 客户端接入（`STDIO` 本地命令行与 `Streamable HTTP / SSE` 远程服务），兼容导入 `mcp.json`，密钥与环境变量存于 macOS Keychain，写入类工具调用前弹窗确认。
 - **抓当前窗口问 AI**：通过 `NSWorkspace.shared.frontmostApplication` + `SCShareableContent` 定位最前窗口并静默截图，直接作为附件预填进悬浮 AI 问答窗。
 
 ### 4.5 屏幕录制（`RecorderEngine`）

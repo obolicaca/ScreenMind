@@ -7,6 +7,7 @@
 | 文档名称 | 文档路径 | 文档用途 | 何时需要阅读 | 何时需要更新 |
 | :--- | :--- | :--- | :--- | :--- |
 | 项目目录与文件管理规范 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | 权威目录结构、文件分类、命名规范、临时文件与 Git 规则 | 新增/移动文件、拆分模块或开始新会话前 | 增删一级目录、新增 SwiftPM Target 或调整文件管理规范时 |
+| 产品需求总纲（Master PRD） | [PRD.md](PRD.md) | 全产品定位、通用规范、快捷键总表、双模式导出规范与 5 份子 PRD 导航 | 规划功能开发、核对跨模块交互或启动任一阶段开发前 | 全局交互规则、导出策略、快捷键或阶段规划变更时 |
 | 产品与技术架构设计 | [ARCHITECTURE.md](ARCHITECTURE.md) | 产品愿景、五大模块技术方案、SQLite Schema、权限矩阵与快捷键设计 | 理解业务需求、设计模块接口、实现新引擎前 | 核心架构、表结构、权限矩阵或默认快捷键发生变更时 |
 | 开发路线图 | [ROADMAP.md](ROADMAP.md) | M0–M4 迭代里程碑规划与各阶段验收标准 | 规划阶段性工作、核对里程碑范围时 | 里程碑完成、范围调整或新增阶段时 |
 | 当前任务与进度 | [TASKS.md](TASKS.md) | 当前迭代正在推进的具体任务清单 | 接手开发、查看当前进度与下一步任务时 | 完成任务、拆分新任务或切换里程碑时 |
@@ -14,6 +15,18 @@
 | AI Agent 协作规范 | [../AGENTS.md](../AGENTS.md) | 面向 AI Coding Agent 的精简规则、常用命令与 Skill 索引 | 每次 AI 会话开始开发前 | 构建命令、工程底线或 Agent 协作规则变更时 |
 | 项目介绍与快速启动 | [../README.md](../README.md) | 面向开发者的项目总览与本地构建运行指南 | 首次了解项目或搭建本地环境时 | 启动方式、环境要求或核心功能列表变化时 |
 | 版本变更记录 | [../CHANGELOG.md](../CHANGELOG.md) | 按版本记录新增、修改、修复与破坏性变更 | 发版前或回顾历史变更时 | 完成有用户/工程感知的阶段性变更或发布新版本时 |
+
+## 模块级子 PRD 索引（`docs/features/`）
+
+按分步开发顺序拆分的详细功能需求文档，实现对应 SwiftPM Target 前必读：
+
+| 序号 | 子 PRD 文档 | 对应模块 | 目标阶段 |
+| :--- | :--- | :--- | :--- |
+| 01 | [菜单栏、双主题图标、偏好设置与全局基础能力](features/prd-menubar-and-settings.md) | `ScreenMindCore`、`ScreenMindApp` | Phase 1 (M1-A) |
+| 02 | [截图选区、双层标注工具条与无边框贴图（Pin）](features/prd-screenshot-and-pin.md) | `CaptureEngine`、`ScreenMindApp` | Phase 2 (M1-B) |
+| 03 | [双栏 OCR 识字、AI 问答、翻译对照与 MCP 扩展](features/prd-ocr-and-ai-split.md) | `OCREngine`、`AIEngine`、`ScreenMindApp` | Phase 2 (OCR) → Phase 4 (M3) |
+| 04 | [超级剪贴板与 SQLite FTS5 隐私记忆库](features/prd-super-clipboard.md) | `ClipboardEngine`、`ScreenMindStorage` | Phase 3 (M2) |
+| 05 | [区域/全屏录屏、多段剪辑拼接与 GIF/视频导出](features/prd-screen-recording.md) | `RecorderEngine`、`ScreenMindApp` | Phase 5 (M4) |
 
 ## Agent 工程 Skill 配置（`docs/agents/`）
 
@@ -27,6 +40,5 @@
 
 以下目录将在实际产生对应文档时按需创建，不预先放置空文件：
 - `docs/adr/`：重要技术与架构决策记录（命名如 `0001-use-system-sqlite3.md`）
-- `docs/features/`：单个复杂功能的详细设计文档（命名如 `clipboard-fts5.md`）
 - `docs/guides/`：开发、权限调试、签名与发布操作指南
 - `docs/archive/`：已过时但仍需保留历史参考的归档文档

@@ -58,12 +58,19 @@ ScreenMind/
 ├── docs/                            # 正式项目文档
 │   ├── README.md                    # 文档总索引与导航
 │   ├── PROJECT_STRUCTURE.md         # 本规范：目录结构与文件管理权威文档
+│   ├── PRD.md                       # 产品需求总纲（Master PRD）与分步开发导航
 │   ├── ARCHITECTURE.md              # 产品愿景与技术架构设计文档
 │   ├── ROADMAP.md                   # M0–M4 里程碑路线图
 │   ├── TASKS.md                     # 当前迭代任务与进度
+│   ├── features/                    # 模块级详细子 PRD 与 UI 设计规范
+│   │   ├── ui-design-system.md      # 双主题配色 Token 与视觉规范
+│   │   ├── prd-menubar-and-settings.md
+│   │   ├── prd-screenshot-and-pin.md
+│   │   ├── prd-ocr-and-ai-split.md
+│   │   ├── prd-super-clipboard.md
+│   │   └── prd-screen-recording.md
 │   ├── agents/                      # 工程 Skill 配置文件（issue-tracker / triage / domain）
 │   ├── adr/                         # （规划中，按需创建）架构决策记录（ADR）
-│   ├── features/                    # （规划中，按需创建）单个复杂功能的详细设计文档
 │   ├── guides/                      # （规划中，按需创建）开发、权限调试、签名发布指南
 │   └── archive/                     # （规划中，按需创建）已过时但需留档的历史文档
 │

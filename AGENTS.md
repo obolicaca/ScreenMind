@@ -5,6 +5,7 @@ macOS 原生菜单栏效率工具（Swift 6 + SwiftUI + AppKit，macOS 14.0+，�
 ## 文档导航
 
 - 文档总索引：`docs/README.md`
+- 产品需求总纲与分模块子 PRD：`docs/PRD.md`、`docs/features/prd-*.md`
 - 项目目录与文件管理规范：`docs/PROJECT_STRUCTURE.md`
 - 产品与技术架构：`docs/ARCHITECTURE.md`
 - 路线图与当前任务：`docs/ROADMAP.md`、`docs/TASKS.md`
