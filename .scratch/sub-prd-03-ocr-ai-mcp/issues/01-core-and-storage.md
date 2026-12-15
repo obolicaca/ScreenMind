@@ -1,6 +1,6 @@
 # Issue 01: Core Extensions, DEBUG LocalProxy Isolation & SQLite3 WAL v1 Storage
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-03-ocr-ai-mcp/spec.md
 Blocked by: none
 

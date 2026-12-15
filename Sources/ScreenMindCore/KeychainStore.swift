@@ -5,12 +5,14 @@ public enum SecretKey: Sendable, Hashable {
     case aiProviderAPIKey(providerID: String)
     case searchAPIKey(backendID: String)
     case mcpToken(serverName: String)
+    case mcpEnvSecret(serverName: String, keyName: String)
 
     public var accountName: String {
         switch self {
         case let .aiProviderAPIKey(providerID): "ai.provider.\(providerID)"
         case let .searchAPIKey(backendID): "search.backend.\(backendID)"
         case let .mcpToken(serverName): "mcp.server.\(serverName)"
+        case let .mcpEnvSecret(serverName, keyName): "mcp.server.\(serverName).env.\(keyName)"
         }
     }
 }

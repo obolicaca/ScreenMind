@@ -61,12 +61,12 @@
 
 > 架构决策见 [ADR-0005](adr/0005-pi-style-swift-ai-harness-and-mcp.md)；详细规格与任务拆解见 `.scratch/sub-prd-03-ocr-ai-mcp/spec.md`。
 
-- [ ] **T1：`ScreenMindCore` 扩展（`#if DEBUG` LocalProxy 隔离 / Keychain MCP 凭据 / 领域错误）与 `ScreenMindStorage` SQLite3 WAL v1 底座**
-  - [ ] 升级 `Package.swift` 链接 `Vision` 及测试目标依赖
-  - [ ] 在 `AppSettings` 落地 `#if DEBUG` 与 `Release` 默认端点隔离（ADR-0004）、自定义搜索引擎模板、翻译语言与双栏几何持久化
-  - [ ] 扩展 `KeychainStore`（MCP 环境变量密钥）与 `ScreenMindError`（OCR / AI / 搜索 / MCP 错误）
-  - [ ] 在 `ScreenMindStorage` 落地 SQLite3 WAL + `PRAGMA user_version` v1 线性迁移（5 表 + FTS5 `trigram` 同步触发器 + 4 条内置快捷指令种子 + `media/ai/` 附件托管）
-  - [ ] 补全 `ScreenMindCoreTests` 与 `ScreenMindStorageTests`（TDD 全绿）
+- [x] **T1：`ScreenMindCore` 扩展（`#if DEBUG` LocalProxy 隔离 / Keychain MCP 凭据 / 领域错误）与 `ScreenMindStorage` SQLite3 WAL v1 底座**
+  - [x] 升级 `Package.swift` 链接 `Vision` 及测试目标依赖
+  - [x] 在 `AppSettings` 落地 `#if DEBUG` 与 `Release` 默认端点隔离（ADR-0004）、自定义搜索引擎模板、翻译语言与双栏几何持久化
+  - [x] 扩展 `KeychainStore`（MCP 环境变量密钥）与 `ScreenMindError`（OCR / AI / 搜索 / MCP 错误）
+  - [x] 在 `ScreenMindStorage` 落地 SQLite3 WAL + `PRAGMA user_version` v1 线性迁移（5 表 + FTS5 `trigram` 同步触发器 + 4 条内置快捷指令种子 + `media/ai/` 附件托管）
+  - [x] 补全 `ScreenMindCoreTests` 与 `ScreenMindStorageTests`（TDD 全绿）
 - [ ] **T2：`OCREngine` Apple Vision 离线识别与纯函数文本管线**
   - [ ] 移除 `OCREngine` 中的 VLM 网络耦合，严格保持离线纯净度（ADR-0003）
   - [ ] 实现 `VNRecognizeTextRequest`（`.accurate`、简繁中/英/日/韩自动检测）与行块坐标/耗时统计
