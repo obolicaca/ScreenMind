@@ -77,11 +77,11 @@
   - [x] 支持 `GET /v1/models` 模型自动拉取、多模态 Base64 图片、`reasoning_content`/`thinking_delta` 推理流与 `tool_calls` 增量拼装
   - [x] 实现 `WebSearchService`（Tavily / Perplexity Sonar / Brave / SearXNG / MCP 搜索）与 `[1][2]` 引用角标生成
   - [x] 补全 `AIEngineTests`（`URLProtocol` Mock 全协议流式单测与联网解析单测）
-- [ ] **T4：`AIEngine` Layer 4（零依赖原生 MCP 客户端）与 Layer 2（Pi 风格 `AgentLoop` / 翻译 / VLM）**
-  - [ ] 实现 `StdioMCPTransport`（进程组强回收防孤儿进程）与 `StreamableHTTPMCPTransport`（`Mcp-Session-Id` + JSON/SSE 双兼容）
-  - [ ] 实现 `MCPConfigStore`（`mcp-servers.json` + 标准 `mcp.json` 导入并自动剥离敏感键转存 Keychain）与写入类工具判定器
-  - [ ] 实现 Pi 风格透明事件流 `AgentLoop`（`ToolApprovalGate` 只读放行/写入确认、轮次上限、协作取消）、`TranslationService` 与 `VLMOCRService`
-  - [ ] 补全 `AIEngineTests`（真实子进程 STDIO 握手与进程退出验证、HTTP MCP、`mcp.json` Keychain 剥离、`AgentLoop` 门禁批准/拒绝/取消测试）
+- [x] **T4：`AIEngine` Layer 4（零依赖原生 MCP 客户端）与 Layer 2（Pi 风格 `AgentLoop` / 翻译 / VLM）**
+  - [x] 实现 `StdioMCPTransport`（进程组强回收防孤儿进程）与 `StreamableHTTPMCPTransport`（`Mcp-Session-Id` + JSON/SSE 双兼容）
+  - [x] 实现 `MCPConfigStore`（`mcp-servers.json` + 标准 `mcp.json` 导入并自动剥离敏感键转存 Keychain）与写入类工具判定器
+  - [x] 实现 Pi 风格透明事件流 `AgentLoop`（`ToolApprovalGate` 只读放行/写入确认、轮次上限、协作取消）、`TranslationService` 与 `VLMOCRService`
+  - [x] 补全 `AIEngineTests`（真实子进程 STDIO 握手与进程退出验证、HTTP MCP、`mcp.json` Keychain 剥离、`AgentLoop` 门禁批准/拒绝/取消测试）
 - [ ] **T5：`ScreenMindApp` 1:1 严格等宽双栏工作台与左栏 OCR 全套交互**
   - [ ] 实现 `OCRAISplitWindowController`（`1080pt` 默认 / `920pt` 最小、`32%–68%` 拖拽中线、顶栏分段器中缝与分割线像素级锁死同步跟随、设置平滑切换与置顶）
   - [ ] 实现共享原生 `NativeMarkdownView`（标题/列表/表格/带一键复制代码块）
