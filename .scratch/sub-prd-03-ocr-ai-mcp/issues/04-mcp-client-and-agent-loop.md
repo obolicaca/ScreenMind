@@ -1,6 +1,6 @@
 # Issue 04: Zero-Dependency Native MCP Client & Pi-Style AgentLoop
 
-Status: ready-for-agent
+Status: claimed
 Spec: .scratch/sub-prd-03-ocr-ai-mcp/spec.md
 Blocked by: 03
 

@@ -72,11 +72,11 @@
   - [x] 实现 `VNRecognizeTextRequest`（`.accurate`、简繁中/英/日/韩自动检测）与行块坐标/耗时统计
   - [x] 实现 `OCRTextProcessor`（智能段落断行合并与恢复、空白清理、关键词提取与多搜索引擎 URL 构造器）
   - [x] 补全 `OCREngineTests`（合成中英文图像真实 Vision 识别 + 文本管线单测）
-- [ ] **T3：`AIEngine` Layer 1（Pi 风格 `ProviderGateway` & `SSEParser`）与 Layer 3（`WebSearchService`）**
-  - [ ] 实现零依赖 `SSEParser` 与 4 家原生流式适配器（OpenAI 兼容/LocalProxy、Anthropic Claude、Google Gemini、Ollama）
-  - [ ] 支持 `GET /v1/models` 模型自动拉取、多模态 Base64 图片、`reasoning_content`/`thinking_delta` 推理流与 `tool_calls` 增量拼装
-  - [ ] 实现 `WebSearchService`（Tavily / Perplexity Sonar / Brave / SearXNG / MCP 搜索）与 `[1][2]` 引用角标生成
-  - [ ] 补全 `AIEngineTests`（`URLProtocol` Mock 全协议流式单测与联网解析单测）
+- [x] **T3：`AIEngine` Layer 1（Pi 风格 `ProviderGateway` & `SSEParser`）与 Layer 3（`WebSearchService`）**
+  - [x] 实现零依赖 `SSEParser` 与 4 家原生流式适配器（OpenAI 兼容/LocalProxy、Anthropic Claude、Google Gemini、Ollama）
+  - [x] 支持 `GET /v1/models` 模型自动拉取、多模态 Base64 图片、`reasoning_content`/`thinking_delta` 推理流与 `tool_calls` 增量拼装
+  - [x] 实现 `WebSearchService`（Tavily / Perplexity Sonar / Brave / SearXNG / MCP 搜索）与 `[1][2]` 引用角标生成
+  - [x] 补全 `AIEngineTests`（`URLProtocol` Mock 全协议流式单测与联网解析单测）
 - [ ] **T4：`AIEngine` Layer 4（零依赖原生 MCP 客户端）与 Layer 2（Pi 风格 `AgentLoop` / 翻译 / VLM）**
   - [ ] 实现 `StdioMCPTransport`（进程组强回收防孤儿进程）与 `StreamableHTTPMCPTransport`（`Mcp-Session-Id` + JSON/SSE 双兼容）
   - [ ] 实现 `MCPConfigStore`（`mcp-servers.json` + 标准 `mcp.json` 导入并自动剥离敏感键转存 Keychain）与写入类工具判定器

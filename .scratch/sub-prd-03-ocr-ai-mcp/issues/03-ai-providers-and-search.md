@@ -1,6 +1,6 @@
 # Issue 03: AIEngine Layer 1 (Pi-Style ProviderGateway & SSEParser) + Layer 3 (WebSearchService)
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-03-ocr-ai-mcp/spec.md
 Blocked by: 01
 
