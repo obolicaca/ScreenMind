@@ -542,6 +542,32 @@ public struct ThemePalette: Equatable, Sendable {
     /// Guaranteed high-contrast crimson fill for solid destructive/stop buttons paired with white foreground across all 5 themes.
     public var dangerButtonFillHex: UInt32 { 0xDC2626 }
 
+    /// Accent & semantic status colors calibrated specifically for rendering inside the reading surface
+    /// (`surfaceReadHex` / `bubbleAIHex` / `codeBlockHex`). Prevents unreadable pastel-on-white contrast
+    /// when a dark-chrome theme (e.g. Liquid Crystal) uses a light reading card (`ivoryCard`), and ensures
+    /// WCAG AA (>= 4.5:1) legibility across all 5 themes and reading-surface modes.
+    public var readAccentHex: UInt32 {
+        if !isReadSurfaceDark {
+            if isDarkSurface { return 0x0369A1 }
+            // Keep Mist Frosted & Citrus Frost brand hues legible at >= 4.5:1 on white reading sheets
+            if accentPrimaryHex == 0x0A84FF { return 0x0066CC }
+            if accentPrimaryHex == 0xEA580C { return 0xC2410C }
+        }
+        return accentPrimaryHex
+    }
+
+    public var readStatusSuccessHex: UInt32 {
+        isReadSurfaceDark ? statusSuccessHex : 0x166534
+    }
+
+    public var readStatusWarningHex: UInt32 {
+        isReadSurfaceDark ? statusWarningHex : 0x92400E
+    }
+
+    public var readStatusDangerHex: UInt32 {
+        isReadSurfaceDark ? statusDangerHex : 0xB91C1C
+    }
+
     /// Returns true when `accentForegroundHex` is a dark ink (e.g. `#081824` on bright sky-blue accents),
     /// allowing spinners and controls rendered over `accentPrimaryColor` to pick the matching color scheme.
     public var isAccentForegroundDark: Bool {

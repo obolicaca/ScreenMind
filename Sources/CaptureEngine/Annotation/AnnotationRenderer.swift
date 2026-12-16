@@ -237,17 +237,27 @@ public final class AnnotationRenderer: @unchecked Sendable {
 
         case let .stepCounter(number, center, radius):
             let circleRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            let luminance = 0.2126 * element.color.red + 0.7152 * element.color.green + 0.0722 * element.color.blue
+            let isLightBadge = luminance > 0.62
+
             ctx.setFillColor(strokeColor)
             ctx.fillEllipse(in: circleRect)
-            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9))
+            ctx.setStrokeColor(
+                isLightBadge
+                    ? CGColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 0.36)
+                    : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9)
+            )
             ctx.setLineWidth(1.5)
             ctx.strokeEllipse(in: circleRect)
 
             let text = "\(number)"
             let font = NSFont.systemFont(ofSize: radius * 1.15, weight: .bold)
+            let digitColor: NSColor = isLightBadge
+                ? NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1.0)
+                : NSColor.white
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.white
+                .foregroundColor: digitColor
             ]
             let attrStr = NSAttributedString(string: text, attributes: attrs)
             let size = attrStr.size()

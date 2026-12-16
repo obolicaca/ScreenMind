@@ -211,6 +211,7 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
     private var videoInput: AVAssetWriterInput?
     private var systemAudioInput: AVAssetWriterInput?
     private var micAudioInput: AVAssetWriterInput?
+    private let micLock = NSLock()
     private var micAudioEngine: AVAudioEngine?
 
     private var outputURL: URL
@@ -339,7 +340,7 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
             let hwFormat = engine.inputNode.outputFormat(forBus: 0)
             if hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 {
                 micFormat = hwFormat
-                self.micAudioEngine = engine
+                micLock.withLock { self.micAudioEngine = engine }
             } else {
                 micEnabled = false
                 AppLogger.recorder.warning("Microphone input format unavailable; continuing without mic track")
@@ -373,7 +374,8 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
         }
 
         // 9. Start microphone tap on nonisolated audio callback
-        if micEnabled, let engine = micAudioEngine, let format = micFormat {
+        let activeMicEngine = micLock.withLock { micAudioEngine }
+        if micEnabled, let engine = activeMicEngine, let format = micFormat {
             let tapBlock = RecorderMicTapFactory.makeTapBlock { [weak self] buffer, peak in
                 self?.handleMicPCMBuffer(buffer, peakLevel: peak)
             }
@@ -383,7 +385,11 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
             } catch {
                 AppLogger.recorder.error("Microphone AVAudioEngine start failed: \(error.localizedDescription, privacy: .public)")
                 engine.inputNode.removeTap(onBus: 0)
-                micAudioEngine = nil
+                micLock.withLock {
+                    if micAudioEngine === engine {
+                        micAudioEngine = nil
+                    }
+                }
             }
         }
 
@@ -428,9 +434,11 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
                         return
                     }
                     self.isStopping = true
-                    self.videoInput?.markAsFinished()
-                    self.systemAudioInput?.markAsFinished()
-                    self.micAudioInput?.markAsFinished()
+                    if self.writerSessionStarted, self.assetWriter?.status == .writing {
+                        self.videoInput?.markAsFinished()
+                        self.systemAudioInput?.markAsFinished()
+                        self.micAudioInput?.markAsFinished()
+                    }
                     continuation.resume(returning: (
                         self.assetWriter,
                         self.writerSessionStarted,
@@ -446,7 +454,9 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
             return nil
         }
 
-        await writer.finishWriting()
+        if writer.status == .writing {
+            await writer.finishWriting()
+        }
 
         if writer.status == .failed {
             let reason = writer.error?.localizedDescription ?? "未知写入错误"
@@ -755,10 +765,14 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
     }
 
     private func stopMicrophoneEngine() {
-        if let engine = micAudioEngine {
+        let engine = micLock.withLock { () -> AVAudioEngine? in
+            let current = micAudioEngine
+            micAudioEngine = nil
+            return current
+        }
+        if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
-            micAudioEngine = nil
         }
     }
 

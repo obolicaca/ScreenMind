@@ -54,6 +54,20 @@ public actor BackgroundImageOCRQueue {
         }
     }
 
+    /// Cancels every pending or active OCR job EXCEPT those whose IDs are in `keepIDs` (used when clearing unpinned history).
+    public func cancelAll(except keepIDs: Set<UUID>) {
+        if keepIDs.isEmpty {
+            cancelAll()
+            return
+        }
+        pendingJobs.removeAll { !keepIDs.contains($0.itemID) }
+        queuedIDs = queuedIDs.filter { keepIDs.contains($0) || $0 == activeItemID }
+        if let active = activeItemID, !keepIDs.contains(active) {
+            cancelledIDs.insert(active)
+            queuedIDs.remove(active)
+        }
+    }
+
     public func cancelAll() {
         generation &+= 1
         workerTask?.cancel()
@@ -101,9 +115,20 @@ public actor BackgroundImageOCRQueue {
                 }
                 let trimmed = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
+                    guard !cancelledIDs.contains(job.itemID) else {
+                        cancelledIDs.remove(job.itemID)
+                        activeItemID = nil
+                        queuedIDs.remove(job.itemID)
+                        continue
+                    }
                     try await storage.updateClipboardOCRText(id: job.itemID, ocrText: trimmed)
                     guard !Task.isCancelled, self.generation == runGeneration else {
                         return
+                    }
+                    if cancelledIDs.remove(job.itemID) != nil {
+                        activeItemID = nil
+                        queuedIDs.remove(job.itemID)
+                        continue
                     }
                     await onOCRCompleted(job.itemID, trimmed)
                 }

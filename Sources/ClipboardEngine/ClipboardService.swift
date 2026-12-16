@@ -411,13 +411,13 @@ public actor ClipboardService: ClipboardManaging {
         if includePinned {
             await ocrQueue?.cancelAll()
         } else {
-            let unpinned = try await storage.searchClipboard(
+            // Query pinned items to preserve their OCR jobs while cancelling ALL unpinned jobs regardless of total history size.
+            let pinned = try await storage.searchClipboard(
                 query: "",
-                limit: 2000
-            ).filter { !$0.isPinned }.map(\.id)
-            if !unpinned.isEmpty {
-                await ocrQueue?.cancel(itemIDs: unpinned)
-            }
+                filter: .pinned,
+                limit: 10_000
+            )
+            await ocrQueue?.cancelAll(except: Set(pinned.map(\.id)))
         }
         try await storage.clearClipboard(includePinned: includePinned)
         broadcast(.cleared)

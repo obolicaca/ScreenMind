@@ -76,7 +76,7 @@ public struct MCPConfigStore: Sendable {
         }
 
         let existing = (try? load()) ?? []
-        let existingByName = Dictionary(uniqueKeysWithValues: existing.map { ($0.name, $0) })
+        let existingByName = Dictionary(existing.map { ($0.name, $0) }, uniquingKeysWith: { _, latest in latest })
 
         var imported: [MCPServerConfig] = []
         imported.reserveCapacity(serversDict.count)
@@ -227,11 +227,13 @@ public struct MCPConfigStore: Sendable {
         try? keychain.delete(for: .mcpToken(serverName: config.name))
     }
 
-    /// Migrates all Keychain secrets associated with `oldConfig.name` to `newServerName` before deleting the old keys.
+    /// Copies all Keychain secrets associated with `oldConfig.name` to `newServerName`.
+    /// Set `deleteOldSecrets: false` when the caller wants to defer old-key removal until config persistence succeeds.
     public func migrateSecrets(
         from oldConfig: MCPServerConfig,
         to newServerName: String,
-        keychain: KeychainStore
+        keychain: KeychainStore,
+        deleteOldSecrets: Bool = true
     ) throws {
         guard oldConfig.name != newServerName else { return }
         let allKeys = Set(oldConfig.secretEnvKeys).union(oldConfig.secretHeaderKeys)
@@ -245,7 +247,9 @@ public struct MCPConfigStore: Sendable {
            !token.isEmpty {
             try keychain.save(token, for: .mcpToken(serverName: newServerName))
         }
-        deleteSecrets(for: oldConfig, keychain: keychain)
+        if deleteOldSecrets {
+            deleteSecrets(for: oldConfig, keychain: keychain)
+        }
     }
 
     private func stringValue(from raw: Any?) -> String {

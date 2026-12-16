@@ -153,6 +153,59 @@ public enum VoiceSpeechCallbackFactory {
     }
 }
 
+/// Thread-safe holder so `@MainActor` `VoiceInputSession.deinit` can reliably tear down
+/// timers, tasks, `AVAudioEngine`, and temp WAV files under Swift 6 strict concurrency.
+private final class VoiceSessionCleanupBox: @unchecked Sendable {
+    private let lock = NSLock()
+    var audioEngine: AVAudioEngine?
+    var tapBridge: AudioTapCaptureBridge?
+    var recognitionTask: SFSpeechRecognitionTask?
+    var startTask: Task<Void, Never>?
+    var whisperUploadTask: Task<Void, Never>?
+    var finalizeGraceTask: Task<Void, Never>?
+    var elapsedTimer: Timer?
+    var tempWAVURL: URL?
+
+    func withLock<T>(_ body: (VoiceSessionCleanupBox) -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(self)
+    }
+
+    func cleanupForDeinit() {
+        lock.lock()
+        let engine = audioEngine; audioEngine = nil
+        let bridge = tapBridge; tapBridge = nil
+        let recTask = recognitionTask; recognitionTask = nil
+        let sTask = startTask; startTask = nil
+        let uploadTask = whisperUploadTask; whisperUploadTask = nil
+        let graceTask = finalizeGraceTask; finalizeGraceTask = nil
+        let timer = elapsedTimer; elapsedTimer = nil
+        let wavURL = tempWAVURL; tempWAVURL = nil
+        lock.unlock()
+
+        sTask?.cancel()
+        graceTask?.cancel()
+        uploadTask?.cancel()
+        recTask?.cancel()
+        bridge?.finish()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+        if let timer {
+            if Thread.isMainThread {
+                timer.invalidate()
+            } else {
+                DispatchQueue.main.async { timer.invalidate() }
+            }
+        }
+        if let wavURL {
+            try? FileManager.default.removeItem(at: wavURL)
+        }
+    }
+}
+
 /// Interactive dual-engine voice dictation session (`Apple Speech` live streaming + `Whisper` HTTP transcription).
 /// Designed for reuse across both the Split OCR/AI composer and the `⌥⌘A` Active Window AI floating card.
 @MainActor
@@ -165,13 +218,31 @@ public final class VoiceInputSession: ObservableObject {
     @Published public private(set) var errorPermissionKind: SystemPermissionKind?
 
     private let whisperClient: WhisperTranscriptionClient
-    private var audioEngine: AVAudioEngine?
-    private var tapBridge: AudioTapCaptureBridge?
-    private var recognitionTask: SFSpeechRecognitionTask?
-    private var whisperUploadTask: Task<Void, Never>?
-    private var finalizeGraceTask: Task<Void, Never>?
-    private var elapsedTimer: Timer?
-    private var tempWAVURL: URL?
+    private let cleanupBox = VoiceSessionCleanupBox()
+    private var audioEngine: AVAudioEngine? {
+        didSet { cleanupBox.withLock { $0.audioEngine = audioEngine } }
+    }
+    private var tapBridge: AudioTapCaptureBridge? {
+        didSet { cleanupBox.withLock { $0.tapBridge = tapBridge } }
+    }
+    private var recognitionTask: SFSpeechRecognitionTask? {
+        didSet { cleanupBox.withLock { $0.recognitionTask = recognitionTask } }
+    }
+    private var startTask: Task<Void, Never>? {
+        didSet { cleanupBox.withLock { $0.startTask = startTask } }
+    }
+    private var whisperUploadTask: Task<Void, Never>? {
+        didSet { cleanupBox.withLock { $0.whisperUploadTask = whisperUploadTask } }
+    }
+    private var finalizeGraceTask: Task<Void, Never>? {
+        didSet { cleanupBox.withLock { $0.finalizeGraceTask = finalizeGraceTask } }
+    }
+    private var elapsedTimer: Timer? {
+        didSet { cleanupBox.withLock { $0.elapsedTimer = elapsedTimer } }
+    }
+    private var tempWAVURL: URL? {
+        didSet { cleanupBox.withLock { $0.tempWAVURL = tempWAVURL } }
+    }
 
     private var activeConfig: VoiceTranscriptionConfig?
     private var baseDraftSnapshot: String = ""
@@ -185,6 +256,10 @@ public final class VoiceInputSession: ObservableObject {
 
     public init(whisperClient: WhisperTranscriptionClient = WhisperTranscriptionClient()) {
         self.whisperClient = whisperClient
+    }
+
+    deinit {
+        cleanupBox.cleanupForDeinit()
     }
 
     /// Toggles voice dictation: starts listening when idle/error, stops and finalizes when listening.
@@ -201,8 +276,17 @@ public final class VoiceInputSession: ObservableObject {
         case .requestingPermission, .transcribing:
             cancel()
         case .idle, .error:
-            Task {
-                await start(
+            if startTask != nil {
+                cancel()
+                return
+            }
+            self.baseDraftSnapshot = existingDraft
+            self.onDraftUpdate = onDraftUpdate
+            self.onFinalCommit = onFinalCommit
+            self.onCancelRestore = onCancelRestore
+            state = .requestingPermission
+            startTask = Task { [weak self] in
+                await self?.start(
                     existingDraft: existingDraft,
                     config: config,
                     onDraftUpdate: onDraftUpdate,
@@ -220,7 +304,11 @@ public final class VoiceInputSession: ObservableObject {
         onFinalCommit: @escaping (_ mergedText: String, _ shouldAutoSend: Bool) -> Void,
         onCancelRestore: @escaping (String) -> Void
     ) async {
-        teardownRuntime(deleteTempFile: true)
+        guard !Task.isCancelled else {
+            startTask = nil
+            return
+        }
+        teardownRuntime(deleteTempFile: true, cancelPendingStart: false)
         generation &+= 1
         let runGen = generation
 
@@ -241,8 +329,12 @@ public final class VoiceInputSession: ObservableObject {
 
         // 1. Microphone permission (required for both engines)
         let micGranted = await requestMicrophoneAuthorization()
-        guard runGen == generation else { return }
+        guard runGen == generation, !Task.isCancelled else {
+            if runGen == generation { startTask = nil }
+            return
+        }
         guard micGranted else {
+            startTask = nil
             fail(with: ScreenMindError.permissionDenied(.microphone).localizedDescription, permission: .microphone)
             return
         }
@@ -251,20 +343,27 @@ public final class VoiceInputSession: ObservableObject {
         switch config.engine {
         case .appleSpeech:
             let speechGranted = await requestSpeechAuthorization()
-            guard runGen == generation else { return }
+            guard runGen == generation, !Task.isCancelled else {
+                if runGen == generation { startTask = nil }
+                return
+            }
             guard speechGranted else {
+                startTask = nil
                 fail(with: ScreenMindError.permissionDenied(.speechRecognition).localizedDescription, permission: .speechRecognition)
                 return
             }
+            startTask = nil
             startAppleSpeechPipeline(config: config, runGen: runGen)
 
         case .openAIWhisper:
             do {
                 _ = try WhisperTranscriptionClient.resolveEndpointURL(baseURL: config.whisperBaseURL)
             } catch {
+                startTask = nil
                 fail(with: error.localizedDescription, permission: nil)
                 return
             }
+            startTask = nil
             startWhisperRecordingPipeline(config: config, runGen: runGen)
         }
     }
@@ -332,6 +431,9 @@ public final class VoiceInputSession: ObservableObject {
         let restoreCallback = onCancelRestore
         generation &+= 1
         teardownRuntime(deleteTempFile: true)
+        onDraftUpdate = nil
+        onFinalCommit = nil
+        onCancelRestore = nil
         state = .idle
         audioLevel = 0
         elapsedSeconds = 0
@@ -349,6 +451,9 @@ public final class VoiceInputSession: ObservableObject {
         generation &+= 1
         hasCommittedCurrentSession = true
         teardownRuntime(deleteTempFile: true)
+        onDraftUpdate = nil
+        onFinalCommit = nil
+        onCancelRestore = nil
         state = .idle
         audioLevel = 0
         elapsedSeconds = 0
@@ -573,8 +678,12 @@ public final class VoiceInputSession: ObservableObject {
         audioLevel = 0
     }
 
-    private func teardownRuntime(deleteTempFile: Bool) {
+    private func teardownRuntime(deleteTempFile: Bool, cancelPendingStart: Bool = true) {
         stopAudioCaptureOnly()
+        if cancelPendingStart {
+            startTask?.cancel()
+            startTask = nil
+        }
         finalizeGraceTask?.cancel()
         finalizeGraceTask = nil
         recognitionTask?.cancel()

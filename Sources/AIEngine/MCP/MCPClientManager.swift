@@ -154,6 +154,26 @@ public actor MCPClientManager: MCPClientManaging {
         sanitized.secretHeaderKeys = secretHeaderKeys.sorted()
 
         try await ensureConfigsLoaded()
+        let previousConfig = configs.first(where: { $0.id == sanitized.id || $0.name == sanitized.name })
+        let connectionConfigChanged: Bool = {
+            guard let prev = previousConfig else { return false }
+            return prev.transport != sanitized.transport
+                || prev.commandOrURL != sanitized.commandOrURL
+                || prev.args != sanitized.args
+                || prev.nonSecretEnv != sanitized.nonSecretEnv
+                || prev.headers != sanitized.headers
+                || !secretEnvValues.isEmpty
+                || !secretHeaderValues.isEmpty
+                || !sanitized.isEnabled
+        }()
+
+        if connectionConfigChanged {
+            await disconnect(serverName: sanitized.name)
+            if let prev = previousConfig, prev.name != sanitized.name {
+                await disconnect(serverName: prev.name)
+            }
+        }
+
         var updated = configs
         if let idx = updated.firstIndex(where: { $0.id == sanitized.id || $0.name == sanitized.name }) {
             updated[idx] = sanitized
@@ -163,7 +183,8 @@ public actor MCPClientManager: MCPClientManaging {
         try await saveConfigs(updated)
     }
 
-    /// Renames an existing MCP server while migrating all Keychain secrets and cleaning up the old transport cleanly.
+    /// Renames an existing MCP server while migrating all Keychain secrets and cleaning up old transports cleanly.
+    /// Old Keychain entries are only removed AFTER the renamed config is successfully persisted.
     public func renameServer(
         from oldName: String,
         to config: MCPServerConfig,
@@ -175,15 +196,31 @@ public actor MCPClientManager: MCPClientManaging {
             return
         }
         await disconnect(serverName: oldName)
+        await disconnect(serverName: config.name)
         try await ensureConfigsLoaded()
-        if let existing = configs.first(where: { $0.name == oldName }) {
-            try configStore.migrateSecrets(from: existing, to: config.name, keychain: keychain)
+        let existingOld = configs.first(where: { $0.name == oldName })
+        if let existingOld {
+            try configStore.migrateSecrets(
+                from: existingOld,
+                to: config.name,
+                keychain: keychain,
+                deleteOldSecrets: false
+            )
         }
+        let previousConfigs = configs
         configs.removeAll { $0.name == oldName }
+        do {
+            try await upsertServer(config, secretEnvValues: secretEnvValues, secretHeaderValues: secretHeaderValues)
+        } catch {
+            configs = previousConfigs
+            throw error
+        }
         states.removeValue(forKey: oldName)
         toolsByServer.removeValue(forKey: oldName)
         connectionGeneration.removeValue(forKey: oldName)
-        try await upsertServer(config, secretEnvValues: secretEnvValues, secretHeaderValues: secretHeaderValues)
+        if let existingOld {
+            configStore.deleteSecrets(for: existingOld, keychain: keychain)
+        }
     }
 
     public func removeServer(named serverName: String) async throws {
