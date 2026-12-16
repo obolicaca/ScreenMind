@@ -1,6 +1,6 @@
 # Ticket 03: 多段拼接硬件导出器（MP4/HEVC/MOV）与帧差去重 GIF 编码器
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-05-screen-recording/spec.md
 Blocked by: 01, 02
 

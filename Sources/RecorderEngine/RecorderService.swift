@@ -97,8 +97,20 @@ public actor RecorderService: RecordingManaging {
         request: ClipExportRequest,
         onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> ClipExportResult {
-        onProgress?(1.0)
-        throw ScreenMindError.unsupportedOperation("Exporter pending Ticket 03")
+        switch request.mode {
+        case let .gif(gifOptions):
+            return try await GIFEncoder.exportGIF(
+                request: request,
+                options: gifOptions,
+                onProgress: onProgress
+            )
+        case let .video(videoOptions):
+            return try await ClipExporter.exportVideo(
+                request: request,
+                options: videoOptions,
+                onProgress: onProgress
+            )
+        }
     }
 
     public func extractFrame(
@@ -106,7 +118,11 @@ public actor RecorderService: RecordingManaging {
         atSeconds seconds: Double,
         beautify: FrameBeautifyOptions? = nil
     ) async throws -> CGImage {
-        throw ScreenMindError.unsupportedOperation("Frame extractor pending Ticket 03")
+        try await ClipExporter.extractFrame(
+            from: sourceURL,
+            atSeconds: seconds,
+            beautify: beautify
+        )
     }
 
     public func trashExportedFile(at url: URL) async throws {
