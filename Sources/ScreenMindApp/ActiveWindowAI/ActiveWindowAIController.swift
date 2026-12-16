@@ -562,7 +562,7 @@ private struct ActiveWindowAIPanelView: View {
             Divider()
 
             VStack(spacing: 0) {
-                VoiceRecordingBannerView(
+                VoiceErrorNoticeView(
                     session: viewModel.voiceSession,
                     palette: palette,
                     language: language,
@@ -571,27 +571,33 @@ private struct ActiveWindowAIPanelView: View {
                     }
                 )
 
-                HStack(spacing: 7) {
+                HStack(alignment: .bottom, spacing: 7) {
                     Button {
                         viewModel.copyLatestAnswer()
                     } label: {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 12))
                             .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                            .frame(width: 24, height: 24)
+                            .frame(width: 24, height: 26)
                     }
                     .buttonStyle(.plain)
                     .darkTooltip("复制最新回答", edge: .top)
                     .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
 
-                    TextField("针对当前窗口继续提问…（回车发送）", text: $viewModel.inputText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .onSubmit {
+                    ComposerMultilineTextView(
+                        text: $viewModel.inputText,
+                        placeholder: L10n.text("针对当前窗口继续提问…（回车发送，⌘/⇧+回车换行）", "Ask about this window… (Return to send, ⌘/⇧+Return for newline)", language: language),
+                        fontSize: 12.5,
+                        minHeight: 24,
+                        maxHeight: 92,
+                        palette: palette,
+                        focusTrigger: 0,
+                        onSubmit: {
                             if !viewModel.isStreaming {
                                 viewModel.sendCurrentInput()
                             }
                         }
+                    )
 
                     VoiceMicButton(
                         session: viewModel.voiceSession,
@@ -613,7 +619,7 @@ private struct ActiveWindowAIPanelView: View {
                                 .foregroundStyle(.white)
                                 .frame(width: 26, height: 26)
                                 .background(Color(hex: palette.statusDangerHex))
-                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .darkTooltip("停止生成", edge: .top)
@@ -626,11 +632,11 @@ private struct ActiveWindowAIPanelView: View {
                                 .foregroundStyle(.white)
                                 .frame(width: 26, height: 26)
                                 .background(Color(hex: palette.accentPrimaryHex))
-                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
                         .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .darkTooltip("发送提问 (↵)", edge: .top)
+                        .darkTooltip("发送提问 (↵，⌘/⇧+↵ 换行)", edge: .top)
                     }
                 }
                 .padding(.horizontal, 10)

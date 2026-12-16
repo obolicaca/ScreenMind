@@ -16,7 +16,6 @@ struct RightAIChatPaneView: View {
     @State private var showPromptManagerPopover = false
     @State private var showHistoryPopover = false
     @State private var showClipboardPopover = false
-    @FocusState private var isComposerFocused: Bool
 
     private var palette: ThemePalette {
         settingsStore.settings.theme.palette
@@ -37,9 +36,6 @@ struct RightAIChatPaneView: View {
         .padding(.leading, 8)
         .padding(.trailing, 12)
         .background(Color(hex: palette.bgPaneAltHex))
-        .onChange(of: viewModel.composerFocusTrigger) { _, _ in
-            isComposerFocused = true
-        }
         .onDisappear {
             viewModel.voiceSession.cancel()
         }
@@ -407,7 +403,7 @@ struct RightAIChatPaneView: View {
 
     private var composerCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            VoiceRecordingBannerView(
+            VoiceErrorNoticeView(
                 session: viewModel.voiceSession,
                 palette: palette,
                 language: language,
@@ -468,17 +464,20 @@ struct RightAIChatPaneView: View {
                     }
                 }
 
-                TextField("基于左侧原文继续追问…（回车发送）", text: $viewModel.composerText, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.8))
-                    .lineLimit(1...4)
-                    .focused($isComposerFocused)
-                    .onSubmit {
+                ComposerMultilineTextView(
+                    text: $viewModel.composerText,
+                    placeholder: L10n.text("基于左侧原文继续追问…（回车发送，⌘/⇧+回车换行）", "Ask about the OCR content… (Return to send, ⌘/⇧+Return for newline)", language: language),
+                    fontSize: 12.8,
+                    minHeight: 26,
+                    maxHeight: 112,
+                    palette: palette,
+                    focusTrigger: viewModel.composerFocusTrigger,
+                    onSubmit: {
                         if !viewModel.isStreamingChat {
                             viewModel.sendCurrentComposerMessage()
                         }
                     }
-                    .padding(.vertical, 4)
+                )
 
                 VoiceMicButton(
                     session: viewModel.voiceSession,
@@ -500,7 +499,7 @@ struct RightAIChatPaneView: View {
                             .foregroundStyle(.white)
                             .frame(width: 28, height: 28)
                             .background(Color(hex: palette.statusDangerHex))
-                            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                            .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .darkTooltip("停止生成", edge: .top)
@@ -517,11 +516,11 @@ struct RightAIChatPaneView: View {
                                     ? Color(hex: palette.textSecondaryHex).opacity(0.35)
                                     : Color(hex: palette.accentPrimaryHex)
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                            .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .darkTooltip("发送追问 (↵)", edge: .top)
+                    .darkTooltip("发送追问 (↵，⌘/⇧+↵ 换行)", edge: .top)
                 }
             }
             .padding(.horizontal, 9)

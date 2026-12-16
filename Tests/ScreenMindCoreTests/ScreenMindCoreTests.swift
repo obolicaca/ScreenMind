@@ -265,4 +265,78 @@ struct ScreenMindCoreTests {
         #expect(SplitPaneLayoutMath.normalizedTranslationTarget("日语") == "日本語")
         #expect(SplitPaneLayoutMath.normalizedTranslationTarget("未知语言") == "简体中文")
     }
+
+    @Test("ComposerReturnKeyBehavior submits on plain Return, inserts newline on Cmd/Shift/Option+Return, and respects IME")
+    func composerReturnKeyContract() {
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .submit
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 76,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .submit
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: true,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .insertNewline
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: true,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .insertNewline
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: true,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .insertNewline
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: true
+            ) == .passthrough
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: true,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: true
+            ) == .passthrough
+        )
+    }
 }

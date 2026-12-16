@@ -65,3 +65,41 @@ public struct OCRTextContainerSpec: Equatable, Sendable {
         }
     }
 }
+
+/// Deterministic key handling contract for multi-line AI chat composers:
+/// - Plain Return / Keypad Enter submits the message
+/// - `⌘+Return`, `⇧+Return`, and `⌥+Return` insert a newline
+/// - Active IME composition (`hasMarkedText == true`) always passes through to the input method
+public enum ComposerReturnKeyAction: Equatable, Sendable {
+    case submit
+    case insertNewline
+    case passthrough
+}
+
+public enum ComposerReturnKeyBehavior {
+    public static let returnKeyCode: UInt16 = 36
+    public static let keypadEnterKeyCode: UInt16 = 76
+
+    public static func action(
+        keyCode: UInt16,
+        hasShift: Bool,
+        hasCommand: Bool,
+        hasOption: Bool,
+        hasControl: Bool,
+        hasMarkedText: Bool
+    ) -> ComposerReturnKeyAction {
+        guard keyCode == returnKeyCode || keyCode == keypadEnterKeyCode else {
+            return .passthrough
+        }
+        guard !hasMarkedText else {
+            return .passthrough
+        }
+        if hasShift || hasCommand || hasOption {
+            return .insertNewline
+        }
+        if hasControl {
+            return .passthrough
+        }
+        return .submit
+    }
+}
