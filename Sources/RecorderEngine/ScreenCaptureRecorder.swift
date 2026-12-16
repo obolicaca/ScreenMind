@@ -347,27 +347,29 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
             }
         }
 
-        // 7. Configure AVAssetWriter (Hardware H.264 master .mov + optional system & mic AAC tracks)
-        try configureAssetWriter(
-            pixelSize: outputPixelSize,
-            fps: options.framesPerSecond,
-            includeSystemAudio: options.captureSystemAudio,
-            micFormat: micFormat
-        )
-
-        // 8. Start SCStream
-        let createdStream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
-        try createdStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
-        if options.captureSystemAudio {
-            try createdStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
-        }
-        self.stream = createdStream
-
+        // 7 & 8. Configure AVAssetWriter and start SCStream (clean up mic/writer/file on any early failure)
         do {
+            try configureAssetWriter(
+                pixelSize: outputPixelSize,
+                fps: options.framesPerSecond,
+                includeSystemAudio: options.captureSystemAudio,
+                micFormat: micFormat
+            )
+
+            let createdStream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
+            try createdStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+            if options.captureSystemAudio {
+                try createdStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
+            }
+            self.stream = createdStream
+
             try await createdStream.startCapture()
         } catch let scError as SCStreamError where scError.code == .userDeclined {
             cleanupFailedStart()
             throw ScreenMindError.permissionDenied(.screenRecording)
+        } catch let error as ScreenMindError {
+            cleanupFailedStart()
+            throw error
         } catch {
             cleanupFailedStart()
             throw ScreenMindError.captureFailed("启动录屏流失败：\(error.localizedDescription)")

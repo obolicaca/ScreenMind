@@ -119,6 +119,7 @@ final class AppCoordinator: ObservableObject {
         self.selectionOverlayController = SelectionOverlayController()
         self.pinWindowManager = PinWindowManager(settingsProvider: { settingsStore.settings })
         self.permissions = permissionChecker.currentStatus()
+        self.frontmostAppName = L10n.text("桌面", "Desktop", language: settingsStore.settings.language)
 
         self.settingsCancellable = settingsStore.$settings.sink { [weak self] updated in
             configBridge.update(from: updated)

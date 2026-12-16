@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 
 extension OCRAISplitViewModel {
     func applyOCRResult(_ result: OCRResult) {
-        ocrEngineLabel = result.usedAIEnhancement ? "VLM 视觉增强" : "Vision"
+        ocrEngineLabel = result.usedAIEnhancement
+            ? L10n.text("VLM 视觉增强", "VLM Vision", language: settings.language)
+            : "Vision"
         ocrDurationMs = result.durationMilliseconds
         detectedLanguageTags = result.detectedLanguageDisplayTags
         initialRawOCRText = result.text

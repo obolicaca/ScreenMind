@@ -250,6 +250,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     private struct SyncedSettingsSignature: Equatable {
         let providerID: String
         let modelName: String
+        let webSearchEnabledByDefault: Bool
         let searchBackend: String
         let translateSource: String
         let translateTarget: String
@@ -261,6 +262,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         var lastSignature = SyncedSettingsSignature(
             providerID: settings.defaultAIProviderID,
             modelName: settings.resolvedModelName(for: settings.defaultAIProviderID),
+            webSearchEnabledByDefault: settings.aiWebSearchEnabledByDefault,
             searchBackend: settings.defaultAISearchBackend,
             translateSource: settings.defaultTranslateSourceLanguage,
             translateTarget: settings.defaultTranslateTarget,
@@ -274,6 +276,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
                 let sig = SyncedSettingsSignature(
                     providerID: updated.defaultAIProviderID,
                     modelName: updated.resolvedModelName(for: updated.defaultAIProviderID),
+                    webSearchEnabledByDefault: updated.aiWebSearchEnabledByDefault,
                     searchBackend: updated.defaultAISearchBackend,
                     translateSource: updated.defaultTranslateSourceLanguage,
                     translateTarget: updated.defaultTranslateTarget,
@@ -282,6 +285,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
                 )
                 guard sig != lastSignature else { return }
                 let providerChanged = sig.providerID != lastSignature.providerID
+                let webSearchDefaultChanged = sig.webSearchEnabledByDefault != lastSignature.webSearchEnabledByDefault
                 lastSignature = sig
 
                 if let provider = AIProviderKind(rawValue: sig.providerID), self.activeProviderKind != provider {
@@ -290,6 +294,9 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
                 }
                 if !sig.modelName.isEmpty && self.activeModelName != sig.modelName {
                     self.activeModelName = sig.modelName
+                }
+                if webSearchDefaultChanged {
+                    self.webSearchEnabled = sig.webSearchEnabledByDefault
                 }
                 self.webSearchBackend = WebSearchBackend.from(settingValue: sig.searchBackend)
                 self.translationSourceLanguage = SplitPaneLayoutMath.normalizedTranslationSource(sig.translateSource)
@@ -355,9 +362,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         if !detectedLanguageTags.isEmpty {
             parts.append(detectedLanguageTags.joined(separator: " / "))
         }
+        let charUnit = ocrCharacterCount == 1 ? "char" : "chars"
+        let lineUnit = ocrLineCount == 1 ? "line" : "lines"
         parts.append(L10n.text(
             "\(ocrCharacterCount) 字符 · \(ocrLineCount) 行",
-            "\(ocrCharacterCount) chars · \(ocrLineCount) lines",
+            "\(ocrCharacterCount) \(charUnit) · \(ocrLineCount) \(lineUnit)",
             language: settings.language
         ))
         return parts.joined(separator: "  ·  ")
@@ -418,6 +427,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.translatedText = ""
         self.currentConversationID = nil
         self.messages = prefilledMessages ?? []
+        self.selectedOCRText = ""
+        self.findQuery = ""
+        self.activeStatusHint = nil
+        self.inlineComposerReferences.removeAll()
+        self.pendingInlineInsertion = nil
 
         if let ocrResult {
             applyOCRResult(ocrResult)
@@ -464,6 +478,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.translatedText = ""
         self.currentConversationID = nil
         self.messages = []
+        self.selectedOCRText = ""
+        self.findQuery = ""
+        self.activeStatusHint = nil
+        self.inlineComposerReferences.removeAll()
+        self.pendingInlineInsertion = nil
         self.ocrEngineLabel = sourceLabel
         self.ocrDurationMs = 0
         self.detectedLanguageTags = []

@@ -267,20 +267,8 @@ final class RecordingActiveHUDController {
         hudHosting.view.wantsLayer = true
         hudHosting.view.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let fitting = hudHosting.view.fittingSize
-        let hudW: CGFloat = max(516, fitting.width.rounded(.up))
-        let hudH: CGFloat = 44
-        let hudX = min(
-            max(captureAppKitRect.midX - hudW / 2.0, screenFrame.minX + 14),
-            screenFrame.maxX - hudW - 14
-        )
-        let preferredBelow = captureAppKitRect.minY - hudH - 12
-        let hudY = preferredBelow >= screenFrame.minY + 14
-            ? preferredBelow
-            : (screenFrame.minY + 24)
-
         let hPanel = NSPanel(
-            contentRect: NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW, height: hudH),
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 42),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -293,6 +281,23 @@ final class RecordingActiveHUDController {
         hPanel.isMovableByWindowBackground = true
         hPanel.hidesOnDeactivate = false
         hPanel.contentViewController = hudHosting
+
+        hudHosting.view.layoutSubtreeIfNeeded()
+        let fitting = hudHosting.view.fittingSize
+        let hudW: CGFloat = fitting.width > 100 ? fitting.width.rounded(.up) : 440
+        let hudH: CGFloat = fitting.height >= 36 ? fitting.height.rounded(.up) : 42
+        let hudX = min(
+            max(captureAppKitRect.midX - hudW / 2.0, screenFrame.minX + 14),
+            screenFrame.maxX - hudW - 14
+        )
+        let preferredBelow = captureAppKitRect.minY - hudH - 12
+        let hudY = preferredBelow >= screenFrame.minY + 14
+            ? preferredBelow
+            : (screenFrame.minY + 24)
+        hPanel.setFrame(
+            NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW, height: hudH),
+            display: true
+        )
         hPanel.orderFrontRegardless()
         self.hudPanel = hPanel
     }
@@ -644,11 +649,14 @@ private struct RecordingActiveHUDView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(
+                .strokeBorder(
                     palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
                     lineWidth: palette.hasLuminousRim ? 1.25 : 1
                 )
         )
+        .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
+        .fixedSize()
     }
 }
 

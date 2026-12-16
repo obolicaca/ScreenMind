@@ -209,13 +209,16 @@ extension AppCoordinator {
 
     func toggleActiveRecordingPause() {
         guard isRecordingActive else { return }
+        let shouldResume = isRecordingPaused
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if self.isRecordingPaused {
+            if shouldResume {
                 await self.recorderService.resumeRecording()
+                guard self.isRecordingActive else { return }
                 self.isRecordingPaused = false
             } else {
                 await self.recorderService.pauseRecording()
+                guard self.isRecordingActive else { return }
                 self.isRecordingPaused = true
             }
         }

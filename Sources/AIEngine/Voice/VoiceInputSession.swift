@@ -520,6 +520,8 @@ public final class VoiceInputSession: ObservableObject {
             try engine.start()
         } catch {
             inputNode.removeTap(onBus: 0)
+            self.tapBridge?.finish()
+            self.tapBridge = nil
             fail(with: "无法启动麦克风采集：\(error.localizedDescription)", permission: nil)
             return
         }
@@ -600,6 +602,8 @@ public final class VoiceInputSession: ObservableObject {
             try engine.start()
         } catch {
             inputNode.removeTap(onBus: 0)
+            self.tapBridge?.finish()
+            self.tapBridge = nil
             try? FileManager.default.removeItem(at: wavURL)
             self.tempWAVURL = nil
             fail(with: "无法启动麦克风录音：\(error.localizedDescription)", permission: nil)

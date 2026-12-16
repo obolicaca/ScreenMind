@@ -117,7 +117,9 @@ extension OCRAISplitViewModel {
                     ClipboardReferenceSnippet(
                         id: record.id,
                         sourceAppBundleID: record.sourceAppBundleID,
-                        sourceAppName: record.sourceAppName.isEmpty ? "剪贴板" : record.sourceAppName,
+                        sourceAppName: record.sourceAppName.isEmpty
+                            ? L10n.text("剪贴板", "Clipboard", language: settings.language)
+                            : record.sourceAppName,
                         contentType: record.contentType,
                         previewText: String(full.replacingOccurrences(of: "\n", with: " ").prefix(84)),
                         fullText: full,
@@ -156,10 +158,11 @@ extension OCRAISplitViewModel {
 
     func sendQuickPrompt(_ prompt: AIPromptTemplate) {
         rightMode = .aiChat
+        let body = prompt.localizedPromptBody(for: settings.language)
         if isStreamingChat {
-            enqueueTask(prompt: prompt.promptBody, references: [])
+            enqueueTask(prompt: body, references: [])
         } else {
-            sendChatTurn(userPrompt: prompt.promptBody, clipboardSnippets: [])
+            sendChatTurn(userPrompt: body, clipboardSnippets: [])
         }
     }
 
@@ -170,7 +173,7 @@ extension OCRAISplitViewModel {
         guard !rawPrompt.isEmpty || !refs.isEmpty else { return }
 
         let prompt = rawPrompt.isEmpty
-            ? "请结合引用的剪贴板内容进行分析说明。"
+            ? L10n.text("请结合引用的剪贴板内容进行分析说明。", "Please analyze and explain the referenced clipboard content.", language: settings.language)
             : rawPrompt
 
         composerText = ""
@@ -203,7 +206,9 @@ extension OCRAISplitViewModel {
 
         let wasStreaming = isStreamingChat
         if wasStreaming {
-            freezeActiveStreamingAssistant(fallbackText: "（已被引导指令切入）")
+            freezeActiveStreamingAssistant(
+                fallbackText: L10n.text("（已被引导指令切入）", "(Steered to follow-up instruction)", language: settings.language)
+            )
             chatTurnGeneration &+= 1
             chatTask?.cancel()
             chatTask = nil
@@ -266,11 +271,20 @@ extension OCRAISplitViewModel {
 
         let config = currentProviderConfig()
         guard !config.modelName.isEmpty else {
+            let lang = settings.language
             let hint: String
             #if DEBUG
-            hint = "请先在右上角「偏好设置 → 大模型」配置默认模型（如 openai/gpt-4o）与 Base URL。"
+            hint = L10n.text(
+                "请先在右上角「偏好设置 → 大模型」配置默认模型（如 openai/gpt-4o）与 Base URL。",
+                "Configure a default model (e.g. openai/gpt-4o) and Base URL in Settings → AI Models.",
+                language: lang
+            )
             #else
-            hint = "请先在右上角「偏好设置 → 大模型」配置服务商、模型名称与 Keychain API Key。"
+            hint = L10n.text(
+                "请先在右上角「偏好设置 → 大模型」配置服务商、模型名称与 Keychain API Key。",
+                "Configure an AI provider, model name, and Keychain API key in Settings → AI Models.",
+                language: lang
+            )
             #endif
             messages.append(ChatDisplayMessage(role: .user, content: userPrompt))
             messages.append(ChatDisplayMessage(role: .assistant, content: "", errorMessage: hint))
@@ -402,7 +416,9 @@ extension OCRAISplitViewModel {
                 guard self.chatTurnGeneration == runGen else { return }
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
-                    if msg.content.isEmpty { msg.content = "（已停止生成）" }
+                    if msg.content.isEmpty {
+                        msg.content = L10n.text("（已停止生成）", "(Generation stopped)", language: self.settings.language)
+                    }
                 }
                 self.activeStreamingAssistantID = nil
                 self.isStreamingChat = false
@@ -460,7 +476,11 @@ extension OCRAISplitViewModel {
                 activeStatusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
             }
         case let .toolCallRequested(serverName, toolCall, isMutating):
-            activeStatusHint = "调用 MCP 工具：\(serverName)/\(toolCall.name)…"
+            activeStatusHint = L10n.text(
+                "调用 MCP 工具：\(serverName)/\(toolCall.name)…",
+                "Calling MCP tool: \(serverName)/\(toolCall.name)…",
+                language: lang
+            )
             updateAssistantMessage(id: assistantID) { msg in
                 msg.toolCalls.append(
                     ChatDisplayToolCall(
@@ -473,7 +493,7 @@ extension OCRAISplitViewModel {
                 )
             }
         case .toolApprovalRequired:
-            activeStatusHint = "等待用户确认写入类 MCP 工具…"
+            activeStatusHint = L10n.text("等待用户确认写入类 MCP 工具…", "Awaiting approval for mutating MCP tool…", language: lang)
         case let .toolExecutionFinished(_, toolCallID, _, result):
             updateAssistantMessage(id: assistantID) { msg in
                 if let idx = msg.toolCalls.firstIndex(where: { $0.id == toolCallID }) {
@@ -497,7 +517,9 @@ extension OCRAISplitViewModel {
         chatTask?.cancel()
         chatTask = nil
         cancelPendingApproval()
-        freezeActiveStreamingAssistant(fallbackText: "（已停止生成）")
+        freezeActiveStreamingAssistant(
+            fallbackText: L10n.text("（已停止生成）", "(Generation stopped)", language: settings.language)
+        )
         isStreamingChat = false
         activeStatusHint = nil
     }
@@ -735,7 +757,7 @@ extension OCRAISplitViewModel {
         if let existing = currentConversationID { return existing }
         let title = String(initialTitle.replacingOccurrences(of: "\n", with: " ").prefix(42))
         let record = AIConversationRecord(
-            title: title.isEmpty ? "新对话" : title,
+            title: title.isEmpty ? L10n.text("新对话", "New Conversation", language: settings.language) : title,
             providerID: config.kind.rawValue,
             modelName: config.modelName
         )
@@ -758,7 +780,7 @@ extension OCRAISplitViewModel {
                     AIMessageAttachmentMetadata(
                         kind: "image",
                         mediaRelativePath: relPath,
-                        label: capturedAsset?.sourceTitle ?? "截图"
+                        label: capturedAsset?.sourceTitle ?? L10n.text("截图", "Screenshot", language: settings.language)
                     )
                 )
             } catch {

@@ -31,6 +31,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         }
         viewModel.onHideWindowForPaste = { [weak self] in
             self?.viewModel.isPanelVisible = false
+            self?.removeKeyEventMonitor()
             self?.panel?.orderOut(nil)
             FloatingDarkTooltipPresenter.shared.hideImmediately()
         }
@@ -300,6 +301,8 @@ private struct SuperClipboardRootView: View {
             Text(L10n.text("超级剪贴板", "Super Clipboard", language: lang))
                 .font(.system(size: 13.2, weight: .semibold))
                 .foregroundStyle(palette.textPrimaryColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .glassTextShadow(palette)
 
             // Green Privacy Protection Pill -> jumps directly to Settings -> Clipboard Blacklist (FR-01.2)
@@ -313,11 +316,13 @@ private struct SuperClipboardRootView: View {
                     Text(L10n.text("隐私保护", "Privacy Guard", language: lang))
                         .font(.system(size: 10.6, weight: .medium))
                         .foregroundStyle(palette.statusSuccessColor)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.18 : 0.11))
                 .clipShape(Capsule())
+                .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.plain)
             .darkTooltip(
@@ -329,18 +334,20 @@ private struct SuperClipboardRootView: View {
                 edge: .bottom
             )
 
-            if viewModel.isWindowPinned {
+            if viewModel.isWindowPinned && viewModel.isDetailExpanded {
                 HStack(spacing: 3) {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 9))
                     Text(L10n.text("已置顶", "Pinned", language: lang))
                         .font(.system(size: 10.2, weight: .medium))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(palette.accentPrimaryColor)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background(palette.accentSoftColor)
                 .clipShape(Capsule())
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             Spacer()

@@ -360,7 +360,7 @@ private final class RecordingRegionSetupCanvas: NSView {
     private let backingScale: CGFloat
     private let accentColor: NSColor
     private let language: AppLanguage
-    private unowned let state: RecordingSetupState
+    private let state: RecordingSetupState
 
     private var dragMode: DragMode = .none
     var onRectMutated: (() -> Void)?
@@ -822,11 +822,13 @@ private struct RecordingSetupToolbarView: View {
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(
+                .strokeBorder(
                     palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
                     lineWidth: palette.hasLuminousRim ? 1.25 : 1
                 )
         )
+        .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
     }
 
     private func iconToggle(
