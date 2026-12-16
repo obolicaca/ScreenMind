@@ -73,13 +73,13 @@ struct RecordingExportPaneView: View {
                 viewModel.onRequestRestartRecording?()
             }
             toolbarIconButton(
-                icon: "camera",
+                icon: "camera.fill",
                 tooltip: L10n.text("截取当前帧存为 PNG / 复制", "Copy Current Frame PNG", language: lang)
             ) {
                 viewModel.captureCurrentFramePNG()
             }
             toolbarIconButton(
-                icon: "pin",
+                icon: "pin.fill",
                 tooltip: L10n.text("当前帧置顶贴图 (Pin)", "Pin Current Frame to Desktop", language: lang)
             ) {
                 viewModel.pinCurrentFrame()
@@ -102,7 +102,7 @@ struct RecordingExportPaneView: View {
                 viewModel.splitAtPlayhead()
             }
             toolbarIconButton(
-                icon: "folder",
+                icon: "folder.fill",
                 tooltip: L10n.text("在 Finder 中打开当前录屏保存目录", "Reveal Recording Folder in Finder", language: lang)
             ) {
                 viewModel.openRecordingDirectoryInFinder()
@@ -111,8 +111,8 @@ struct RecordingExportPaneView: View {
             Button {
                 viewModel.isShowingDeletePopover.toggle()
             } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "trash.fill")
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(Color(hex: palette.statusDangerHex))
                     .frame(width: 28, height: 28)
                     .background(
@@ -710,8 +710,8 @@ struct RecordingExportPaneView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundStyle(Color(hex: 0x09090B))
                 .frame(width: 28, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
