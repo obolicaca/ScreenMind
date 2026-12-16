@@ -195,7 +195,7 @@ struct SuperClipboardListView: View {
                 .font(.system(size: 10.8))
                 .foregroundStyle(Color(hex: palette.textSecondaryHex))
 
-            Divider()
+            SettingsCardDivider(palette: palette)
 
             Button {
                 showClearAllPopover = false
@@ -249,6 +249,7 @@ struct SuperClipboardListView: View {
         }
         .padding(12)
         .frame(width: 268)
+        .themedPopoverChrome(palette: palette)
     }
 
     // MARK: - History List (Pinned Section + 1px Divider + Regular History)
@@ -317,6 +318,7 @@ struct SuperClipboardListView: View {
             sourceAppIcon: viewModel.sourceAppIcon(for: item),
             thumbnail: viewModel.thumbnailImage(for: item),
             palette: palette,
+            language: settingsStore.settings.language,
             onSingleClick: { cmdHeld in
                 viewModel.handleRowSingleClick(item, commandHeld: cmdHeld)
             },

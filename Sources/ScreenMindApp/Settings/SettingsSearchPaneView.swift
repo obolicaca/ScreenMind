@@ -1,4 +1,5 @@
 import AIEngine
+import OCREngine
 import ScreenMindCore
 import SwiftUI
 
@@ -64,7 +65,7 @@ struct SettingsSearchPaneView: View {
                 .padding(.vertical, 6)
 
                 if normalizedBackendBinding.wrappedValue == .searxng {
-                    Divider()
+                    SettingsCardDivider(palette: palette)
                     HStack(spacing: 12) {
                         Text(L10n.text("SearXNG 实例地址", "SearXNG Instance URL", language: lang))
                             .font(.system(size: 12.8))
@@ -79,7 +80,7 @@ struct SettingsSearchPaneView: View {
                     .padding(.vertical, 6)
                 }
 
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("搜索 API Key（钥匙串存储）", "Search API Key (Keychain)", language: lang))
@@ -113,7 +114,7 @@ struct SettingsSearchPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("回答末尾附上来源引用角标 [1][2]", "Append Citation Footnotes [1][2]", language: lang),
                     subtitle: L10n.text("便于一键溯源查证原始文档与网页", "Makes it easy to jump back and verify original docs and web sources", language: lang),
@@ -154,7 +155,7 @@ struct SettingsSearchPaneView: View {
                             .buttonStyle(.plain)
                             .darkTooltip(L10n.text("删除此搜索引擎", "Delete Search Engine", language: lang), edge: .bottom)
                         }
-                        Divider()
+                        SettingsCardDivider(palette: palette)
                     }
 
                     HStack(spacing: 8) {
@@ -195,6 +196,13 @@ struct SettingsSearchPaneView: View {
         guard !name.isEmpty else { return }
         guard tpl.contains("{query}") else {
             templateValidationHint = L10n.text("URL 模板必须包含 {query} 占位符。", "URL template must include the {query} placeholder.", language: lang)
+            return
+        }
+        guard let testURL = OCRTextProcessor.buildSearchURL(query: "ScreenMind", template: tpl),
+              let scheme = testURL.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              !(testURL.host ?? "").isEmpty else {
+            templateValidationHint = L10n.text("请输入有效的 http(s):// 搜索 URL 模板。", "Enter a valid http(s):// URL template.", language: lang)
             return
         }
         templateValidationHint = nil

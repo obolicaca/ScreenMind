@@ -41,6 +41,7 @@ struct SettingsWindowView: View {
                 .ignoresSafeArea()
         )
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(palette: palette, trigger: coordinator.selectedSettingsTab.hashValue)
     }
 
@@ -59,39 +60,17 @@ struct SettingsWindowView: View {
                             .padding(.bottom, 2)
                     }
 
-                    let isSelected = coordinator.selectedSettingsTab == tab
-                    Button {
+                    SettingsSidebarRowButton(
+                        tab: tab,
+                        isSelected: coordinator.selectedSettingsTab == tab,
+                        palette: palette,
+                        language: lang
+                    ) {
                         coordinator.selectedSettingsTab = tab
                         if tab == .permissions {
                             coordinator.refreshRuntimeStatus()
                         }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: tab.symbolName)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .frame(width: 16)
-                                .foregroundStyle(isSelected ? palette.accentPrimaryColor : palette.textSecondaryColor)
-                            Text(tab.localizedTitle(for: lang))
-                                .font(.system(size: 12.6, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? palette.textPrimaryColor : palette.textSecondaryColor)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            isSelected
-                                ? (palette.isGlass ? palette.cardHoverColor : palette.cardSurfaceColor)
-                                : Color.clear
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                .stroke(isSelected ? palette.cardBorderColor : Color.clear, lineWidth: 1)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 10)
@@ -236,7 +215,7 @@ struct SettingsWindowView: View {
                         }
                     )
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("开机自动启动并常驻顶部菜单栏", "Launch at Login in Menu Bar", language: lang),
                     subtitle: L10n.text("轻量后台运行（LSUIElement），不占用程序坞空间", "Runs quietly in the menu bar without cluttering the macOS Dock", language: lang),
@@ -246,7 +225,7 @@ struct SettingsWindowView: View {
                         set: { coordinator.setLaunchAtLogin($0) }
                     )
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("记住窗口上次尺寸与分栏位置", "Remember Window Size & Split Ratio", language: lang),
                     subtitle: L10n.text("适用于双栏 OCR / 翻译窗口与超级剪贴板浮窗", "Restores your preferred geometry for Split OCR/AI and Super Clipboard", language: lang),
@@ -292,14 +271,14 @@ struct SettingsWindowView: View {
                     palette: palette,
                     isOn: $settingsStore.settings.autoCopyAfterOCR
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("默认智能合并段落断行", "Smart Merge Paragraph Line Breaks", language: lang),
                     subtitle: L10n.text("修复 PDF 或论文截图产生的多余硬换行", "Cleans up unwanted hard line wraps from PDFs and academic papers", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.mergeOCRLineBreaksByDefault
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     Text(L10n.text("AI 增强视觉模型（VLM）", "AI Vision Model (VLM)", language: lang))
                         .font(.system(size: 12.8))
@@ -315,7 +294,7 @@ struct SettingsWindowView: View {
                     .frame(width: 220)
                 }
                 .padding(.vertical, 6)
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     Text(L10n.text("默认翻译目标语言", "Default Target Language", language: lang))
                         .font(.system(size: 12.8))
@@ -331,7 +310,7 @@ struct SettingsWindowView: View {
                     .fixedSize()
                 }
                 .padding(.vertical, 6)
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     Text(L10n.text("默认翻译风格", "Default Translation Style", language: lang))
                         .font(.system(size: 12.8))
@@ -425,7 +404,7 @@ struct SettingsWindowView: View {
                 .padding(.vertical, 6)
 
                 ForEach(ExportCategory.allCases, id: \.self) { category in
-                    Divider()
+                    SettingsCardDivider(palette: palette)
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(
@@ -470,14 +449,14 @@ struct SettingsWindowView: View {
                     palette: palette,
                     isOn: $settingsStore.settings.completeActionPinAndCopy
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("贴图状态按 Space 键原地二次标注", "Press Space on Pin for Inline Edit", language: lang),
                     subtitle: L10n.text("不出现全屏暗色遮罩，直接在桌面贴图上增删标注", "Edit annotations directly on a pinned image without dimming the desktop", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.enablePinSpaceInlineEdit
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("默认隐私打码样式", "Default Privacy Mask Style", language: lang))
@@ -495,14 +474,14 @@ struct SettingsWindowView: View {
                     )
                 }
                 .padding(.vertical, 6)
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("录屏时默认采集系统音频", "Capture System Audio by Default", language: lang),
                     subtitle: L10n.text("基于 ScreenCaptureKit 原生内录，无需虚拟声卡", "Native ScreenCaptureKit system audio capture with no virtual audio driver needed", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.captureSystemAudioByDefault
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("默认录屏帧率", "Default Recording Frame Rate", language: lang))
@@ -523,7 +502,7 @@ struct SettingsWindowView: View {
                     )
                 }
                 .padding(.vertical, 6)
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("默认录屏导出格式", "Default Recording Export Format", language: lang))
@@ -576,7 +555,7 @@ struct SettingsWindowView: View {
             SettingsGroupedCard(palette: palette) {
                 let core = HotkeyAction.allCases.filter(\.isCoreWorkflow)
                 ForEach(Array(core.enumerated()), id: \.element.id) { idx, action in
-                    if idx > 0 { Divider() }
+                    if idx > 0 { SettingsCardDivider(palette: palette) }
                     hotkeyRow(action)
                 }
             }
@@ -588,7 +567,7 @@ struct SettingsWindowView: View {
             SettingsGroupedCard(palette: palette) {
                 let aux = HotkeyAction.allCases.filter { !$0.isCoreWorkflow }
                 ForEach(Array(aux.enumerated()), id: \.element.id) { idx, action in
-                    if idx > 0 { Divider() }
+                    if idx > 0 { SettingsCardDivider(palette: palette) }
                     hotkeyRow(action)
                 }
             }
@@ -621,7 +600,8 @@ struct SettingsWindowView: View {
     private var aboutPane: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 15) {
-                Image(nsImage: BrandIcons.appIconImage(for: settingsStore.settings.theme, size: 116))
+                let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
+                Image(nsImage: BrandIcons.appIconImage(for: iconTheme, size: 116))
                     .resizable()
                     .frame(width: 58, height: 58)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -722,21 +702,21 @@ struct SettingsWindowView: View {
                     granted: coordinator.permissions.screenRecording,
                     kind: .screenRecording
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 permissionRow(
                     title: L10n.text("辅助功能（Accessibility）", "Accessibility", language: lang),
                     subtitle: L10n.text("用于超级剪贴板回车后直接 ⌘V 粘贴至前一个应用", "Optional: allows Super Clipboard to auto-paste (⌘V) directly into the previous app", language: lang),
                     granted: coordinator.permissions.accessibility,
                     kind: .accessibility
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 permissionRow(
                     title: L10n.text("麦克风（Microphone）", "Microphone", language: lang),
                     subtitle: L10n.text("用于 AI 语音输入指令与录屏人声解说", "Used for AI voice dictation and microphone commentary during screen recording", language: lang),
                     granted: coordinator.permissions.microphone,
                     kind: .microphone
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 permissionRow(
                     title: L10n.text("语音识别（Speech Recognition）", "Speech Recognition", language: lang),
                     subtitle: L10n.text("用于 Apple 原生实时语音转文字（使用云端 Whisper 模式时可选）", "Used for Apple native live speech dictation (optional when using Cloud Whisper)", language: lang),
@@ -1031,5 +1011,47 @@ private struct ThemeMiniCard: View {
             }
             .frame(height: 18)
         }
+    }
+}
+
+private struct SettingsSidebarRowButton: View {
+    let tab: SettingsTab
+    let isSelected: Bool
+    let palette: ThemePalette
+    let language: AppLanguage
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: tab.symbolName)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .frame(width: 16)
+                    .foregroundStyle(isSelected ? palette.accentPrimaryColor : (isHovered ? palette.textPrimaryColor : palette.textSecondaryColor))
+                Text(tab.localizedTitle(for: language))
+                    .font(.system(size: 12.6, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected || isHovered ? palette.textPrimaryColor : palette.textSecondaryColor)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                isSelected
+                    ? (palette.isGlass ? palette.cardHoverColor : palette.cardSurfaceColor)
+                    : (isHovered ? palette.cardHoverColor.opacity(palette.isGlass ? 0.65 : 0.9) : Color.clear)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .stroke(isSelected ? palette.cardBorderColor : Color.clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

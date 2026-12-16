@@ -30,7 +30,8 @@ struct MenuBarPopoverView: View {
             // 1. Minimal brand header + live permission pill
             HStack {
                 HStack(spacing: 7) {
-                    Image(nsImage: BrandIcons.appIconImage(for: theme, size: 40))
+                    let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? theme : .appleMonochrome
+                    Image(nsImage: BrandIcons.appIconImage(for: iconTheme, size: 40))
                         .resizable()
                         .frame(width: 20, height: 20)
                         .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
@@ -76,7 +77,7 @@ struct MenuBarPopoverView: View {
             if coordinator.isRecordingActive {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(coordinator.isRecordingPaused ? Color(hex: 0xF59E0B) : palette.statusDangerColor)
+                        .fill(coordinator.isRecordingPaused ? palette.statusWarningColor : palette.statusDangerColor)
                         .frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(
@@ -118,7 +119,7 @@ struct MenuBarPopoverView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 9)
                             .frame(height: 24)
-                            .background(Color(hex: 0xDC2626))
+                            .background(palette.dangerButtonFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -301,6 +302,7 @@ struct MenuBarPopoverView: View {
         .frame(width: 312)
         .background(popoverBackground)
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .tint(palette.accentPrimaryColor)
     }
 
     @ViewBuilder
@@ -319,16 +321,52 @@ struct MenuBarPopoverView: View {
         shortcut: String,
         action: HotkeyAction
     ) -> some View {
-        Button {
+        MenuBarWorkflowTileButton(
+            icon: icon,
+            title: title,
+            subtitle: subtitle,
+            shortcut: shortcut,
+            palette: palette
+        ) {
             coordinator.trigger(action)
-        } label: {
+        }
+    }
+
+    private func utilityPill(
+        icon: String,
+        label: String,
+        isActive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        MenuBarUtilityPillButton(
+            icon: icon,
+            label: label,
+            isActive: isActive,
+            palette: palette,
+            action: action
+        )
+    }
+}
+
+private struct MenuBarWorkflowTileButton: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let shortcut: String
+    let palette: ThemePalette
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(palette.textPrimaryColor)
+                        .foregroundStyle(isHovered ? palette.accentPrimaryColor : palette.textPrimaryColor)
                         .frame(width: 24, height: 24)
-                        .background(palette.controlFillColor)
+                        .background(isHovered ? palette.accentSoftColor : palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                     Spacer()
                     Text(shortcut)
@@ -346,22 +384,29 @@ struct MenuBarPopoverView: View {
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.cardSurfaceColor)
+            .background(isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(palette.cardBorderColor, lineWidth: 1)
+                    .stroke(isHovered ? palette.strongBorderColor : palette.cardBorderColor, lineWidth: 1)
             )
+            .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
+}
 
-    private func utilityPill(
-        icon: String,
-        label: String,
-        isActive: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
+private struct MenuBarUtilityPillButton: View {
+    let icon: String
+    let label: String
+    let isActive: Bool
+    let palette: ThemePalette
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: icon)
@@ -373,16 +418,24 @@ struct MenuBarPopoverView: View {
             .foregroundStyle(isActive ? palette.accentPrimaryColor : palette.textPrimaryColor)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .background(isActive ? palette.accentSoftColor : palette.cardSurfaceColor)
+            .background(
+                isActive
+                    ? palette.accentSoftColor
+                    : (isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(
-                        isActive ? palette.accentPrimaryColor.opacity(palette.isGlass ? 0.45 : 0.28) : palette.cardBorderColor,
+                        isActive
+                            ? palette.accentPrimaryColor.opacity(palette.isGlass ? 0.45 : 0.28)
+                            : (isHovered ? palette.strongBorderColor : palette.cardBorderColor),
                         lineWidth: 1
                     )
             )
+            .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

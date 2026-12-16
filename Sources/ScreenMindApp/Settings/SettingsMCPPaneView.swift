@@ -121,7 +121,7 @@ struct SettingsMCPPaneView: View {
                 } else {
                     SettingsGroupedCard(palette: palette) {
                         ForEach(Array(servers.enumerated()), id: \.element.id) { idx, server in
-                            if idx > 0 { Divider() }
+                            if idx > 0 { SettingsCardDivider(palette: palette) }
                             serverRow(server)
                         }
                     }
@@ -465,13 +465,22 @@ struct SettingsMCPPaneView: View {
         Task {
             do {
                 if let original, original.name != name {
-                    try await coordinator.aiService.mcpManager.removeServer(named: original.name)
+                    try await coordinator.aiService.mcpManager.renameServer(
+                        from: original.name,
+                        to: config,
+                        secretEnvValues: secretEnvValues,
+                        secretHeaderValues: secretHeaderValues
+                    )
+                    if let idx = settingsStore.settings.enabledMCPServerNames.firstIndex(of: original.name) {
+                        settingsStore.settings.enabledMCPServerNames[idx] = name
+                    }
+                } else {
+                    try await coordinator.aiService.mcpManager.upsertServer(
+                        config,
+                        secretEnvValues: secretEnvValues,
+                        secretHeaderValues: secretHeaderValues
+                    )
                 }
-                try await coordinator.aiService.mcpManager.upsertServer(
-                    config,
-                    secretEnvValues: secretEnvValues,
-                    secretHeaderValues: secretHeaderValues
-                )
                 await reloadServers()
                 isErrorBanner = false
                 statusBanner = original == nil
@@ -492,6 +501,7 @@ struct SettingsMCPPaneView: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         Task {

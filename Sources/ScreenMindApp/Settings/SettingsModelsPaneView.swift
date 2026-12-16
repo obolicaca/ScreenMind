@@ -17,6 +17,8 @@ struct SettingsModelsPaneView: View {
     @State private var isTestingConnection = false
     @State private var statusMessage: String?
     @State private var isErrorStatus = false
+    @State private var fetchGeneration: UInt64 = 0
+    @State private var testGeneration: UInt64 = 0
 
     private var palette: ThemePalette {
         settingsStore.settings.resolvedPalette
@@ -34,6 +36,10 @@ struct SettingsModelsPaneView: View {
         Binding(
             get: { currentProviderKind },
             set: { newKind in
+                fetchGeneration &+= 1
+                testGeneration &+= 1
+                isFetchingModels = false
+                isTestingConnection = false
                 settingsStore.settings.switchActiveProvider(to: newKind.rawValue)
                 loadKeychainForCurrentProvider()
                 fetchedModelInfos = []
@@ -95,7 +101,7 @@ struct SettingsModelsPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -178,7 +184,7 @@ struct SettingsModelsPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -215,7 +221,7 @@ struct SettingsModelsPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -240,7 +246,7 @@ struct SettingsModelsPaneView: View {
                 .padding(.vertical, 6)
 
                 if let statusMessage {
-                    Divider()
+                    SettingsCardDivider(palette: palette)
                     HStack(spacing: 6) {
                         Image(systemName: isErrorStatus ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .foregroundStyle(isErrorStatus ? Color(hex: palette.statusDangerHex) : Color(hex: palette.statusSuccessHex))
@@ -252,7 +258,7 @@ struct SettingsModelsPaneView: View {
                     .padding(.vertical, 4)
                 }
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 8) {
                     SettingsSecondaryButton(palette: palette, disabled: isFetchingModels, action: {
@@ -296,7 +302,7 @@ struct SettingsModelsPaneView: View {
                     palette: palette,
                     isOn: $settingsStore.settings.activeWindowAIOnlyFrontmost
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("开启流式逐字输出（SSE）", "Enable Streaming Output (SSE)", language: lang),
                     subtitle: L10n.text("实时呈现思考过程与正文进度，支持随时中断生成", "Streams reasoning and reply tokens live with instant stop control", language: lang),
@@ -359,6 +365,8 @@ struct SettingsModelsPaneView: View {
         if !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard saveKeyToKeychain(showStatus: false) else { return }
         }
+        fetchGeneration &+= 1
+        let runGen = fetchGeneration
         isFetchingModels = true
         statusMessage = nil
         let kind = currentProviderKind
@@ -366,9 +374,14 @@ struct SettingsModelsPaneView: View {
         let currentLang = lang
 
         Task {
-            defer { isFetchingModels = false }
+            defer {
+                if fetchGeneration == runGen {
+                    isFetchingModels = false
+                }
+            }
             do {
                 let modelInfos = try await coordinator.aiService.fetchModelInfos(provider: kind, baseURL: baseURL)
+                guard fetchGeneration == runGen, currentProviderKind == kind else { return }
                 fetchedModelInfos = modelInfos
                 if settingsStore.settings.defaultAIModelName.isEmpty, let first = modelInfos.first?.id {
                     settingsStore.settings.defaultAIModelName = first
@@ -381,6 +394,7 @@ struct SettingsModelsPaneView: View {
                     language: currentLang
                 )
             } catch {
+                guard fetchGeneration == runGen, currentProviderKind == kind else { return }
                 isErrorStatus = true
                 statusMessage = L10n.text("拉取模型失败：\(error.localizedDescription)", "Failed to fetch models: \(error.localizedDescription)", language: currentLang)
             }
@@ -391,6 +405,8 @@ struct SettingsModelsPaneView: View {
         if !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard saveKeyToKeychain(showStatus: false) else { return }
         }
+        testGeneration &+= 1
+        let runGen = testGeneration
         isTestingConnection = true
         statusMessage = nil
         let kind = currentProviderKind
@@ -398,16 +414,22 @@ struct SettingsModelsPaneView: View {
         let model = settingsStore.settings.defaultAIModelName
 
         Task {
-            defer { isTestingConnection = false }
+            defer {
+                if testGeneration == runGen {
+                    isTestingConnection = false
+                }
+            }
             do {
                 let msg = try await coordinator.aiService.testConnection(
                     provider: kind,
                     baseURL: baseURL,
                     modelName: model
                 )
+                guard testGeneration == runGen, currentProviderKind == kind else { return }
                 isErrorStatus = false
                 statusMessage = msg
             } catch {
+                guard testGeneration == runGen, currentProviderKind == kind else { return }
                 isErrorStatus = true
                 statusMessage = error.localizedDescription
             }

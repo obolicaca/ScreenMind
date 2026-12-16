@@ -94,6 +94,9 @@ struct SettingsVoicePaneView: View {
         .onDisappear {
             micMonitor.stop()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
+            micMonitor.stop()
+        }
     }
 
     // MARK: - 1. Engine Selection
@@ -206,7 +209,7 @@ struct SettingsVoicePaneView: View {
             .padding(.vertical, 5)
 
             if settingsStore.settings.voiceInputEngine == .appleSpeech {
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("优先使用端侧离线识别", "Prefer On-Device Recognition", language: lang),
                     subtitle: L10n.text("若当前 macOS 已下载离线语言包则完全本地转写，更低延迟且不上传音频", "Uses local Apple Speech pack when installed for faster, private dictation", language: lang),
@@ -215,7 +218,7 @@ struct SettingsVoicePaneView: View {
                 )
             }
 
-            Divider()
+            SettingsCardDivider(palette: palette)
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -240,7 +243,7 @@ struct SettingsVoicePaneView: View {
             }
             .padding(.vertical, 5)
 
-            Divider()
+            SettingsCardDivider(palette: palette)
 
             SettingsToggleRow(
                 title: L10n.text("识别结束后自动发送给 AI", "Auto-Send After Dictation", language: lang),
@@ -291,7 +294,7 @@ struct SettingsVoicePaneView: View {
             }
             .padding(.vertical, 5)
 
-            Divider()
+            SettingsCardDivider(palette: palette)
 
             HStack(spacing: 12) {
                 SettingsSecondaryButton(
@@ -376,7 +379,7 @@ struct SettingsVoicePaneView: View {
             )
 
             if !settingsStore.settings.voiceWhisperReuseAIProvider {
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -397,7 +400,7 @@ struct SettingsVoicePaneView: View {
                 }
                 .padding(.vertical, 5)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -452,7 +455,7 @@ struct SettingsVoicePaneView: View {
                 }
             }
 
-            Divider()
+            SettingsCardDivider(palette: palette)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {

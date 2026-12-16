@@ -61,6 +61,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         let wasVisible = panel?.isVisible == true
         viewModel.prepareForPresentation(resetInitialLayout: !wasVisible)
         let win = ensurePanel()
+        installLocalKeyboardShortcuts(for: win)
 
         let targetWidth = viewModel.isDetailExpanded
             ? SuperClipboardLayoutMath.expandedWidth
@@ -89,6 +90,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     func closeWindow() {
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        removeKeyEventMonitor()
         panel?.orderOut(nil)
     }
 
@@ -119,10 +121,11 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        created.title = "超级剪贴板"
+        let settings = coordinator.settingsStore.settings
+        created.title = L10n.text("超级剪贴板", "Super Clipboard", language: settings.language)
         created.titleVisibility = .hidden
         created.isMovableByWindowBackground = false
-        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: created, customTitlebar: true)
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.level = viewModel.isWindowPinned ? .floating : .normal
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         created.hidesOnDeactivate = false
@@ -136,9 +139,9 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         return created
     }
 
-    func applyThemeAppearance(_ theme: AppTheme) {
+    func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
         if let panel {
-            ThemeWindowStyler.apply(theme: theme, to: panel, customTitlebar: true)
+            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: panel, customTitlebar: true)
         }
     }
 
@@ -239,6 +242,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        removeKeyEventMonitor()
     }
 }
 

@@ -185,7 +185,7 @@ struct SuperClipboardDetailView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.isReadSurfaceDark ? palette.accentPrimaryColor : Color(hex: 0x0284C7))
+                        .foregroundStyle(palette.accentPrimaryColor)
 
                     if let ocr = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
                         Text(ocr.replacingOccurrences(of: "\n", with: " "))
@@ -193,17 +193,17 @@ struct SuperClipboardDetailView: View {
                             .foregroundStyle(palette.readTextSecondaryColor)
                             .lineLimit(2)
                         Spacer()
-                        Button("查看完整 OCR") {
+                        Button(L10n.text("查看完整 OCR", "Full OCR", language: settingsStore.settings.language)) {
                             viewModel.imageDetailTab = .ocrText
                         }
                         .font(.system(size: 10.8, weight: .semibold))
-                        .foregroundStyle(palette.isReadSurfaceDark ? palette.accentPrimaryColor : Color(hex: 0x0284C7))
+                        .foregroundStyle(palette.accentPrimaryColor)
                         .buttonStyle(.plain)
                     } else {
                         Text(
                             settingsStore.settings.clipboardBackgroundImageOCR
-                                ? "暂未检测到图内文字（或后台离线 Vision OCR 正在队列中）"
-                                : "后台图片自动 OCR 已关闭（可在设置开启）"
+                                ? L10n.text("暂未检测到图内文字（或后台离线 Vision OCR 正在队列中）", "No text detected yet (or offline Vision OCR is queued)", language: settingsStore.settings.language)
+                                : L10n.text("后台图片自动 OCR 已关闭（可在设置开启）", "Background image OCR is disabled in Settings", language: settingsStore.settings.language)
                         )
                         .font(.system(size: 11))
                         .foregroundStyle(palette.readTextSecondaryColor)
@@ -219,7 +219,11 @@ struct SuperClipboardDetailView: View {
                 ScrollView {
                     let ocrText = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     if ocrText.isEmpty {
-                        Text("此图片暂无后台 Vision OCR 文本，可点击下方「OCR / 翻译」执行高精度识别。")
+                        Text(L10n.text(
+                            "此图片暂无后台 Vision OCR 文本，可点击下方「OCR / 翻译」执行高精度识别。",
+                            "No background Vision OCR text yet. Click “OCR / Translate” below for full recognition.",
+                            language: settingsStore.settings.language
+                        ))
                             .font(.system(size: 12))
                             .foregroundStyle(palette.readTextSecondaryColor)
                             .padding(14)
@@ -228,7 +232,8 @@ struct SuperClipboardDetailView: View {
                             SuperClipboardViewModel.highlightedAttributedString(
                                 ocrText,
                                 query: viewModel.searchQuery,
-                                palette: palette
+                                palette: palette,
+                                useReadingSurfaceColors: true
                             )
                         )
                         .font(.system(size: 12.6))
@@ -244,18 +249,23 @@ struct SuperClipboardDetailView: View {
                 if !(record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
                     Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
                     HStack {
-                        Text("离线 Apple Vision 识别结果 · 支持自由划选")
+                        Text(L10n.text("离线 Apple Vision 识别结果 · 支持自由划选", "Offline Apple Vision OCR · Selectable", language: settingsStore.settings.language))
                             .font(.system(size: 10.8))
                             .foregroundStyle(palette.readTextSecondaryColor)
                         Spacer()
                         Button {
                             viewModel.copyOCRText(of: record)
                         } label: {
-                            Label("复制 OCR 全文", systemImage: "doc.on.doc")
+                            Label(L10n.text("复制 OCR 全文", "Copy OCR Text", language: settingsStore.settings.language), systemImage: "doc.on.doc")
                                 .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(palette.readTextPrimaryColor)
+                                .padding(.horizontal, 9)
+                                .frame(height: 24)
+                                .background(palette.isReadSurfaceDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(palette.readSubtleBorderColor, lineWidth: 1))
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                        .buttonStyle(.plain)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
@@ -272,7 +282,8 @@ struct SuperClipboardDetailView: View {
                 SuperClipboardViewModel.highlightedAttributedString(
                     content,
                     query: viewModel.searchQuery,
-                    palette: palette
+                    palette: palette,
+                    useReadingSurfaceColors: true
                 )
             )
             .font(
@@ -291,25 +302,33 @@ struct SuperClipboardDetailView: View {
 
     private func linkPreviewBody(_ record: ClipboardRecord) -> some View {
         let raw = (record.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let linkAccent = palette.isReadSurfaceDark ? palette.accentPrimaryColor : (palette.isGlass ? Color(hex: 0x0284C7) : palette.accentPrimaryColor)
+        let lang = settingsStore.settings.language
+        let linkAccent = palette.accentPrimaryColor
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "link.circle.fill")
                     .font(.system(size: 20))
                     .foregroundStyle(linkAccent)
-                Text("网页链接")
+                Text(L10n.text("网页链接", "Web Link", language: lang))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(palette.readTextPrimaryColor)
                 Spacer()
                 if let url = URL(string: raw) {
-                    SettingsPrimaryButton(title: "在浏览器打开", palette: palette) {
+                    SettingsPrimaryButton(title: L10n.text("在浏览器打开", "Open in Browser", language: lang), palette: palette) {
                         NSWorkspace.shared.open(url)
                     }
                 }
             }
 
             ScrollView {
-                Text(SuperClipboardViewModel.highlightedAttributedString(raw, query: viewModel.searchQuery, palette: palette))
+                Text(
+                    SuperClipboardViewModel.highlightedAttributedString(
+                        raw,
+                        query: viewModel.searchQuery,
+                        palette: palette,
+                        useReadingSurfaceColors: true
+                    )
+                )
                     .font(.system(size: 12.4, design: .monospaced))
                     .foregroundStyle(linkAccent)
                     .textSelection(.enabled)
@@ -320,22 +339,31 @@ struct SuperClipboardDetailView: View {
     }
 
     private func filePreviewBody(_ record: ClipboardRecord) -> some View {
+        let lang = settingsStore.settings.language
         let paths = (record.textContent ?? "")
             .split(separator: "\n")
             .map(String.init)
             .filter { !$0.isEmpty }
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("本地文件引用（\(paths.count) 项）", systemImage: "folder")
+                Label(L10n.text("本地文件引用（\(paths.count) 项）", "Local Files (\(paths.count))", language: lang), systemImage: "folder")
                     .font(.system(size: 12.2, weight: .semibold))
                     .foregroundStyle(palette.readTextPrimaryColor)
                 Spacer()
                 if let first = paths.first {
-                    Button("在 Finder 中显示") {
+                    Button {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first)])
+                    } label: {
+                        Text(L10n.text("在 Finder 中显示", "Reveal in Finder", language: lang))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(palette.readTextPrimaryColor)
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(palette.isReadSurfaceDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(palette.readSubtleBorderColor, lineWidth: 1))
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                 }
             }
             Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
@@ -382,23 +410,24 @@ struct SuperClipboardDetailView: View {
                     }
                 }
             }
-            Divider()
-            metadataRow(label: "首次复制时间") {
-                Text(SuperClipboardViewModel.formatMaccyTimestamp(record.firstCopiedAt))
+            let lang = settingsStore.settings.language
+            SettingsCardDivider(palette: palette)
+            metadataRow(label: L10n.text("首次复制时间", "First Copied", language: lang)) {
+                Text(SuperClipboardViewModel.formatMaccyTimestamp(record.firstCopiedAt, language: lang))
                     .font(.system(size: 11.4, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
             }
-            Divider()
-            metadataRow(label: "上次复制时间") {
-                Text(SuperClipboardViewModel.formatMaccyTimestamp(record.lastCopiedAt))
+            SettingsCardDivider(palette: palette)
+            metadataRow(label: L10n.text("上次复制时间", "Last Copied", language: lang)) {
+                Text(SuperClipboardViewModel.formatMaccyTimestamp(record.lastCopiedAt, language: lang))
                     .font(.system(size: 11.4, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
             }
-            Divider()
-            metadataRow(label: "复制次数") {
-                Text("\(record.copyCount) 次")
+            SettingsCardDivider(palette: palette)
+            metadataRow(label: L10n.text("复制次数", "Copy Count", language: lang)) {
+                Text(L10n.text("\(record.copyCount) 次", "\(record.copyCount)x", language: lang))
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(palette.accentPrimaryColor)
             }
         }
         .background(palette.cardSurfaceColor)

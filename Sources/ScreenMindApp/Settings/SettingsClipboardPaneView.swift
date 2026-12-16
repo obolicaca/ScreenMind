@@ -85,7 +85,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 SettingsToggleRow(
                     title: L10n.text("左键单击条目即刻复制到剪贴板", "Single-Click Row to Copy Immediately", language: lang),
@@ -94,7 +94,7 @@ struct SettingsClipboardPaneView: View {
                     isOn: $settingsStore.settings.clipboardSingleClickCopies
                 )
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 SettingsToggleRow(
                     title: L10n.text("复制图片后后台自动 Vision OCR 索引", "Automatic Background Vision OCR for Images", language: lang),
@@ -125,7 +125,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     Text(L10n.text("非置顶最大保留条数", "Max Unpinned Items", language: lang))
@@ -143,7 +143,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -201,7 +201,7 @@ struct SettingsClipboardPaneView: View {
                         }
                     }
 
-                    Divider().padding(.vertical, 2)
+                    SettingsCardDivider(palette: palette).padding(.vertical, 2)
 
                     HStack(spacing: 7) {
                         TextField(

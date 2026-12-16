@@ -514,13 +514,12 @@ final class SuperClipboardViewModel: ObservableObject {
 
     func sourceAppIcon(for record: ClipboardRecord) -> NSImage? {
         guard let bundleID = record.sourceAppBundleID, !bundleID.isEmpty else { return nil }
+        if bundleID == AppConstants.bundleIdentifier {
+            let iconTheme: AppTheme = settings.syncIconWithTheme ? settings.theme : .appleMonochrome
+            return BrandIcons.appIconImage(for: iconTheme, size: 32)
+        }
         if let cached = appIconCache[bundleID] {
             return cached
-        }
-        if bundleID == AppConstants.bundleIdentifier {
-            let icon = BrandIcons.appIconImage(for: settings.theme, size: 32)
-            appIconCache[bundleID] = icon
-            return icon
         }
         if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             let icon = NSWorkspace.shared.icon(forFile: appURL.path)
@@ -590,6 +589,7 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.selectedFullImageData = data
                 self.selectedFullImage = NSImage(data: data)
             } catch {
+                guard !Task.isCancelled, self.selectedID == targetID else { return }
                 AppLogger.clipboard.error("Full image load failed for \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 self.selectedFullImage = nil
                 self.selectedFullImageData = nil
@@ -624,27 +624,36 @@ final class SuperClipboardViewModel: ObservableObject {
         return f
     }()
 
-    static func formatMaccyTimestamp(_ date: Date) -> String {
-        chineseDateFormatter.string(from: date)
+    private static let englishDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MMM d, yyyy HH:mm"
+        return f
+    }()
+
+    static func formatMaccyTimestamp(_ date: Date, language: AppLanguage = .zhHans) -> String {
+        language == .en ? englishDateFormatter.string(from: date) : chineseDateFormatter.string(from: date)
     }
 
-    static func formatRelativeTime(_ date: Date) -> String {
+    static func formatRelativeTime(_ date: Date, language: AppLanguage = .zhHans) -> String {
         let delta = max(0, Int(Date().timeIntervalSince(date)))
-        if delta < 60 { return "刚刚" }
-        if delta < 3600 { return "\(delta / 60) 分钟前" }
-        if delta < 86_400 { return "\(delta / 3600) 小时前" }
-        return "\(delta / 86_400) 天前"
+        if delta < 60 { return L10n.text("刚刚", "Just now", language: language) }
+        if delta < 3600 { return L10n.text("\(delta / 60) 分钟前", "\(delta / 60)m ago", language: language) }
+        if delta < 86_400 { return L10n.text("\(delta / 3600) 小时前", "\(delta / 3600)h ago", language: language) }
+        return L10n.text("\(delta / 86_400) 天前", "\(delta / 86_400)d ago", language: language)
     }
 
     static func highlightedAttributedString(
         _ text: String,
         query: String,
-        palette: ThemePalette
+        palette: ThemePalette,
+        useReadingSurfaceColors: Bool = false
     ) -> AttributedString {
         var attributed = AttributedString(text)
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return attributed }
 
+        let fgHex = useReadingSurfaceColors ? palette.readTextPrimaryHex : palette.textPrimaryHex
         var searchStart = text.startIndex
         while searchStart < text.endIndex,
               let range = text.range(
@@ -654,7 +663,7 @@ final class SuperClipboardViewModel: ObservableObject {
               ) {
             if let attrRange = Range(range, in: attributed) {
                 attributed[attrRange].backgroundColor = Color(hex: palette.highlightActiveMatchHex).opacity(0.45)
-                attributed[attrRange].foregroundColor = Color(hex: palette.textPrimaryHex)
+                attributed[attrRange].foregroundColor = Color(hex: fgHex)
             }
             searchStart = range.upperBound
         }

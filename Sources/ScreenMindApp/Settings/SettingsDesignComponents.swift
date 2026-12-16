@@ -51,6 +51,17 @@ struct SettingsSectionLabel: View {
     }
 }
 
+/// Crisp 1pt semantic hairline inside settings cards, replacing opaque system `Divider()` across all 5 themes.
+struct SettingsCardDivider: View {
+    let palette: ThemePalette
+
+    var body: some View {
+        Rectangle()
+            .fill(palette.subtleBorderColor)
+            .frame(height: 1)
+    }
+}
+
 struct SettingsGroupedCard<Content: View>: View {
     let palette: ThemePalette
     @ViewBuilder let content: () -> Content

@@ -19,6 +19,7 @@ struct SuperClipboardRowView: View {
     let sourceAppIcon: NSImage?
     let thumbnail: NSImage?
     let palette: ThemePalette
+    var language: AppLanguage = .zhHans
 
     let onSingleClick: (Bool) -> Void
     let onDoubleClick: () -> Void
@@ -48,7 +49,12 @@ struct SuperClipboardRowView: View {
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .darkTooltip(isChecked ? "取消勾选" : "勾选用于批量清理或多选送入 AI", edge: .top)
+                .darkTooltip(
+                    isChecked
+                        ? L10n.text("取消勾选", "Deselect item", language: language)
+                        : L10n.text("勾选用于批量清理或多选送入 AI", "Select for batch delete or Send to AI", language: language),
+                    edge: .top
+                )
             }
 
             // Main interactive body: cleanly owns single-click and double-click without colliding with Checkbox / Pin buttons
@@ -67,7 +73,7 @@ struct SuperClipboardRowView: View {
 
                         if isImage {
                             if didMatchOCR {
-                                ocrBadge(text: "OCR 命中", highlighted: true)
+                                ocrBadge(text: L10n.text("OCR 命中", "OCR Match", language: language), highlighted: true)
                             } else if !(record.ocrText?.isEmpty ?? true) {
                                 ocrBadge(text: "OCR", highlighted: false)
                             }
@@ -75,7 +81,7 @@ struct SuperClipboardRowView: View {
                     }
 
                     HStack(spacing: 5) {
-                        Text(record.sourceAppName.isEmpty ? "系统" : record.sourceAppName)
+                        Text(record.sourceAppName.isEmpty ? L10n.text("系统", "System", language: language) : record.sourceAppName)
                             .font(.system(size: 10.4, weight: .medium))
                             .foregroundStyle(Color(hex: palette.textSecondaryHex))
                         if !record.metaSummary.isEmpty {
@@ -84,7 +90,7 @@ struct SuperClipboardRowView: View {
                                 .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.85))
                                 .lineLimit(1)
                         }
-                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt))")
+                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt, language: language))")
                             .font(.system(size: 10.2))
                             .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
                             .lineLimit(1)
@@ -111,7 +117,7 @@ struct SuperClipboardRowView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9.5, weight: .bold))
-                    Text("已复制")
+                    Text(L10n.text("已复制", "Copied", language: language))
                         .font(.system(size: 10.5, weight: .semibold))
                 }
                 .foregroundStyle(Color(hex: palette.statusSuccessHex))
@@ -133,7 +139,12 @@ struct SuperClipboardRowView: View {
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
-                        .darkTooltip(record.isPinned ? "取消置顶收藏" : "置顶收藏（免受自动清理）", edge: .top)
+                        .darkTooltip(
+                            record.isPinned
+                                ? L10n.text("取消置顶收藏", "Unpin item", language: language)
+                                : L10n.text("置顶收藏（免受自动清理）", "Pin item (exempt from auto-cleanup)", language: language),
+                            edge: .top
+                        )
                     }
 
                     if let shortcutLabel {
@@ -165,18 +176,22 @@ struct SuperClipboardRowView: View {
             isHovered = hovering
         }
         .contextMenu {
-            Button("复制到剪贴板") { onCopy() }
-            Button("复制纯文本") { onCopyPlainText() }
-            Button("直接粘贴至前一个应用 (↵)") { onPaste() }
+            Button(L10n.text("复制到剪贴板", "Copy to Clipboard", language: language)) { onCopy() }
+            Button(L10n.text("复制纯文本", "Copy as Plain Text", language: language)) { onCopyPlainText() }
+            Button(L10n.text("直接粘贴至前一个应用 (↵)", "Paste into Previous App (↵)", language: language)) { onPaste() }
             Divider()
-            Button(record.isPinned ? "取消置顶收藏" : "置顶收藏") { onTogglePin() }
+            Button(
+                record.isPinned
+                    ? L10n.text("取消置顶收藏", "Unpin Item", language: language)
+                    : L10n.text("置顶收藏", "Pin Item", language: language)
+            ) { onTogglePin() }
             if isImage {
-                Button("贴图置顶到桌面 (Pin)") { onPinImage() }
+                Button(L10n.text("贴图置顶到桌面 (Pin)", "Pin Image to Desktop", language: language)) { onPinImage() }
             }
-            Button("送入双栏 OCR / 翻译") { onOCRorTranslate() }
-            Button("送入双栏 AI 问答") { onSendToAI() }
+            Button(L10n.text("送入双栏 OCR / 翻译", "Send to OCR / Translate", language: language)) { onOCRorTranslate() }
+            Button(L10n.text("送入双栏 AI 问答", "Send to AI Chat", language: language)) { onSendToAI() }
             Divider()
-            Button("删除此条记录", role: .destructive) { onDelete() }
+            Button(L10n.text("删除此条记录", "Delete Entry", language: language), role: .destructive) { onDelete() }
         }
     }
 
