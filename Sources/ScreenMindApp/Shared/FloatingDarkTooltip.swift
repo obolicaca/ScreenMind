@@ -9,6 +9,9 @@ import SwiftUI
 final class FloatingDarkTooltipPresenter {
     static let shared = FloatingDarkTooltipPresenter()
 
+    /// Synced from `AppCoordinator` on theme changes so dark tooltip backgrounds/foregrounds match the active theme token.
+    var activePalette: ThemePalette = AppTheme.appleMonochrome.palette
+
     private var panel: NSPanel?
     private var hostingController: NSHostingController<DarkTooltipPillView>?
     private var activeToken: UUID?
@@ -105,7 +108,7 @@ final class FloatingDarkTooltipPresenter {
         let anchorScreenRect = hostWindow.convertToScreen(rectInWindow)
         guard anchorScreenRect.width > 0, anchorScreenRect.height > 0 else { return }
 
-        let palette = AppTheme.appleMonochrome.palette
+        let palette = activePalette
         let pillView = DarkTooltipPillView(text: text, palette: palette)
         let targetPanel: NSPanel
         let hosting: NSHostingController<DarkTooltipPillView>

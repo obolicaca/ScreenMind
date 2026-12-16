@@ -286,7 +286,7 @@ struct SettingsClipboardPaneView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                    .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
             }
             .buttonStyle(.plain)
             .darkTooltip(L10n.text("从隐私黑名单移除", "Remove from blocklist", language: lang), edge: .bottom)
@@ -319,6 +319,7 @@ struct SettingsClipboardPaneView: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let bundleID = Bundle(url: url)?.bundleIdentifier, !bundleID.isEmpty else {

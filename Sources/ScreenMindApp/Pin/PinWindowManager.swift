@@ -68,9 +68,9 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
         syncTelemetry()
     }
 
-    func applyTheme(palette: ThemePalette) {
+    func applyTheme(theme: AppTheme? = nil, palette: ThemePalette, language: AppLanguage? = nil) {
         for panel in panels.values {
-            panel.applyTheme(palette: palette)
+            panel.applyTheme(theme: theme, palette: palette, language: language)
         }
     }
 

@@ -83,6 +83,7 @@ final class AppCoordinator: ObservableObject {
     @Published var clickThroughPinCount: Int = 0
     @Published var lastStatusBanner: String?
     @Published var isRecordingActive: Bool = false
+    @Published var isPreparingRecording: Bool = false
     @Published var isRecordingPaused: Bool = false
     @Published var recordingElapsedText: String = "00:00"
 
@@ -206,6 +207,7 @@ final class AppCoordinator: ObservableObject {
     func applyThemeAppearanceToAllWindows(_ theme: AppTheme? = nil, palette: ThemePalette? = nil) {
         let resolvedTheme = theme ?? settingsStore.settings.theme
         let resolvedPalette = palette ?? resolvedTheme.palette(readingMode: settingsStore.settings.liquidCrystalReadingMode)
+        FloatingDarkTooltipPresenter.shared.activePalette = resolvedPalette
         ThemeWindowStyler.applyGlobalAppearance(for: resolvedTheme)
         if let settingsWindow {
             ThemeWindowStyler.apply(theme: resolvedTheme, palette: resolvedPalette, to: settingsWindow, customTitlebar: false)
@@ -214,7 +216,7 @@ final class AppCoordinator: ObservableObject {
         superClipboardControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         activeWindowAIControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         recordingStudioControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
-        pinWindowManager.applyTheme(palette: resolvedPalette)
+        pinWindowManager.applyTheme(theme: resolvedTheme, palette: resolvedPalette, language: settingsStore.settings.language)
         if let moduleStubPanel {
             ThemeWindowStyler.apply(theme: resolvedTheme, palette: resolvedPalette, to: moduleStubPanel, customTitlebar: false)
         }
@@ -224,6 +226,18 @@ final class AppCoordinator: ObservableObject {
         settingsStore.settings.language = language
         language.syncSystemAppleLanguagesPreference()
         settingsWindow?.title = L10n.text("偏好设置", "Preferences", language: language)
+        splitWindowControllerStorage?.applyLanguage(language)
+        superClipboardControllerStorage?.applyLanguage(language)
+        activeWindowAIControllerStorage?.applyLanguage(language)
+        recordingStudioControllerStorage?.applyLanguage(language)
+        pinWindowManager.applyTheme(
+            theme: settingsStore.settings.theme,
+            palette: settingsStore.settings.resolvedPalette,
+            language: language
+        )
+        if frontmostAppName == "桌面" || frontmostAppName == "Desktop" {
+            frontmostAppName = L10n.text("桌面", "Desktop", language: language)
+        }
         ToastHUD.shared.show(
             L10n.text("已切换为简体中文界面", "Switched interface language to English", language: language),
             systemImage: "globe",
@@ -707,21 +721,38 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func presentScreenRecordingPermissionAlert() {
+        let lang = settingsStore.settings.language
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "需要刷新「屏幕录制」授权"
-        alert.informativeText = """
-        macOS 拒绝了当前 ScreenMind 版本的屏幕录制访问。
+        alert.messageText = L10n.text(
+            "需要刷新「屏幕录制」授权",
+            "Screen Recording Permission Required",
+            language: lang
+        )
+        alert.informativeText = L10n.text(
+            """
+            macOS 拒绝了当前 ScreenMind 版本的屏幕录制访问。
 
-        • 若「系统设置 → 隐私与安全性 → 录屏与系统录音」中 ScreenMind 开关看起来已开启，说明它绑定的是更新前的旧版本签名：
-          1) 请选中 ScreenMind.app 点击列表左下角「-」移除旧条目；
-          2) 点击下方「在 Finder 中显示当前 App」，将当前 ScreenMind.app 拖入列表（或点「+」添加）；
-          3) 返回点击「重启 ScreenMind」立即生效。
-        """
-        alert.addButton(withTitle: "前往系统设置授权")
-        alert.addButton(withTitle: "在 Finder 中显示当前 App")
-        alert.addButton(withTitle: "重启 ScreenMind")
-        alert.addButton(withTitle: "稍后")
+            • 若「系统设置 → 隐私与安全性 → 录屏与系统录音」中 ScreenMind 开关看起来已开启，说明它绑定的是更新前的旧版本签名：
+              1) 请选中 ScreenMind.app 点击列表左下角「-」移除旧条目；
+              2) 点击下方「在 Finder 中显示当前 App」，将当前 ScreenMind.app 拖入列表（或点「+」添加）；
+              3) 返回点击「重启 ScreenMind」立即生效。
+            """,
+            """
+            macOS denied Screen Recording access for this build of ScreenMind.
+
+            • If ScreenMind already appears enabled in System Settings → Privacy & Security → Screen & System Audio Recording, macOS may still be bound to an older build signature:
+              1) Select ScreenMind.app and click "−" to remove the stale entry;
+              2) Click "Reveal App in Finder" below and drag the current ScreenMind.app into the list (or click "+");
+              3) Click "Relaunch ScreenMind" to apply immediately.
+            """,
+            language: lang
+        )
+        alert.addButton(withTitle: L10n.text("前往系统设置授权", "Open System Settings", language: lang))
+        alert.addButton(withTitle: L10n.text("在 Finder 中显示当前 App", "Reveal App in Finder", language: lang))
+        alert.addButton(withTitle: L10n.text("重启 ScreenMind", "Relaunch ScreenMind", language: lang))
+        alert.addButton(withTitle: L10n.text("稍后", "Later", language: lang))
+        alert.window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
         switch response {

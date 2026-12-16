@@ -90,8 +90,14 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
     override var canBecomeKey: Bool { !transformState.isClickThrough }
     override var canBecomeMain: Bool { false }
 
-    func applyTheme(palette: ThemePalette) {
+    func applyTheme(theme: AppTheme? = nil, palette: ThemePalette, language: AppLanguage? = nil) {
         canvasView.palette = palette
+        if let editor = inlineEditorState {
+            if let theme { editor.theme = theme }
+            editor.palette = palette
+            if let language { editor.language = language }
+            canvasView.needsDisplay = true
+        }
         if transformState.isClickThrough && isVisible {
             presentClickThroughExitPill()
         }
@@ -428,7 +434,9 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
     func setOpacity(_ opacity: CGFloat) {
         transformState.opacity = min(1.0, max(0.25, opacity))
         alphaValue = transformState.opacity
-        showBriefHUD("透明度 \(Int((transformState.opacity * 100).rounded()))%")
+        let pct = Int((transformState.opacity * 100).rounded())
+        let lang = settingsProvider().language
+        showBriefHUD(L10n.text("透明度 \(pct)%", "Opacity \(pct)%", language: lang))
     }
 
     func rebuildTransformedImage(keepCenter: Bool = true) {

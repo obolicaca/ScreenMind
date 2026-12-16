@@ -495,7 +495,7 @@ private struct RecordingActiveHUDView: View {
             // Live indicator + timer + size
             HStack(spacing: 6) {
                 Circle()
-                    .fill(state.isPaused ? Color(hex: 0xF59E0B) : Color(hex: 0xDC2626))
+                    .fill(state.isPaused ? palette.statusWarningColor : palette.dangerButtonFillColor)
                     .frame(width: 8, height: 8)
                 Text(state.formattedElapsed)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
@@ -617,7 +617,7 @@ private struct RecordingActiveHUDView: View {
                 }
                 .padding(.horizontal, 11)
                 .frame(height: 28)
-                .background(Color(hex: 0xDC2626))
+                .background(palette.dangerButtonFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -710,6 +710,29 @@ private final class LiveRecordingBrushCanvas: NSView {
 
 // MARK: - Captured Click-Ripple & Keystroke Bubble Canvas
 
+private final class EffectsTimerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var timer: Timer?
+
+    func set(_ newTimer: Timer?) {
+        lock.withLock { timer = newTimer }
+    }
+
+    func invalidate() {
+        let active = lock.withLock { () -> Timer? in
+            let current = timer
+            timer = nil
+            return current
+        }
+        guard let active else { return }
+        if Thread.isMainThread {
+            active.invalidate()
+        } else {
+            DispatchQueue.main.async { active.invalidate() }
+        }
+    }
+}
+
 @MainActor
 private final class LiveRecordingEffectsCanvas: NSView {
     private struct Ripple {
@@ -719,7 +742,12 @@ private final class LiveRecordingEffectsCanvas: NSView {
 
     private var ripples: [Ripple] = []
     private var activeKeystroke: (text: String, createdAt: CFAbsoluteTime)?
-    private var animationTimer: Timer?
+    private let timerBox = EffectsTimerBox()
+    private var isTimerActive: Bool = false
+
+    deinit {
+        timerBox.invalidate()
+    }
 
     func addRipple(at point: CGPoint) {
         ripples.append(Ripple(center: point, createdAt: CFAbsoluteTimeGetCurrent()))
@@ -734,19 +762,21 @@ private final class LiveRecordingEffectsCanvas: NSView {
     }
 
     func stopAnimations() {
-        animationTimer?.invalidate()
-        animationTimer = nil
+        timerBox.invalidate()
+        isTimerActive = false
         ripples.removeAll()
         activeKeystroke = nil
     }
 
     private func ensureTimerRunning() {
-        guard animationTimer == nil else { return }
-        animationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        guard !isTimerActive else { return }
+        isTimerActive = true
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.tick()
             }
         }
+        timerBox.set(timer)
     }
 
     private func tick() {
@@ -756,8 +786,8 @@ private final class LiveRecordingEffectsCanvas: NSView {
             activeKeystroke = nil
         }
         if ripples.isEmpty && activeKeystroke == nil {
-            animationTimer?.invalidate()
-            animationTimer = nil
+            timerBox.invalidate()
+            isTimerActive = false
         }
         needsDisplay = true
     }

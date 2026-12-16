@@ -57,6 +57,7 @@ final class PinnedImageCanvasView: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     init(frame frameRect: NSRect, displayedImage: CGImage) {
         self.displayedImage = displayedImage

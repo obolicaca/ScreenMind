@@ -25,9 +25,9 @@ final class AnnotationEditorState: ObservableObject {
     @Published var cursorCanvasPoint: CGPoint?
     @Published var colorPopoverVisible: Bool = false
 
-    let theme: AppTheme
-    let palette: ThemePalette
-    let language: AppLanguage
+    @Published var theme: AppTheme
+    @Published var palette: ThemePalette
+    @Published var language: AppLanguage
     var wheelFilter = WheelStepperFilter(preciseThreshold: 8.0)
     var onCanvasNeedsRedraw: (() -> Void)?
 

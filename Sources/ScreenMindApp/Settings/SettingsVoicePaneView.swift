@@ -1,4 +1,5 @@
 import AIEngine
+import AppKit
 import ScreenMindCore
 import SwiftUI
 
@@ -14,6 +15,7 @@ struct SettingsVoicePaneView: View {
     @State private var showVoiceAPIKey: Bool = false
     @State private var keychainStatusMessage: String?
     @State private var isKeychainError: Bool = false
+    @State private var hostWindowRef = WeakWindowRef()
 
     private var palette: ThemePalette {
         settingsStore.settings.resolvedPalette
@@ -87,6 +89,7 @@ struct SettingsVoicePaneView: View {
                 whisperConfigurationCard
             }
         }
+        .background(HostWindowCaptureView(ref: hostWindowRef))
         .onAppear {
             refreshInputDevices()
             loadVoiceKeyFromKeychain()
@@ -94,7 +97,12 @@ struct SettingsVoicePaneView: View {
         .onDisappear {
             micMonitor.stop()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            guard let closingWindow = notification.object as? NSWindow,
+                  let myWindow = hostWindowRef.window,
+                  closingWindow === myWindow else {
+                return
+            }
             micMonitor.stop()
         }
     }
@@ -143,7 +151,7 @@ struct SettingsVoicePaneView: View {
                 HStack(spacing: 6) {
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(active ? Color(hex: palette.accentPrimaryHex) : palette.textSecondaryColor)
                     Text(title)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
@@ -432,6 +440,12 @@ struct SettingsVoicePaneView: View {
                             Image(systemName: showVoiceAPIKey ? "eye.slash" : "eye")
                                 .font(.system(size: 11.5))
                         }
+                        .darkTooltip(
+                            showVoiceAPIKey
+                                ? L10n.text("隐藏密钥", "Hide API Key", language: lang)
+                                : L10n.text("显示密钥", "Show API Key", language: lang),
+                            edge: .bottom
+                        )
 
                         SettingsPrimaryButton(
                             title: L10n.text("保存", "Save", language: lang),
@@ -535,6 +549,29 @@ struct SettingsVoicePaneView: View {
             AppLogger.core.error("Failed saving voice API key: \(error.localizedDescription, privacy: .public)")
             isKeychainError = true
             keychainStatusMessage = L10n.text("钥匙串保存失败：\(error.localizedDescription)", "Keychain save failed: \(error.localizedDescription)", language: lang)
+        }
+    }
+}
+
+@MainActor
+private final class WeakWindowRef {
+    weak var window: NSWindow?
+}
+
+private struct HostWindowCaptureView: NSViewRepresentable {
+    let ref: WeakWindowRef
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async { [weak view] in
+            ref.window = view?.window
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let win = nsView.window, ref.window !== win {
+            ref.window = win
         }
     }
 }

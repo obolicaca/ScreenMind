@@ -66,6 +66,13 @@ extension AppCoordinator {
             stopActiveRecordingAndOpenStudio()
             return
         }
+        if isPreparingRecording {
+            recordingLaunchTask?.cancel()
+            recordingLaunchTask = nil
+            isPreparingRecording = false
+            recordingHUDController.dismissAll()
+            return
+        }
         if recordingSetupController.isPresented {
             recordingSetupController.dismiss()
             return
@@ -107,6 +114,7 @@ extension AppCoordinator {
 
     func beginRecordingFlow(options: RecordingOptions) {
         recordingLaunchTask?.cancel()
+        isPreparingRecording = true
         let captureRect = resolveCaptureAppKitRect(for: options.region)
         let palette = settingsStore.settings.resolvedPalette
 
@@ -114,6 +122,7 @@ extension AppCoordinator {
 
         recordingLaunchTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { self.isPreparingRecording = false }
 
             if options.countdownSeconds > 0 {
                 let shouldProceed = await self.recordingHUDController.runCountdown(

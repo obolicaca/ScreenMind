@@ -113,7 +113,7 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         centeredCell.isBordered = false
         centeredCell.drawsBackground = true
         centeredCell.backgroundColor = NSColor.white.withAlphaComponent(0.15)
-        centeredCell.placeholderString = "输入标注文字…"
+        centeredCell.placeholderString = L10n.text("输入标注文字…", "Type annotation…", language: editor.language)
         field.cell = centeredCell
         field.allowsEditingTextAttributes = true
         field.stringValue = initialText
@@ -166,7 +166,8 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         }
 
         // Resize field frame tightly around actual glyph metrics (4pt symmetric vertical & horizontal padding)
-        let sample = field.stringValue.isEmpty ? "输入标注文字…" : field.stringValue
+        let placeholder = L10n.text("输入标注文字…", "Type annotation…", language: activeEditor?.language ?? .zhHans)
+        let sample = field.stringValue.isEmpty ? placeholder : field.stringValue
         let measured = NSAttributedString(string: sample, attributes: attrs).size()
         var frame = field.frame
         frame.size.height = max(24, ceil(measured.height) + 8)
@@ -189,7 +190,8 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
                 includeShadow: false
             )
             textView.typingAttributes = attrs
-            let sample = field.stringValue.isEmpty ? "输入标注文字…" : field.stringValue
+            let placeholder = L10n.text("输入标注文字…", "Type annotation…", language: editor.language)
+            let sample = field.stringValue.isEmpty ? placeholder : field.stringValue
             let measured = NSAttributedString(string: sample, attributes: attrs).size()
             var frame = field.frame
             frame.size.width = min(inlineTextMaxWidth, max(120, ceil(measured.width) + 20))

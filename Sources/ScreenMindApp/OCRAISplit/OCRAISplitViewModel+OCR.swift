@@ -58,22 +58,23 @@ extension OCRAISplitViewModel {
     // MARK: - Left OCR Toolbar Actions
 
     func toggleMergeLineBreaks() {
+        let lang = settings.language
         if isLineBreakMerged, let snapshot = preMergeTextSnapshot {
             ocrText = snapshot
             preMergeTextSnapshot = nil
             isLineBreakMerged = false
-            ToastHUD.shared.show("已恢复原始换行", systemImage: "arrow.uturn.backward", palette: palette)
+            ToastHUD.shared.show(L10n.text("已恢复原始换行", "Restored original line breaks", language: lang), systemImage: "arrow.uturn.backward", palette: palette)
         } else {
             preMergeTextSnapshot = ocrText
             ocrText = OCRTextProcessor.mergeParagraphLineBreaks(ocrText)
             isLineBreakMerged = true
-            ToastHUD.shared.show("已智能合并段落断行", systemImage: "text.alignleft", palette: palette)
+            ToastHUD.shared.show(L10n.text("已智能合并段落断行", "Merged paragraph line breaks", language: lang), systemImage: "text.alignleft", palette: palette)
         }
     }
 
     func cleanExtraWhitespace() {
         ocrText = OCRTextProcessor.cleanExtraWhitespace(ocrText)
-        ToastHUD.shared.show("已清理多余空格", systemImage: "wand.and.rays", palette: palette)
+        ToastHUD.shared.show(L10n.text("已清理多余空格", "Cleaned extra whitespace", language: settings.language), systemImage: "wand.and.rays", palette: palette)
     }
 
     func cycleFontSize() {
@@ -126,7 +127,7 @@ extension OCRAISplitViewModel {
     func openBuiltInSearch(_ engine: BuiltInSearchEngine) {
         let query = currentSearchKeyword()
         guard let url = OCRTextProcessor.buildSearchURL(query: query, engine: engine) else {
-            ToastHUD.shared.show("无可搜索关键词", systemImage: "magnifyingglass", palette: palette)
+            ToastHUD.shared.show(L10n.text("无可搜索关键词", "No search keyword selected", language: settings.language), systemImage: "magnifyingglass", palette: palette)
             return
         }
         NSWorkspace.shared.open(url)
@@ -135,7 +136,7 @@ extension OCRAISplitViewModel {
     func openCustomSearch(_ template: CustomSearchEngineTemplate) {
         let query = currentSearchKeyword()
         guard let url = OCRTextProcessor.buildSearchURL(query: query, customEngine: template) else {
-            ToastHUD.shared.show("自定义搜索模板格式无效", systemImage: "exclamationmark.triangle", palette: palette)
+            ToastHUD.shared.show(L10n.text("自定义搜索模板格式无效", "Invalid custom search URL template", language: settings.language), systemImage: "exclamationmark.triangle", palette: palette)
             return
         }
         NSWorkspace.shared.open(url)
@@ -154,7 +155,7 @@ extension OCRAISplitViewModel {
         ocrText = initialRawOCRText
         isLineBreakMerged = false
         preMergeTextSnapshot = nil
-        ToastHUD.shared.show("已还原初始识别原文", systemImage: "arrow.uturn.backward", palette: palette)
+        ToastHUD.shared.show(L10n.text("已还原初始识别原文", "Restored original OCR text", language: settings.language), systemImage: "arrow.uturn.backward", palette: palette)
     }
 
     func sendToRightTranslation() {
@@ -194,9 +195,17 @@ extension OCRAISplitViewModel {
                 return
             }
             try ocrText.write(to: targetURL, atomically: true, encoding: .utf8)
-            ToastHUD.shared.show("已导出 \(targetURL.lastPathComponent)", systemImage: "square.and.arrow.down", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("已导出 \(targetURL.lastPathComponent)", "Exported \(targetURL.lastPathComponent)", language: settings.language),
+                systemImage: "square.and.arrow.down",
+                palette: palette
+            )
         } catch {
-            ToastHUD.shared.show("导出失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", language: settings.language),
+                systemImage: "exclamationmark.triangle",
+                palette: palette
+            )
         }
     }
 

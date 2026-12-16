@@ -35,7 +35,7 @@ struct RecordingExportPaneView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     .buttonStyle(.plain)
                 }
@@ -170,17 +170,17 @@ struct RecordingExportPaneView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.badge.minus")
                         .font(.system(size: 13))
-                        .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.statusDangerHex) : Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.statusDangerHex) : palette.textSecondaryColor)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("删除已导出的 GIF / 视频", "Trash Last Exported File", language: lang))
                             .font(.system(size: 11.8, weight: .medium))
-                            .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.textPrimaryHex) : palette.textSecondaryColor)
                         Text(
                             viewModel.lastExportedURL?.lastPathComponent
                                 ?? L10n.text("本次会话尚未导出成品文件", "No exported file in this session yet", language: lang)
                         )
                         .font(.system(size: 10.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .lineLimit(1)
                     }
                     Spacer()
@@ -205,7 +205,7 @@ struct RecordingExportPaneView: View {
                             .foregroundStyle(Color(hex: palette.statusDangerHex))
                         Text(L10n.text("将原始录屏移入废纸篓并返回选区", "Move master clip to Trash & return to setup", language: lang))
                             .font(.system(size: 10.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     Spacer()
                 }
@@ -239,7 +239,7 @@ struct RecordingExportPaneView: View {
                         : L10n.text("VideoToolbox 硬编", "VideoToolbox HW", language: lang)
                 )
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
             }
 
             if viewModel.studioMode == .gif {
@@ -379,7 +379,7 @@ struct RecordingExportPaneView: View {
                 Spacer()
                 Text(L10n.text("实时预览", "Live Preview", language: lang))
                     .font(.system(size: 11))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
 
             // Row 1: 4 compact rounded backdrop swatches right-aligned (Prototype Image 2)
@@ -408,7 +408,7 @@ struct RecordingExportPaneView: View {
 
                     Text("\(Int(viewModel.beautifyOptions.effectivePadding))px")
                         .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 34, alignment: .trailing)
                 }
             }
@@ -487,7 +487,7 @@ struct RecordingExportPaneView: View {
             .frame(width: 28, height: 22)
             .overlay(
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .stroke(Color.black.opacity(0.14), lineWidth: 0.8)
+                    .stroke(palette.cardBorderColor, lineWidth: 0.8)
             )
             .padding(2)
             .overlay(
@@ -574,9 +574,24 @@ struct RecordingExportPaneView: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             if viewModel.isExporting {
-                ProgressView(value: viewModel.exportProgress)
-                    .progressViewStyle(.linear)
-                    .tint(palette.accentPrimaryColor)
+                HStack(spacing: 8) {
+                    ProgressView(value: viewModel.exportProgress)
+                        .progressViewStyle(.linear)
+                        .tint(palette.accentPrimaryColor)
+                    Button {
+                        viewModel.cancelActiveExport()
+                    } label: {
+                        Text(L10n.text("取消", "Cancel", language: lang))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(palette.statusDangerColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(palette.statusDangerColor.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .darkTooltip(L10n.text("中止当前导出任务", "Cancel active export", language: lang), edge: .top, alignment: .trailing)
+                }
             }
 
             // Dual Primary Action Buttons (`复制 MP4` + `[⬇ 导出 MP4 文件 | ⌄]`)

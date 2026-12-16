@@ -64,7 +64,12 @@ extension PinnedImagePanel {
         if isInlineEditing { exitInlineEditing(commit: true) }
         transformState.isThumbnailMode.toggle()
         applyGeometryUpdate(keepCenter: true)
-        showBriefHUD(transformState.isThumbnailMode ? "缩略图模式" : "\(Int((transformState.scale * 100).rounded()))%")
+        let lang = settingsProvider().language
+        showBriefHUD(
+            transformState.isThumbnailMode
+                ? L10n.text("缩略图模式", "Thumbnail Mode", language: lang)
+                : "\(Int((transformState.scale * 100).rounded()))%"
+        )
     }
 
     @objc func menuSetOpacity(_ sender: NSMenuItem) {
@@ -105,7 +110,7 @@ extension PinnedImagePanel {
         transformState.resetImageTransforms()
         alphaValue = 1.0
         rebuildTransformedImage(keepCenter: true)
-        showBriefHUD("已重置变换")
+        showBriefHUD(L10n.text("已重置变换", "Transforms Reset", language: settingsProvider().language))
     }
 
     @objc func menuNewFromClipboard() {

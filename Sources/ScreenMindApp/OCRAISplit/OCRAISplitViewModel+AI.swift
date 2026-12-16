@@ -69,17 +69,36 @@ extension OCRAISplitViewModel {
     }
 
     func toggleMCPServerForSession(_ serverName: String) {
+        let lang = coordinator.settingsStore.settings.language
         if mcpEnabledServers.contains(serverName) {
             mcpEnabledServers.remove(serverName)
+            Task { [weak self] in
+                guard let self else { return }
+                await self.coordinator.aiService.mcpManager.disconnect(serverName: serverName)
+                self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
+            }
         } else {
             mcpEnabledServers.insert(serverName)
-            Task {
+            Task { [weak self] in
+                guard let self else { return }
                 do {
-                    _ = try await coordinator.aiService.mcpManager.connect(serverName: serverName)
-                    mcpConnectionStates = await coordinator.aiService.mcpManager.allConnectionStates()
+                    _ = try await self.coordinator.aiService.mcpManager.connect(serverName: serverName)
+                    // If the user toggled this server back OFF while connect() was in-flight, immediately disconnect.
+                    if !self.mcpEnabledServers.contains(serverName) {
+                        await self.coordinator.aiService.mcpManager.disconnect(serverName: serverName)
+                    }
+                    self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
+                } catch is CancellationError {
+                    self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
                 } catch {
-                    mcpConnectionStates = await coordinator.aiService.mcpManager.allConnectionStates()
-                    ToastHUD.shared.show("MCP 连接失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                    self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
+                    if self.mcpEnabledServers.contains(serverName) {
+                        ToastHUD.shared.show(
+                            L10n.text("MCP 连接失败：\(error.localizedDescription)", "MCP connection failed: \(error.localizedDescription)", language: lang),
+                            systemImage: "exclamationmark.triangle",
+                            palette: self.palette
+                        )
+                    }
                 }
             }
         }
@@ -301,7 +320,9 @@ extension OCRAISplitViewModel {
         chatTask = Task { [weak self] in
             guard let self else { return }
             let conversationID = await self.ensurePersistedConversation(initialTitle: userPrompt, config: config)
+            guard self.chatTurnGeneration == runGen, !Task.isCancelled else { return }
             await self.persistUserMessage(conversationID: conversationID, content: userPrompt, includeImage: self.messages.count <= 2)
+            guard self.chatTurnGeneration == runGen, !Task.isCancelled else { return }
 
             for serverName in contextInput.enabledMCPServers {
                 guard self.chatTurnGeneration == runGen else { return }
@@ -500,7 +521,11 @@ extension OCRAISplitViewModel {
 
     func copyLatestAssistantReply() {
         guard let latest = messages.last(where: { $0.role == .assistant && !$0.content.isEmpty }) else {
-            ToastHUD.shared.show("暂无可复制的 AI 回答", systemImage: "doc.on.doc", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("暂无可复制的 AI 回答", "No AI response to copy yet", language: settings.language),
+                systemImage: "doc.on.doc",
+                palette: palette
+            )
             return
         }
         copyTextToSystemPasteboard(latest.content, showToast: true)
@@ -553,7 +578,11 @@ extension OCRAISplitViewModel {
                 conversations = try await coordinator.storage.listConversations(limit: 30)
             } catch {
                 AppLogger.storage.error("Failed deleting conversation: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("删除历史会话失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("删除历史会话失败：\(error.localizedDescription)", "Failed deleting conversation: \(error.localizedDescription)", language: settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
             }
         }
     }
@@ -565,7 +594,11 @@ extension OCRAISplitViewModel {
                 quickPrompts = try await coordinator.storage.listPrompts()
             } catch {
                 AppLogger.storage.error("Failed saving quick prompt: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("保存快捷指令失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("保存快捷指令失败：\(error.localizedDescription)", "Failed saving prompt: \(error.localizedDescription)", language: settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
             }
         }
     }
@@ -577,7 +610,11 @@ extension OCRAISplitViewModel {
                 quickPrompts = try await coordinator.storage.listPrompts()
             } catch {
                 AppLogger.storage.error("Failed deleting quick prompt: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("删除快捷指令失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("删除快捷指令失败：\(error.localizedDescription)", "Failed deleting prompt: \(error.localizedDescription)", language: settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
             }
         }
     }

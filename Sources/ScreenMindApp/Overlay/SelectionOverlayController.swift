@@ -93,6 +93,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         ToolbarPopupMenuHelper.dismiss()
         SystemColorPanelBridge.shared.unbind(closePanel: true)
+        editorState?.colorPopoverVisible = false
 
         toolbarPanel?.orderOut(nil)
         toolbarPanel = nil

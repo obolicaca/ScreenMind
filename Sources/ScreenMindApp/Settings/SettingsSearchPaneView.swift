@@ -116,6 +116,14 @@ struct SettingsSearchPaneView: View {
 
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
+                    title: L10n.text("默认开启 AI 联网检索", "Enable AI Web Search by Default", language: lang),
+                    subtitle: L10n.text("新开双栏问答或 ⌥⌘A 抓窗口问答时自动附带实时网页检索", "Automatically enables live web retrieval in new Split AI and ⌥⌘A sessions", language: lang),
+                    palette: palette,
+                    isOn: $settingsStore.settings.aiWebSearchEnabledByDefault
+                )
+
+                SettingsCardDivider(palette: palette)
+                SettingsToggleRow(
                     title: L10n.text("回答末尾附上来源引用角标 [1][2]", "Append Citation Footnotes [1][2]", language: lang),
                     subtitle: L10n.text("便于一键溯源查证原始文档与网页", "Makes it easy to jump back and verify original docs and web sources", language: lang),
                     palette: palette,

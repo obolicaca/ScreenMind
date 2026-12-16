@@ -72,6 +72,10 @@ final class ToastHUD {
         )
 
         targetPanel.setFrame(NSRect(origin: origin, size: size), display: true)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0
+            targetPanel.animator().alphaValue = 1.0
+        }
         targetPanel.alphaValue = 1.0
         targetPanel.orderFrontRegardless()
 

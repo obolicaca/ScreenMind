@@ -390,6 +390,7 @@ private final class RecordingRegionSetupCanvas: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var isActiveDisplay: Bool {
         state.activeDisplayID == displayID
@@ -792,7 +793,7 @@ private struct RecordingSetupToolbarView: View {
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 28)
-                    .background(Color(hex: 0xDC2626))
+                    .background(palette.dangerButtonFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
