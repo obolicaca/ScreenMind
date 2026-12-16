@@ -93,6 +93,7 @@ struct SettingsWindowView: View {
                 case .mcp: SettingsMCPPaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .ocr: ocrPane
                 case .search: SettingsSearchPaneView(coordinator: coordinator, settingsStore: settingsStore)
+                case .voice: SettingsVoicePaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .capture: captureAndRecordingPane
                 case .clipboard: SettingsClipboardPaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .hotkeys: hotkeysPane
@@ -483,9 +484,16 @@ struct SettingsWindowView: View {
                 Divider()
                 permissionRow(
                     title: "麦克风（Microphone）",
-                    subtitle: "仅在屏幕录制开启人声解说时按需使用",
+                    subtitle: "用于 AI 语音输入指令与录屏人声解说",
                     granted: coordinator.permissions.microphone,
                     kind: .microphone
+                )
+                Divider()
+                permissionRow(
+                    title: "语音识别（Speech Recognition）",
+                    subtitle: "用于 Apple 原生实时语音转文字（使用云端 Whisper 模式时可选）",
+                    granted: coordinator.permissions.speechRecognition,
+                    kind: .speechRecognition
                 )
             }
 

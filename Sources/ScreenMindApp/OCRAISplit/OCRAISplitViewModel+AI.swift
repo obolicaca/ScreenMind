@@ -121,6 +121,7 @@ extension OCRAISplitViewModel {
     }
 
     func sendCurrentComposerMessage() {
+        voiceSession.stopSilentlyWithoutRestoring()
         let prompt = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
         composerText = ""

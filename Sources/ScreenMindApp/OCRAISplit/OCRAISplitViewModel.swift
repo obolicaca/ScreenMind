@@ -211,6 +211,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var translationError: String?
 
     // MARK: - Active Streaming Tasks
+    let voiceSession = VoiceInputSession()
     var chatTask: Task<Void, Never>?
     var vlmTask: Task<Void, Never>?
     var translationTask: Task<Void, Never>?
@@ -452,7 +453,33 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         pending.resolveOnce(false)
     }
 
+    func toggleVoiceInput() {
+        let config = VoiceTranscriptionConfig.resolve(
+            settings: coordinator.settingsStore.settings,
+            keychain: coordinator.keychainStore
+        )
+        voiceSession.toggle(
+            existingDraft: composerText,
+            config: config,
+            onDraftUpdate: { [weak self] merged in
+                self?.composerText = merged
+            },
+            onFinalCommit: { [weak self] merged, shouldAutoSend in
+                guard let self else { return }
+                self.composerText = merged
+                self.composerFocusTrigger &+= 1
+                if shouldAutoSend && !self.isStreamingChat {
+                    self.sendCurrentComposerMessage()
+                }
+            },
+            onCancelRestore: { [weak self] originalDraft in
+                self?.composerText = originalDraft
+            }
+        )
+    }
+
     func stopAllTasks() {
+        voiceSession.cancel()
         chatTask?.cancel()
         chatTask = nil
         vlmTask?.cancel()

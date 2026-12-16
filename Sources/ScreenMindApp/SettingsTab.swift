@@ -8,6 +8,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case mcp
     case ocr
     case search
+    case voice
     case capture
     case clipboard
     case hotkeys
@@ -27,6 +28,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .mcp: L10n.text("MCP 扩展", "MCP Tools", language: language)
         case .ocr: L10n.text("OCR 与翻译", "OCR & Translate", language: language)
         case .search: L10n.text("搜索与联网", "Web Search", language: language)
+        case .voice: L10n.text("语音输入", "Voice Input", language: language)
         case .capture: L10n.text("截图与录制", "Capture & Record", language: language)
         case .clipboard: L10n.text("剪贴板", "Clipboard", language: language)
         case .hotkeys: L10n.text("快捷键", "Shortcuts", language: language)
@@ -42,6 +44,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .mcp: "point.3.connected.trianglepath.dotted"
         case .ocr: "text.viewfinder"
         case .search: "magnifyingglass"
+        case .voice: "waveform.and.mic"
         case .capture: "record.circle"
         case .clipboard: "clipboard"
         case .hotkeys: "keyboard"

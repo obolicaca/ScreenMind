@@ -34,7 +34,9 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>ScreenMind 需要访问麦克风以在录屏时录制人声。</string>
+    <string>ScreenMind 需要访问麦克风以用于 AI 语音输入指令及录屏人声解说。</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>ScreenMind 需要语音识别权限以将你的口述内容实时转为文字提问。</string>
     <key>NSScreenCaptureUsageDescription</key>
     <string>ScreenMind 需要屏幕录制权限以进行截图、窗口检测、OCR、录屏及抓取当前窗口进行 AI 问答。</string>
 </dict>

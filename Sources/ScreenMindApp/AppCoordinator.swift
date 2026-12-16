@@ -541,7 +541,8 @@ final class AppCoordinator: ObservableObject {
             permissions = PermissionSnapshot(
                 screenRecording: true,
                 accessibility: permissions.accessibility,
-                microphone: permissions.microphone
+                microphone: permissions.microphone,
+                speechRecognition: permissions.speechRecognition
             )
         }
     }

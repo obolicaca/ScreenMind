@@ -26,7 +26,8 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("CoreGraphics"),
-                .linkedFramework("Security")
+                .linkedFramework("Security"),
+                .linkedFramework("Speech")
             ]
         ),
         .target(
@@ -70,7 +71,12 @@ let package = Package(
         ),
         .target(
             name: "AIEngine",
-            dependencies: ["ScreenMindCore", "ScreenMindStorage"]
+            dependencies: ["ScreenMindCore", "ScreenMindStorage"],
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("Speech")
+            ]
         ),
         .target(
             name: "RecorderEngine",

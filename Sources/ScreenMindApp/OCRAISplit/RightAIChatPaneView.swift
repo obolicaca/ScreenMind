@@ -40,6 +40,16 @@ struct RightAIChatPaneView: View {
         .onChange(of: viewModel.composerFocusTrigger) { _, _ in
             isComposerFocused = true
         }
+        .onDisappear {
+            viewModel.voiceSession.cancel()
+        }
+        .onKeyPress(.escape) {
+            if viewModel.voiceSession.state.isBusy {
+                viewModel.voiceSession.cancel()
+                return .handled
+            }
+            return .ignored
+        }
         .sheet(
             item: $viewModel.pendingApproval,
             onDismiss: { viewModel.cancelPendingApproval() }
@@ -397,6 +407,15 @@ struct RightAIChatPaneView: View {
 
     private var composerCard: some View {
         VStack(alignment: .leading, spacing: 6) {
+            VoiceRecordingBannerView(
+                session: viewModel.voiceSession,
+                palette: palette,
+                language: language,
+                onOpenSettings: { tab in
+                    viewModel.openInlineSettings(tab: tab)
+                }
+            )
+
             if !viewModel.attachedClipboardSnippets.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -460,6 +479,17 @@ struct RightAIChatPaneView: View {
                         }
                     }
                     .padding(.vertical, 4)
+
+                VoiceMicButton(
+                    session: viewModel.voiceSession,
+                    palette: palette,
+                    language: language,
+                    buttonSize: 28,
+                    isDisabled: false,
+                    onToggle: {
+                        viewModel.toggleVoiceInput()
+                    }
+                )
 
                 if viewModel.isStreamingChat {
                     Button {

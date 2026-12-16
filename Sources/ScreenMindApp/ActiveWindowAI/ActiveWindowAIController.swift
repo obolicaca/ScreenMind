@@ -48,6 +48,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
 
     func close() {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        viewModel.voiceSession.cancel()
         viewModel.stopStreaming()
         panel?.orderOut(nil)
     }
@@ -114,6 +115,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        viewModel.voiceSession.cancel()
         viewModel.stopStreaming()
     }
 }
@@ -133,6 +135,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
     @Published var statusHint: String?
     @Published var pendingApproval: PendingMCPApproval?
 
+    let voiceSession = VoiceInputSession()
     private var streamTask: Task<Void, Never>?
 
     var onClose: (() -> Void)?
@@ -144,6 +147,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
     }
 
     func load(asset: CapturedImageAsset, ocrResult: OCRResult?, sourceAppName: String) {
+        voiceSession.cancel()
         stopStreaming()
         self.asset = asset
         self.pngData = asset.pngData()
@@ -167,7 +171,32 @@ final class ActiveWindowAIViewModel: ObservableObject {
         sendCurrentInput()
     }
 
+    func toggleVoiceInput() {
+        let config = VoiceTranscriptionConfig.resolve(
+            settings: coordinator.settingsStore.settings,
+            keychain: coordinator.keychainStore
+        )
+        voiceSession.toggle(
+            existingDraft: inputText,
+            config: config,
+            onDraftUpdate: { [weak self] merged in
+                self?.inputText = merged
+            },
+            onFinalCommit: { [weak self] merged, shouldAutoSend in
+                guard let self else { return }
+                self.inputText = merged
+                if shouldAutoSend && !self.isStreaming {
+                    self.sendCurrentInput()
+                }
+            },
+            onCancelRestore: { [weak self] originalDraft in
+                self?.inputText = originalDraft
+            }
+        )
+    }
+
     func sendCurrentInput() {
+        voiceSession.stopSilentlyWithoutRestoring()
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         inputText = ""
@@ -190,6 +219,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
 
     func expandToSplitWindow() {
         guard let asset else { return }
+        voiceSession.cancel()
         stopStreaming()
         let finalized = messages.map { msg -> ChatDisplayMessage in
             var copy = msg
@@ -381,6 +411,10 @@ private struct ActiveWindowAIPanelView: View {
         settingsStore.settings.theme.palette
     }
 
+    private var language: AppLanguage {
+        settingsStore.settings.language
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -527,60 +561,89 @@ private struct ActiveWindowAIPanelView: View {
 
             Divider()
 
-            HStack(spacing: 7) {
-                Button {
-                    viewModel.copyLatestAnswer()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(.plain)
-                .darkTooltip("复制最新回答", edge: .top)
-                .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
+            VStack(spacing: 0) {
+                VoiceRecordingBannerView(
+                    session: viewModel.voiceSession,
+                    palette: palette,
+                    language: language,
+                    onOpenSettings: { tab in
+                        coordinator.openSettings(tab: tab)
+                    }
+                )
 
-                TextField("针对当前窗口继续提问…（回车发送）", text: $viewModel.inputText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
-                    .onSubmit {
-                        if !viewModel.isStreaming {
-                            viewModel.sendCurrentInput()
+                HStack(spacing: 7) {
+                    Button {
+                        viewModel.copyLatestAnswer()
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .darkTooltip("复制最新回答", edge: .top)
+                    .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
+
+                    TextField("针对当前窗口继续提问…（回车发送）", text: $viewModel.inputText)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .onSubmit {
+                            if !viewModel.isStreaming {
+                                viewModel.sendCurrentInput()
+                            }
                         }
-                    }
 
-                if viewModel.isStreaming {
-                    Button {
-                        viewModel.stopStreaming()
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
-                            .background(Color(hex: palette.statusDangerHex))
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
+                    VoiceMicButton(
+                        session: viewModel.voiceSession,
+                        palette: palette,
+                        language: language,
+                        buttonSize: 26,
+                        isDisabled: false,
+                        onToggle: {
+                            viewModel.toggleVoiceInput()
+                        }
+                    )
+
+                    if viewModel.isStreaming {
+                        Button {
+                            viewModel.stopStreaming()
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 26, height: 26)
+                                .background(Color(hex: palette.statusDangerHex))
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip("停止生成", edge: .top)
+                    } else {
+                        Button {
+                            viewModel.sendCurrentInput()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 26, height: 26)
+                                .background(Color(hex: palette.accentPrimaryHex))
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .darkTooltip("发送提问 (↵)", edge: .top)
                     }
-                    .buttonStyle(.plain)
-                    .darkTooltip("停止生成", edge: .top)
-                } else {
-                    Button {
-                        viewModel.sendCurrentInput()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 26, height: 26)
-                            .background(Color(hex: palette.accentPrimaryHex))
-                            .clipShape(RoundedRectangle(cornerRadius: 7))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .darkTooltip("发送提问 (↵)", edge: .top)
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
             .background(Color(hex: palette.bgWindowHex))
+            .onKeyPress(.escape) {
+                if viewModel.voiceSession.state.isBusy {
+                    viewModel.voiceSession.cancel()
+                    return .handled
+                }
+                return .ignored
+            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .sheet(

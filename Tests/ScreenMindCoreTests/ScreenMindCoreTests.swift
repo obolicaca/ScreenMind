@@ -47,11 +47,18 @@ struct ScreenMindCoreTests {
         #expect(decoded.splitWindowWidth == 1080)
         #expect(decoded.customSearchEngines.isEmpty)
         #expect(decoded.searxngBaseURL == "http://127.0.0.1:8080")
+        #expect(decoded.voiceInputEngine == .appleSpeech)
+        #expect(decoded.voiceInputLocaleID == "zh-CN")
+        #expect(decoded.voiceAutoSendAfterRecognition == false)
+        #expect(decoded.voiceAutoStopSilenceSeconds == 2.5)
+        #expect(decoded.voiceWhisperReuseAIProvider == true)
+        #expect(decoded.voiceWhisperModelName == "whisper-1")
     }
 
     @Test("Keychain secret key names isolate MCP tokens and per-variable env secrets")
     func secretKeyNamespaces() {
         #expect(SecretKey.aiProviderAPIKey(providerID: "openAICompatible").accountName == "ai.provider.openAICompatible")
+        #expect(SecretKey.voiceAPIKey.accountName == "voice.transcription.apiKey")
         #expect(SecretKey.mcpToken(serverName: "github").accountName == "mcp.server.github")
         #expect(SecretKey.mcpEnvSecret(serverName: "github", keyName: "GITHUB_TOKEN").accountName == "mcp.server.github.env.GITHUB_TOKEN")
     }
