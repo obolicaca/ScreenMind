@@ -37,7 +37,7 @@ ScreenMind/
 │   │   ├── Settings/                # 分模块设置子页（大模型 / MCP 扩展 / 搜索与联网 / 剪贴板与隐私）
 │   │   ├── Shared/                  # 跨页面共享 UI（NativeMarkdownView、ChatBubbleView、FloatingDarkTooltip、ToastHUD、AnnotationCanvasInteractor）
 │   │   └── SuperClipboard/          # 超级剪贴板 480pt↔960pt 浮窗、Maccy 来源卡与多选 AI 联动（⇧⌘V）
-│   ├── ScreenMindCore/              # 跨模块共享：领域模型、主题 Token、几何数学与 UI 契约、日志、错误、权限、Keychain、全局热键、导出
+│   ├── ScreenMindCore/              # 跨模块共享：领域模型、主题 Token、中英本地化（AppLocalization）、几何数学与 UI 契约、日志、错误、权限、Keychain、全局热键、导出
 │   ├── ScreenMindStorage/           # 本地存储：SQLite3 WAL + FTS5（含剪贴板筛选与孤立媒体清扫）、Migrations/ 与媒体文件托管
 │   ├── CaptureEngine/               # 截图与贴图引擎（Capture/ 快照与变换 + Annotation/ 矢量标注与渲染）
 │   ├── OCREngine/                   # 100% 离线 Apple Vision 本地 OCR 与纯函数文本清洗/划词搜索管线
@@ -45,9 +45,11 @@ ScreenMind/
 │   ├── AIEngine/                    # Pi 风格纯 Swift 6 AI Harness（Models/ + Providers/ + Search/ + MCP/ + Agent/）
 │   └── RecorderEngine/              # ScreenCaptureKit 录屏、音频采集、MP4/GIF 编码
 │
-├── Resources/                       # 应用打包资源（Info.plist、权限声明与图标）
-│   ├── Info.plist                   # LSUIElement=true、AppIcon 与系统权限说明文案
+├── Resources/                       # 应用打包资源（Info.plist、权限声明、本地化包与图标）
+│   ├── Info.plist                   # LSUIElement=true、AppIcon、中英本地化声明与系统权限说明文案
 │   ├── ScreenMind.entitlements      # 非沙盒权限声明
+│   ├── zh-Hans.lproj/               # 简体中文本地化资源包（Localizable.strings）
+│   ├── en.lproj/                    # 英文本地化资源包（Localizable.strings）
 │   └── Assets/                      # 应用图标资源（AppIcon.icns）
 │
 ├── Tests/                           # 正式自动化测试（SwiftPM Test Target，基于 Swift Testing）

@@ -13,8 +13,9 @@
     - 彻底消除截图与贴图编辑悬浮工具条底部多余灰影（关闭 `FloatingToolbarPanel.hasShadow` 并移除主条与二级参数条 `.shadow(...)`）；
     - 统一贴图按 `Space` 原地编辑与截图选区为完全一致的 4 组双层工具条，补齐先合成新标注再执行克隆贴图、录屏区域交接、OCR、AI、双模式保存（含快捷键 `⌘S`/`⇧⌘S`）与复制（`⌘C`）；
     - 新增全局零裁切炭黑悬浮 Tooltip 组件（`FloatingTooltipLayoutMath` + `ThemePalette` 提示色 Token + `FloatingDarkTooltipPresenter`），全覆盖双栏 OCR/AI/翻译、截图选区、贴图编辑、抓窗口 AI 与超级剪贴板全图标按钮；
-    - 修复双栏 OCR 左栏「代码块等宽视图（`</>`）」零宽容器空白渲染缺陷（`OCRTextContainerSpec` + `AutoSizingOCRScrollView`）。
-  - 自动化测试：新增 `ClipboardEngineTests` 目标，全套 Swift Testing 回归用例扩充至 **101/101 通过（24 Suites）**（含真实离线 Apple Vision 合成中英文 PNG 入库并 FTS5 搜出验证）。
+    - 修复双栏 OCR 左栏「代码块等宽视图（`</>`）」零宽容器空白渲染缺陷（`OCRTextContainerSpec` + `AutoSizingOCRScrollView`）；
+    - **实机反馈体验增强与中英本地化**：OCR 左栏工具条新增直达超级剪贴板按钮、截图 OCR 默认展开「原始截图对照」抽屉（上图下文）、双栏顶栏右侧新增 `[◫]`（`⌘I`）右侧栏展开/收起切换、新增 `AppLocalization` + `Resources/{zh-Hans,en}.lproj` 本地化包与 `LocalizedOCRTextView` 简洁中文/双语右键菜单（支持设置页实时切换简体中文 / English），并修复遗留翻译目标语言设置项（`"英文"` → `"English"`）导致的下拉框空白。
+  - 自动化测试：新增 `ClipboardEngineTests` 目标，全套 Swift Testing 回归用例扩充至 **103/103 通过（24 Suites）**（含真实离线 Apple Vision 合成中英文 PNG 入库并 FTS5 搜出验证、双栏收起几何与语种归一化单测）。
 - **Phase 2C + Phase 4 / 子 PRD 03 完整闭环（双栏 OCR、Pi 风格纯 Swift 6 多模态 AI 问答、翻译对照、联网检索、零依赖原生 MCP 与抓窗口问 AI）**：
   - `ScreenMindCore` & `ScreenMindStorage`：落地 `#if DEBUG` 与 `Release` 默认端点隔离（ADR-0004）、服务商独立 URL/模型记忆、Keychain MCP 环境变量密钥、`SplitPaneLayoutMath` 共享双栏布局数学；落地 SQLite3 WAL + `PRAGMA user_version` v1 线性迁移（5 张完整表 + FTS5 `trigram` 同步触发器 + 4 条内置快捷指令种子 + `media/ai/` 级联清理）。
   - `OCREngine`：移除 VLM 网络耦合保持 100% 离线（ADR-0003）；实现 Apple Vision（`VNRecognizeTextRequest` `.accurate` 中/繁/英/日/韩自动识别）与纯函数 `OCRTextProcessor`（智能段落断行合并与恢复、空白清理、关键词提取及 7 大内置+自定义搜索引擎 URL 模板构造）。
