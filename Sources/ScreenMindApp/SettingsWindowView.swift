@@ -1005,7 +1005,7 @@ private struct ThemeMiniCard: View {
                     .fill(Color.white.opacity(0.14))
                     .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color(hex: 0x4CC2FF, opacity: 0.88), lineWidth: 0.9))
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(readingMode == .pureGlass ? Color(hex: 0x222C29, opacity: 0.48) : Color(hex: 0xF6FBF3, opacity: 0.92))
+                    .fill(readingMode == .pureGlass ? Color(hex: 0x1A2321, opacity: 0.34) : Color(hex: 0xF8FAFC, opacity: 0.92))
                     .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(readingMode == .pureGlass ? 0.36 : 0.88), lineWidth: 0.8))
             }
             .frame(height: 18)

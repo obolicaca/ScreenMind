@@ -172,7 +172,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
     // 1. 外观与主题
     public var theme: AppTheme = .appleMonochrome
-    public var liquidCrystalReadingMode: GlassReadingSurfaceMode = .ivoryCard
+    public var liquidCrystalReadingMode: GlassReadingSurfaceMode = .pureGlass
     public var language: AppLanguage = .zhHans
     public var syncIconWithTheme: Bool = true
     public var launchAtLogin: Bool = true

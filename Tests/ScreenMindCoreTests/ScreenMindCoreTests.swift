@@ -394,34 +394,36 @@ struct ScreenMindCoreTests {
             #expect(theme.localizedSummary(for: .zhHans) != theme.localizedSummary(for: .en))
         }
 
-        #expect(GlassReadingSurfaceMode.allCases == [.ivoryCard, .pureGlass])
+        #expect(GlassReadingSurfaceMode.allCases == [.pureGlass, .ivoryCard])
         for mode in GlassReadingSurfaceMode.allCases {
             #expect(mode.localizedTitle(for: .zhHans) != mode.localizedTitle(for: .en))
             #expect(mode.localizedDescription(for: .zhHans) != mode.localizedDescription(for: .en))
         }
     }
 
-    @Test("Liquid Crystal reading surface toggle switches between ivory dark-ink card and pure-glass white ink cleanly")
+    @Test("Liquid Crystal reading surface toggle switches between frosted glass white ink (default) and soft white dark ink cleanly")
     func liquidCrystalReadingSurfaceModesAndContrast() {
+        let pureGlassPalette = AppTheme.liquidCrystal.palette(readingMode: .pureGlass)
+        #expect(pureGlassPalette.isGlass == true)
+        #expect(pureGlassPalette.isDarkSurface == true)
+        #expect(pureGlassPalette.isReadSurfaceDark == true)
+        #expect(pureGlassPalette.hasLuminousRim == true)
+        #expect(pureGlassPalette.readTextPrimaryHex == 0xFFFFFF)
+        #expect(pureGlassPalette.surfaceReadHex == 0x1A2321)
+        #expect(AppTheme.liquidCrystal.palette == pureGlassPalette)
+
         let ivoryPalette = AppTheme.liquidCrystal.palette(readingMode: .ivoryCard)
         #expect(ivoryPalette.isGlass == true)
         #expect(ivoryPalette.isDarkSurface == true)
         #expect(ivoryPalette.isReadSurfaceDark == false)
         #expect(ivoryPalette.hasLuminousRim == true)
-        #expect(ivoryPalette.readTextPrimaryHex == 0x1F2E27)
-        #expect(ivoryPalette.surfaceReadHex == 0xF6FBF3)
+        #expect(ivoryPalette.readTextPrimaryHex == 0x141A1F)
+        #expect(ivoryPalette.surfaceReadHex == 0xF8FAFC)
         #expect(ivoryPalette.surfaceReadAlpha >= 0.90)
-
-        let pureGlassPalette = AppTheme.liquidCrystal.palette(readingMode: .pureGlass)
-        #expect(pureGlassPalette.isGlass == true)
-        #expect(pureGlassPalette.isDarkSurface == true)
-        #expect(pureGlassPalette.isReadSurfaceDark == true)
-        #expect(pureGlassPalette.readTextPrimaryHex == 0xFFFFFF)
-        #expect(pureGlassPalette.surfaceReadHex == 0x222C29)
 
         // Contrast guard across all 5 themes & both Liquid Crystal reading modes
         // (UI accent buttons >= 3.5:1; reading & window body text >= 7.0:1 WCAG AAA)
-        let palettes: [ThemePalette] = AppTheme.allCases.map { $0.palette(readingMode: .ivoryCard) } + [pureGlassPalette]
+        let palettes: [ThemePalette] = AppTheme.allCases.map { $0.palette(readingMode: .pureGlass) } + [ivoryPalette]
         for palette in palettes {
             let accentContrast = Self.contrastRatio(palette.accentForegroundHex, palette.accentPrimaryHex)
             #expect(accentContrast >= 3.5, "Accent foreground/background contrast too low: \(accentContrast)")
@@ -436,11 +438,11 @@ struct ScreenMindCoreTests {
 
     @Test("AppSettings persists all 5 themes and Liquid Crystal reading mode while staying compatible with legacy JSON")
     func fiveThemesSettingsPersistenceAndLegacyDecode() throws {
-        // Legacy JSON missing `liquidCrystalReadingMode` defaults cleanly to `.ivoryCard`
+        // Legacy JSON missing `liquidCrystalReadingMode` defaults cleanly to `.pureGlass`
         let legacyJSON = Data("{\"theme\":\"apple_monochrome\"}".utf8)
         let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
         #expect(decodedLegacy.theme == .appleMonochrome)
-        #expect(decodedLegacy.liquidCrystalReadingMode == .ivoryCard)
+        #expect(decodedLegacy.liquidCrystalReadingMode == .pureGlass)
         #expect(decodedLegacy.resolvedPalette == AppTheme.appleMonochrome.palette)
 
         // Round-trip all 5 themes & reading modes

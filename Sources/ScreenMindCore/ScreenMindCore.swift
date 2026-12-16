@@ -21,8 +21,8 @@ public enum AppConstants {
 // MARK: - Five-Theme System (2 Classic Solid + 3 Liquid Glass & Frosted Series)
 
 public enum GlassReadingSurfaceMode: String, CaseIterable, Codable, Sendable, Identifiable {
-    case ivoryCard = "ivory_card"
     case pureGlass = "pure_glass"
+    case ivoryCard = "ivory_card"
 
     public var id: String { rawValue }
 
@@ -32,19 +32,19 @@ public enum GlassReadingSurfaceMode: String, CaseIterable, Codable, Sendable, Id
 
     public func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .ivoryCard:
-            L10n.text("柔白卡", "Ivory Card", language: language)
         case .pureGlass:
-            L10n.text("全透白字", "Pure Glass", language: language)
+            L10n.text("毛玻璃", "Frosted Glass", language: language)
+        case .ivoryCard:
+            L10n.text("柔白卡", "Soft White", language: language)
         }
     }
 
     public func localizedDescription(for language: AppLanguage) -> String {
         switch self {
-        case .ivoryCard:
-            L10n.text("OCR 与 AI 长文内嵌高对比柔白磨砂阅读卡，任意壁纸清晰护眼", "Soft ivory reading surface for OCR & AI content on any wallpaper", language: language)
         case .pureGlass:
-            L10n.text("正文区保持烟雾通透玻璃配亮白字，适合深色或纯色壁纸", "Translucent smoky glass with crisp white ink for dark wallpapers", language: language)
+            L10n.text("OCR、翻译与 AI 正文区统一采用通透烟雾毛玻璃配亮白字", "Unified translucent smoked frosted glass with crisp white ink for OCR, translation & AI", language: language)
+        case .ivoryCard:
+            L10n.text("OCR 与 AI 长文内嵌高对比柔白磨砂阅读卡，任意壁纸清晰护眼", "Soft neutral white reading surface for OCR & AI content on any wallpaper", language: language)
         }
     }
 }
@@ -155,7 +155,7 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 
     public var palette: ThemePalette {
-        palette(readingMode: .ivoryCard)
+        palette(readingMode: .pureGlass)
     }
 
     public func palette(readingMode: GlassReadingSurfaceMode) -> ThemePalette {
@@ -311,21 +311,21 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 controlFillAlpha: 0.30,
                 controlActiveHex: 0xFFFFFF,
                 controlActiveAlpha: 0.22,
-                surfaceReadHex: isPureGlass ? 0x222C29 : 0xF6FBF3,
-                surfaceReadAlpha: isPureGlass ? 0.44 : 0.92,
+                surfaceReadHex: isPureGlass ? 0x1A2321 : 0xF8FAFC,
+                surfaceReadAlpha: isPureGlass ? 0.30 : 0.92,
                 surfaceReadBorderHex: 0xFFFFFF,
-                surfaceReadBorderAlpha: isPureGlass ? 0.34 : 0.92,
-                readTextPrimaryHex: isPureGlass ? 0xFFFFFF : 0x1F2E27,
-                readTextSecondaryHex: isPureGlass ? 0xFFFFFF : 0x485E53,
+                surfaceReadBorderAlpha: isPureGlass ? 0.32 : 0.92,
+                readTextPrimaryHex: isPureGlass ? 0xFFFFFF : 0x141A1F,
+                readTextSecondaryHex: isPureGlass ? 0xFFFFFF : 0x4D5964,
                 readTextSecondaryAlpha: isPureGlass ? 0.88 : 1.0,
-                codeBlockHex: isPureGlass ? 0x101816 : 0xEBF3EA,
-                codeBlockAlpha: isPureGlass ? 0.56 : 0.94,
+                codeBlockHex: isPureGlass ? 0x101816 : 0xEEF2F6,
+                codeBlockAlpha: isPureGlass ? 0.44 : 0.94,
                 bubbleUserHex: 0x38BDF8,
                 bubbleUserAlpha: 0.28,
                 bubbleUserTextHex: 0xFFFFFF,
-                bubbleAIHex: isPureGlass ? 0x222C29 : 0xF6FBF3,
-                bubbleAIAlpha: isPureGlass ? 0.44 : 0.92,
-                bubbleAITextHex: isPureGlass ? 0xFFFFFF : 0x1F2E27,
+                bubbleAIHex: isPureGlass ? 0x1A2321 : 0xF8FAFC,
+                bubbleAIAlpha: isPureGlass ? 0.32 : 0.92,
+                bubbleAITextHex: isPureGlass ? 0xFFFFFF : 0x141A1F,
                 accentForegroundHex: 0x081824,
                 accentSoftAlpha: 0.26,
                 borderOuterHex: 0xFFFFFF,
