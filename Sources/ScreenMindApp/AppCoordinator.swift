@@ -237,6 +237,11 @@ final class AppCoordinator: ObservableObject {
         pinWindowManager.onRequestAIAsset = { [weak self] asset in
             self?.routeAssetToAI(asset)
         }
+
+        pinWindowManager.onRequestRecordRegion = { [weak self] region in
+            self?.captureService.saveLastRegion(region)
+            self?.routeRegionToRecorder(region)
+        }
     }
 
     private func startCaptureSession(mode: SelectionOverlayMode) {

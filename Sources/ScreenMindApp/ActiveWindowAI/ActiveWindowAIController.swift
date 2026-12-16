@@ -416,7 +416,7 @@ private struct ActiveWindowAIPanelView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help("无损携带当前窗口截图、OCR 与全部历史消息进入 1080pt 双栏工作台")
+                .darkTooltip("无损携带当前窗口截图、OCR 与全部历史消息进入双栏工作台", edge: .bottom)
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
@@ -535,7 +535,7 @@ private struct ActiveWindowAIPanelView: View {
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
-                .help("复制最新回答")
+                .darkTooltip("复制最新回答", edge: .top)
                 .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
 
                 TextField("针对当前窗口继续提问…（回车发送）", text: $viewModel.inputText)
@@ -559,6 +559,7 @@ private struct ActiveWindowAIPanelView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7))
                     }
                     .buttonStyle(.plain)
+                    .darkTooltip("停止生成", edge: .top)
                 } else {
                     Button {
                         viewModel.sendCurrentInput()
@@ -572,6 +573,7 @@ private struct ActiveWindowAIPanelView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .darkTooltip("发送提问 (↵)", edge: .top)
                 }
             }
             .padding(.horizontal, 10)

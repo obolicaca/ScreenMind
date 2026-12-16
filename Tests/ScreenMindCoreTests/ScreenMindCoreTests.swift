@@ -125,4 +125,79 @@ struct ScreenMindCoreTests {
         let none = PermissionSnapshot(screenRecording: false, accessibility: true, microphone: true)
         #expect(none.isCaptureReady == false)
     }
+
+    @Test("FloatingTooltipLayoutMath centers on anchor, clamps at screen edges, and flips vertically when cramped")
+    func floatingTooltipPlacementAndClamping() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let tipSize = CGSize(width: 140, height: 26)
+
+        // Centered below top toolbar button
+        let topAnchor = CGRect(x: 700, y: 830, width: 28, height: 28)
+        let below = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: topAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(below.resolvedEdge == .bottom)
+        #expect(abs(below.frame.midX - topAnchor.midX) <= 1.0)
+        #expect(below.frame.maxY <= topAnchor.minY)
+
+        // Right-edge button clamps inside right screen margin
+        let rightEdgeAnchor = CGRect(x: 1404, y: 830, width: 28, height: 28)
+        let clampedRight = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: rightEdgeAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(clampedRight.frame.maxX <= screen.maxX - FloatingTooltipLayoutMath.screenMargin)
+
+        // Bottom-edge button preferring .bottom must flip up to .top
+        let bottomAnchor = CGRect(x: 500, y: 12, width: 28, height: 28)
+        let flippedUp = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: bottomAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(flippedUp.resolvedEdge == .top)
+        #expect(flippedUp.frame.minY >= bottomAnchor.maxY)
+
+        // Top-edge button preferring .top must flip down to .bottom
+        let nearTopAnchor = CGRect(x: 500, y: 874, width: 28, height: 24)
+        let flippedDown = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: nearTopAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .top,
+            visibleScreenFrame: screen
+        )
+        #expect(flippedDown.resolvedEdge == .bottom)
+        #expect(flippedDown.frame.maxY <= nearTopAnchor.minY)
+    }
+
+    @Test("AnnotationToolbarContract guarantees parity between selection overlay and pin inline edit with zero shadows")
+    func annotationToolbarParityAndZeroShadowPolicy() {
+        let overlayActions = AnnotationToolbarContract.actionIDs(for: .selectionOverlay)
+        let pinActions = AnnotationToolbarContract.actionIDs(for: .pinInlineEdit)
+        #expect(overlayActions == pinActions)
+        #expect(pinActions == [.pin, .scrollCapture, .startRecording, .ocr, .askAI, .cancel, .save, .copyOnly, .complete])
+        #expect(AnnotationToolbarContract.usesWindowShadow == false)
+        #expect(AnnotationToolbarContract.usesCardDropShadow == false)
+    }
+
+    @Test("OCRTextContainerSpec never collapses to zero width in monospace code view even when initial SwiftUI bounds are zero")
+    func ocrTextContainerSpecMonospaceNonZeroBounds() {
+        let zeroInitMono = OCRTextContainerSpec.compute(viewportSize: .zero, isMonospace: true)
+        #expect(zeroInitMono.widthTracksTextView == false)
+        #expect(zeroInitMono.horizontallyResizable == true)
+        #expect(zeroInitMono.containerSize.width >= 1_000_000)
+        #expect(zeroInitMono.minimumTextViewSize.width >= 220)
+        #expect(zeroInitMono.minimumTextViewSize.height >= 120)
+
+        let plain = OCRTextContainerSpec.compute(viewportSize: CGSize(width: 460, height: 520), isMonospace: false)
+        #expect(plain.widthTracksTextView == true)
+        #expect(plain.horizontallyResizable == false)
+        #expect(plain.containerSize.width == 460)
+    }
 }

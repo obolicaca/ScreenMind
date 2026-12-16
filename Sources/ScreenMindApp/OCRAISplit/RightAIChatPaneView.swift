@@ -165,7 +165,7 @@ struct RightAIChatPaneView: View {
             }
         }
         .buttonStyle(.plain)
-        .help("MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）")
+        .darkTooltip("MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）", edge: .bottom)
         .popover(isPresented: $showMCPPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             RightAIChatMCPPopover(viewModel: viewModel, palette: palette) {
                 showMCPPopover = false
@@ -237,7 +237,7 @@ struct RightAIChatPaneView: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize(horizontal: true, vertical: false)
-        .help("切换 AI 提供商与模型")
+        .darkTooltip("切换 AI 提供商与模型", edge: .bottom)
     }
 
     private var toolbarDivider: some View {
@@ -264,7 +264,7 @@ struct RightAIChatPaneView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(tooltip)
+        .darkTooltip(tooltip, edge: .bottom)
     }
 
     // MARK: - Conversation List Card
@@ -418,7 +418,7 @@ struct RightAIChatPaneView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .help("引用剪贴板历史（最近 5 条）")
+                .darkTooltip("引用剪贴板历史（最近 5 条）", edge: .top)
                 .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                     RightAIChatClipboardPopover(viewModel: viewModel, palette: palette) {
                         showClipboardPopover = false
@@ -449,7 +449,7 @@ struct RightAIChatPaneView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("停止生成")
+                    .darkTooltip("停止生成", edge: .top)
                 } else {
                     Button {
                         viewModel.sendCurrentComposerMessage()
@@ -467,7 +467,7 @@ struct RightAIChatPaneView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("发送追问 (↵)")
+                    .darkTooltip("发送追问 (↵)", edge: .top)
                 }
             }
             .padding(.horizontal, 9)

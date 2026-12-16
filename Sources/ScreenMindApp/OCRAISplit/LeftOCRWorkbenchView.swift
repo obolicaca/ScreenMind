@@ -207,7 +207,7 @@ struct LeftOCRWorkbenchView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil)
-            .help("AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）")
+            .darkTooltip("AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）", edge: .bottom)
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
@@ -243,7 +243,7 @@ struct LeftOCRWorkbenchView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(tooltip)
+        .darkTooltip(tooltip, edge: .bottom)
     }
 
     // MARK: - Popovers
@@ -478,7 +478,7 @@ struct LeftOCRWorkbenchView: View {
                         .foregroundStyle(Color(hex: palette.textSecondaryHex))
                 }
                 .buttonStyle(.plain)
-                .help("折叠原图")
+                .darkTooltip("折叠原图", edge: .bottom)
             }
 
             Image(nsImage: asset.makeNSImage())
@@ -586,7 +586,7 @@ struct LeftOCRWorkbenchView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!viewModel.canRestoreInitialOCRText)
-                .help("还原初始识别原文")
+                .darkTooltip("还原初始识别原文", edge: .top)
             }
             .padding(.horizontal, 12)
             .frame(height: 30)

@@ -1,6 +1,14 @@
 # Ticket 04: 修复悬浮工具条阴影、统一贴图编辑工具条、全局黑色悬浮 Tooltip 与代码块视图空白
 
-Status: ready-for-agent
+Status: resolved
+
+## Answer
+Fixed all 4 UI/UX bugs:
+1. Disabled `FloatingToolbarPanel.hasShadow` and removed `.shadow(...)` on `AnnotationToolbarView` & `AnnotationPropertyBarView` (zero bottom gray shadow).
+2. Unified `AnnotationToolbarView` so Pin `Space` inline editing displays the exact same 4 groups as screenshot selection, with full composited Pin duplicate, scroll capture toast, record region, OCR, AI, dual-mode save, copy, cancel, and save-confirm handlers.
+3. Implemented `FloatingTooltipLayoutMath` + zero-clipping top-level charcoal-black `FloatingDarkTooltipPresenter` / `.darkTooltip(_:edge:)` and wired it across OCR/AI/Translation, Screenshot Overlay, Pin Edit, and Active Window AI icon buttons.
+4. Fixed `OCRPlainTextEditor` monospace (`</>`) zero-width container bug via `OCRTextContainerSpec` + `AutoSizingOCRScrollView`.
+Verified 100/100 tests passing via `./scripts/test.sh`.
 Spec: .scratch/sub-prd-04-super-clipboard/spec.md
 Blocked by: none
 

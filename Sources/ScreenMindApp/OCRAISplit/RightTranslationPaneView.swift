@@ -42,7 +42,7 @@ struct RightTranslationPaneView: View {
                     .labelsHidden()
                     .controlSize(.small)
                     .frame(width: 88)
-                    .help("切换翻译引擎模式")
+                    .darkTooltip("切换翻译引擎模式", edge: .bottom)
 
                     Rectangle()
                         .fill(Color.black.opacity(0.08))
@@ -68,7 +68,7 @@ struct RightTranslationPaneView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("互换源语种与目标语种")
+                    .darkTooltip("互换源语种与目标语种", edge: .bottom)
 
                     Picker("", selection: $viewModel.translationTargetLanguage) {
                         ForEach(targetLanguages, id: \.self) { lang in
@@ -91,7 +91,7 @@ struct RightTranslationPaneView: View {
                     .labelsHidden()
                     .controlSize(.small)
                     .frame(width: 86)
-                    .help("翻译风格：\(viewModel.translationStyle.displayName)")
+                    .darkTooltip("翻译风格：\(viewModel.translationStyle.displayName)", edge: .bottom)
                 }
                 .padding(.vertical, 2)
             }
@@ -111,7 +111,7 @@ struct RightTranslationPaneView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.translatedText.isEmpty)
-                .help(viewModel.isSpeakingTranslation ? "停止朗读译文" : "朗读译文")
+                .darkTooltip(viewModel.isSpeakingTranslation ? "停止朗读译文" : "朗读译文", edge: .bottom)
 
                 Button {
                     viewModel.copyTranslation()
@@ -123,7 +123,7 @@ struct RightTranslationPaneView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.translatedText.isEmpty)
-                .help("复制译文")
+                .darkTooltip("复制译文", edge: .bottom)
 
                 if viewModel.isTranslating {
                     Button {
@@ -137,7 +137,7 @@ struct RightTranslationPaneView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("停止翻译")
+                    .darkTooltip("停止翻译", edge: .bottom)
                 } else {
                     Button {
                         viewModel.triggerTranslation()
@@ -150,7 +150,7 @@ struct RightTranslationPaneView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("立即同步翻译左侧原文")
+                    .darkTooltip("立即同步翻译左侧原文", edge: .bottom)
                 }
             }
         }

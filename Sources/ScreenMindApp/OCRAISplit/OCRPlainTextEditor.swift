@@ -5,7 +5,7 @@ import SwiftUI
 /// AppKit-backed editable text view for the Left OCR Workbench supporting:
 /// - exact text selection tracking (powers multi-engine selection search),
 /// - live `⌘F` find-in-page highlights and active match scrolling,
-/// - clean monospace code mode and dynamic font size scaling.
+/// - clean monospace code mode with horizontal scrolling and non-zero container sizing (`Bonus Bug 4`).
 struct OCRPlainTextEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var selectedText: String
@@ -19,15 +19,16 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+    func makeNSView(context: Context) -> AutoSizingOCRScrollView {
+        let scrollView = AutoSizingOCRScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = isMonospace
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
 
-        let textView = NSTextView()
+        let initialSpec = OCRTextContainerSpec.compute(viewportSize: scrollView.contentSize, isMonospace: isMonospace)
+        let textView = NSTextView(frame: NSRect(origin: .zero, size: initialSpec.minimumTextViewSize))
         textView.delegate = context.coordinator
         textView.isEditable = true
         textView.isSelectable = true
@@ -38,24 +39,30 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         textView.drawsBackground = false
         textView.textContainerInset = NSSize(width: 14, height: 14)
         textView.isVerticallyResizable = true
-        textView.isHorizontallyResizable = isMonospace
-        textView.autoresizingMask = [.width]
-        textView.textContainer?.widthTracksTextView = !isMonospace
+        textView.maxSize = NSSize(
+            width: OCRTextContainerSpec.unboundedExtent,
+            height: OCRTextContainerSpec.unboundedExtent
+        )
 
         scrollView.documentView = textView
+        scrollView.isMonospaceMode = isMonospace
+        scrollView.syncTextContainerLayout()
+
         applyStyling(to: textView)
         textView.string = text
+        applyStyling(to: textView)
         applyFindHighlights(to: textView)
+        textView.layoutManager?.ensureLayout(for: textView.textContainer!)
         return scrollView
     }
 
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+    func updateNSView(_ scrollView: AutoSizingOCRScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = scrollView.documentView as? NSTextView else { return }
 
+        scrollView.isMonospaceMode = isMonospace
         scrollView.hasHorizontalScroller = isMonospace
-        textView.isHorizontallyResizable = isMonospace
-        textView.textContainer?.widthTracksTextView = !isMonospace
+        scrollView.syncTextContainerLayout()
 
         if textView.string != text {
             let previousSelection = textView.selectedRange()
@@ -68,6 +75,9 @@ struct OCRPlainTextEditor: NSViewRepresentable {
 
         applyStyling(to: textView)
         applyFindHighlights(to: textView)
+        if let container = textView.textContainer {
+            textView.layoutManager?.ensureLayout(for: container)
+        }
     }
 
     private func applyStyling(to textView: NSTextView) {
@@ -154,6 +164,39 @@ struct OCRPlainTextEditor: NSViewRepresentable {
             } else if !parent.selectedText.isEmpty {
                 parent.selectedText = ""
             }
+        }
+    }
+}
+
+/// Custom `NSScrollView` ensuring the hosted `NSTextView` and its `NSTextContainer`
+/// stay non-zero sized across SwiftUI's initial zero-bounds pass and plain/monospace mode switches.
+final class AutoSizingOCRScrollView: NSScrollView {
+    var isMonospaceMode: Bool = false
+
+    override func layout() {
+        super.layout()
+        syncTextContainerLayout()
+    }
+
+    func syncTextContainerLayout() {
+        guard let textView = documentView as? NSTextView else { return }
+        let spec = OCRTextContainerSpec.compute(viewportSize: contentSize, isMonospace: isMonospaceMode)
+        textView.minSize = spec.minimumTextViewSize
+        textView.maxSize = NSSize(
+            width: OCRTextContainerSpec.unboundedExtent,
+            height: OCRTextContainerSpec.unboundedExtent
+        )
+        textView.isHorizontallyResizable = spec.horizontallyResizable
+        textView.autoresizingMask = spec.horizontallyResizable ? [] : [.width]
+        textView.textContainer?.widthTracksTextView = spec.widthTracksTextView
+        textView.textContainer?.containerSize = spec.containerSize
+
+        if textView.frame.width < spec.minimumTextViewSize.width || textView.frame.height < spec.minimumTextViewSize.height {
+            let nextWidth = max(textView.frame.width, spec.minimumTextViewSize.width)
+            let nextHeight = max(textView.frame.height, spec.minimumTextViewSize.height)
+            textView.setFrameSize(NSSize(width: nextWidth, height: nextHeight))
+        } else if !spec.horizontallyResizable && abs(textView.frame.width - spec.minimumTextViewSize.width) > 1 {
+            textView.setFrameSize(NSSize(width: spec.minimumTextViewSize.width, height: max(textView.frame.height, spec.minimumTextViewSize.height)))
         }
     }
 }

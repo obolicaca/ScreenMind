@@ -105,9 +105,8 @@ struct AnnotationPropertyBarView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.black.opacity(0.11), lineWidth: 1)
+                    .stroke(Color.black.opacity(0.14), lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
             .fixedSize()
         }
     }
@@ -153,7 +152,7 @@ struct AnnotationPropertyBarView: View {
             }
         }
         .frame(width: 68, height: 24)
-        .help(tooltip)
+        .darkTooltip(tooltip, edge: .bottom)
     }
 
     // MARK: - Shape Sub-Controls
@@ -362,7 +361,7 @@ struct AnnotationPropertyBarView: View {
             }
             .frame(width: 58, height: 22)
         }
-        .help("不透明度：\(Int((editorState.style.opacity * 100).rounded()))%")
+        .darkTooltip("不透明度：\(Int((editorState.style.opacity * 100).rounded()))%", edge: .bottom)
     }
 
     // MARK: - 5 High-Frequency Colors + Curated Palette Trigger
@@ -385,7 +384,7 @@ struct AnnotationPropertyBarView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help(color.hexString)
+                .darkTooltip("颜色 \(color.hexString)", edge: .bottom)
             }
 
             Button {
@@ -409,7 +408,7 @@ struct AnnotationPropertyBarView: View {
                 )
             }
             .buttonStyle(.plain)
-            .help("更多颜色、系统取色器与 HEX 输入")
+            .darkTooltip("更多颜色、系统取色器与 HEX 输入", edge: .bottom)
             .popover(isPresented: $editorState.colorPopoverVisible, arrowEdge: .bottom) {
                 ColorPalettePopoverView(
                     selectedColor: editorState.style.color,
@@ -448,7 +447,7 @@ struct AnnotationPropertyBarView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(help)
+        .darkTooltip(help, edge: .bottom)
     }
 }
 

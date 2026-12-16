@@ -277,7 +277,7 @@ struct OCRAISplitRootView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("偏好设置 (⌘,)")
+                    .darkTooltip("偏好设置 (⌘,)", edge: .bottom)
 
                     Button {
                         viewModel.toggleWindowPinned()
@@ -294,7 +294,7 @@ struct OCRAISplitRootView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(viewModel.isWindowPinned ? "取消窗口置顶" : "窗口置顶悬浮")
+                    .darkTooltip(viewModel.isWindowPinned ? "取消窗口置顶" : "窗口置顶悬浮", edge: .bottom)
                 }
                 .padding(.trailing, 12)
             }

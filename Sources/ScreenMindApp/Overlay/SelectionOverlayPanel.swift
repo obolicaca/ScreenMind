@@ -1,4 +1,5 @@
 import AppKit
+import ScreenMindCore
 
 /// Full-screen borderless overlay panel rendered at `.screenSaver` level across all Spaces and full-screen apps.
 @MainActor
@@ -26,6 +27,8 @@ final class SelectionOverlayPanel: NSPanel {
 }
 
 /// Borderless child panel hosting the Snipaste-style double-layer annotation toolbar.
+/// Shadow is strictly disabled (`AnnotationToolbarContract.usesWindowShadow == false`) to avoid
+/// murky clipped WindowServer halos beneath the floating toolbar (`Bug 1` & `Bug 2`).
 @MainActor
 final class FloatingToolbarPanel: NSPanel {
     init(level: NSWindow.Level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 2)) {
@@ -39,7 +42,7 @@ final class FloatingToolbarPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        hasShadow = AnnotationToolbarContract.usesWindowShadow
         hidesOnDeactivate = false
     }
 
