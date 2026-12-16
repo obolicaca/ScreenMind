@@ -27,6 +27,7 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
         viewModel.syncDefaultsFromSettings()
         viewModel.loadClip(clip)
         let win = ensureWindow()
+        installLocalKeyboardShortcuts(for: win)
         win.level = viewModel.isWindowPinned ? .floating : .normal
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -57,7 +58,7 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: rootView)
 
         let created = NSWindow(contentViewController: hosting)
-        created.title = "录屏回放与导出"
+        created.title = L10n.text("录屏回放与导出", "Recording Studio", language: coordinator.settingsStore.settings.language)
         created.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         created.titleVisibility = .hidden
         created.titlebarAppearsTransparent = true
@@ -155,8 +156,6 @@ private struct RecordingStudioRootView: View {
     @ObservedObject var viewModel: RecordingStudioViewModel
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
-
-    @State private var dragStartRatio: Double?
 
     private var palette: ThemePalette { settingsStore.settings.theme.palette }
     private var lang: AppLanguage { settingsStore.settings.language }
@@ -300,7 +299,8 @@ private struct RecordingStudioRootView: View {
     }
 
     private func splitWorkspace(totalWidth: CGFloat) -> some View {
-        let leftWidth = SplitPaneLayoutMath.leftPaneWidth(totalWidth: totalWidth, ratio: viewModel.splitRatio)
+        // Strict 50% / 50% equal-width split matching FR-03.1 & titlebar center seam
+        let leftWidth = SplitPaneLayoutMath.leftPaneWidth(totalWidth: totalWidth, ratio: SplitPaneLayoutMath.defaultRatio)
         let rightWidth = max(340, totalWidth - leftWidth - SplitPaneLayoutMath.dividerWidth)
 
         return HStack(spacing: 0) {
@@ -311,7 +311,6 @@ private struct RecordingStudioRootView: View {
             )
             .frame(width: leftWidth)
 
-            // Draggable vertical divider (double-click snaps back to strict 50% / 50%)
             ZStack {
                 Color(hex: palette.bgCanvasHex)
                 Rectangle()
@@ -319,33 +318,6 @@ private struct RecordingStudioRootView: View {
                     .frame(width: 1)
             }
             .frame(width: SplitPaneLayoutMath.dividerWidth)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
-            .onTapGesture(count: 2) {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    viewModel.splitRatio = SplitPaneLayoutMath.defaultRatio
-                }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1)
-                    .onChanged { value in
-                        if dragStartRatio == nil {
-                            dragStartRatio = viewModel.splitRatio
-                        }
-                        let start = dragStartRatio ?? SplitPaneLayoutMath.defaultRatio
-                        let usable = max(1, totalWidth - SplitPaneLayoutMath.dividerWidth)
-                        let deltaRatio = Double(value.translation.width / usable)
-                        viewModel.splitRatio = SplitPaneLayoutMath.clampedRatio(
-                            start + deltaRatio,
-                            totalWidth: totalWidth
-                        )
-                    }
-                    .onEnded { _ in
-                        dragStartRatio = nil
-                    }
-            )
 
             RecordingExportPaneView(
                 viewModel: viewModel,

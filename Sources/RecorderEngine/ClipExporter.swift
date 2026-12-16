@@ -45,7 +45,17 @@ enum ClipExporter {
         }
         compVideoTrack.preferredTransform = preferredTransform
 
-        let sourceAudioTracks = includeAudio ? ((try? await asset.loadTracks(withMediaType: .audio)) ?? []) : []
+        let sourceAudioTracks: [AVAssetTrack]
+        if includeAudio {
+            do {
+                sourceAudioTracks = try await asset.loadTracks(withMediaType: .audio)
+            } catch {
+                AppLogger.recorder.warning("Failed to load audio tracks for stitching: \(error.localizedDescription, privacy: .public)")
+                sourceAudioTracks = []
+            }
+        } else {
+            sourceAudioTracks = []
+        }
         var compAudioTracks: [(source: AVAssetTrack, dest: AVMutableCompositionTrack)] = []
         for sAudio in sourceAudioTracks {
             if let dest = composition.addMutableTrack(
@@ -363,6 +373,12 @@ private final class ExportPipelineBox: @unchecked Sendable {
             videoInput.requestMediaDataWhenReady(on: queue) { [weak self] in
                 guard let self, !self.videoFinished else { return }
                 while self.videoInput.isReadyForMoreMediaData {
+                    if self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
+                        self.videoFinished = true
+                        self.videoInput.markAsFinished()
+                        continuation.resume()
+                        return
+                    }
                     guard let sample = self.videoOutput.copyNextSampleBuffer() else {
                         self.videoFinished = true
                         self.videoInput.markAsFinished()
@@ -419,6 +435,12 @@ private final class ExportPipelineBox: @unchecked Sendable {
                       let aIn = self.audioInput,
                       let aOut = self.audioOutput else { return }
                 while aIn.isReadyForMoreMediaData {
+                    if self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
+                        self.audioFinished = true
+                        aIn.markAsFinished()
+                        continuation.resume()
+                        return
+                    }
                     guard let sample = aOut.copyNextSampleBuffer() else {
                         self.audioFinished = true
                         aIn.markAsFinished()

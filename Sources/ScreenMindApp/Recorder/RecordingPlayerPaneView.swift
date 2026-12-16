@@ -73,31 +73,32 @@ struct RecordingPlayerPaneView: View {
             return 16.0 / 9.0
         }()
 
-        return ZStack {
-            if showBeautify {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hexString: startHex), Color(hexString: endHex)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+        return NativeVideoPlayerView(player: viewModel.player)
+            .aspectRatio(aspectRatio, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: showBeautify ? 8 : 4, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: showBeautify ? 8 : 4, style: .continuous)
+                    .stroke(Color.black.opacity(showBeautify ? 0.12 : 0.08), lineWidth: 1)
+            )
+            .padding(previewPadding)
+            .background(
+                Group {
+                    if showBeautify {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [Color(hexString: startHex), Color(hexString: endHex)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                    }
+                }
+            )
+            .contentShape(Rectangle())
+            .onTapGesture {
+                viewModel.togglePlayPause()
             }
-
-            NativeVideoPlayerView(player: viewModel.player)
-                .aspectRatio(aspectRatio, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: showBeautify ? 8 : 4, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: showBeautify ? 8 : 4, style: .continuous)
-                        .stroke(Color.black.opacity(showBeautify ? 0.12 : 0.08), lineWidth: 1)
-                )
-                .padding(previewPadding)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            viewModel.togglePlayPause()
-        }
     }
 
     private var playbackControlStrip: some View {
@@ -295,33 +296,41 @@ struct RecordingFullscreenCinemaOverlay: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
 
-                // Large high-res beautified player
+                // Large high-res beautified player matching FrameBeautifier proportions
                 let opts = viewModel.beautifyOptions
                 let showBeautify = viewModel.showBeautifyPreview && opts.isEnabled
                 let (startHex, endHex) = opts.backdrop.gradientHexPair
-
-                ZStack {
-                    if showBeautify {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color(hexString: startHex), Color(hexString: endHex)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
+                let aspectRatio: CGFloat = {
+                    if let size = viewModel.clip?.pixelSize, size.height > 0 {
+                        return max(0.3, min(3.5, size.width / size.height))
                     }
+                    return 16.0 / 9.0
+                }()
 
-                    NativeVideoPlayerView(player: viewModel.player)
-                        .clipShape(RoundedRectangle(cornerRadius: showBeautify ? 10 : 6, style: .continuous))
-                        .padding(showBeautify ? min(36, opts.effectivePadding) : 0)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, 24)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    viewModel.togglePlayPause()
-                }
+                NativeVideoPlayerView(player: viewModel.player)
+                    .aspectRatio(aspectRatio, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: showBeautify ? 10 : 6, style: .continuous))
+                    .padding(showBeautify ? min(36, opts.effectivePadding) : 0)
+                    .background(
+                        Group {
+                            if showBeautify {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [Color(hexString: startHex), Color(hexString: endHex)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                            }
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 24)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        viewModel.togglePlayPause()
+                    }
 
                 // Bottom cinema scrubber & controls
                 HStack(spacing: 12) {
@@ -336,6 +345,12 @@ struct RecordingFullscreenCinemaOverlay: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .darkTooltip(
+                        viewModel.isPlaying
+                            ? L10n.text("暂停回放 (Space)", "Pause (Space)", language: lang)
+                            : L10n.text("播放回放 (Space)", "Play (Space)", language: lang),
+                        edge: .top
+                    )
 
                     Text(RecordingStudioViewModel.formatTimecode(viewModel.stitchedCurrentSeconds))
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))

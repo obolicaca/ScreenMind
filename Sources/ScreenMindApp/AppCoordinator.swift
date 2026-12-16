@@ -451,10 +451,6 @@ final class AppCoordinator: ObservableObject {
         )
     }
 
-    func routeAssetToAIForRecorder(_ asset: CapturedImageAsset) {
-        routeAssetToAI(asset)
-    }
-
     func expandActiveWindowToSplitWindow(
         asset: CapturedImageAsset,
         ocrResult: OCRResult?,

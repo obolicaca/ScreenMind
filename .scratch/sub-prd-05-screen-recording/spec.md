@@ -1,6 +1,6 @@
 # Spec: 子 PRD 05 — 区域/全屏录屏、多段剪辑拼接时间轴、GIF/视频硬件导出与 DMG 分发
 
-Status: ready-for-agent
+Status: resolved
 Spec-ID: sub-prd-05-screen-recording
 Related-PRD: docs/features/prd-screen-recording.md, docs/PRD.md, docs/features/ui-design-system.md
 Related-ADRs: ADR-0001, ADR-0003

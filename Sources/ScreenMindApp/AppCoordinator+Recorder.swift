@@ -18,6 +18,7 @@ extension AppCoordinator {
         }
         let controller = RecordingStudioWindowController(coordinator: self)
         controller.viewModel.onRequestRestartRecording = { [weak self] in
+            self?.recordingStudioControllerStorage?.viewModel.cleanupTemporaryMasterClip(excluding: nil)
             self?.recordingStudioControllerStorage?.closeWindow()
             self?.presentRecordingSetupOverlay()
         }
@@ -37,7 +38,7 @@ extension AppCoordinator {
             self?.routeAssetToOCR(asset)
         }
         controller.viewModel.onRequestAIFrame = { [weak self] asset in
-            self?.routeAssetToAIForRecorder(asset)
+            self?.routeAssetToAI(asset)
         }
         controller.viewModel.onRequestIngestExportedFile = { [weak self] url in
             guard let self else { return }
@@ -117,7 +118,8 @@ extension AppCoordinator {
                 let shouldProceed = await self.recordingHUDController.runCountdown(
                     seconds: options.countdownSeconds,
                     over: captureRect,
-                    palette: palette
+                    palette: palette,
+                    language: self.settingsStore.settings.language
                 )
                 guard shouldProceed else { return }
             }
@@ -166,7 +168,11 @@ extension AppCoordinator {
                 self.resetRecordingBannerState()
                 AppLogger.recorder.error("Unexpected recording start failure: \(error.localizedDescription, privacy: .public)")
                 ToastHUD.shared.show(
-                    "启动录屏失败：\(error.localizedDescription)",
+                    L10n.text(
+                        "启动录屏失败：\(error.localizedDescription)",
+                        "Failed to start recording: \(error.localizedDescription)",
+                        language: self.settingsStore.settings.language
+                    ),
                     systemImage: "exclamationmark.triangle",
                     palette: palette
                 )

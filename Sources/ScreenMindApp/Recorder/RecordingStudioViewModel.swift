@@ -77,12 +77,14 @@ final class RecordingStudioViewModel: ObservableObject {
         if defaultFormat == .gif {
             studioMode = .gif
         } else {
+            studioMode = .video
             videoOptions.format = defaultFormat
         }
         videoOptions.framesPerSecond = settings.defaultRecordingFPS == 30 ? 30 : 60
     }
 
     func loadClip(_ clip: RecordedClipInfo) {
+        cleanupTemporaryMasterClip(excluding: clip.fileURL)
         stopPlayback()
         self.clip = clip
         self.timeline = TimelineDocument(totalDuration: max(0.2, clip.durationSeconds))
@@ -113,6 +115,23 @@ final class RecordingStudioViewModel: ObservableObject {
             self.endObserver = nil
         }
         player.replaceCurrentItem(with: nil)
+        cleanupTemporaryMasterClip(excluding: nil)
+    }
+
+    /// Removes the temporary master `.mov` file under `/tmp/ScreenMindRecordings/` when replacing or shutting down.
+    func cleanupTemporaryMasterClip(excluding keepURL: URL?) {
+        guard let masterURL = clip?.fileURL, masterURL != keepURL else { return }
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ScreenMindRecordings", isDirectory: true).path
+        guard masterURL.path.hasPrefix(tempRoot),
+              FileManager.default.fileExists(atPath: masterURL.path) else {
+            return
+        }
+        do {
+            try FileManager.default.removeItem(at: masterURL)
+        } catch {
+            AppLogger.recorder.warning("Failed to clean up temp master clip: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: - Computed Properties
@@ -557,7 +576,11 @@ final class RecordingStudioViewModel: ObservableObject {
 
     func openRecordingDirectoryInFinder() {
         let dir = coordinator.settingsStore.settings.directoryURL(for: .recording)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            AppLogger.recorder.warning("Failed to ensure recording directory: \(error.localizedDescription, privacy: .public)")
+        }
         if let exported = lastExportedURL, FileManager.default.fileExists(atPath: exported.path) {
             NSWorkspace.shared.activateFileViewerSelecting([exported])
         } else {

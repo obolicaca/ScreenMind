@@ -100,7 +100,7 @@ struct RecordingTimelineView: View {
                                 }
                         )
 
-                    // Segment blocks
+                    // Segment blocks (single click/drag scrubs playhead smoothly in track coordinates; double-click toggles exclude)
                     ForEach(Array(viewModel.timeline.segments.enumerated()), id: \.element.id) { index, seg in
                         let startX = CGFloat(seg.startSeconds / total) * width
                         let segW = max(10, CGFloat(seg.duration / total) * width)
@@ -110,7 +110,9 @@ struct RecordingTimelineView: View {
                             index: index,
                             segment: seg,
                             width: segW,
-                            isSelected: isSelected
+                            isSelected: isSelected,
+                            trackWidth: width,
+                            totalDuration: total
                         )
                         .offset(x: startX)
                     }
@@ -121,7 +123,7 @@ struct RecordingTimelineView: View {
                         trimHandle(isEdge: true)
                             .offset(x: startX - handleHitWidth / 2.0)
                             .gesture(
-                                DragGesture(minimumDistance: 0)
+                                DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
                                     .onChanged { val in
                                         let sec = Double(min(max(0, val.location.x), width) / width) * total
                                         viewModel.timeline.trimStart(to: sec)
@@ -136,7 +138,7 @@ struct RecordingTimelineView: View {
                         trimHandle(isEdge: true)
                             .offset(x: endX - handleHitWidth / 2.0)
                             .gesture(
-                                DragGesture(minimumDistance: 0)
+                                DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
                                     .onChanged { val in
                                         let sec = Double(min(max(0, val.location.x), width) / width) * total
                                         viewModel.timeline.trimEnd(to: sec)
@@ -155,7 +157,7 @@ struct RecordingTimelineView: View {
                             trimHandle(isEdge: false)
                                 .offset(x: splitX - handleHitWidth / 2.0)
                                 .gesture(
-                                    DragGesture(minimumDistance: 0)
+                                    DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
                                         .onChanged { val in
                                             let sec = Double(min(max(0, val.location.x), width) / width) * total
                                             viewModel.timeline.moveBoundary(betweenLeftIndex: leftIdx, to: sec)
@@ -178,6 +180,7 @@ struct RecordingTimelineView: View {
                     .allowsHitTesting(false)
                     .offset(x: playheadX - 4, y: -3)
                 }
+                .coordinateSpace(name: "timelineTrack")
             }
             .frame(height: trackHeight)
 
@@ -219,7 +222,9 @@ struct RecordingTimelineView: View {
         index: Int,
         segment: TimelineSegment,
         width: CGFloat,
-        isSelected: Bool
+        isSelected: Bool,
+        trackWidth: CGFloat,
+        totalDuration: Double
     ) -> some View {
         let fillColor: Color = segment.isKept
             ? (isSelected ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgWindowHex))
@@ -260,14 +265,24 @@ struct RecordingTimelineView: View {
         .frame(width: max(8, width - 2), height: trackHeight - 6)
         .padding(.horizontal, 1)
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            viewModel.timeline.selectedSegmentID = segment.id
-            viewModel.toggleKeepSegment(id: segment.id)
-        }
-        .onTapGesture(count: 1) {
-            viewModel.timeline.selectedSegmentID = segment.id
-            viewModel.seek(toSourceSeconds: segment.startSeconds)
-        }
+        .highPriorityGesture(
+            TapGesture(count: 2).onEnded {
+                viewModel.timeline.selectedSegmentID = segment.id
+                viewModel.toggleKeepSegment(id: segment.id)
+            }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
+                .onChanged { val in
+                    isDraggingPlayhead = true
+                    viewModel.timeline.selectedSegmentID = segment.id
+                    let sec = Double(min(max(0, val.location.x), trackWidth) / trackWidth) * totalDuration
+                    viewModel.seek(toSourceSeconds: sec)
+                }
+                .onEnded { _ in
+                    isDraggingPlayhead = false
+                }
+        )
     }
 
     private func trimHandle(isEdge: Bool) -> some View {

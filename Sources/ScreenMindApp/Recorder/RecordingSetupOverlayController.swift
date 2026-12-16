@@ -173,6 +173,7 @@ final class RecordingSetupOverlayController {
                 displayFrame: screen.frame,
                 backingScale: screen.backingScaleFactor,
                 accentColor: NSColor(Color(hex: palette.accentPrimaryHex)),
+                language: settingsStore.settings.language,
                 state: setupState
             )
             canvas.onRectMutated = { [weak self] in
@@ -317,6 +318,9 @@ final class RecordingSetupOverlayController {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isPresented else { return event }
+            if let textView = NSApp.keyWindow?.firstResponder as? NSTextView, textView.hasMarkedText() {
+                return event
+            }
             if event.keyCode == 53 { // Escape
                 self.cancel()
                 return nil
@@ -354,6 +358,7 @@ private final class RecordingRegionSetupCanvas: NSView {
     private let displayFrame: CGRect
     private let backingScale: CGFloat
     private let accentColor: NSColor
+    private let language: AppLanguage
     private unowned let state: RecordingSetupState
 
     private var dragMode: DragMode = .none
@@ -367,12 +372,14 @@ private final class RecordingRegionSetupCanvas: NSView {
         displayFrame: CGRect,
         backingScale: CGFloat,
         accentColor: NSColor,
+        language: AppLanguage,
         state: RecordingSetupState
     ) {
         self.displayID = displayID
         self.displayFrame = displayFrame
         self.backingScale = backingScale
         self.accentColor = accentColor
+        self.language = language
         self.state = state
         super.init(frame: frame)
         wantsLayer = true
@@ -457,8 +464,9 @@ private final class RecordingRegionSetupCanvas: NSView {
         }
 
         // Resolution badge at top-left of selection
+        let fullPrefix = L10n.text("全屏 · ", "Full Screen · ", language: language)
         let badgeText = state.aspectPreset == .fullScreen
-            ? "全屏 · \(state.pixelDimensionsText) px"
+            ? "\(fullPrefix)\(state.pixelDimensionsText) px"
             : "\(state.pixelDimensionsText) px"
         drawResolutionBadge(text: badgeText, selectionRect: rect)
 
@@ -582,7 +590,11 @@ private final class RecordingRegionSetupCanvas: NSView {
                 r = CGRect(x: r.minX, y: newMinY, width: max(minSide, pt.x - r.minX), height: r.maxY - newMinY)
             }
             if let ratio = state.aspectPreset.aspectRatio {
-                r.size.height = max(minSide, (r.size.width / ratio).rounded())
+                if handle == .top || handle == .bottom {
+                    r.size.width = max(minSide, (r.size.height * ratio).rounded())
+                } else {
+                    r.size.height = max(minSide, (r.size.width / ratio).rounded())
+                }
             }
             applyLocalRect(clampLocalRect(r))
         }

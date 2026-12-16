@@ -54,6 +54,22 @@ struct RecorderPipelineTests {
         #expect(abs(retimer.elapsedSeconds - 5.0) < 0.0001)
     }
 
+    @Test("Simultaneous system audio and microphone tracks keep independent monotonic PTS without cross-track clamping")
+    func dualAudioTracksStayIndependent() {
+        var retimer = RecordingTimestampRetimer()
+        _ = retimer.adjustedPTS(forRawPTS: CMTime(seconds: 50.0, preferredTimescale: 600), track: .video)
+
+        // System audio arrives slightly ahead (50.6s), then mic arrives slightly earlier (50.4s)
+        let sys1 = retimer.adjustedPTS(forRawPTS: CMTime(seconds: 50.6, preferredTimescale: 600), track: .systemAudio)
+        let mic1 = retimer.adjustedPTS(forRawPTS: CMTime(seconds: 50.4, preferredTimescale: 600), track: .microphone)
+        let mic2 = retimer.adjustedPTS(forRawPTS: CMTime(seconds: 50.5, preferredTimescale: 600), track: .microphone)
+
+        #expect(abs((sys1?.seconds ?? -1) - 0.6) < 0.0001)
+        // Must NOT be clamped to 0.6s by system audio!
+        #expect(abs((mic1?.seconds ?? -1) - 0.4) < 0.0001)
+        #expect(abs((mic2?.seconds ?? -1) - 0.5) < 0.0001)
+    }
+
     @Test("RecordingRegionGeometry converts AppKit bottom-left rect to top-left display-local crop with even Retina pixels")
     func cropGeometryEvenPixelAlignment() {
         // 1512x982 Retina 2x display positioned at origin (0, 0)

@@ -11,22 +11,31 @@ import VideoToolbox
 
 // MARK: - Pure PTS Retimer (Zero A/V Drift Across Pause/Resume)
 
+public enum RecordingSampleTrack: Sendable {
+    case video
+    case systemAudio
+    case microphone
+}
+
 /// Pure monotonic timestamp retimer shared across video, system audio, and microphone tracks.
-/// Removes pause gaps identically across all tracks so resumed recordings stay tightly synced.
+/// Removes pause gaps identically across all tracks while keeping per-track monotonic PTS guards
+/// so simultaneous system audio + microphone capture never collide or drift across pauses.
 public struct RecordingTimestampRetimer: Sendable {
     public private(set) var basePTS: CMTime?
     public private(set) var isPaused: Bool = false
     private var pauseStartPTS: CMTime?
     public private(set) var accumulatedPauseDuration: CMTime = .zero
     private var lastVideoEmittedPTS: CMTime?
-    private var lastAudioEmittedPTS: CMTime?
+    private var lastSystemAudioEmittedPTS: CMTime?
+    private var lastMicAudioEmittedPTS: CMTime?
 
     public init() {}
 
     public var elapsedSeconds: Double {
         let v = lastVideoEmittedPTS?.seconds ?? 0
-        let a = lastAudioEmittedPTS?.seconds ?? 0
-        return max(0, max(v, a))
+        let sys = lastSystemAudioEmittedPTS?.seconds ?? 0
+        let mic = lastMicAudioEmittedPTS?.seconds ?? 0
+        return max(0, max(v, max(sys, mic)))
     }
 
     public mutating func setPaused(_ paused: Bool, atRawPTS rawPTS: CMTime? = nil) {
@@ -43,9 +52,14 @@ public struct RecordingTimestampRetimer: Sendable {
         }
     }
 
+    /// Convenience overload kept for video vs single-audio callers.
+    public mutating func adjustedPTS(forRawPTS rawPTS: CMTime, isVideo: Bool) -> CMTime? {
+        adjustedPTS(forRawPTS: rawPTS, track: isVideo ? .video : .systemAudio)
+    }
+
     /// Computes a zero-based, pause-gap-removed presentation timestamp for an incoming sample buffer.
     /// Returns `nil` if currently paused or if an audio frame arrives before the first video frame.
-    public mutating func adjustedPTS(forRawPTS rawPTS: CMTime, isVideo: Bool) -> CMTime? {
+    public mutating func adjustedPTS(forRawPTS rawPTS: CMTime, track: RecordingSampleTrack) -> CMTime? {
         guard rawPTS.isValid, !rawPTS.isIndefinite else { return nil }
 
         if isPaused {
@@ -64,7 +78,7 @@ public struct RecordingTimestampRetimer: Sendable {
         }
 
         if basePTS == nil {
-            guard isVideo else { return nil }
+            guard track == .video else { return nil }
             basePTS = rawPTS
         }
 
@@ -74,16 +88,22 @@ public struct RecordingTimestampRetimer: Sendable {
             adjusted = .zero
         }
 
-        if isVideo {
+        switch track {
+        case .video:
             if let last = lastVideoEmittedPTS, adjusted <= last {
                 adjusted = CMTimeAdd(last, CMTime(value: 1, timescale: 600))
             }
             lastVideoEmittedPTS = adjusted
-        } else {
-            if let last = lastAudioEmittedPTS, adjusted < last {
+        case .systemAudio:
+            if let last = lastSystemAudioEmittedPTS, adjusted < last {
                 adjusted = last
             }
-            lastAudioEmittedPTS = adjusted
+            lastSystemAudioEmittedPTS = adjusted
+        case .microphone:
+            if let last = lastMicAudioEmittedPTS, adjusted < last {
+                adjusted = last
+            }
+            lastMicAudioEmittedPTS = adjusted
         }
 
         return adjusted
@@ -215,7 +235,11 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
 
         let tempFolder = FileManager.default.temporaryDirectory
             .appendingPathComponent("ScreenMindRecordings", isDirectory: true)
-        try? FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: tempFolder, withIntermediateDirectories: true)
+        } catch {
+            AppLogger.recorder.error("Failed to create temp recording directory: \(error.localizedDescription, privacy: .public)")
+        }
         self.outputURL = tempFolder.appendingPathComponent("recording-\(UUID().uuidString).mov")
         super.init()
     }
@@ -438,12 +462,20 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
         // Probe exact container duration & audio track availability
         let asset = AVURLAsset(url: outputURL)
         let probedDuration: Double
-        if let cmDuration = try? await asset.load(.duration), cmDuration.isNumeric, cmDuration.seconds > 0.05 {
-            probedDuration = cmDuration.seconds
-        } else {
+        do {
+            let cmDuration = try await asset.load(.duration)
+            probedDuration = (cmDuration.isNumeric && cmDuration.seconds > 0.05) ? cmDuration.seconds : max(0.2, finishSnapshot.duration)
+        } catch {
+            AppLogger.recorder.warning("Failed to probe recorded clip duration: \(error.localizedDescription, privacy: .public)")
             probedDuration = max(0.2, finishSnapshot.duration)
         }
-        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+        let audioTracks: [AVAssetTrack]
+        do {
+            audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        } catch {
+            AppLogger.recorder.warning("Failed to probe recorded clip audio tracks: \(error.localizedDescription, privacy: .public)")
+            audioTracks = []
+        }
 
         return RecordedClipInfo(
             fileURL: outputURL,
@@ -514,7 +546,7 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
         }
 
         let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        guard let adjustedPTS = retimer.adjustedPTS(forRawPTS: rawPTS, isVideo: true) else {
+        guard let adjustedPTS = retimer.adjustedPTS(forRawPTS: rawPTS, track: .video) else {
             return
         }
 
@@ -550,7 +582,7 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
         }
 
         let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        guard let adjustedPTS = retimer.adjustedPTS(forRawPTS: rawPTS, isVideo: false) else {
+        guard let adjustedPTS = retimer.adjustedPTS(forRawPTS: rawPTS, track: .systemAudio) else {
             return
         }
 
@@ -581,7 +613,7 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
                 return
             }
             let rawPTS = CMSampleBufferGetPresentationTimeStamp(boxed.buffer)
-            guard let adjustedPTS = self.retimer.adjustedPTS(forRawPTS: rawPTS, isVideo: false) else {
+            guard let adjustedPTS = self.retimer.adjustedPTS(forRawPTS: rawPTS, track: .microphone) else {
                 return
             }
             if let retimed = Self.retimeSampleBuffer(boxed.buffer, to: adjustedPTS) {

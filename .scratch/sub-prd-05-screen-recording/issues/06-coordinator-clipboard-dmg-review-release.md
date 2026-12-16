@@ -1,6 +1,6 @@
 # Ticket 06: AppCoordinator 全链路闭环、剪贴板自动入库、DMG 分发、双轴 Review 与最终发布
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-05-screen-recording/spec.md
 Blocked by: 04, 05
 

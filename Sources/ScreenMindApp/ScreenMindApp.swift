@@ -106,9 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .foregroundColor: isPaused ? NSColor.systemOrange : NSColor.systemRed
             ]
             button.attributedTitle = NSAttributedString(string: " \(elapsed)", attributes: attrs)
+            let lang = coordinator.settingsStore.settings.language
             button.toolTip = isPaused
-                ? "ScreenMind 录屏已暂停（\(elapsed)）· 按 ⇧⌘R 停止"
-                : "ScreenMind 正在录屏（\(elapsed)）· 按 ⇧⌘R 停止并剪辑导出"
+                ? L10n.text("ScreenMind 录屏已暂停（\(elapsed)）· 按 ⇧⌘R 停止", "ScreenMind Recording Paused (\(elapsed)) · Press ⇧⌘R to stop", language: lang)
+                : L10n.text("ScreenMind 正在录屏（\(elapsed)）· 按 ⇧⌘R 停止并剪辑导出", "ScreenMind Recording (\(elapsed)) · Press ⇧⌘R to stop & edit", language: lang)
         } else {
             item.length = NSStatusItem.squareLength
             button.attributedTitle = NSAttributedString(string: "")

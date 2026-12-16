@@ -97,6 +97,12 @@ struct MenuBarPopoverView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .darkTooltip(
+                        coordinator.isRecordingPaused
+                            ? L10n.text("继续录制", "Resume Recording", language: lang)
+                            : L10n.text("暂停录制", "Pause Recording", language: lang),
+                        edge: .top
+                    )
 
                     Button {
                         coordinator.onClosePopover?()
@@ -111,6 +117,7 @@ struct MenuBarPopoverView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
+                    .darkTooltip(L10n.text("停止录制并打开剪辑导出工作台 (⇧⌘R)", "Stop & Open Studio (⇧⌘R)", language: lang), edge: .top, alignment: .trailing)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)

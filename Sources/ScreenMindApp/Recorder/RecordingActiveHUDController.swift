@@ -48,8 +48,6 @@ final class RecordingActiveHUDController {
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var globalKeyMonitor: Any?
-    private var countdownTask: Task<Void, Never>?
-    private var countdownCancelHandler: (() -> Void)?
 
     var onTogglePause: (() -> Void)?
     var onDiscardAndRestart: (() -> Void)?
@@ -70,12 +68,13 @@ final class RecordingActiveHUDController {
     func runCountdown(
         seconds: Int,
         over captureRect: CGRect,
-        palette: ThemePalette
+        palette: ThemePalette,
+        language: AppLanguage = .zhHans
     ) async -> Bool {
         guard seconds > 0 else { return true }
         hudState.countdownNumber = seconds
 
-        let view = CountdownBadgeView(state: hudState, palette: palette)
+        let view = CountdownBadgeView(state: hudState, palette: palette, lang: language)
         let hosting = NSHostingController(rootView: view)
         hosting.view.wantsLayer = true
         hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
@@ -102,29 +101,42 @@ final class RecordingActiveHUDController {
         panel.orderFrontRegardless()
         self.countdownPanel = panel
 
-        var cancelled = false
-        let escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        final class CancelFlag: @unchecked Sendable {
+            var isCancelled = false
+        }
+        let flag = CancelFlag()
+
+        let localEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if let textView = NSApp.keyWindow?.firstResponder as? NSTextView, textView.hasMarkedText() {
+                return event
+            }
             if event.keyCode == 53 {
-                cancelled = true
+                flag.isCancelled = true
                 return nil
             }
             return event
         }
+        let globalEscMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {
+                flag.isCancelled = true
+            }
+        }
         defer {
-            if let escMonitor { NSEvent.removeMonitor(escMonitor) }
+            if let localEscMonitor { NSEvent.removeMonitor(localEscMonitor) }
+            if let globalEscMonitor { NSEvent.removeMonitor(globalEscMonitor) }
             panel.orderOut(nil)
             self.countdownPanel = nil
         }
 
         for tick in stride(from: seconds, through: 1, by: -1) {
-            if cancelled || Task.isCancelled { return false }
+            if flag.isCancelled || Task.isCancelled { return false }
             hudState.countdownNumber = tick
             for _ in 0 ..< 10 {
-                if cancelled || Task.isCancelled { return false }
+                if flag.isCancelled || Task.isCancelled { return false }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
-        return !cancelled && !Task.isCancelled
+        return !flag.isCancelled && !Task.isCancelled
     }
 
     // MARK: - Present Active Recording Overlays
@@ -190,6 +202,7 @@ final class RecordingActiveHUDController {
         let aCanvas = LiveRecordingBrushCanvas(frame: NSRect(origin: .zero, size: captureAppKitRect.size))
         aCanvas.onStrokesChanged = { [weak self] hasStrokes in
             self?.hudState.hasBrushStrokes = hasStrokes
+            self?.resizeHUDPanelToFit()
         }
         let aPanel = NSPanel(
             contentRect: captureAppKitRect,
@@ -250,7 +263,8 @@ final class RecordingActiveHUDController {
         hudHosting.view.wantsLayer = true
         hudHosting.view.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let hudW: CGFloat = 468
+        let fitting = hudHosting.view.fittingSize
+        let hudW: CGFloat = max(472, fitting.width + 8)
         let hudH: CGFloat = 44
         let hudX = min(
             max(captureAppKitRect.midX - hudW / 2.0, screenFrame.minX + 14),
@@ -262,7 +276,7 @@ final class RecordingActiveHUDController {
             : (screenFrame.minY + 24)
 
         let hPanel = NSPanel(
-            contentRect: NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW, height: hudH),
+            contentRect: NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW.rounded(), height: hudH),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -277,6 +291,19 @@ final class RecordingActiveHUDController {
         hPanel.contentViewController = hudHosting
         hPanel.orderFrontRegardless()
         self.hudPanel = hPanel
+    }
+
+    private func resizeHUDPanelToFit() {
+        guard let panel = hudPanel, let contentView = panel.contentView else { return }
+        DispatchQueue.main.async {
+            let fittingW = max(472, contentView.fittingSize.width + 6)
+            var frame = panel.frame
+            let deltaW = fittingW - frame.width
+            guard abs(deltaW) > 1 else { return }
+            frame.origin.x = (frame.origin.x - deltaW / 2.0).rounded()
+            frame.size.width = fittingW.rounded()
+            panel.setFrame(frame, display: true)
+        }
     }
 
     func updateTelemetry(_ telemetry: RecordingTelemetry) {
@@ -297,12 +324,11 @@ final class RecordingActiveHUDController {
     func clearBrushStrokes() {
         annotationCanvas?.clearAll()
         hudState.hasBrushStrokes = false
+        resizeHUDPanelToFit()
     }
 
     func dismissAll() {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
-        countdownTask?.cancel()
-        countdownTask = nil
         if let m = globalMouseMonitor { NSEvent.removeMonitor(m); globalMouseMonitor = nil }
         if let m = localMouseMonitor { NSEvent.removeMonitor(m); localMouseMonitor = nil }
         if let m = globalKeyMonitor { NSEvent.removeMonitor(m); globalKeyMonitor = nil }
@@ -384,6 +410,7 @@ final class RecordingActiveHUDController {
 private struct CountdownBadgeView: View {
     @ObservedObject var state: RecordingActiveHUDState
     let palette: ThemePalette
+    let lang: AppLanguage
 
     var body: some View {
         ZStack {
@@ -398,7 +425,7 @@ private struct CountdownBadgeView: View {
                     .font(.system(size: 52, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .monospacedDigit()
-                Text("Esc 取消")
+                Text(L10n.text("Esc 取消", "Esc to Cancel", language: lang))
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.70))
             }
@@ -415,17 +442,26 @@ private struct RecordingBorderOverlayView: View {
     let panelSize: CGSize
 
     var body: some View {
+        let strokeInset: CGFloat = 1.5
+        let boxX = max(strokeInset, captureRectInPanel.minX - 1.5)
+        let boxY = max(strokeInset, captureRectInPanel.minY - 1.5)
+        let boxW = min(panelSize.width - boxX - strokeInset, captureRectInPanel.width + 3)
+        let boxH = min(panelSize.height - boxY - strokeInset, captureRectInPanel.height + 3)
+        let badgeOutsideY = captureRectInPanel.minY - 26
+        let badgeY = badgeOutsideY >= 2 ? badgeOutsideY : (boxY + 6)
+        let badgeX = max(6, boxX + 6)
+
         ZStack(alignment: .topLeading) {
             Color.clear
 
-            // Vivid red border around capture region
+            // Vivid red border cleanly visible even when recording full screen
             Rectangle()
                 .stroke(
                     state.isPaused ? Color(hex: 0xF59E0B) : Color(hex: 0xEF4444),
                     style: StrokeStyle(lineWidth: 2.5, dash: state.isPaused ? [6, 4] : [])
                 )
-                .frame(width: captureRectInPanel.width + 4, height: captureRectInPanel.height + 4)
-                .offset(x: max(0, captureRectInPanel.minX - 2), y: max(0, captureRectInPanel.minY - 2))
+                .frame(width: max(4, boxW), height: max(4, boxH))
+                .offset(x: boxX, y: boxY)
 
             // Top-left `● REC 00:xx` badge
             HStack(spacing: 5) {
@@ -443,10 +479,7 @@ private struct RecordingBorderOverlayView: View {
             .frame(height: 22)
             .background(Color(hex: 0x18181B).opacity(0.88))
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .offset(
-                x: max(4, captureRectInPanel.minX + 4),
-                y: max(2, captureRectInPanel.minY - 26)
-            )
+            .offset(x: badgeX, y: badgeY)
         }
         .frame(width: panelSize.width, height: panelSize.height, alignment: .topLeading)
     }

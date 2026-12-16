@@ -357,11 +357,12 @@ struct SettingsWindowView: View {
                 )
                 Divider()
                 HStack {
+                    let lang = settingsStore.settings.language
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("默认录屏帧率与导出格式")
+                        Text(L10n.text("默认录屏帧率与导出格式", "Default Recording FPS & Format", language: lang))
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text("录前选区与剪辑工作台将默认采用此帧率与原生硬件编码格式")
+                        Text(L10n.text("录前选区与剪辑工作台将默认采用此帧率与原生硬件编码格式", "Used as default in Recording Setup & Export Studio", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(Color(hex: palette.textSecondaryHex))
                     }
@@ -374,10 +375,14 @@ struct SettingsWindowView: View {
                     .frame(width: 88)
 
                     Picker("", selection: $settingsStore.settings.defaultRecordingFormat) {
-                        Text("MP4 · H.264（全平台兼容）").tag("MP4 · H.264（全平台兼容）")
-                        Text("MP4 · HEVC H.265（高压缩清晰）").tag("MP4 · HEVC H.265（高压缩清晰）")
-                        Text("MOV · Apple 原生封装").tag("MOV · Apple 原生封装")
-                        Text("GIF 动图").tag("GIF 动图")
+                        Text(L10n.text("MP4 · H.264（全平台兼容）", "MP4 · H.264 (Universal)", language: lang))
+                            .tag("MP4 · H.264（全平台兼容）")
+                        Text(L10n.text("MP4 · HEVC H.265（高压缩清晰）", "MP4 · HEVC H.265 (Compact)", language: lang))
+                            .tag("MP4 · HEVC H.265（高压缩清晰）")
+                        Text(L10n.text("MOV · Apple 原生封装", "MOV · Apple QuickTime", language: lang))
+                            .tag("MOV · Apple 原生封装")
+                        Text(L10n.text("GIF 动图", "Animated GIF", language: lang))
+                            .tag("GIF 动图")
                     }
                     .labelsHidden()
                     .frame(width: 216)
