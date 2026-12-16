@@ -90,7 +90,7 @@ struct SettingsWindowView: View {
                 case .ocr: ocrPane
                 case .search: SettingsSearchPaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .capture: captureAndRecordingPane
-                case .clipboard: clipboardPane
+                case .clipboard: SettingsClipboardPaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .hotkeys: hotkeysPane
                 case .about: aboutPane
                 case .permissions: permissionsPane
@@ -316,47 +316,6 @@ struct SettingsWindowView: View {
                     title: "录屏时默认采集系统音频",
                     subtitle: "基于 ScreenCaptureKit 原生内录，无需虚拟声卡",
                     isOn: $settingsStore.settings.captureSystemAudioByDefault
-                )
-            }
-        }
-    }
-
-    // MARK: - 7. 剪贴板
-
-    private var clipboardPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            paneHeader(
-                icon: "clipboard",
-                title: "超级剪贴板与隐私保护",
-                subtitle: "本地 SQLite FTS5 全文记忆库，支持检索截图中的文字并自动跳过密码管理器。"
-            )
-            groupedCard {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("唤出时默认形态").font(.system(size: 12.8))
-                        Text("随时可点击顶栏 [◫] 或按 ⌘I 切换等宽双栏").font(.system(size: 11.2)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("", selection: $settingsStore.settings.clipboardInitialLayout) {
-                        ForEach(ClipboardInitialLayout.allCases, id: \.self) { layout in
-                            Text(layout.displayName).tag(layout)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 210)
-                }
-                .padding(.vertical, 6)
-                Divider()
-                toggleRow(
-                    title: "左键单击条目即刻复制到剪贴板",
-                    subtitle: "实时更新上次复制时间并累加复制次数",
-                    isOn: $settingsStore.settings.clipboardSingleClickCopies
-                )
-                Divider()
-                toggleRow(
-                    title: "复制图片后后台自动 Vision OCR 索引",
-                    subtitle: "搜索栏输入关键词可直接命中历史截图内文字",
-                    isOn: $settingsStore.settings.clipboardBackgroundImageOCR
                 )
             }
         }

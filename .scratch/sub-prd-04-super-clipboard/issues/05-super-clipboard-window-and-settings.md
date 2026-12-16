@@ -1,6 +1,9 @@
 # Ticket 05: 超级剪贴板 480pt↔960pt 浮窗、Maccy 来源卡与设置页剪贴板升级
 
-Status: ready-for-agent
+Status: resolved
+
+## Answer
+Built `SuperClipboardWindowController` (`480pt <-> 960pt` zero-jitter `NSPanel`, `previousFrontmostApp` capture, full keyboard monitor, unified 40pt titlebar), `SuperClipboardViewModel`, `SuperClipboardListView`, `SuperClipboardDetailView` (including image `原图 / 图内 OCR 文字` toggle, Maccy 4-row metadata card, bottom action bar, and `.darkTooltip` coverage across all icons), and extracted `SettingsClipboardPaneView` (retention days/max items, visual `.app`/manual privacy blacklist, manual cleanup). Zero-warning build verified.
 Spec: .scratch/sub-prd-04-super-clipboard/spec.md
 Blocked by: 03, 04
 

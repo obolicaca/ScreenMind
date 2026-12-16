@@ -1,0 +1,615 @@
+import AppKit
+import ClipboardEngine
+import Foundation
+import ScreenMindCore
+import ScreenMindStorage
+import SwiftUI
+
+enum SuperClipboardImageTab: String, CaseIterable, Identifiable {
+    case original
+    case ocrText
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .original: "原图"
+        case .ocrText: "图内 OCR 文字"
+        }
+    }
+}
+
+/// `@MainActor` view model powering the Super Clipboard `480pt <-> 960pt` window (`Sub-PRD 04`).
+@MainActor
+final class SuperClipboardViewModel: ObservableObject {
+    unowned let coordinator: AppCoordinator
+
+    @Published var items: [ClipboardRecord] = []
+    @Published var selectedID: UUID?
+    @Published var multiSelectedIDs: Set<UUID> = []
+    @Published var searchQuery: String = "" {
+        didSet {
+            if oldValue != searchQuery {
+                scheduleReload()
+            }
+        }
+    }
+    @Published var activeFilter: ClipboardFilterKind = .all {
+        didSet {
+            if oldValue != activeFilter {
+                scheduleReload()
+            }
+        }
+    }
+    @Published var isDetailExpanded: Bool = false
+    @Published var isWindowPinned: Bool = false
+    @Published var copiedFlashItemID: UUID?
+    @Published var imageDetailTab: SuperClipboardImageTab = .original
+    @Published var selectedFullImage: NSImage?
+    @Published var selectedFullImageData: Data?
+    @Published var isLoading: Bool = false
+
+    private var thumbnailCache: [String: NSImage] = [:]
+    private var appIconCache: [String: NSImage] = [:]
+    private var reloadTask: Task<Void, Never>?
+    private var streamTask: Task<Void, Never>?
+    private var copiedFlashTask: Task<Void, Never>?
+    private var loadFullImageTask: Task<Void, Never>?
+    private var lastSingleClickStamp: (id: UUID, at: Date)?
+
+    var onDetailExpansionChanged: ((Bool) -> Void)?
+    var onWindowPinChanged: ((Bool) -> Void)?
+    var onRequestOpenSettingsClipboard: (() -> Void)?
+    var onRequestPinImage: ((ClipboardRecord, Data) -> Void)?
+    var onRequestOCRorTranslate: ((ClipboardRecord, Data?) -> Void)?
+    var onRequestSendToAI: ((MergedClipboardAIContext, Data?) -> Void)?
+    var onHideWindowForPaste: (@MainActor @Sendable () -> Void)?
+    var onReactivatePreviousAppForPaste: (@Sendable () async -> Void)?
+
+    init(coordinator: AppCoordinator) {
+        self.coordinator = coordinator
+        self.isDetailExpanded = coordinator.settingsStore.settings.clipboardInitialLayout == .splitPreview
+        startObservingClipboardChanges()
+    }
+
+    deinit {
+        streamTask?.cancel()
+        reloadTask?.cancel()
+        copiedFlashTask?.cancel()
+        loadFullImageTask?.cancel()
+    }
+
+    var settings: AppSettings {
+        coordinator.settingsStore.settings
+    }
+
+    var palette: ThemePalette {
+        settings.theme.palette
+    }
+
+    var pinnedItems: [ClipboardRecord] {
+        items.filter(\.isPinned)
+    }
+
+    var regularItems: [ClipboardRecord] {
+        items.filter { !$0.isPinned }
+    }
+
+    var orderedItems: [ClipboardRecord] {
+        pinnedItems + regularItems
+    }
+
+    var selectedRecord: ClipboardRecord? {
+        guard let selectedID else { return orderedItems.first }
+        return items.first(where: { $0.id == selectedID }) ?? orderedItems.first
+    }
+
+    var allVisibleSelected: Bool {
+        !items.isEmpty && items.allSatisfy { multiSelectedIDs.contains($0.id) }
+    }
+
+    // MARK: - Lifecycle & Live Sync
+
+    func prepareForPresentation() {
+        let shouldExpand = settings.clipboardInitialLayout == .splitPreview
+        if isDetailExpanded != shouldExpand {
+            isDetailExpanded = shouldExpand
+        }
+        reloadNow()
+    }
+
+    func reloadNow() {
+        reloadTask?.cancel()
+        let query = searchQuery
+        let filter = activeFilter
+        reloadTask = Task { [weak self] in
+            guard let self else { return }
+            self.isLoading = self.items.isEmpty
+            do {
+                let fetched = try await self.coordinator.clipboardService.search(
+                    query: query,
+                    filter: filter,
+                    limit: 250
+                )
+                guard !Task.isCancelled else { return }
+                self.items = fetched
+                self.isLoading = false
+                self.reconcileSelection()
+                self.preloadThumbnails(for: fetched)
+                self.loadSelectedFullImageIfNeeded()
+            } catch {
+                self.isLoading = false
+                AppLogger.clipboard.error("SuperClipboard search failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    private func scheduleReload() {
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 25_000_000)
+            guard !Task.isCancelled else { return }
+            self?.reloadNow()
+        }
+    }
+
+    private func startObservingClipboardChanges() {
+        streamTask?.cancel()
+        streamTask = Task { [weak self] in
+            guard let self else { return }
+            let stream = await self.coordinator.clipboardService.changesStream()
+            for await _ in stream {
+                if Task.isCancelled { break }
+                self.reloadNow()
+            }
+        }
+    }
+
+    private func reconcileSelection() {
+        let validIDs = Set(items.map(\.id))
+        multiSelectedIDs = multiSelectedIDs.intersection(validIDs)
+        if let current = selectedID, validIDs.contains(current) {
+            return
+        }
+        selectedID = orderedItems.first?.id
+    }
+
+    // MARK: - Window Toggles
+
+    func setDetailExpanded(_ expanded: Bool) {
+        guard isDetailExpanded != expanded else { return }
+        isDetailExpanded = expanded
+        onDetailExpansionChanged?(expanded)
+        if expanded {
+            loadSelectedFullImageIfNeeded()
+        }
+    }
+
+    func toggleDetailExpanded() {
+        setDetailExpanded(!isDetailExpanded)
+    }
+
+    func toggleWindowPinned() {
+        isWindowPinned.toggle()
+        onWindowPinChanged?(isWindowPinned)
+    }
+
+    // MARK: - Selection & Row Interactions
+
+    func selectItem(_ item: ClipboardRecord) {
+        if selectedID != item.id {
+            selectedID = item.id
+            imageDetailTab = .original
+            loadSelectedFullImageIfNeeded()
+        }
+    }
+
+    func moveSelection(delta: Int) {
+        let list = orderedItems
+        guard !list.isEmpty else { return }
+        if let currentID = selectedID,
+           let idx = list.firstIndex(where: { $0.id == currentID }) {
+            let nextIdx = min(max(0, idx + delta), list.count - 1)
+            selectItem(list[nextIdx])
+        } else if let first = list.first {
+            selectItem(first)
+        }
+    }
+
+    func toggleMultiSelect(_ itemID: UUID) {
+        if multiSelectedIDs.contains(itemID) {
+            multiSelectedIDs.remove(itemID)
+        } else {
+            multiSelectedIDs.insert(itemID)
+        }
+    }
+
+    func toggleSelectAll() {
+        if allVisibleSelected {
+            multiSelectedIDs.removeAll()
+        } else {
+            multiSelectedIDs = Set(items.map(\.id))
+        }
+    }
+
+    func handleRowSingleClick(_ item: ClipboardRecord, commandHeld: Bool) {
+        if commandHeld {
+            toggleMultiSelect(item.id)
+            selectItem(item)
+            return
+        }
+        let now = Date()
+        if let prev = lastSingleClickStamp, prev.id == item.id, now.timeIntervalSince(prev.at) < 0.35 {
+            // Second click of a double-click gesture: avoid duplicate copyCount increment
+            lastSingleClickStamp = nil
+            return
+        }
+        lastSingleClickStamp = (item.id, now)
+        selectItem(item)
+        if settings.clipboardSingleClickCopies {
+            copyItem(item, plainTextOnly: false)
+        }
+    }
+
+    func handleRowDoubleClick(_ item: ClipboardRecord) {
+        selectItem(item)
+        if !isDetailExpanded {
+            setDetailExpanded(true)
+        } else {
+            pasteItem(item, plainTextOnly: false)
+        }
+    }
+
+    func triggerPinnedQuickShortcut() {
+        guard let firstPinned = pinnedItems.first else { return }
+        selectItem(firstPinned)
+        pasteItem(firstPinned, plainTextOnly: false)
+    }
+
+    func triggerRegularQuickShortcut(oneBasedIndex: Int) {
+        let idx = oneBasedIndex - 1
+        let list = regularItems
+        guard idx >= 0, idx < list.count else { return }
+        let target = list[idx]
+        selectItem(target)
+        pasteItem(target, plainTextOnly: false)
+    }
+
+    // MARK: - Copy, Auto-Paste, Pin & Delete
+
+    func copyItem(_ item: ClipboardRecord, plainTextOnly: Bool) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let updated = try await self.coordinator.clipboardService.copyItem(
+                    itemID: item.id,
+                    plainTextOnly: plainTextOnly
+                ) {
+                    self.replaceRecordInPlace(updated)
+                }
+                self.flashCopiedFeedback(for: item.id)
+            } catch {
+                AppLogger.clipboard.error("Copy item failed: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("复制失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: self.palette)
+            }
+        }
+    }
+
+    func copyOCRText(of item: ClipboardRecord) {
+        guard let text = item.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let writer = SystemPasteboardWriter()
+            let count = await writer.writeText(text, includeInternalMarker: true)
+            await self.coordinator.clipboardService.markExternalSelfWrite(changeCount: count)
+            ToastHUD.shared.show("已复制图内 OCR 全文", systemImage: "doc.on.doc", palette: self.palette)
+        }
+    }
+
+    func pasteSelected(plainTextOnly: Bool) {
+        guard let item = selectedRecord else { return }
+        pasteItem(item, plainTextOnly: plainTextOnly)
+    }
+
+    func pasteItem(_ item: ClipboardRecord, plainTextOnly: Bool) {
+        let hideWindow = onHideWindowForPaste
+        let reactivatePrev = onReactivatePreviousAppForPaste
+        let palette = self.palette
+        let keepPinnedOpen = self.isWindowPinned
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let outcome = try await self.coordinator.clipboardService.pasteItem(
+                    itemID: item.id,
+                    plainTextOnly: plainTextOnly,
+                    beforeKeyPress: {
+                        await MainActor.run {
+                            if !keepPinnedOpen {
+                                hideWindow?()
+                            }
+                        }
+                        await reactivatePrev?()
+                        try? await Task.sleep(nanoseconds: 75_000_000)
+                    }
+                )
+                if let updated = outcome.updatedRecord {
+                    self.replaceRecordInPlace(updated)
+                }
+                switch outcome.result {
+                case .pasted:
+                    self.flashCopiedFeedback(for: item.id)
+                case .copiedFallbackRequiresAccessibility:
+                    self.flashCopiedFeedback(for: item.id)
+                    ToastHUD.shared.show(
+                        "已复制到剪贴板，请按 ⌘V 粘贴（授予辅助功能权限可直贴）",
+                        systemImage: "doc.on.doc",
+                        palette: palette
+                    )
+                }
+            } catch {
+                AppLogger.clipboard.error("Auto-paste failed: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("粘贴失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            }
+        }
+    }
+
+    func togglePin(_ item: ClipboardRecord) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                if let updated = try await self.coordinator.clipboardService.togglePin(itemID: item.id) {
+                    self.replaceRecordInPlace(updated)
+                }
+                self.reloadNow()
+            } catch {
+                AppLogger.clipboard.error("Toggle pin failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    func deleteItems(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.coordinator.clipboardService.delete(ids: ids)
+                self.multiSelectedIDs.subtract(ids)
+                self.reloadNow()
+                ToastHUD.shared.show("已删除 \(ids.count) 条剪贴板记录", systemImage: "trash", palette: self.palette)
+            } catch {
+                AppLogger.clipboard.error("Delete clipboard items failed: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("删除失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: self.palette)
+            }
+        }
+    }
+
+    func deleteMultiSelected() {
+        deleteItems(Array(multiSelectedIDs))
+    }
+
+    func clearHistory(includePinned: Bool) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.coordinator.clipboardService.clear(includePinned: includePinned)
+                self.multiSelectedIDs.removeAll()
+                self.reloadNow()
+                ToastHUD.shared.show(
+                    includePinned ? "已彻底清空全部剪贴板历史" : "已清空非置顶记录（保留置顶收藏）",
+                    systemImage: "trash",
+                    palette: self.palette
+                )
+            } catch {
+                AppLogger.clipboard.error("Clear clipboard failed: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("清空失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: self.palette)
+            }
+        }
+    }
+
+    // MARK: - Cross-Module Handoffs
+
+    func sendSelectedToPin() {
+        guard let item = selectedRecord,
+              item.contentType == ClipboardContentType.image.rawValue else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            guard let path = item.mediaRelativePath,
+                  let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path) else {
+                ToastHUD.shared.show("无法读取原图文件，无法贴图", systemImage: "exclamationmark.triangle", palette: self.palette)
+                return
+            }
+            self.onRequestPinImage?(item, data)
+        }
+    }
+
+    func sendSelectedToOCRorTranslate() {
+        guard let item = selectedRecord else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            var data: Data?
+            if item.contentType == ClipboardContentType.image.rawValue, let path = item.mediaRelativePath {
+                data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+            }
+            self.onRequestOCRorTranslate?(item, data)
+        }
+    }
+
+    func sendSelectionToAI() {
+        let targets: [ClipboardRecord]
+        if !multiSelectedIDs.isEmpty {
+            targets = orderedItems.filter { multiSelectedIDs.contains($0.id) }
+        } else if let current = selectedRecord {
+            targets = [current]
+        } else {
+            return
+        }
+
+        let context = ClipboardAIContextBuilder.build(from: targets)
+        Task { [weak self] in
+            guard let self else { return }
+            var imageData: Data?
+            if let imgRec = context.primaryImageRecord, let path = imgRec.mediaRelativePath {
+                imageData = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+            }
+            self.onRequestSendToAI?(context, imageData)
+        }
+    }
+
+    // MARK: - Cached Media & Source App Icons
+
+    func thumbnailImage(for record: ClipboardRecord) -> NSImage? {
+        if let thumbPath = record.thumbRelativePath, let cached = thumbnailCache[thumbPath] {
+            return cached
+        }
+        if let mediaPath = record.mediaRelativePath, let cached = thumbnailCache[mediaPath] {
+            return cached
+        }
+        return nil
+    }
+
+    func sourceAppIcon(for record: ClipboardRecord) -> NSImage? {
+        guard let bundleID = record.sourceAppBundleID, !bundleID.isEmpty else { return nil }
+        if let cached = appIconCache[bundleID] {
+            return cached
+        }
+        if bundleID == AppConstants.bundleIdentifier {
+            let icon = BrandIcons.appIconImage(for: settings.theme, size: 32)
+            appIconCache[bundleID] = icon
+            return icon
+        }
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            let icon = NSWorkspace.shared.icon(forFile: appURL.path)
+            icon.size = NSSize(width: 20, height: 20)
+            appIconCache[bundleID] = icon
+            return icon
+        }
+        return nil
+    }
+
+    func didSearchMatchOCR(for record: ClipboardRecord) -> Bool {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, let ocr = record.ocrText, !ocr.isEmpty else { return false }
+        return ocr.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
+    private func preloadThumbnails(for records: [ClipboardRecord]) {
+        let missingPaths: [String] = records.compactMap { rec in
+            guard rec.contentType == ClipboardContentType.image.rawValue else { return nil }
+            let path = rec.thumbRelativePath ?? rec.mediaRelativePath
+            guard let path, thumbnailCache[path] == nil else { return nil }
+            return path
+        }
+        guard !missingPaths.isEmpty else { return }
+
+        Task { [weak self] in
+            guard let self else { return }
+            var loaded: [String: NSImage] = [:]
+            for path in missingPaths.prefix(40) {
+                if let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path),
+                   let image = NSImage(data: data) {
+                    loaded[path] = image
+                }
+            }
+            guard !loaded.isEmpty else { return }
+            for (k, v) in loaded {
+                self.thumbnailCache[k] = v
+            }
+            // Bound thumbnail cache cleanly
+            if self.thumbnailCache.count > 120 {
+                let keepKeys = Set(self.items.prefix(60).compactMap { $0.thumbRelativePath ?? $0.mediaRelativePath })
+                self.thumbnailCache = self.thumbnailCache.filter { keepKeys.contains($0.key) }
+            }
+            self.objectWillChange.send()
+        }
+    }
+
+    func loadSelectedFullImageIfNeeded() {
+        loadFullImageTask?.cancel()
+        guard let record = selectedRecord,
+              record.contentType == ClipboardContentType.image.rawValue,
+              let path = record.mediaRelativePath else {
+            selectedFullImage = nil
+            selectedFullImageData = nil
+            return
+        }
+
+        let targetID = record.id
+        loadFullImageTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let data = try await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+                guard !Task.isCancelled, self.selectedID == targetID else { return }
+                self.selectedFullImageData = data
+                self.selectedFullImage = NSImage(data: data)
+            } catch {
+                self.selectedFullImage = nil
+                self.selectedFullImageData = nil
+            }
+        }
+    }
+
+    private func replaceRecordInPlace(_ updated: ClipboardRecord) {
+        if let idx = items.firstIndex(where: { $0.id == updated.id }) {
+            items[idx] = updated
+        }
+    }
+
+    private func flashCopiedFeedback(for id: UUID) {
+        copiedFlashTask?.cancel()
+        copiedFlashItemID = id
+        copiedFlashTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled else { return }
+            if self?.copiedFlashItemID == id {
+                self?.copiedFlashItemID = nil
+            }
+        }
+    }
+
+    // MARK: - Formatting Helpers
+
+    private static let chineseDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy年MM月dd日 HH:mm"
+        return f
+    }()
+
+    static func formatMaccyTimestamp(_ date: Date) -> String {
+        chineseDateFormatter.string(from: date)
+    }
+
+    static func formatRelativeTime(_ date: Date) -> String {
+        let delta = max(0, Int(Date().timeIntervalSince(date)))
+        if delta < 60 { return "刚刚" }
+        if delta < 3600 { return "\(delta / 60) 分钟前" }
+        if delta < 86_400 { return "\(delta / 3600) 小时前" }
+        return "\(delta / 86_400) 天前"
+    }
+
+    static func highlightedAttributedString(
+        _ text: String,
+        query: String,
+        palette: ThemePalette
+    ) -> AttributedString {
+        var attributed = AttributedString(text)
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return attributed }
+
+        var searchStart = text.startIndex
+        while searchStart < text.endIndex,
+              let range = text.range(
+                  of: trimmed,
+                  options: [.caseInsensitive, .diacriticInsensitive],
+                  range: searchStart..<text.endIndex
+              ) {
+            if let attrRange = Range(range, in: attributed) {
+                attributed[attrRange].backgroundColor = Color(hex: palette.highlightActiveMatchHex).opacity(0.45)
+                attributed[attrRange].foregroundColor = Color(hex: palette.textPrimaryHex)
+            }
+            searchStart = range.upperBound
+        }
+        return attributed
+    }
+}
