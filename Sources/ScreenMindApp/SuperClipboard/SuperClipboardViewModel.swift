@@ -27,6 +27,7 @@ final class SuperClipboardViewModel: ObservableObject {
     @Published var items: [ClipboardRecord] = []
     @Published var selectedID: UUID?
     @Published var multiSelectedIDs: Set<UUID> = []
+    @Published var isMultiSelectMode: Bool = false
     @Published var searchQuery: String = "" {
         didSet {
             if oldValue != searchQuery {
@@ -245,16 +246,27 @@ final class SuperClipboardViewModel: ObservableObject {
         }
     }
 
+    func handleMultiSelectClearButton() {
+        if !multiSelectedIDs.isEmpty {
+            deleteMultiSelected()
+            isMultiSelectMode = false
+        } else {
+            isMultiSelectMode.toggle()
+        }
+    }
+
     func toggleSelectAll() {
         if allVisibleSelected {
             multiSelectedIDs.removeAll()
+            isMultiSelectMode = false
         } else {
             multiSelectedIDs = Set(items.map(\.id))
+            isMultiSelectMode = !items.isEmpty
         }
     }
 
     func handleRowSingleClick(_ item: ClipboardRecord, commandHeld: Bool) {
-        if commandHeld {
+        if commandHeld || isMultiSelectMode {
             toggleMultiSelect(item.id)
             selectItem(item)
             return
@@ -413,6 +425,7 @@ final class SuperClipboardViewModel: ObservableObject {
             do {
                 try await self.coordinator.clipboardService.clear(includePinned: includePinned)
                 self.multiSelectedIDs.removeAll()
+                self.isMultiSelectMode = false
                 self.reloadNow()
                 ToastHUD.shared.show(
                     includePinned ? "已彻底清空全部剪贴板历史" : "已清空非置顶记录（保留置顶收藏）",

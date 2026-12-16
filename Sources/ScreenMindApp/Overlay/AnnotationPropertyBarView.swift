@@ -216,15 +216,17 @@ struct AnnotationPropertyBarView: View {
         @ViewBuilder icon: @escaping (Bool) -> Icon
     ) -> some View {
         let active = editorState.style.lineArrowStyle == style
-        return Button {
-            editorState.updateStyle { $0.lineArrowStyle = style }
-        } label: {
+        return ToolbarHoverIconTile(
+            width: 24,
+            height: 24,
+            cornerRadius: 6,
+            isActive: active,
+            isDisabled: false,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: { editorState.updateStyle { $0.lineArrowStyle = style } }
+        ) { _ in
             icon(active)
-                .frame(width: 24, height: 24)
-                .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
         .darkTooltip(help, edge: .bottom)
     }
 
@@ -470,14 +472,18 @@ struct AnnotationPropertyBarView: View {
         help: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        ToolbarHoverIconTile(
+            width: 24,
+            height: 24,
+            cornerRadius: 6,
+            isActive: active,
+            isDisabled: false,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: action
+        ) { _ in
             label
                 .foregroundStyle(active ? .white : Color(hex: palette.textPrimaryHex))
-                .frame(width: 24, height: 24)
-                .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
         .darkTooltip(help, edge: .bottom)
     }
 
@@ -631,15 +637,19 @@ struct AnnotationPropertyBarView: View {
         help: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        ToolbarHoverIconTile(
+            width: 24,
+            height: 22,
+            cornerRadius: 6,
+            isActive: active,
+            isDisabled: false,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: action
+        ) { _ in
             Image(systemName: symbol)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(active ? .white : Color(hex: palette.textPrimaryHex))
-                .frame(width: 24, height: 22)
-                .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain)
         .darkTooltip(help, edge: .bottom)
     }
 }

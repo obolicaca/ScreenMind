@@ -39,10 +39,18 @@ struct SuperClipboardListView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
 
-                TextField("搜索文本、图片 OCR 关键词或来源应用…", text: $viewModel.searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.6))
-                    .focused($isSearchFocused)
+                ZStack(alignment: .leading) {
+                    if viewModel.searchQuery.isEmpty {
+                        Text("搜索剪贴板历史或图内 OCR 文字…")
+                            .font(.system(size: 12.6))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.72))
+                            .allowsHitTesting(false)
+                    }
+                    TextField("", text: $viewModel.searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.6))
+                        .focused($isSearchFocused)
+                }
 
                 if !viewModel.searchQuery.isEmpty {
                     Button {
@@ -74,43 +82,71 @@ struct SuperClipboardListView: View {
 
                 Spacer()
 
-                if !viewModel.multiSelectedIDs.isEmpty {
-                    Button {
-                        viewModel.deleteMultiSelected()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("多选清空 (\(viewModel.multiSelectedIDs.count))")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(Color(hex: palette.statusDangerHex))
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(Color(hex: palette.statusDangerHex).opacity(0.10))
-                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                let hasMultiSelected = !viewModel.multiSelectedIDs.isEmpty
+                Button {
+                    viewModel.handleMultiSelectClearButton()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.square")
+                            .font(.system(size: 11, weight: .medium))
+                        Text(hasMultiSelected ? "多选清空 (\(viewModel.multiSelectedIDs.count))" : "多选清空")
+                            .font(.system(size: 11.2, weight: .medium))
                     }
-                    .buttonStyle(.plain)
-                    .darkTooltip("删除已勾选的 \(viewModel.multiSelectedIDs.count) 条记录", edge: .bottom)
+                    .foregroundStyle(
+                        hasMultiSelected
+                            ? .white
+                            : (viewModel.isMultiSelectMode
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textPrimaryHex))
+                    )
+                    .padding(.horizontal, 9)
+                    .frame(height: 25)
+                    .background(
+                        hasMultiSelected
+                            ? Color(hex: palette.accentPrimaryHex)
+                            : (viewModel.isMultiSelectMode
+                                ? Color(hex: palette.accentPrimaryHex).opacity(0.08)
+                                : Color(hex: palette.bgWindowHex))
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(
+                                hasMultiSelected
+                                    ? Color.clear
+                                    : (viewModel.isMultiSelectMode
+                                        ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
+                                        : Color.black.opacity(0.14)),
+                                lineWidth: 0.9
+                            )
+                    )
                 }
+                .buttonStyle(.plain)
+                .disabled(viewModel.items.isEmpty)
+                .darkTooltip(
+                    hasMultiSelected
+                        ? "删除已勾选的 \(viewModel.multiSelectedIDs.count) 条记录"
+                        : (viewModel.isMultiSelectMode ? "点击退出多选模式（先勾选条目可批量删除）" : "进入多选模式勾选并批量清理"),
+                    edge: .bottom
+                )
 
                 Button {
                     showClearAllPopover.toggle()
                 } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "trash.slash")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text("一键清空")
+                    HStack(spacing: 4) {
+                        Image(systemName: "trash")
                             .font(.system(size: 11, weight: .medium))
+                        Text("一键清空")
+                            .font(.system(size: 11.2, weight: .medium))
                     }
                     .foregroundStyle(Color(hex: palette.statusDangerHex))
-                    .padding(.horizontal, 8)
-                    .frame(height: 24)
-                    .background(Color(hex: palette.statusDangerHex).opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .padding(.horizontal, 9)
+                    .frame(height: 25)
+                    .background(Color(hex: palette.bgWindowHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .stroke(Color(hex: palette.statusDangerHex).opacity(0.22), lineWidth: 0.8)
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(Color(hex: palette.statusDangerHex).opacity(0.36), lineWidth: 0.9)
                     )
                 }
                 .buttonStyle(.plain)
@@ -273,7 +309,7 @@ struct SuperClipboardListView: View {
             record: item,
             isSelected: viewModel.selectedID == item.id,
             isChecked: viewModel.multiSelectedIDs.contains(item.id),
-            hasAnyMultiSelection: !viewModel.multiSelectedIDs.isEmpty,
+            hasAnyMultiSelection: viewModel.isMultiSelectMode || !viewModel.multiSelectedIDs.isEmpty,
             isCopiedFlash: viewModel.copiedFlashItemID == item.id,
             shortcutLabel: shortcutLabel,
             searchQuery: viewModel.searchQuery,

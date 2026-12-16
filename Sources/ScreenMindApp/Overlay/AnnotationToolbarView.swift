@@ -133,45 +133,53 @@ struct AnnotationToolbarView: View {
     /// Dual-mode local save button (`⌘S` default mode + compact `▾` instant choice, pure borderless matching sibling icons).
     private var dualModeSaveControl: some View {
         HStack(spacing: 0) {
-            Button {
-                onSave(nil)
-            } label: {
+            ToolbarHoverIconTile(
+                width: 24,
+                height: 28,
+                cornerRadius: 8,
+                isActive: false,
+                isDisabled: false,
+                activeFill: Color(hex: palette.accentPrimaryHex),
+                action: { onSave(nil) }
+            ) { _ in
                 Image(systemName: "square.and.arrow.down")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(width: 24, height: 28)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .darkTooltip("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)", edge: .top)
 
-            Button {
-                presentSaveModeMenu()
-            } label: {
+            ToolbarHoverIconTile(
+                width: 14,
+                height: 28,
+                cornerRadius: 6,
+                isActive: false,
+                isDisabled: false,
+                activeFill: Color(hex: palette.accentPrimaryHex),
+                action: { presentSaveModeMenu() }
+            ) { _ in
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.72))
-                    .frame(width: 13, height: 28)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .darkTooltip("切换本次保存方式", edge: .top)
         }
     }
 
     private var serifTextToolButton: some View {
         let isActive = editorState.activeTool == .text
-        return Button {
-            editorState.selectTool(.text)
-        } label: {
+        return ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: isActive,
+            isDisabled: false,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: { editorState.selectTool(.text) }
+        ) { _ in
             Text("T")
                 .font(.system(size: 15.5, weight: isActive ? .semibold : .regular, design: .serif))
                 .foregroundStyle(isActive ? .white : Color(hex: palette.textPrimaryHex))
-                .frame(width: 28, height: 28)
-                .background(isActive ? Color(hex: palette.accentPrimaryHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
         .darkTooltip("原地文字标注", edge: .top)
     }
 
@@ -186,17 +194,19 @@ struct AnnotationToolbarView: View {
 
     private func toolButton(_ tool: AnnotationToolKind, symbol: String, help: String) -> some View {
         let isActive = editorState.activeTool == tool
-        return Button {
-            editorState.selectTool(tool)
-        } label: {
+        return ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: isActive,
+            isDisabled: false,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: { editorState.selectTool(tool) }
+        ) { _ in
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: isActive ? .semibold : .regular))
                 .foregroundStyle(isActive ? .white : Color(hex: palette.textPrimaryHex))
-                .frame(width: 28, height: 28)
-                .background(isActive ? Color(hex: palette.accentPrimaryHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
         .darkTooltip(help, edge: .top)
     }
 
@@ -206,15 +216,19 @@ struct AnnotationToolbarView: View {
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: false,
+            isDisabled: disabled,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: action
+        ) { _ in
             Image(systemName: symbol)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(disabled ? 0.30 : 1.0))
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .disabled(disabled)
         .darkTooltip(help, edge: .top)
     }
 
@@ -467,5 +481,60 @@ private struct FloatingPopupMenuContentView: View {
                 .stroke(Color.black.opacity(0.16), lineWidth: 1)
         )
         .fixedSize()
+    }
+}
+
+/// Reusable tactile icon tile for annotation toolbars: displays a soft gray shaded pill backdrop
+/// with subtle depth when hovered (while inactive & enabled).
+struct ToolbarHoverIconTile<Content: View>: View {
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+    let isActive: Bool
+    let isDisabled: Bool
+    let activeFill: Color
+    let action: () -> Void
+    @ViewBuilder let content: (Bool) -> Content
+
+    @State private var isHovered: Bool = false
+
+    private var showHoverBackdrop: Bool {
+        isHovered && !isActive && !isDisabled
+    }
+
+    var body: some View {
+        Button(action: action) {
+            content(isHovered)
+                .frame(width: width, height: height)
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(
+                            isActive
+                                ? activeFill
+                                : (showHoverBackdrop ? Color.black.opacity(0.085) : Color.clear)
+                        )
+                        .shadow(
+                            color: showHoverBackdrop ? Color.black.opacity(0.14) : Color.clear,
+                            radius: showHoverBackdrop ? 2.5 : 0,
+                            x: 0,
+                            y: showHoverBackdrop ? 1 : 0
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(
+                            showHoverBackdrop ? Color.black.opacity(0.08) : Color.clear,
+                            lineWidth: 0.75
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.10)) {
+                isHovered = hovering
+            }
+        }
     }
 }
