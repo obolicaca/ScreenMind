@@ -112,10 +112,14 @@ struct RecordingExportPaneView: View {
                 viewModel.isShowingDeletePopover.toggle()
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color(hex: palette.statusDangerHex))
                     .frame(width: 28, height: 28)
-                    .background(viewModel.isShowingDeletePopover ? Color(hex: palette.statusDangerHex).opacity(0.10) : Color.clear)
+                    .background(
+                        viewModel.isShowingDeletePopover
+                            ? Color(hex: palette.statusDangerHex).opacity(0.12)
+                            : Color(hex: palette.bgCanvasHex)
+                    )
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -706,9 +710,10 @@ struct RecordingExportPaneView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 .frame(width: 28, height: 28)
+                .background(Color(hex: palette.bgCanvasHex))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
