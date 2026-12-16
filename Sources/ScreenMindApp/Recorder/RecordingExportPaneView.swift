@@ -112,7 +112,7 @@ struct RecordingExportPaneView: View {
                 viewModel.isShowingDeletePopover.toggle()
             } label: {
                 Image(systemName: "trash.fill")
-                    .font(.system(size: 13.5, weight: .bold))
+                    .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color(hex: palette.statusDangerHex))
                     .frame(width: 28, height: 28)
                     .background(
@@ -586,7 +586,8 @@ struct RecordingExportPaneView: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(width: 158, height: 36)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
                     .background(Color(hex: palette.bgWindowHex))
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
@@ -615,14 +616,13 @@ struct RecordingExportPaneView: View {
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
-                        .background(Color(hex: palette.accentPrimaryHex))
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isExporting)
 
                     Rectangle()
                         .fill(Color.white.opacity(0.22))
-                        .frame(width: 1, height: 36)
+                        .frame(width: 1, height: 20)
 
                     Menu {
                         Button(L10n.text("一键存至默认路径", "Save to Default Folder", language: lang)) {
@@ -642,15 +642,18 @@ struct RecordingExportPaneView: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 30, height: 36)
-                            .background(Color(hex: palette.accentPrimaryHex))
+                            .frame(width: 28, height: 36)
+                            .contentShape(Rectangle())
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
+                    .environment(\.colorScheme, .dark)
                     .fixedSize()
                     .disabled(viewModel.isExporting)
                 }
                 .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(Color(hex: palette.accentPrimaryHex))
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
@@ -710,7 +713,7 @@ struct RecordingExportPaneView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13.5, weight: .bold))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color(hex: 0x09090B))
                 .frame(width: 28, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
