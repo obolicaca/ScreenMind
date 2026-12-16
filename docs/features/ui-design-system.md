@@ -1,14 +1,16 @@
 # ScreenMind UI 设计规范与主题系统
 
-> **状态**：已定稿  
+> **状态**：已定稿（已扩展至 5 套内置外观主题，含 3 套毛玻璃与液态折射系列）  
 > **默认开发主题**：苹果极简黑白灰（Apple Monochrome Light）  
-> **内置可选主题**：柑橘冰霜（Citrus Frost）
+> **经典纯色可选主题**：柑橘冰霜（Citrus Frost）  
+> **毛玻璃与液态折射系列（3 套，全部保留）**：液态冰晶玻璃（Liquid Crystal Glass）、云雾亮玻璃（Mist Frosted Light）、深邃烟熏玻璃（Obsidian Smoked Glass）
+> **交互原型归档**：`.tmp/experiments/ui-prototypes/liquid-glass-theme-prototype.html`
 
 ---
 
 ## 1. 主题配色 Token（Design Tokens）
 
-应用默认以 **苹果极简黑白灰** 进行开发与交付，并在偏好设置中支持一键切换至 **柑橘冰霜**。所有 SwiftUI 视图与 `NSPanel` 浮窗均通过语义化主题 Token 取色，禁止硬编码散落色值。
+应用默认以 **苹果极简黑白灰** 进行开发与交付，并在「偏好设置 → 外观与主题」中完整提供 **5 套独立内置主题**（2 套经典纯色 + 3 套毛玻璃与液态折射系列）一键切换。所有 SwiftUI 视图与 `NSPanel` 浮窗均通过语义化主题 Token 取色，禁止硬编码散落色值。
 
 ### 1.1 默认主主题：苹果极简黑白灰（Apple Monochrome Light）
 
@@ -44,6 +46,59 @@
 | `accentPrimary` | `#EA580C` | 焦糖活力橙主按钮与激活态 |
 | `accentSoft` | `#FDECE2` | 蜜桃浅杏底托与轻高亮块 |
 | `selectionStroke` | `#F84840` | 珊瑚红虚线截图选区框 |
+
+### 1.3 毛玻璃系列 #1：液态冰晶玻璃（Liquid Crystal Glass）
+
+参考 visionOS / 液态玻璃美学，采用**中性烟雾厚玻璃 + 顶/底双折射亮边 + 亮白字**，兼顾通透氛围与亮色壁纸下的高可读性；高密度阅读区默认内嵌柔白磨砂阅读内卡（支持切换「全透白字」）。
+
+| 语义 Token | 色值 / 材质参数 | 用途与亮底可读性校准 |
+| :--- | :--- | :--- |
+| `bgWindow` | `rgba(46, 56, 53, 0.48)` + `blur(28px) saturate(145%) brightness(0.84)` | 中性烟雾透明主窗基底（亮壁纸下保持白字 ≥ 4.5:1 对比度） |
+| `bgPaneAlt` | `rgba(30, 39, 37, 0.16)` | 侧边栏与顶栏微压暗托底，避免亮色左上角壁纸冲淡文字 |
+| `bgSurfaceRead` | `rgba(246, 251, 243, 0.90)`（柔白卡）/ `rgba(34, 44, 41, 0.36)`（全透白字） | OCR 正文、Markdown、代码块与 AI 回答阅读面 |
+| `bgCodeBlock` | `rgba(235, 243, 234, 0.92)` / `rgba(16, 24, 22, 0.44)` | 等宽代码块防串字底板 |
+| `borderOuter` | `1.25pt` 珠光亮边 `rgba(255, 255, 255, 0.78)` + 顶/底双折射内高光 | 模拟厚玻璃倒角折射与焦散边缘（高光集中在边缘不泛白内区） |
+| `borderCard` | `rgba(255, 255, 255, 0.34)`；聚焦态 `rgba(76, 194, 255, 0.88)` | 同心透明蚀刻分舱与冰川蓝激活细边 |
+| `textPrimary` | `#FFFFFF`（玻璃面）/ `#1F2E27`（柔白阅读卡内） | 玻璃主标题与导航（附 `0 1px 2px rgba(10, 18, 16, 0.34)` 微锐化阴影） |
+| `textSecondary` | `rgba(255, 255, 255, 0.90)`（加粗 `500`） | 侧栏导航、次级标签，亮底清晰不发虚 |
+| `textTertiary` | `rgba(255, 255, 255, 0.78)` | 分组标题、说明文案、快捷键提示 |
+| `accentPrimary` | `#38BDF8`（冰川蓝），配套图标：冰晶折角（G2） | 主按钮、开关、选中徽标 |
+| `statusSuccess / Danger` | `#86EFAC` / `#FCA5A5` | 权限状态、已复制反馈、危险警示 |
+
+### 1.4 毛玻璃系列 #2：云雾亮玻璃（Mist Frosted Light）
+
+轻盈亮面瓷雾磨砂风格，适合偏好高明亮画布同时希望保留桌面环境光透出感的用户。
+
+| 语义 Token | 色值 / 材质参数 | 用途 |
+| :--- | :--- | :--- |
+| `bgWindow` | `rgba(242, 246, 245, 0.56)` + `blur(30px) saturate(180%)` | 亮雾磨砂主窗壳体 |
+| `bgPaneAlt` | `rgba(246, 249, 248, 0.34)` | 透底侧边栏与分栏底板 |
+| `bgSurfaceRead` | `rgba(255, 255, 255, 0.84)` | 高对比亮白阅读卡与 AI 气泡 |
+| `bgCodeBlock` | `rgba(241, 245, 249, 0.88)` | 等宽代码块底板 |
+| `borderOuter` | `rgba(255, 255, 255, 0.72)` + 顶部内高光 | 清透玻璃边界 |
+| `textPrimary / Secondary` | `#141A1F` / `#4D5964` | 深冷炭墨字，抵消透底降对比效应 |
+| `accentPrimary / Soft` | `#0A84FF` / `rgba(10, 132, 255, 0.14)` | 冰川蓝主强调色与激活底色 |
+
+### 1.5 毛玻璃系列 #3：深邃烟熏玻璃（Obsidian Smoked Glass）
+
+深空曜石暗透毛玻璃风格，适配深色壁纸与夜间沉浸办公场景。
+
+| 语义 Token | 色值 / 材质参数 | 用途 |
+| :--- | :--- | :--- |
+| `bgWindow` | `rgba(20, 25, 34, 0.68)` + `blur(34px) saturate(185%)` | 深邃曜石毛玻璃主窗 |
+| `bgPaneAlt` | `rgba(15, 19, 27, 0.34)` | 暗透侧边栏与工具底板 |
+| `bgSurfaceRead` | `rgba(17, 22, 31, 0.80)` | 高可读暗色阅读卡与对话区 |
+| `bgCodeBlock` | `rgba(11, 15, 23, 0.86)` | 夜间等宽代码块底板 |
+| `borderOuter / Card` | `rgba(255, 255, 255, 0.24)` / `rgba(255, 255, 255, 0.15)` | 锐利银白玻璃描边 |
+| `textPrimary / Secondary` | `#F1F5F9` / `#A3B1C2` | 霜雪白正文与柔和灰蓝辅助字 |
+| `accentPrimary / Soft` | `#38BDF8` / `rgba(56, 189, 248, 0.18)` | 极光冰蓝强调色与选中光边 |
+
+### 1.6 macOS 14+ 原生液态毛玻璃落地规范
+
+1. **底层材质桥接（零第三方依赖）**：使用 `NSVisualEffectView`（`blendingMode = .behindWindow`、`state = .active`；窗口 `isOpaque = false`、`backgroundColor = .clear`、`titlebarAppearsTransparent = true`），液态冰晶/深邃烟熏选用 `.hudWindow` 基底并叠加语义透底色层，云雾亮玻璃选用 `.popover` / `.sidebar` 基底。
+2. **「外透内实」可读性铁律**：窗口外框、顶栏、侧栏、菜单栏 2×2 瓷砖保持通透折射；OCR 正文、Markdown、代码块与 AI 长文气泡强制落于 `bgSurfaceRead` 高对比托底（≥ 80% 有效遮蔽），杜绝复杂彩色壁纸或明暗混排桌面导致串字花屏。
+3. **无脏灰阴影原则**：截图选区与贴图 `Space` 原地编辑双层悬浮工具条关闭 `NSPanel.hasShadow`，不添加大半径下坠暗影，仅靠 `1.25pt` 折射高光亮边清晰分离画面。
+4. **设置页分组展示**：偏好设置「外观与主题」按「经典纯色主题（2 套）」与「毛玻璃与液态折射系列（3 套）」分组展示全部 5 张主题预览卡，侧边栏图标徽章随亮/暗玻璃自动切换高对比配色。
 
 ---
 
