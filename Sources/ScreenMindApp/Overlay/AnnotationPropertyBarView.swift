@@ -187,9 +187,13 @@ struct AnnotationPropertyBarView: View {
     private var lineStyleSegment: some View {
         HStack(spacing: 3) {
             lineChoice(.solidArrow, symbol: "arrow.up.right", help: "实线箭头")
-            lineChoice(.dashedArrow, symbol: "arrow.up.right.dotted.rectangle", help: "虚线箭头")
+            customLineChoice(.dashedArrow, help: "虚线箭头") { isActive in
+                DashedArrowIconView(color: isActive ? .white : Color(hex: palette.textPrimaryHex))
+            }
             lineChoice(.solidLine, symbol: "line.diagonal", help: "纯实线")
-            lineChoice(.dashedLine, symbol: "line.3.horizontal.decrease", help: "纯虚线")
+            customLineChoice(.dashedLine, help: "纯虚线") { isActive in
+                DashedDiagonalLineIconView(color: isActive ? .white : Color(hex: palette.textPrimaryHex))
+            }
             lineChoice(.doubleArrow, symbol: "arrow.up.left.and.arrow.down.right", help: "双向箭头")
         }
     }
@@ -198,6 +202,24 @@ struct AnnotationPropertyBarView: View {
         iconChoiceButton(symbol: symbol, active: editorState.style.lineArrowStyle == style, help: help) {
             editorState.updateStyle { $0.lineArrowStyle = style }
         }
+    }
+
+    private func customLineChoice<Icon: View>(
+        _ style: LineArrowStyle,
+        help: String,
+        @ViewBuilder icon: @escaping (Bool) -> Icon
+    ) -> some View {
+        let active = editorState.style.lineArrowStyle == style
+        return Button {
+            editorState.updateStyle { $0.lineArrowStyle = style }
+        } label: {
+            icon(active)
+                .frame(width: 24, height: 24)
+                .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .darkTooltip(help, edge: .bottom)
     }
 
     // MARK: - Blur Controls
@@ -472,5 +494,44 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
         override func scrollWheel(with event: NSEvent) {
             onScroll?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, event.momentumPhase != [])
         }
+    }
+}
+
+/// Crisp custom vector icon for dashed arrow (`虚线箭头`), guaranteed crisp on all macOS versions.
+private struct DashedArrowIconView: View {
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            // Dashed diagonal shaft (bottom-left -> top-right)
+            Path { p in
+                p.move(to: CGPoint(x: 2.5, y: 11.5))
+                p.addLine(to: CGPoint(x: 11.0, y: 3.0))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [2.2, 2.2]))
+
+            // Crisp solid arrowhead chevron at top-right
+            Path { p in
+                p.move(to: CGPoint(x: 6.8, y: 2.6))
+                p.addLine(to: CGPoint(x: 11.4, y: 2.6))
+                p.addLine(to: CGPoint(x: 11.4, y: 7.2))
+            }
+            .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 14, height: 14)
+    }
+}
+
+/// Crisp custom vector icon for diagonal dashed line (`纯虚线`), matching `line.diagonal` proportions.
+private struct DashedDiagonalLineIconView: View {
+    let color: Color
+
+    var body: some View {
+        Path { p in
+            p.move(to: CGPoint(x: 2.5, y: 11.5))
+            p.addLine(to: CGPoint(x: 11.5, y: 2.5))
+        }
+        .stroke(color, style: StrokeStyle(lineWidth: 1.55, lineCap: .round, dash: [2.5, 2.3]))
+        .frame(width: 14, height: 14)
     }
 }
