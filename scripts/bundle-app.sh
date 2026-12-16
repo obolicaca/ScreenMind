@@ -36,9 +36,28 @@ if [[ -d "$ROOT_DIR/Resources/Assets" ]]; then
   fi
 fi
 
-echo "==> Signing ${BUNDLE_DIR} (ad-hoc)..."
-codesign --force --deep --sign - \
-  --entitlements "$ROOT_DIR/Resources/ScreenMind.entitlements" \
-  "$BUNDLE_DIR"
+SIGN_IDENTITY="${SCREENMIND_SIGN_IDENTITY:-}"
+if [[ -z "$SIGN_IDENTITY" ]]; then
+  if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"ScreenMind Local Dev"'; then
+    SIGN_IDENTITY="ScreenMind Local Dev"
+  else
+    DEV_CERT="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development:/ {print $2; exit}')"
+    if [[ -n "$DEV_CERT" ]]; then
+      SIGN_IDENTITY="$DEV_CERT"
+    fi
+  fi
+fi
+
+if [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "==> Signing ${BUNDLE_DIR} (stable identity: ${SIGN_IDENTITY})..."
+  codesign --force --deep --sign "$SIGN_IDENTITY" \
+    --entitlements "$ROOT_DIR/Resources/ScreenMind.entitlements" \
+    "$BUNDLE_DIR"
+else
+  echo "==> Signing ${BUNDLE_DIR} (ad-hoc; tip: create a 'ScreenMind Local Dev' Code Signing cert in Keychain Access to preserve TCC permissions across rebuilds)..."
+  codesign --force --deep --sign - \
+    --entitlements "$ROOT_DIR/Resources/ScreenMind.entitlements" \
+    "$BUNDLE_DIR"
+fi
 
 echo "==> Done: ${BUNDLE_DIR}"

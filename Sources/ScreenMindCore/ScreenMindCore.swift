@@ -229,6 +229,11 @@ public struct PermissionSnapshot: Equatable, Sendable {
         self.microphone = microphone
     }
 
+    /// Core capture/OCR/AI workflows only require Screen Recording; Accessibility is optional (auto-paste).
+    public var isCaptureReady: Bool {
+        screenRecording
+    }
+
     public var isCoreReady: Bool {
         screenRecording && accessibility
     }

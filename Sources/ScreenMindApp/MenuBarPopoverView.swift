@@ -36,11 +36,19 @@ struct MenuBarPopoverView: View {
                 Button {
                     coordinator.openSettings(tab: .permissions)
                 } label: {
+                    let dotColor: Color = coordinator.permissions.isCoreReady
+                        ? Color(hex: palette.statusSuccessHex)
+                        : (coordinator.permissions.isCaptureReady
+                            ? Color(hex: palette.statusSuccessHex)
+                            : Color(hex: palette.statusDangerHex))
+                    let pillText: String = coordinator.permissions.isCoreReady
+                        ? "权限已就绪"
+                        : (coordinator.permissions.isCaptureReady ? "录屏已就绪" : "待授权")
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(coordinator.permissions.isCoreReady ? Color(hex: palette.statusSuccessHex) : Color(hex: palette.statusDangerHex))
+                            .fill(dotColor)
                             .frame(width: 6.5, height: 6.5)
-                        Text(coordinator.permissions.isCoreReady ? "权限已就绪" : "待授权")
+                        Text(pillText)
                             .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(Color(hex: palette.textSecondaryHex))
                     }

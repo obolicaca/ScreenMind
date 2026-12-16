@@ -115,4 +115,14 @@ struct ScreenMindCoreTests {
         #expect(settings.customAIBaseURL == "http://127.0.0.1:8000/v1")
         #expect(settings.defaultAIModelName == "openai/gpt-4o")
     }
+
+    @Test("PermissionSnapshot distinguishes Screen Recording readiness from optional Accessibility auto-paste")
+    func permissionSnapshotCaptureReadiness() {
+        let captureOnly = PermissionSnapshot(screenRecording: true, accessibility: false, microphone: false)
+        #expect(captureOnly.isCaptureReady == true)
+        #expect(captureOnly.isCoreReady == false)
+
+        let none = PermissionSnapshot(screenRecording: false, accessibility: true, microphone: true)
+        #expect(none.isCaptureReady == false)
+    }
 }

@@ -492,6 +492,36 @@ struct SettingsWindowView: View {
                     kind: .microphone
                 )
             }
+
+            groupedCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("更新新版后权限未生效？")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    Text("本地 ad-hoc 签名在每次重编后会生成新签名哈希。若系统设置中 ScreenMind.app 开关已开但仍提示无权限，请先选中它点左下角「-」移除，再把下方当前路径的 App 重新拖入列表并点击「重启 ScreenMind」。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(Bundle.main.bundlePath)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .textSelection(.enabled)
+                        .lineLimit(2)
+                    HStack(spacing: 8) {
+                        Button("在 Finder 中显示当前 App") {
+                            coordinator.revealCurrentAppInFinder()
+                        }
+                        .buttonStyle(.bordered)
+                        Button("重启 ScreenMind 使权限生效") {
+                            coordinator.relaunchSelf()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(hex: palette.accentPrimaryHex))
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.vertical, 6)
+            }
         }
     }
 

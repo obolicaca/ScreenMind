@@ -9,12 +9,28 @@ import ScreenMindCore
 public final class ScreenSnapshotter {
     public init() {}
 
-    /// Captures all connected displays simultaneously so dynamic screen contents freeze immediately on trigger.
-    public func captureAllDisplays() async throws -> [DisplaySnapshot] {
-        guard CGPreflightScreenCaptureAccess() else {
-            throw ScreenMindError.permissionDenied(.screenRecording)
+    /// Maps raw ScreenCaptureKit errors to domain errors, reliably detecting TCC denial (`-3801`).
+    public nonisolated static func mapCaptureError(_ error: Error) -> ScreenMindError {
+        if let existing = error as? ScreenMindError {
+            return existing
         }
+        let nsError = error as NSError
+        if nsError.domain == SCStreamErrorDomain,
+           nsError.code == SCStreamError.userDeclined.rawValue || nsError.code == SCStreamError.missingEntitlements.rawValue {
+            return .permissionDenied(.screenRecording)
+        }
+        let lower = nsError.localizedDescription.lowercased()
+        if lower.contains("declined") || lower.contains("tcc") || lower.contains("permission") {
+            return .permissionDenied(.screenRecording)
+        }
+        return .captureFailed(nsError.localizedDescription)
+    }
 
+    /// Captures all connected displays simultaneously so dynamic screen contents freeze immediately on trigger.
+    /// Deliberately queries `SCShareableContent` directly rather than gating on `CGPreflightScreenCaptureAccess()`,
+    /// because `CGPreflightScreenCaptureAccess()` caches `false` for the process lifetime and prevents macOS 15+
+    /// ScreenCaptureKit authorization prompts from firing.
+    public func captureAllDisplays() async throws -> [DisplaySnapshot] {
         let startedAt = CFAbsoluteTimeGetCurrent()
         let screenMetrics = collectScreenMetrics()
         guard let primaryHeight = screenMetrics.primaryHeight else {
@@ -26,7 +42,7 @@ public final class ScreenSnapshotter {
             shareableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         } catch {
             AppLogger.capture.error("SCShareableContent failed: \(error.localizedDescription, privacy: .public)")
-            throw ScreenMindError.captureFailed(error.localizedDescription)
+            throw Self.mapCaptureError(error)
         }
 
         let ownPID = ProcessInfo.processInfo.processIdentifier
@@ -106,7 +122,7 @@ public final class ScreenSnapshotter {
                 )
             } catch {
                 AppLogger.capture.error("SCScreenshotManager failed for display \(display.displayID): \(error.localizedDescription, privacy: .public)")
-                throw ScreenMindError.captureFailed("无法捕获显示器 \(display.displayID)：\(error.localizedDescription)")
+                throw Self.mapCaptureError(error)
             }
         }
 
@@ -117,10 +133,6 @@ public final class ScreenSnapshotter {
 
     /// Captures the frontmost visible non-ScreenMind window (used by `⌥⌘A` and window capture flows).
     public func captureFrontmostWindow() async throws -> CapturedImageAsset? {
-        guard CGPreflightScreenCaptureAccess() else {
-            throw ScreenMindError.permissionDenied(.screenRecording)
-        }
-
         let screenMetrics = collectScreenMetrics()
         guard let primaryHeight = screenMetrics.primaryHeight else { return nil }
 
@@ -129,7 +141,7 @@ public final class ScreenSnapshotter {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         } catch {
             AppLogger.capture.error("captureFrontmostWindow shareable content failed: \(error.localizedDescription, privacy: .public)")
-            throw ScreenMindError.captureFailed(error.localizedDescription)
+            throw Self.mapCaptureError(error)
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let zOrderRank = fetchFrontToBackWindowRanks()
@@ -166,7 +178,7 @@ public final class ScreenSnapshotter {
             image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         } catch {
             AppLogger.capture.error("captureFrontmostWindow captureImage failed: \(error.localizedDescription, privacy: .public)")
-            throw ScreenMindError.captureFailed(error.localizedDescription)
+            throw Self.mapCaptureError(error)
         }
         let localRect = CoordinateMapper.globalToDisplayLocal(appKitFrame, displayAppKitFrame: displayFrame)
         let descriptor = CaptureRegionDescriptor(

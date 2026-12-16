@@ -240,18 +240,12 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func startCaptureSession(mode: SelectionOverlayMode) {
-        let currentPermissions = permissionChecker.currentStatus()
-        permissions = currentPermissions
-        guard currentPermissions.screenRecording else {
-            presentScreenRecordingPermissionAlert()
-            return
-        }
-
         Task { @MainActor [weak self] in
             guard let self else { return }
             try? await Task.sleep(nanoseconds: 40_000_000)
             do {
                 let snapshots = try await self.captureService.captureAllDisplays()
+                self.markScreenRecordingGranted()
                 self.selectionOverlayController.present(
                     snapshots: snapshots,
                     mode: mode,
@@ -261,6 +255,7 @@ final class AppCoordinator: ObservableObject {
                 }
             } catch let error as ScreenMindError {
                 if case .permissionDenied(.screenRecording) = error {
+                    self.permissions = self.permissionChecker.currentStatus()
                     self.presentScreenRecordingPermissionAlert()
                 } else {
                     AppLogger.app.error("Capture start failed: \(error.localizedDescription, privacy: .public)")
@@ -441,13 +436,6 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func startActiveWindowAIFlow() {
-        let currentPermissions = permissionChecker.currentStatus()
-        permissions = currentPermissions
-        guard currentPermissions.screenRecording else {
-            presentScreenRecordingPermissionAlert()
-            return
-        }
-
         let targetAppName = frontmostAppName
         let onlyFrontmost = settingsStore.settings.activeWindowAIOnlyFrontmost
         let palette = settingsStore.settings.theme.palette
@@ -468,6 +456,7 @@ final class AppCoordinator: ObservableObject {
                         )
                     }
                 }
+                self.markScreenRecordingGranted()
 
                 guard let asset = captured else {
                     ToastHUD.shared.show(
@@ -488,6 +477,14 @@ final class AppCoordinator: ObservableObject {
                     ocrResult: ocrResult,
                     sourceAppName: asset.sourceTitle ?? targetAppName
                 )
+            } catch let error as ScreenMindError {
+                if case .permissionDenied(.screenRecording) = error {
+                    self.permissions = self.permissionChecker.currentStatus()
+                    self.presentScreenRecordingPermissionAlert()
+                } else {
+                    AppLogger.ai.error("Active window capture failed: \(error.localizedDescription, privacy: .public)")
+                    ToastHUD.shared.show(error.localizedDescription, systemImage: "exclamationmark.triangle", palette: palette)
+                }
             } catch {
                 AppLogger.ai.error("Active window capture failed: \(error.localizedDescription, privacy: .public)")
                 ToastHUD.shared.show("抓取活动窗口失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
@@ -516,20 +513,59 @@ final class AppCoordinator: ObservableObject {
         )
     }
 
+    private func markScreenRecordingGranted() {
+        if !permissions.screenRecording {
+            permissions = PermissionSnapshot(
+                screenRecording: true,
+                accessibility: permissions.accessibility,
+                microphone: permissions.microphone
+            )
+        }
+    }
+
+    func revealCurrentAppInFinder() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
+
+    func relaunchSelf() {
+        let appURL = Bundle.main.bundleURL
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, _ in
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
     private func presentScreenRecordingPermissionAlert() {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.messageText = "需要「屏幕录制」权限"
-        alert.informativeText = "ScreenMind 需要 macOS 屏幕录制权限才能进行多屏截图、窗口吸附、屏幕取色与贴图。请在「系统设置 → 隐私与安全性 → 屏幕录制」勾选 ScreenMind 后重试。"
+        alert.messageText = "需要刷新「屏幕录制」授权"
+        alert.informativeText = """
+        macOS 拒绝了当前 ScreenMind 版本的屏幕录制访问。
+
+        • 若「系统设置 → 隐私与安全性 → 录屏与系统录音」中 ScreenMind 开关看起来已开启，说明它绑定的是更新前的旧版本签名：
+          1) 请选中 ScreenMind.app 点击列表左下角「-」移除旧条目；
+          2) 点击下方「在 Finder 中显示当前 App」，将当前 ScreenMind.app 拖入列表（或点「+」添加）；
+          3) 返回点击「重启 ScreenMind」立即生效。
+        """
         alert.addButton(withTitle: "前往系统设置授权")
-        alert.addButton(withTitle: "查看权限页")
+        alert.addButton(withTitle: "在 Finder 中显示当前 App")
+        alert.addButton(withTitle: "重启 ScreenMind")
         alert.addButton(withTitle: "稍后")
         NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
+        switch response {
+        case .alertFirstButtonReturn:
             permissionChecker.openSystemSettings(for: .screenRecording)
-        } else if response == .alertSecondButtonReturn {
-            openSettings(tab: .permissions)
+        case .alertSecondButtonReturn:
+            revealCurrentAppInFinder()
+            permissionChecker.openSystemSettings(for: .screenRecording)
+        case .alertThirdButtonReturn:
+            relaunchSelf()
+        default:
+            break
         }
     }
 
