@@ -1,0 +1,431 @@
+import AIEngine
+import AppKit
+import AVFoundation
+import CaptureEngine
+import Foundation
+import OCREngine
+import ScreenMindCore
+import ScreenMindStorage
+import SwiftUI
+
+enum OCRTextViewMode: String, CaseIterable, Identifiable {
+    case plainText
+    case markdown
+    case code
+
+    var id: String { rawValue }
+}
+
+enum SplitRightPaneMode: String, CaseIterable, Identifiable {
+    case aiChat
+    case translation
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .aiChat: "AI 问答"
+        case .translation: "翻译对照"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .aiChat: "sparkles"
+        case .translation: "character.book.closed"
+        }
+    }
+}
+
+enum TranslationEngineOption: String, CaseIterable, Identifiable {
+    case llmAccurate
+    case fastLite
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .llmAccurate: "大模型精译"
+        case .fastLite: "轻量直译"
+        }
+    }
+}
+
+struct ChatDisplayToolCall: Identifiable, Equatable {
+    let id: String
+    let serverName: String
+    let toolName: String
+    let isMutating: Bool
+    var status: Status
+    var resultSummary: String?
+
+    enum Status: Equatable {
+        case running
+        case awaitingApproval
+        case completed
+        case denied
+        case failed
+    }
+}
+
+struct ChatDisplayMessage: Identifiable, Equatable {
+    let id: UUID
+    let role: AIMessageRole
+    var content: String
+    var reasoningContent: String
+    var citations: [SearchCitation]
+    var toolCalls: [ChatDisplayToolCall]
+    var isStreaming: Bool
+    var errorMessage: String?
+    let createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        role: AIMessageRole,
+        content: String,
+        reasoningContent: String = "",
+        citations: [SearchCitation] = [],
+        toolCalls: [ChatDisplayToolCall] = [],
+        isStreaming: Bool = false,
+        errorMessage: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.reasoningContent = reasoningContent
+        self.citations = citations
+        self.toolCalls = toolCalls
+        self.isStreaming = isStreaming
+        self.errorMessage = errorMessage
+        self.createdAt = createdAt
+    }
+}
+
+struct ClipboardReferenceSnippet: Identifiable, Equatable {
+    let id: UUID
+    let sourceAppBundleID: String?
+    let sourceAppName: String
+    let contentType: String
+    let previewText: String
+    let fullText: String
+    let metaSummary: String
+}
+
+/// Idempotent continuation guard for MCP write-tool approval so dismissal/cancellation can never
+/// double-resume or leak a `CheckedContinuation`.
+@MainActor
+final class PendingMCPApproval: Identifiable {
+    let id = UUID()
+    let request: MCPToolApprovalRequest
+    private var resolver: ((Bool) -> Void)?
+
+    init(request: MCPToolApprovalRequest, resolve: @escaping (Bool) -> Void) {
+        self.request = request
+        self.resolver = resolve
+    }
+
+    func resolveOnce(_ allowed: Bool) {
+        guard let handler = resolver else { return }
+        resolver = nil
+        handler(allowed)
+    }
+}
+
+/// Unified `@MainActor` view-model for the 1:1 equal-split OCR / AI / Translation workbench.
+/// Split across `OCRAISplitViewModel.swift` (state & window lifecycle), `+OCR.swift`, and `+AI.swift`.
+@MainActor
+final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    unowned let coordinator: AppCoordinator
+
+    // MARK: - Window & Layout State
+    @Published var splitRatio: Double = SplitPaneLayoutMath.defaultRatio
+    @Published var rightMode: SplitRightPaneMode = .aiChat
+    @Published var isWindowPinned: Bool = false
+    @Published var isShowingInlineSettings: Bool = false
+    @Published var composerFocusTrigger: Int = 0
+
+    // MARK: - Left OCR Workbench State
+    @Published var ocrText: String = ""
+    @Published var initialRawOCRText: String = ""
+    @Published var selectedOCRText: String = ""
+    @Published var textViewMode: OCRTextViewMode = .plainText
+    @Published var isLineBreakMerged: Bool = false
+    var preMergeTextSnapshot: String?
+    @Published var fontSize: CGFloat = 13.5
+    @Published var showFindDrawer: Bool = false
+    @Published var findQuery: String = "" {
+        didSet { activeFindMatchIndex = 0 }
+    }
+    @Published var activeFindMatchIndex: Int = 0
+    @Published var showOriginalImageDrawer: Bool = false
+    @Published var capturedAsset: CapturedImageAsset?
+    @Published var capturedPNGData: Data?
+    @Published var ocrEngineLabel: String = "Vision"
+    @Published var ocrDurationMs: Int = 0
+    @Published var detectedLanguageTags: [String] = []
+    @Published var isRunningLocalOCR: Bool = false
+    @Published var isRunningVLMOCR: Bool = false
+    @Published var ocrErrorBanner: String?
+
+    // MARK: - TTS State
+    @Published var isSpeakingLeft: Bool = false
+    @Published var isSpeakingTranslation: Bool = false
+    let speechSynthesizer = AVSpeechSynthesizer()
+
+    // MARK: - Right AI Chat State
+    @Published var activeProviderKind: AIProviderKind = .openAICompatible
+    @Published var activeModelName: String = ""
+    @Published var availableModelInfos: [AIModelInfo] = []
+    @Published var isFetchingModels: Bool = false
+    @Published var webSearchEnabled: Bool = false
+    @Published var webSearchBackend: WebSearchBackend = .tavily
+    @Published var mcpEnabledServers: Set<String> = []
+    @Published var mcpConfigs: [MCPServerConfig] = []
+    @Published var mcpConnectionStates: [String: MCPServerConnectionState] = [:]
+
+    @Published var currentConversationID: UUID?
+    @Published var conversations: [AIConversationRecord] = []
+    @Published var messages: [ChatDisplayMessage] = []
+    @Published var composerText: String = ""
+    @Published var attachedClipboardSnippets: [ClipboardReferenceSnippet] = []
+    @Published var recentClipboardItems: [ClipboardReferenceSnippet] = []
+    @Published var quickPrompts: [AIPromptTemplate] = []
+    @Published var isStreamingChat: Bool = false
+    @Published var activeStatusHint: String?
+    @Published var pendingApproval: PendingMCPApproval?
+
+    // MARK: - Right Translation State
+    @Published var translationEngine: TranslationEngineOption = .llmAccurate
+    @Published var translationSourceLanguage: String = "自动检测"
+    @Published var translationTargetLanguage: String = "简体中文"
+    @Published var translationStyle: TranslationStyle = .technical
+    @Published var translatedText: String = ""
+    @Published var isTranslating: Bool = false
+    @Published var translationError: String?
+
+    // MARK: - Active Streaming Tasks
+    var chatTask: Task<Void, Never>?
+    var vlmTask: Task<Void, Never>?
+    var translationTask: Task<Void, Never>?
+
+    var onRequestRecaptureOCR: (() -> Void)?
+    var onRequestOpenSuperClipboard: (() -> Void)?
+    var onPinnedStateChanged: ((Bool) -> Void)?
+    var onInlineSettingsToggled: ((Bool) -> Void)?
+
+    init(coordinator: AppCoordinator) {
+        self.coordinator = coordinator
+        super.init()
+        self.speechSynthesizer.delegate = self
+        syncDefaultsFromSettings()
+        Task {
+            await bootstrapStoredMetadata()
+        }
+    }
+
+    var settings: AppSettings {
+        coordinator.settingsStore.settings
+    }
+
+    var palette: ThemePalette {
+        settings.theme.palette
+    }
+
+    var availableModels: [String] {
+        let ids = availableModelInfos.map(\.id)
+        if !activeModelName.isEmpty && !ids.contains(activeModelName) {
+            return [activeModelName] + ids
+        }
+        return ids
+    }
+
+    var selectedModelSupportsVision: Bool {
+        if let info = availableModelInfos.first(where: { $0.id == activeModelName }) {
+            return info.capabilities.supportsVision
+        }
+        return true
+    }
+
+    var findMatchCount: Int {
+        SplitPaneLayoutMath.findMatchNSRanges(in: ocrText, query: findQuery).count
+    }
+
+    var canRestoreInitialOCRText: Bool {
+        !initialRawOCRText.isEmpty && ocrText != initialRawOCRText
+    }
+
+    var ocrCharacterCount: Int { ocrText.count }
+
+    var ocrLineCount: Int {
+        ocrText.isEmpty ? 0 : ocrText.split(separator: "\n", omittingEmptySubsequences: false).count
+    }
+
+    var statusBarSummary: String {
+        var parts: [String] = []
+        if ocrDurationMs > 0 {
+            let durationText = ocrDurationMs >= 1000
+                ? String(format: "%.1fs", Double(ocrDurationMs) / 1000.0)
+                : "\(ocrDurationMs)ms"
+            parts.append("\(ocrEngineLabel) · \(durationText)")
+        } else {
+            parts.append(ocrEngineLabel)
+        }
+        if !detectedLanguageTags.isEmpty {
+            parts.append(detectedLanguageTags.joined(separator: " / "))
+        }
+        parts.append("\(ocrCharacterCount) 字符 · \(ocrLineCount) 行")
+        return parts.joined(separator: "  ·  ")
+    }
+
+    // MARK: - Initialization & Session Loading
+
+    func syncDefaultsFromSettings() {
+        let s = settings
+        if s.rememberWindowGeometry {
+            splitRatio = SplitPaneLayoutMath.clampedRatio(s.splitWindowRatio, totalWidth: CGFloat(s.splitWindowWidth))
+        }
+        activeProviderKind = AIProviderKind(rawValue: s.defaultAIProviderID) ?? .openAICompatible
+        activeModelName = s.resolvedModelName(for: activeProviderKind.rawValue)
+        webSearchEnabled = s.aiWebSearchEnabledByDefault
+        webSearchBackend = WebSearchBackend.from(settingValue: s.defaultAISearchBackend)
+        mcpEnabledServers = Set(s.enabledMCPServerNames)
+        translationSourceLanguage = s.defaultTranslateSourceLanguage
+        translationTargetLanguage = s.defaultTranslateTarget
+        translationStyle = TranslationStyle.from(settingValue: s.defaultTranslateStyle)
+    }
+
+    func bootstrapStoredMetadata() async {
+        do {
+            try await coordinator.storage.initializeSchema()
+            quickPrompts = try await coordinator.storage.listPrompts()
+            conversations = try await coordinator.storage.listConversations(limit: 30)
+        } catch {
+            AppLogger.storage.error("Failed loading AI metadata: \(error.localizedDescription, privacy: .public)")
+        }
+        await refreshMCPServers()
+        await refreshRecentClipboardItems()
+        await refreshAvailableModelsSilently()
+    }
+
+    func loadCaptureAndOCR(
+        asset: CapturedImageAsset,
+        ocrResult: OCRResult?,
+        initialRightMode: SplitRightPaneMode = .aiChat,
+        autoPrompt: String? = nil,
+        focusComposer: Bool = false,
+        prefilledMessages: [ChatDisplayMessage]? = nil
+    ) {
+        stopAllTasks()
+        if isShowingInlineSettings {
+            setInlineSettings(false)
+        }
+        self.capturedAsset = asset
+        self.capturedPNGData = asset.pngData()
+        self.rightMode = initialRightMode
+        self.ocrErrorBanner = nil
+        self.translationError = nil
+        self.translatedText = ""
+        self.currentConversationID = nil
+        self.messages = prefilledMessages ?? []
+
+        if let ocrResult {
+            applyOCRResult(ocrResult)
+        } else {
+            self.ocrText = ""
+            self.initialRawOCRText = ""
+            self.isRunningLocalOCR = true
+            Task {
+                await runLocalOCRForCurrentImage()
+            }
+        }
+
+        if let autoPrompt, !autoPrompt.isEmpty {
+            composerText = autoPrompt
+            sendCurrentComposerMessage()
+        } else if focusComposer {
+            composerFocusTrigger += 1
+        }
+    }
+
+    // MARK: - Window Chrome Controls
+
+    func persistSplitRatio(_ ratio: Double, windowWidth: CGFloat) {
+        let clamped = SplitPaneLayoutMath.clampedRatio(ratio, totalWidth: windowWidth)
+        splitRatio = clamped
+        if settings.rememberWindowGeometry {
+            coordinator.settingsStore.settings.splitWindowRatio = clamped
+        }
+    }
+
+    func toggleWindowPinned() {
+        isWindowPinned.toggle()
+        onPinnedStateChanged?(isWindowPinned)
+    }
+
+    func toggleInlineSettings() {
+        setInlineSettings(!isShowingInlineSettings)
+    }
+
+    func openInlineSettings(tab: SettingsTab) {
+        coordinator.selectedSettingsTab = tab
+        setInlineSettings(true)
+    }
+
+    func setInlineSettings(_ showing: Bool) {
+        guard isShowingInlineSettings != showing else { return }
+        isShowingInlineSettings = showing
+        onInlineSettingsToggled?(showing)
+        if !showing {
+            syncDefaultsFromSettings()
+            Task {
+                await refreshMCPServers()
+                await refreshAvailableModelsSilently()
+            }
+        }
+    }
+
+    func cancelPendingApproval() {
+        guard let pending = pendingApproval else { return }
+        pendingApproval = nil
+        pending.resolveOnce(false)
+    }
+
+    func stopAllTasks() {
+        chatTask?.cancel()
+        chatTask = nil
+        vlmTask?.cancel()
+        vlmTask = nil
+        translationTask?.cancel()
+        translationTask = nil
+        cancelPendingApproval()
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        isSpeakingLeft = false
+        isSpeakingTranslation = false
+        isStreamingChat = false
+        isRunningVLMOCR = false
+        isTranslating = false
+    }
+
+    func copyTextToSystemPasteboard(_ text: String, showToast: Bool) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        if showToast {
+            ToastHUD.shared.show("已复制到剪贴板", systemImage: "doc.on.doc", palette: palette)
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.isSpeakingLeft = false
+            self?.isSpeakingTranslation = false
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.isSpeakingLeft = false
+            self?.isSpeakingTranslation = false
+        }
+    }
+}

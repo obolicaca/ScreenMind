@@ -49,7 +49,13 @@ let package = Package(
         ),
         .target(
             name: "OCREngine",
-            dependencies: ["ScreenMindCore"]
+            dependencies: ["ScreenMindCore"],
+            linkerSettings: [
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreText"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("Vision")
+            ]
         ),
         .target(
             name: "ClipboardEngine",
@@ -83,7 +89,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ScreenMindStorageTests",
-            dependencies: ["ScreenMindStorage"]
+            dependencies: ["ScreenMindStorage", "ScreenMindCore"]
         ),
         .testTarget(
             name: "CaptureEngineTests",
@@ -91,11 +97,11 @@ let package = Package(
         ),
         .testTarget(
             name: "OCREngineTests",
-            dependencies: ["OCREngine"]
+            dependencies: ["OCREngine", "ScreenMindCore"]
         ),
         .testTarget(
             name: "AIEngineTests",
-            dependencies: ["AIEngine"]
+            dependencies: ["AIEngine", "ScreenMindCore", "ScreenMindStorage"]
         )
     ]
 )

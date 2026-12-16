@@ -1,0 +1,584 @@
+import AIEngine
+import AppKit
+import Foundation
+import ScreenMindCore
+import ScreenMindStorage
+
+extension OCRAISplitViewModel {
+    func currentProviderConfig(overrideModel: String? = nil) -> AIProviderConfig {
+        let model = (overrideModel ?? activeModelName).trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseURL = settings.resolvedBaseURL(for: activeProviderKind.rawValue)
+        return AIProviderConfig(
+            kind: activeProviderKind,
+            baseURL: baseURL,
+            modelName: model
+        )
+    }
+
+    func switchProvider(_ kind: AIProviderKind) {
+        coordinator.settingsStore.settings.switchActiveProvider(to: kind.rawValue)
+        activeProviderKind = kind
+        activeModelName = coordinator.settingsStore.settings.defaultAIModelName
+        availableModelInfos = []
+        Task {
+            await refreshAvailableModelsSilently()
+        }
+    }
+
+    func selectModel(_ model: String) {
+        activeModelName = model
+        coordinator.settingsStore.settings.defaultAIModelName = model
+        coordinator.settingsStore.settings.providerDefaultModels[activeProviderKind.rawValue] = model
+    }
+
+    func refreshAvailableModelsSilently() async {
+        let baseURL = settings.resolvedBaseURL(for: activeProviderKind.rawValue)
+        guard !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || activeProviderKind != .openAICompatible else {
+            return
+        }
+        isFetchingModels = true
+        defer { isFetchingModels = false }
+        do {
+            let infos = try await coordinator.aiService.fetchModelInfos(provider: activeProviderKind, baseURL: baseURL)
+            if !infos.isEmpty {
+                availableModelInfos = infos
+                if activeModelName.isEmpty {
+                    activeModelName = infos[0].id
+                }
+            }
+        } catch {
+            AppLogger.ai.debug("Model refresh skipped/failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func refreshMCPServers() async {
+        do {
+            mcpConfigs = try await coordinator.aiService.mcpManager.loadConfigs()
+            mcpConnectionStates = await coordinator.aiService.mcpManager.allConnectionStates()
+        } catch {
+            AppLogger.ai.error("Failed loading MCP configs: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    func toggleMCPServerForSession(_ serverName: String) {
+        if mcpEnabledServers.contains(serverName) {
+            mcpEnabledServers.remove(serverName)
+        } else {
+            mcpEnabledServers.insert(serverName)
+            Task {
+                do {
+                    _ = try await coordinator.aiService.mcpManager.connect(serverName: serverName)
+                    mcpConnectionStates = await coordinator.aiService.mcpManager.allConnectionStates()
+                } catch {
+                    mcpConnectionStates = await coordinator.aiService.mcpManager.allConnectionStates()
+                    ToastHUD.shared.show("MCP 连接失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                }
+            }
+        }
+        coordinator.settingsStore.settings.enabledMCPServerNames = Array(mcpEnabledServers).sorted()
+    }
+
+    func refreshRecentClipboardItems() async {
+        var snippets: [ClipboardReferenceSnippet] = []
+        do {
+            let stored = try await coordinator.storage.recentClipboard(limit: 5)
+            for record in stored {
+                let full = record.textContent ?? record.ocrText ?? record.metaSummary
+                guard !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                snippets.append(
+                    ClipboardReferenceSnippet(
+                        id: record.id,
+                        sourceAppBundleID: record.sourceAppBundleID,
+                        sourceAppName: record.sourceAppName.isEmpty ? "剪贴板" : record.sourceAppName,
+                        contentType: record.contentType,
+                        previewText: String(full.replacingOccurrences(of: "\n", with: " ").prefix(84)),
+                        fullText: full,
+                        metaSummary: record.metaSummary
+                    )
+                )
+            }
+        } catch {
+            AppLogger.storage.error("Failed querying recent clipboard items: \(error.localizedDescription, privacy: .public)")
+        }
+
+        if let liveString = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !liveString.isEmpty,
+           !snippets.contains(where: { $0.fullText.trimmingCharacters(in: .whitespacesAndNewlines) == liveString }) {
+            let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            snippets.insert(
+                ClipboardReferenceSnippet(
+                    id: UUID(),
+                    sourceAppBundleID: frontBundleID,
+                    sourceAppName: "当前剪贴板",
+                    contentType: "text",
+                    previewText: String(liveString.replacingOccurrences(of: "\n", with: " ").prefix(84)),
+                    fullText: liveString,
+                    metaSummary: "\(liveString.count) 字符"
+                ),
+                at: 0
+            )
+        }
+
+        recentClipboardItems = Array(snippets.prefix(5))
+    }
+
+    func attachClipboardSnippet(_ snippet: ClipboardReferenceSnippet) {
+        guard !attachedClipboardSnippets.contains(where: { $0.id == snippet.id }) else { return }
+        attachedClipboardSnippets.append(snippet)
+    }
+
+    func removeClipboardSnippet(_ id: UUID) {
+        attachedClipboardSnippets.removeAll { $0.id == id }
+    }
+
+    func sendQuickPrompt(_ prompt: AIPromptTemplate) {
+        rightMode = .aiChat
+        composerText = prompt.promptBody
+        sendCurrentComposerMessage()
+    }
+
+    func sendCurrentComposerMessage() {
+        let prompt = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return }
+        composerText = ""
+        let snippets = attachedClipboardSnippets
+        attachedClipboardSnippets.removeAll()
+        sendChatTurn(userPrompt: prompt, clipboardSnippets: snippets.map(\.fullText))
+    }
+
+    func sendChatTurn(userPrompt: String, clipboardSnippets: [String] = []) {
+        chatTask?.cancel()
+        cancelPendingApproval()
+
+        let config = currentProviderConfig()
+        guard !config.modelName.isEmpty else {
+            let hint: String
+            #if DEBUG
+            hint = "请先在右上角「偏好设置 → 大模型」配置默认模型（如 openai/gpt-4o）与 Base URL。"
+            #else
+            hint = "请先在右上角「偏好设置 → 大模型」配置服务商、模型名称与 Keychain API Key。"
+            #endif
+            messages.append(ChatDisplayMessage(role: .user, content: userPrompt))
+            messages.append(ChatDisplayMessage(role: .assistant, content: "", errorMessage: hint))
+            return
+        }
+
+        let userDisplay = ChatDisplayMessage(role: .user, content: userPrompt)
+        let assistantID = UUID()
+        messages.append(userDisplay)
+        messages.append(ChatDisplayMessage(id: assistantID, role: .assistant, content: "", isStreaming: true))
+
+        let historyForModel: [AIMessage] = messages
+            .filter { $0.id != assistantID && ($0.role == .user || $0.role == .assistant) && !$0.content.isEmpty }
+            .map { AIMessage(role: $0.role, content: $0.content) }
+
+        let imagePayload: Data? = selectedModelSupportsVision ? capturedPNGData : nil
+        let contextInput = AgentContextInput(
+            ocrText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ocrText,
+            imagePNGData: imagePayload,
+            clipboardSnippets: clipboardSnippets,
+            webSearchEnabled: webSearchEnabled,
+            webSearchBackend: webSearchBackend,
+            searxngBaseURL: settings.searxngBaseURL,
+            includeCitations: settings.includeSearchCitations,
+            enabledMCPServers: Array(mcpEnabledServers),
+            confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool
+        )
+
+        isStreamingChat = true
+        activeStatusHint = webSearchEnabled ? "正在联网检索…" : "正在思考…"
+
+        chatTask = Task { [weak self] in
+            guard let self else { return }
+            let conversationID = await self.ensurePersistedConversation(initialTitle: userPrompt, config: config)
+            await self.persistUserMessage(conversationID: conversationID, content: userPrompt, includeImage: self.messages.count <= 2)
+
+            for serverName in contextInput.enabledMCPServers {
+                let state = await self.coordinator.aiService.mcpManager.connectionState(for: serverName)
+                if case .connected = state { continue }
+                do {
+                    _ = try await self.coordinator.aiService.mcpManager.connect(serverName: serverName)
+                } catch {
+                    AppLogger.ai.warning("Auto-connect MCP server \(serverName, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
+
+            let approvalGate: ToolApprovalGate = { [weak self] request in
+                guard let self else { return false }
+                return await self.requestUserToolApproval(request)
+            }
+
+            var finalText = ""
+            var finalReasoning = ""
+            var finalCitations: [SearchCitation] = []
+
+            do {
+                let stream = self.coordinator.aiService.runAgentChat(
+                    config: config,
+                    messages: historyForModel,
+                    context: contextInput,
+                    approvalGate: approvalGate
+                )
+
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    self.applyAgentEvent(
+                        event,
+                        assistantID: assistantID,
+                        confirmWrite: contextInput.confirmBeforeWriteMCPTool,
+                        finalText: &finalText,
+                        finalReasoning: &finalReasoning,
+                        finalCitations: &finalCitations
+                    )
+                }
+
+                self.updateAssistantMessage(id: assistantID) { msg in
+                    msg.isStreaming = false
+                    if msg.content.isEmpty && !finalText.isEmpty { msg.content = finalText }
+                    msg.citations = finalCitations
+                }
+                self.isStreamingChat = false
+                self.activeStatusHint = nil
+
+                await self.persistAssistantMessage(
+                    conversationID: conversationID,
+                    content: finalText,
+                    reasoning: finalReasoning.isEmpty ? nil : finalReasoning,
+                    citations: finalCitations
+                )
+            } catch is CancellationError {
+                self.updateAssistantMessage(id: assistantID) { msg in
+                    msg.isStreaming = false
+                    if msg.content.isEmpty { msg.content = "（已停止生成）" }
+                }
+                self.isStreamingChat = false
+                self.activeStatusHint = nil
+            } catch {
+                self.updateAssistantMessage(id: assistantID) { msg in
+                    msg.isStreaming = false
+                    msg.errorMessage = error.localizedDescription
+                }
+                self.isStreamingChat = false
+                self.activeStatusHint = nil
+            }
+        }
+    }
+
+    private func applyAgentEvent(
+        _ event: AgentEvent,
+        assistantID: UUID,
+        confirmWrite: Bool,
+        finalText: inout String,
+        finalReasoning: inout String,
+        finalCitations: inout [SearchCitation]
+    ) {
+        switch event {
+        case .agentStart, .turnEnd:
+            break
+        case let .turnStart(turn):
+            if turn > 1 { activeStatusHint = "正在汇总工具结果（第 \(turn) 轮）…" }
+        case let .webSearchStart(_, backend):
+            activeStatusHint = "正在通过 \(backend.displayName) 检索…"
+        case let .webSearchCompleted(citations):
+            finalCitations = citations
+            updateAssistantMessage(id: assistantID) { $0.citations = citations }
+            activeStatusHint = citations.isEmpty ? "正在生成回答…" : "已检索 \(citations.count) 条参考来源…"
+        case let .reasoningDelta(delta):
+            finalReasoning += delta
+            activeStatusHint = "模型深度思考中…"
+            updateAssistantMessage(id: assistantID) { $0.reasoningContent += delta }
+        case let .textDelta(delta):
+            finalText += delta
+            activeStatusHint = nil
+            updateAssistantMessage(id: assistantID) { $0.content += delta }
+        case let .toolCallRequested(serverName, toolCall, isMutating):
+            activeStatusHint = "调用 MCP 工具：\(serverName)/\(toolCall.name)…"
+            updateAssistantMessage(id: assistantID) { msg in
+                msg.toolCalls.append(
+                    ChatDisplayToolCall(
+                        id: toolCall.id,
+                        serverName: serverName,
+                        toolName: toolCall.name,
+                        isMutating: isMutating,
+                        status: isMutating && confirmWrite ? .awaitingApproval : .running
+                    )
+                )
+            }
+        case .toolApprovalRequired:
+            activeStatusHint = "等待用户确认写入类 MCP 工具…"
+        case let .toolExecutionFinished(_, toolCallID, _, result):
+            updateAssistantMessage(id: assistantID) { msg in
+                if let idx = msg.toolCalls.firstIndex(where: { $0.id == toolCallID }) {
+                    if result.isError && result.content.localizedCaseInsensitiveContains("denied") {
+                        msg.toolCalls[idx].status = .denied
+                    } else {
+                        msg.toolCalls[idx].status = result.isError ? .failed : .completed
+                    }
+                    msg.toolCalls[idx].resultSummary = String(result.content.prefix(160))
+                }
+            }
+        case let .agentEnd(endText, endReasoning, endCitations):
+            if !endText.isEmpty { finalText = endText }
+            if !endReasoning.isEmpty { finalReasoning = endReasoning }
+            if !endCitations.isEmpty { finalCitations = endCitations }
+        }
+    }
+
+    func stopStreamingChat() {
+        chatTask?.cancel()
+        chatTask = nil
+        cancelPendingApproval()
+        isStreamingChat = false
+        activeStatusHint = nil
+    }
+
+    func regenerateLastReply() {
+        guard !isStreamingChat else { return }
+        guard let lastUserIndex = messages.lastIndex(where: { $0.role == .user }) else { return }
+        let lastUserPrompt = messages[lastUserIndex].content
+        messages = Array(messages.prefix(lastUserIndex))
+        sendChatTurn(userPrompt: lastUserPrompt)
+    }
+
+    func clearConversation() {
+        stopStreamingChat()
+        messages.removeAll()
+        currentConversationID = nil
+        attachedClipboardSnippets.removeAll()
+    }
+
+    func copyLatestAssistantReply() {
+        guard let latest = messages.last(where: { $0.role == .assistant && !$0.content.isEmpty }) else {
+            ToastHUD.shared.show("暂无可复制的 AI 回答", systemImage: "doc.on.doc", palette: palette)
+            return
+        }
+        copyTextToSystemPasteboard(latest.content, showToast: true)
+    }
+
+    func loadSavedConversation(_ conversation: AIConversationRecord) {
+        stopStreamingChat()
+        currentConversationID = conversation.id
+        Task {
+            do {
+                let stored = try await coordinator.storage.fetchMessages(conversationID: conversation.id)
+                self.messages = stored.map { rec in
+                    let role = AIMessageRole(rawValue: rec.role) ?? .assistant
+                    let citations = rec.citations.map {
+                        SearchCitation(index: $0.index, title: $0.title, url: $0.url, snippet: $0.snippet)
+                    }
+                    return ChatDisplayMessage(
+                        id: rec.id,
+                        role: role,
+                        content: rec.content,
+                        reasoningContent: rec.reasoningContent ?? "",
+                        citations: citations,
+                        isStreaming: false,
+                        createdAt: rec.createdAt
+                    )
+                }
+            } catch {
+                AppLogger.storage.error("Failed loading conversation messages: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("读取历史会话失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            }
+        }
+    }
+
+    func deleteSavedConversation(_ conversation: AIConversationRecord) {
+        Task {
+            do {
+                try await coordinator.storage.deleteConversation(id: conversation.id)
+                if currentConversationID == conversation.id { clearConversation() }
+                conversations = try await coordinator.storage.listConversations(limit: 30)
+            } catch {
+                AppLogger.storage.error("Failed deleting conversation: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("删除历史会话失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            }
+        }
+    }
+
+    func upsertQuickPrompt(_ prompt: AIPromptTemplate) {
+        Task {
+            do {
+                try await coordinator.storage.upsertPrompt(prompt)
+                quickPrompts = try await coordinator.storage.listPrompts()
+            } catch {
+                AppLogger.storage.error("Failed saving quick prompt: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("保存快捷指令失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            }
+        }
+    }
+
+    func deleteQuickPrompt(_ prompt: AIPromptTemplate) {
+        Task {
+            do {
+                try await coordinator.storage.deletePrompt(id: prompt.id)
+                quickPrompts = try await coordinator.storage.listPrompts()
+            } catch {
+                AppLogger.storage.error("Failed deleting quick prompt: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("删除快捷指令失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            }
+        }
+    }
+
+    // MARK: - Right Translation Actions
+
+    func swapTranslationLanguages() {
+        let swapped = TranslationService.swappedLanguages(
+            source: translationSourceLanguage,
+            target: translationTargetLanguage
+        )
+        translationSourceLanguage = swapped.source
+        translationTargetLanguage = swapped.target
+        coordinator.settingsStore.settings.defaultTranslateSourceLanguage = swapped.source
+        coordinator.settingsStore.settings.defaultTranslateTarget = swapped.target
+    }
+
+    func triggerTranslation() {
+        let source = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty else {
+            translationError = "左侧暂无可翻译原文。"
+            return
+        }
+        translationTask?.cancel()
+        translationError = nil
+        translatedText = ""
+        isTranslating = true
+
+        let config = currentProviderConfig()
+        guard !config.modelName.isEmpty else {
+            isTranslating = false
+            translationError = "请先在「偏好设置 → 大模型」配置默认模型与 Base URL。"
+            return
+        }
+
+        let effectiveStyle: TranslationStyle = (translationEngine == .fastLite) ? .technical : translationStyle
+        let srcLang = translationSourceLanguage
+        let dstLang = translationTargetLanguage
+
+        translationTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let stream = self.coordinator.aiService.streamTranslate(
+                    text: source,
+                    sourceLanguage: srcLang,
+                    targetLanguage: dstLang,
+                    style: effectiveStyle,
+                    config: config
+                )
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    if case let .textDelta(delta) = event {
+                        self.translatedText += delta
+                    }
+                }
+                self.isTranslating = false
+            } catch is CancellationError {
+                self.isTranslating = false
+            } catch {
+                self.isTranslating = false
+                self.translationError = error.localizedDescription
+            }
+        }
+    }
+
+    func stopTranslation() {
+        translationTask?.cancel()
+        translationTask = nil
+        isTranslating = false
+    }
+
+    func copyTranslation() {
+        guard !translatedText.isEmpty else { return }
+        copyTextToSystemPasteboard(translatedText, showToast: true)
+    }
+
+    // MARK: - Persistence & Approval Helpers
+
+    private func requestUserToolApproval(_ request: MCPToolApprovalRequest) async -> Bool {
+        await withCheckedContinuation { continuation in
+            self.pendingApproval = PendingMCPApproval(request: request) { [weak self] allowed in
+                self?.pendingApproval = nil
+                continuation.resume(returning: allowed)
+            }
+        }
+    }
+
+    private func updateAssistantMessage(id: UUID, mutate: (inout ChatDisplayMessage) -> Void) {
+        if let idx = messages.firstIndex(where: { $0.id == id }) {
+            mutate(&messages[idx])
+        }
+    }
+
+    private func ensurePersistedConversation(initialTitle: String, config: AIProviderConfig) async -> UUID {
+        if let existing = currentConversationID { return existing }
+        let title = String(initialTitle.replacingOccurrences(of: "\n", with: " ").prefix(42))
+        let record = AIConversationRecord(
+            title: title.isEmpty ? "新对话" : title,
+            providerID: config.kind.rawValue,
+            modelName: config.modelName
+        )
+        currentConversationID = record.id
+        do {
+            try await coordinator.storage.createConversation(record)
+            conversations = try await coordinator.storage.listConversations(limit: 30)
+        } catch {
+            AppLogger.storage.error("Failed creating AI conversation: \(error.localizedDescription, privacy: .public)")
+        }
+        return record.id
+    }
+
+    private func persistUserMessage(conversationID: UUID, content: String, includeImage: Bool) async {
+        var attachments: [AIMessageAttachmentMetadata] = []
+        if includeImage, let png = capturedPNGData {
+            do {
+                let relPath = try await coordinator.storage.saveAIMediaImage(pngData: png)
+                attachments.append(
+                    AIMessageAttachmentMetadata(
+                        kind: "image",
+                        mediaRelativePath: relPath,
+                        label: capturedAsset?.sourceTitle ?? "截图"
+                    )
+                )
+            } catch {
+                AppLogger.storage.error("Failed saving AI attachment image: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        let rec = AIMessageRecord(
+            conversationID: conversationID,
+            role: "user",
+            content: content,
+            attachments: attachments
+        )
+        do {
+            try await coordinator.storage.appendMessage(rec)
+        } catch {
+            AppLogger.storage.error("Failed persisting user AI message: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func persistAssistantMessage(
+        conversationID: UUID,
+        content: String,
+        reasoning: String?,
+        citations: [SearchCitation]
+    ) async {
+        let citationRecords = citations.map {
+            AICitationRecord(index: $0.index, title: $0.title, url: $0.url, snippet: $0.snippet)
+        }
+        let rec = AIMessageRecord(
+            conversationID: conversationID,
+            role: "assistant",
+            content: content,
+            reasoningContent: reasoning,
+            citations: citationRecords
+        )
+        do {
+            try await coordinator.storage.appendMessage(rec)
+            conversations = try await coordinator.storage.listConversations(limit: 30)
+        } catch {
+            AppLogger.storage.error("Failed persisting assistant AI message: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+}

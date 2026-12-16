@@ -1,15 +1,128 @@
+import Foundation
 import ScreenMindCore
 import Testing
 
-@Suite("ScreenMindCore Baseline")
+@Suite("ScreenMindCore Extensions & Settings")
 struct ScreenMindCoreTests {
     @Test("Default hotkey actions match finalized 8 Carbon hotkeys")
     func defaultHotkeyActions() {
         #expect(HotkeyAction.allCases.count == 8)
         #expect(HotkeyAction.captureArea.defaultShortcutDescription == "⇧⌘A")
+        #expect(HotkeyAction.ocrArea.defaultShortcutDescription == "⇧⌘O")
         #expect(HotkeyAction.askActiveWindow.defaultShortcutDescription == "⌥⌘A")
         #expect(HotkeyAction.togglePins.defaultShortcutDescription == "⌥⌘P")
         #expect(HotkeyAction.repeatLastCapture.defaultShortcutDescription == "⌃⇧⌘A")
         #expect(HotkeyAction.colorPicker.defaultShortcutDescription == "⌃⌘C")
+    }
+
+    @Test("Build configuration isolates local LocalProxy defaults to DEBUG only (ADR-0004)")
+    func buildIsolatedLocalProxyDefaults() {
+        let settings = AppSettings()
+        #if DEBUG
+        #expect(settings.customAIBaseURL == "http://127.0.0.1:8000/v1")
+        #expect(settings.defaultAIModelName == "openai/gpt-4o")
+        #else
+        #expect(settings.customAIBaseURL.isEmpty)
+        #expect(settings.defaultAIModelName.isEmpty)
+        #endif
+    }
+
+    @Test("Legacy persisted AppSettings JSON without new Sub-PRD 03 keys decodes with safe defaults")
+    func legacySettingsDecodeCompatibility() throws {
+        let legacyJSON = """
+        {
+          "theme": "citrus_frost",
+          "defaultAIProviderID": "claude",
+          "defaultAIModelName": "claude-3-7-sonnet-latest",
+          "customAIBaseURL": "https://api.anthropic.com",
+          "autoCopyAfterOCR": false
+        }
+        """
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.theme == .citrusFrost)
+        #expect(decoded.defaultAIProviderID == "claude")
+        #expect(decoded.defaultAIModelName == "claude-3-7-sonnet-latest")
+        #expect(decoded.autoCopyAfterOCR == false)
+        #expect(decoded.splitWindowRatio == 0.5)
+        #expect(decoded.splitWindowWidth == 1080)
+        #expect(decoded.customSearchEngines.isEmpty)
+        #expect(decoded.searxngBaseURL == "http://127.0.0.1:8080")
+    }
+
+    @Test("Keychain secret key names isolate MCP tokens and per-variable env secrets")
+    func secretKeyNamespaces() {
+        #expect(SecretKey.aiProviderAPIKey(providerID: "openAICompatible").accountName == "ai.provider.openAICompatible")
+        #expect(SecretKey.mcpToken(serverName: "github").accountName == "mcp.server.github")
+        #expect(SecretKey.mcpEnvSecret(serverName: "github", keyName: "GITHUB_TOKEN").accountName == "mcp.server.github.env.GITHUB_TOKEN")
+    }
+
+    @Test("Domain errors produce actionable Chinese descriptions for AI and MCP failures")
+    func domainErrorMessages() {
+        let missing = ScreenMindError.aiConfigurationMissing("未配置 API Key")
+        #expect(missing.errorDescription?.contains("未配置") == true)
+        #expect(missing.recoverySuggestion != nil)
+
+        let mcpErr = ScreenMindError.mcpToolExecutionFailed("权限被拒绝")
+        #expect(mcpErr.errorDescription?.contains("MCP") == true)
+    }
+
+    @Test("SplitPaneLayoutMath pixel-locks titlebar segmented center seam to divider at 50% and during 32%–68% drag")
+    func splitPaneLayoutCenterSeam() {
+        let defaultWidth: CGFloat = 1080
+        let centerAtHalf = SplitPaneLayoutMath.segmentedCenterX(
+            totalWidth: defaultWidth,
+            ratio: 0.5,
+            segmentedWidth: 198
+        )
+        let dividerAtHalf = SplitPaneLayoutMath.dividerCenterX(totalWidth: defaultWidth, ratio: 0.5)
+        #expect(abs(centerAtHalf - dividerAtHalf) < 0.01)
+        #expect(abs(dividerAtHalf - 540) <= 1.0)
+
+        // Clamps extreme ratios to 0.32...0.68
+        #expect(SplitPaneLayoutMath.clampedRatio(0.10, totalWidth: 1080) == 0.32)
+        #expect(SplitPaneLayoutMath.clampedRatio(0.95, totalWidth: 1080) == 0.68)
+
+        // Tracks drag smoothly at 0.42
+        let divider42 = SplitPaneLayoutMath.dividerCenterX(totalWidth: 1080, ratio: 0.42)
+        let seg42 = SplitPaneLayoutMath.segmentedCenterX(totalWidth: 1080, ratio: 0.42, segmentedWidth: 198)
+        #expect(abs(seg42 - divider42) < 0.01)
+
+        // Find-in-page UTF-16 ranges handle CJK & case-insensitive ASCII cleanly
+        let ranges = SplitPaneLayoutMath.findMatchNSRanges(in: "Hello ScreenMind, screenmind 识字", query: "screenmind")
+        #expect(ranges.count == 2)
+        #expect(ranges[0].location == 6)
+        #expect(ranges[1].location == 18)
+    }
+
+    @Test("Switching AI providers preserves each provider's Base URL and model without cross-leaking")
+    func providerSwitchDoesNotLeakBaseURL() {
+        var settings = AppSettings()
+        settings.defaultAIProviderID = "openAICompatible"
+        settings.customAIBaseURL = "http://127.0.0.1:8000/v1"
+        settings.defaultAIModelName = "openai/gpt-4o"
+
+        // Switching to Claude must resolve Anthropic's official endpoint, NOT 127.0.0.1:8000/v1
+        settings.switchActiveProvider(to: "claude")
+        #expect(settings.customAIBaseURL == "https://api.anthropic.com")
+        #expect(settings.defaultAIModelName == "claude-3-7-sonnet-latest")
+
+        // Switching to Ollama resolves Ollama localhost
+        settings.switchActiveProvider(to: "ollama")
+        #expect(settings.customAIBaseURL == "http://127.0.0.1:11434")
+
+        // Switching back to openAICompatible restores the previously saved LocalProxy URL & model
+        settings.switchActiveProvider(to: "openAICompatible")
+        #expect(settings.customAIBaseURL == "http://127.0.0.1:8000/v1")
+        #expect(settings.defaultAIModelName == "openai/gpt-4o")
+    }
+
+    @Test("PermissionSnapshot distinguishes Screen Recording readiness from optional Accessibility auto-paste")
+    func permissionSnapshotCaptureReadiness() {
+        let captureOnly = PermissionSnapshot(screenRecording: true, accessibility: false, microphone: false)
+        #expect(captureOnly.isCaptureReady == true)
+        #expect(captureOnly.isCoreReady == false)
+
+        let none = PermissionSnapshot(screenRecording: false, accessibility: true, microphone: true)
+        #expect(none.isCaptureReady == false)
     }
 }

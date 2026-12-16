@@ -1,0 +1,241 @@
+import AIEngine
+import AppKit
+import AVFoundation
+import Foundation
+import OCREngine
+import ScreenMindCore
+import UniformTypeIdentifiers
+
+extension OCRAISplitViewModel {
+    func applyOCRResult(_ result: OCRResult) {
+        ocrEngineLabel = result.usedAIEnhancement ? "VLM 视觉增强" : "Vision"
+        ocrDurationMs = result.durationMilliseconds
+        detectedLanguageTags = result.detectedLanguageDisplayTags
+        initialRawOCRText = result.text
+        preMergeTextSnapshot = nil
+        isLineBreakMerged = false
+
+        if !result.usedAIEnhancement && settings.mergeOCRLineBreaksByDefault {
+            preMergeTextSnapshot = result.text
+            ocrText = OCRTextProcessor.mergeParagraphLineBreaks(result.text)
+            isLineBreakMerged = true
+        } else {
+            ocrText = result.text
+        }
+        isRunningLocalOCR = false
+    }
+
+    func runLocalOCRForCurrentImage() async {
+        guard let pngData = capturedPNGData else {
+            isRunningLocalOCR = false
+            return
+        }
+        do {
+            let result = try await coordinator.ocrService.recognizeLocal(imageData: pngData)
+            applyOCRResult(result)
+            if settings.autoCopyAfterOCR && !result.text.isEmpty {
+                copyTextToSystemPasteboard(ocrText, showToast: false)
+                await coordinator.clipboardService.ingestCapturedText(ocrText, sourceAppName: AppConstants.appName)
+            }
+        } catch {
+            isRunningLocalOCR = false
+            ocrErrorBanner = error.localizedDescription
+        }
+    }
+
+    // MARK: - Left OCR Toolbar Actions
+
+    func toggleMergeLineBreaks() {
+        if isLineBreakMerged, let snapshot = preMergeTextSnapshot {
+            ocrText = snapshot
+            preMergeTextSnapshot = nil
+            isLineBreakMerged = false
+            ToastHUD.shared.show("已恢复原始换行", systemImage: "arrow.uturn.backward", palette: palette)
+        } else {
+            preMergeTextSnapshot = ocrText
+            ocrText = OCRTextProcessor.mergeParagraphLineBreaks(ocrText)
+            isLineBreakMerged = true
+            ToastHUD.shared.show("已智能合并段落断行", systemImage: "text.alignleft", palette: palette)
+        }
+    }
+
+    func cleanExtraWhitespace() {
+        ocrText = OCRTextProcessor.cleanExtraWhitespace(ocrText)
+        ToastHUD.shared.show("已清理多余空格", systemImage: "wand.and.rays", palette: palette)
+    }
+
+    func cycleFontSize() {
+        let sizes: [CGFloat] = [13.5, 15.0, 17.0]
+        if let idx = sizes.firstIndex(where: { abs($0 - fontSize) < 0.1 }) {
+            fontSize = sizes[(idx + 1) % sizes.count]
+        } else {
+            fontSize = sizes[0]
+        }
+    }
+
+    func toggleSpeakLeftOCR() {
+        if isSpeakingLeft {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            isSpeakingLeft = false
+            return
+        }
+        let textToSpeak = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !textToSpeak.isEmpty else { return }
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        isSpeakingTranslation = false
+        speechSynthesizer.speak(AVSpeechUtterance(string: textToSpeak))
+        isSpeakingLeft = true
+    }
+
+    func toggleSpeakTranslation() {
+        if isSpeakingTranslation {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            isSpeakingTranslation = false
+            return
+        }
+        let textToSpeak = translatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !textToSpeak.isEmpty else { return }
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        isSpeakingLeft = false
+        speechSynthesizer.speak(AVSpeechUtterance(string: textToSpeak))
+        isSpeakingTranslation = true
+    }
+
+    func navigateFindMatch(delta: Int) {
+        let count = findMatchCount
+        guard count > 0 else { return }
+        activeFindMatchIndex = (activeFindMatchIndex + delta + count) % count
+    }
+
+    func currentSearchKeyword() -> String {
+        OCRTextProcessor.extractSearchKeyword(selectedText: selectedOCRText, fullText: ocrText)
+    }
+
+    func openBuiltInSearch(_ engine: BuiltInSearchEngine) {
+        let query = currentSearchKeyword()
+        guard let url = OCRTextProcessor.buildSearchURL(query: query, engine: engine) else {
+            ToastHUD.shared.show("无可搜索关键词", systemImage: "magnifyingglass", palette: palette)
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openCustomSearch(_ template: CustomSearchEngineTemplate) {
+        let query = currentSearchKeyword()
+        guard let url = OCRTextProcessor.buildSearchURL(query: query, customEngine: template) else {
+            ToastHUD.shared.show("自定义搜索模板格式无效", systemImage: "exclamationmark.triangle", palette: palette)
+            return
+        }
+        NSWorkspace.shared.open(url)
+    }
+
+    func copyAllOCRText() {
+        copyTextToSystemPasteboard(ocrText, showToast: true)
+        Task {
+            await coordinator.clipboardService.ingestCapturedText(ocrText, sourceAppName: AppConstants.appName)
+            await refreshRecentClipboardItems()
+        }
+    }
+
+    func restoreInitialOCRText() {
+        guard !initialRawOCRText.isEmpty else { return }
+        ocrText = initialRawOCRText
+        isLineBreakMerged = false
+        preMergeTextSnapshot = nil
+        ToastHUD.shared.show("已还原初始识别原文", systemImage: "arrow.uturn.backward", palette: palette)
+    }
+
+    func sendToRightTranslation() {
+        rightMode = .translation
+        triggerTranslation()
+    }
+
+    func sendToRightAIChat() {
+        rightMode = .aiChat
+        composerFocusTrigger += 1
+        if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            composerText = "请帮我梳理并解释左侧这段内容的核心信息。"
+        }
+    }
+
+    func exportOCRText(fileExtension: String, overrideMode: ExportSaveMode?) {
+        let ext = fileExtension == "txt" ? "txt" : "md"
+        let utType: UTType = ext == "txt" ? .plainText : (UTType(filenameExtension: "md") ?? .plainText)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let suggested = "ScreenMind-OCR-\(formatter.string(from: Date())).\(ext)"
+
+        do {
+            guard let targetURL = try coordinator.exportManager.resolveExportFileURL(
+                category: .ocrText,
+                suggestedFileName: suggested,
+                allowedContentTypes: [utType],
+                settings: settings,
+                overrideMode: overrideMode
+            ) else {
+                return
+            }
+            try ocrText.write(to: targetURL, atomically: true, encoding: .utf8)
+            ToastHUD.shared.show("已导出 \(targetURL.lastPathComponent)", systemImage: "square.and.arrow.down", palette: palette)
+        } catch {
+            ToastHUD.shared.show("导出失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+        }
+    }
+
+    // MARK: - VLM Visual Enhancement
+
+    func runVLMVisualEnhance() {
+        guard let pngData = capturedPNGData else {
+            ToastHUD.shared.show("当前无原始截图可供 VLM 精校", systemImage: "photo", palette: palette)
+            return
+        }
+        vlmTask?.cancel()
+        ocrErrorBanner = nil
+        isRunningVLMOCR = true
+        let start = Date()
+
+        let configuredVLM = settings.defaultVLMModelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vlmModel: String
+        if configuredVLM.isEmpty || (activeProviderKind != .openAICompatible && configuredVLM == AppSettings.defaultVLMModelNameForBuild) {
+            vlmModel = activeModelName
+        } else {
+            vlmModel = configuredVLM
+        }
+
+        let config = currentProviderConfig(overrideModel: vlmModel)
+        guard !config.modelName.isEmpty else {
+            isRunningVLMOCR = false
+            ocrErrorBanner = "请先在「偏好设置 → 大模型」配置支持视觉的多模态模型后再使用 AI 增强识别。"
+            return
+        }
+
+        vlmTask = Task { [weak self] in
+            guard let self else { return }
+            var accumulated = ""
+            do {
+                let stream = coordinator.aiService.streamVLMOCR(imagePNGData: pngData, config: config)
+                for try await event in stream {
+                    try Task.checkCancellation()
+                    if case let .textDelta(delta) = event {
+                        accumulated += delta
+                        self.ocrText = accumulated
+                    }
+                }
+                let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                self.ocrEngineLabel = "VLM · \(vlmModel)"
+                self.ocrDurationMs = elapsedMs
+                self.textViewMode = .markdown
+                self.isRunningVLMOCR = false
+                if self.settings.autoCopyAfterOCR && !accumulated.isEmpty {
+                    self.copyTextToSystemPasteboard(accumulated, showToast: false)
+                }
+                ToastHUD.shared.show("VLM 视觉增强识别完成", systemImage: "sparkles", palette: self.palette)
+            } catch is CancellationError {
+                self.isRunningVLMOCR = false
+            } catch {
+                self.isRunningVLMOCR = false
+                self.ocrErrorBanner = error.localizedDescription
+            }
+        }
+    }
+}

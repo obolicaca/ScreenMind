@@ -9,11 +9,6 @@ struct SettingsWindowView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
-    @State private var apiKeyInput: String = ""
-    @State private var showAPIKey: Bool = false
-    @State private var searchKeyInput: String = ""
-    @State private var keychainStatusMessage: String?
-
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
         self.settingsStore = coordinator.settingsStore
@@ -31,7 +26,6 @@ struct SettingsWindowView: View {
         }
         .frame(minWidth: 720, idealWidth: 790, minHeight: 520, idealHeight: 560)
         .background(Color(hex: palette.bgPaneAltHex))
-        .onAppear(perform: loadSecretsFromKeychain)
     }
 
     // MARK: - Left Sidebar (206pt)
@@ -91,10 +85,10 @@ struct SettingsWindowView: View {
             VStack(alignment: .leading, spacing: 14) {
                 switch coordinator.selectedSettingsTab {
                 case .appearance: appearancePane
-                case .models: modelsPane
-                case .mcp: mcpPane
+                case .models: SettingsModelsPaneView(coordinator: coordinator, settingsStore: settingsStore)
+                case .mcp: SettingsMCPPaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .ocr: ocrPane
-                case .search: searchPane
+                case .search: SettingsSearchPaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .capture: captureAndRecordingPane
                 case .clipboard: clipboardPane
                 case .hotkeys: hotkeysPane
@@ -192,170 +186,6 @@ struct SettingsWindowView: View {
         }
     }
 
-    // MARK: - 2. 大模型
-
-    private var modelsPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            paneHeader(
-                icon: "cpu",
-                title: "大模型与安全密钥",
-                subtitle: "自由连接云端或本地多模态模型；API Key 仅加密存放于本机 macOS 钥匙串，绝不写入明文文件。"
-            )
-
-            sectionLabel("模型接入配置")
-            groupedCard {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("默认服务提供商").font(.system(size: 12.8, weight: .semibold))
-                        Text("支持官方接口、OpenAI 兼容代理（含本机 LocalProxy）及 Ollama").font(.system(size: 11.2)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("", selection: $settingsStore.settings.defaultAIProviderID) {
-                        ForEach(AIProviderKind.allCases) { kind in
-                            Text(kind.displayName).tag(kind.rawValue)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 220)
-                }
-                .padding(.vertical, 6)
-
-                Divider()
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("默认对话模型").font(.system(size: 12.8))
-                        Text("联调推荐：openai/gpt-4o（推理 + 多模态）").font(.system(size: 11.2)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    TextField("模型名称", text: $settingsStore.settings.defaultAIModelName)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 220)
-                }
-                .padding(.vertical, 6)
-
-                Divider()
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("API Key").font(.system(size: 12.8))
-                        Text(keychainStatusMessage ?? "仅加密存储于 macOS 钥匙串（Security.framework）")
-                            .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.statusSuccessHex))
-                    }
-                    Spacer()
-                    HStack(spacing: 6) {
-                        Group {
-                            if showAPIKey {
-                                TextField("输入 API Key", text: $apiKeyInput)
-                            } else {
-                                SecureField("输入 API Key", text: $apiKeyInput)
-                            }
-                        }
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 186)
-
-                        Button {
-                            showAPIKey.toggle()
-                        } label: {
-                            Image(systemName: showAPIKey ? "eye.slash" : "eye")
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-                .padding(.vertical, 6)
-
-                Divider()
-
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("自定义 Base URL").font(.system(size: 12.8))
-                        Text("本机 LocalProxy 联调默认：http://127.0.0.1:8000/v1").font(.system(size: 11.2)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    TextField("https://api.openai.com/v1", text: $settingsStore.settings.customAIBaseURL)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 220)
-                }
-                .padding(.vertical, 6)
-
-                Divider()
-
-                HStack {
-                    Spacer()
-                    Button("测试连通性") {
-                        Task {
-                            let kind = AIProviderKind(rawValue: settingsStore.settings.defaultAIProviderID) ?? .openAICompatible
-                            let msg = (try? await coordinator.aiService.testConnection(
-                                provider: kind,
-                                baseURL: settingsStore.settings.customAIBaseURL,
-                                modelName: settingsStore.settings.defaultAIModelName
-                            )) ?? "测试失败"
-                            keychainStatusMessage = msg
-                        }
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("保存至钥匙串") {
-                        saveAIKeyToKeychain()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(hex: palette.accentPrimaryHex))
-                }
-                .padding(.vertical, 6)
-            }
-
-            sectionLabel("对话体验")
-            groupedCard {
-                toggleRow(
-                    title: "抓窗口问 AI（⌥⌘A）仅发送当前活动窗口",
-                    subtitle: "避免将整块桌面无关内容上传至模型端点",
-                    isOn: $settingsStore.settings.activeWindowAIOnlyFrontmost
-                )
-                Divider()
-                toggleRow(
-                    title: "开启流式逐字输出（SSE）",
-                    subtitle: "实时呈现回答进度，支持随时中断生成",
-                    isOn: $settingsStore.settings.enableAIStreaming
-                )
-            }
-        }
-    }
-
-    // MARK: - 3. MCP 扩展
-
-    private var mcpPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            paneHeader(
-                icon: "point.3.connected.trianglepath.dotted",
-                title: "MCP 工具扩展",
-                subtitle: "支持 STDIO 与 Streamable HTTP / SSE 服务器接入，兼容导入 mcp.json，Phase 4 填充完整工具调用链路。"
-            )
-            groupedCard {
-                toggleRow(
-                    title: "执行写入 / 修改类 MCP 工具前弹窗确认",
-                    subtitle: "只读检索自动执行；写文件、新建笔记等副作用操作须经用户确认",
-                    isOn: $settingsStore.settings.confirmBeforeWriteMCPTool
-                )
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("MCP 凭据与环境变量安全托管").font(.system(size: 12.8))
-                        Text("所有 Token 均通过 KeychainStore 加密读写").font(.system(size: 11.2)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Text("已启用")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.statusSuccessHex))
-                }
-                .padding(.vertical, 6)
-            }
-        }
-    }
-
     // MARK: - 4. OCR 与翻译
 
     private var ocrPane: some View {
@@ -381,59 +211,38 @@ struct SettingsWindowView: View {
                 HStack {
                     Text("AI 增强视觉模型（VLM）").font(.system(size: 12.8))
                     Spacer()
-                    TextField("模型名称", text: $settingsStore.settings.defaultVLMModelName)
+                    TextField("留空则沿用默认对话模型", text: $settingsStore.settings.defaultVLMModelName)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .frame(width: 220)
                 }
                 .padding(.vertical, 6)
-            }
-        }
-    }
-
-    // MARK: - 5. 搜索与联网
-
-    private var searchPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            paneHeader(
-                icon: "magnifyingglass",
-                title: "搜索与联网检索",
-                subtitle: "左栏划词一键直达常用搜索引擎，右栏结合实时网页检索输出带来源角标的 AI 回答。"
-            )
-            groupedCard {
+                Divider()
                 HStack {
-                    Text("AI 联网检索后端").font(.system(size: 12.8))
+                    Text("默认翻译目标语言").font(.system(size: 12.8))
                     Spacer()
-                    Picker("", selection: $settingsStore.settings.defaultAISearchBackend) {
-                        Text("Tavily AI Search").tag("Tavily AI Search")
-                        Text("Perplexity Sonar").tag("Perplexity Sonar")
-                        Text("Brave Search API").tag("Brave Search API")
-                        Text("通过已启用的 MCP 搜索").tag("通过已启用的 MCP 搜索")
+                    Picker("", selection: $settingsStore.settings.defaultTranslateTarget) {
+                        ForEach(["简体中文", "English", "日本語", "한국어", "繁體中文"], id: \.self) { lang in
+                            Text(lang).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                }
+                .padding(.vertical, 6)
+                Divider()
+                HStack {
+                    Text("默认翻译风格").font(.system(size: 12.8))
+                    Spacer()
+                    Picker("", selection: $settingsStore.settings.defaultTranslateStyle) {
+                        ForEach(TranslationStyle.allCases) { style in
+                            Text(style.displayName).tag(style.displayName)
+                        }
                     }
                     .labelsHidden()
                     .frame(width: 210)
                 }
                 .padding(.vertical, 6)
-                Divider()
-                HStack {
-                    Text("搜索 API Key（钥匙串存储）").font(.system(size: 12.8))
-                    Spacer()
-                    SecureField("可选", text: $searchKeyInput)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 160)
-                    Button("保存") {
-                        try? coordinator.keychainStore.save(searchKeyInput, for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(.vertical, 6)
-                Divider()
-                toggleRow(
-                    title: "回答末尾附上来源引用角标 [1][2]",
-                    subtitle: "便于一键溯源查证原始文档与网页",
-                    isOn: $settingsStore.settings.includeSearchCitations
-                )
             }
         }
     }
@@ -683,6 +492,36 @@ struct SettingsWindowView: View {
                     kind: .microphone
                 )
             }
+
+            groupedCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("更新新版后权限未生效？")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    Text("本地 ad-hoc 签名在每次重编后会生成新签名哈希。若系统设置中 ScreenMind.app 开关已开但仍提示无权限，请先选中它点左下角「-」移除，再把下方当前路径的 App 重新拖入列表并点击「重启 ScreenMind」。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(Bundle.main.bundlePath)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .textSelection(.enabled)
+                        .lineLimit(2)
+                    HStack(spacing: 8) {
+                        Button("在 Finder 中显示当前 App") {
+                            coordinator.revealCurrentAppInFinder()
+                        }
+                        .buttonStyle(.bordered)
+                        Button("重启 ScreenMind 使权限生效") {
+                            coordinator.relaunchSelf()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Color(hex: palette.accentPrimaryHex))
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.vertical, 6)
+            }
         }
     }
 
@@ -780,21 +619,5 @@ struct SettingsWindowView: View {
             }
         }
         .padding(.vertical, 6)
-    }
-
-    private func loadSecretsFromKeychain() {
-        let providerID = settingsStore.settings.defaultAIProviderID
-        apiKeyInput = (try? coordinator.keychainStore.read(for: .aiProviderAPIKey(providerID: providerID))) ?? ""
-        searchKeyInput = (try? coordinator.keychainStore.read(for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))) ?? ""
-    }
-
-    private func saveAIKeyToKeychain() {
-        let providerID = settingsStore.settings.defaultAIProviderID
-        do {
-            try coordinator.keychainStore.save(apiKeyInput, for: .aiProviderAPIKey(providerID: providerID))
-            keychainStatusMessage = "● 已加密保存至 macOS 钥匙串"
-        } catch {
-            keychainStatusMessage = error.localizedDescription
-        }
     }
 }

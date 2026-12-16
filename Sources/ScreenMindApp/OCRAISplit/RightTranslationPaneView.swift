@@ -1,0 +1,259 @@
+import AIEngine
+import ScreenMindCore
+import SwiftUI
+
+/// Right column bilingual / multi-language Translation mode (`FR-03.2`):
+/// 38pt equal-height toolbar (engine, source <-> target swap, translation style, TTS, copy, re-translate)
+/// and full-height streaming Markdown/paragraph comparison pane.
+struct RightTranslationPaneView: View {
+    @ObservedObject var viewModel: OCRAISplitViewModel
+    @ObservedObject var settingsStore: SettingsStore
+
+    private let sourceLanguages = ["自动检测", "简体中文", "繁體中文", "English", "日本語", "한국어"]
+    private let targetLanguages = ["简体中文", "English", "日本語", "한국어", "繁體中文"]
+
+    private var palette: ThemePalette {
+        settingsStore.settings.theme.palette
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            translationToolbar
+            translationContentCard
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .padding(.leading, 8)
+        .padding(.trailing, 12)
+        .background(Color(hex: palette.bgPaneAltHex))
+    }
+
+    // MARK: - Single-Row 38pt Rounded Toolbar (Equal Height to Left OCR Toolbar)
+
+    private var translationToolbar: some View {
+        HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    Picker("", selection: $viewModel.translationEngine) {
+                        ForEach(TranslationEngineOption.allCases) { engine in
+                            Text(engine.displayName).tag(engine)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 88)
+                    .help("切换翻译引擎模式")
+
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(width: 1, height: 16)
+
+                    Picker("", selection: $viewModel.translationSourceLanguage) {
+                        ForEach(sourceLanguages, id: \.self) { lang in
+                            Text(lang).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 82)
+
+                    Button {
+                        viewModel.swapTranslationLanguages()
+                    } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
+                            .frame(width: 24, height: 24)
+                            .background(Color(hex: palette.bgCanvasHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("互换源语种与目标语种")
+
+                    Picker("", selection: $viewModel.translationTargetLanguage) {
+                        ForEach(targetLanguages, id: \.self) { lang in
+                            Text(lang).tag(lang)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 82)
+
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(width: 1, height: 16)
+
+                    Picker("", selection: $viewModel.translationStyle) {
+                        ForEach(TranslationStyle.allCases) { style in
+                            Text(shortStyleTitle(style)).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: 86)
+                    .help("翻译风格：\(viewModel.translationStyle.displayName)")
+                }
+                .padding(.vertical, 2)
+            }
+
+            HStack(spacing: 3) {
+                Button {
+                    viewModel.toggleSpeakTranslation()
+                } label: {
+                    Image(systemName: viewModel.isSpeakingTranslation ? "speaker.slash.fill" : "speaker.wave.2")
+                        .font(.system(size: 12.2))
+                        .foregroundStyle(
+                            viewModel.isSpeakingTranslation
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textPrimaryHex).opacity(0.84)
+                        )
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.translatedText.isEmpty)
+                .help(viewModel.isSpeakingTranslation ? "停止朗读译文" : "朗读译文")
+
+                Button {
+                    viewModel.copyTranslation()
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 12.2))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.translatedText.isEmpty)
+                .help("复制译文")
+
+                if viewModel.isTranslating {
+                    Button {
+                        viewModel.stopTranslation()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Color(hex: palette.statusDangerHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("停止翻译")
+                } else {
+                    Button {
+                        viewModel.triggerTranslation()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.8, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 26, height: 26)
+                            .background(Color(hex: palette.accentPrimaryHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("立即同步翻译左侧原文")
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 38)
+        .background(Color(hex: palette.bgWindowHex))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func shortStyleTitle(_ style: TranslationStyle) -> String {
+        switch style {
+        case .technical: "技术文档"
+        case .natural: "地道润色"
+        case .academic: "学术严谨"
+        }
+    }
+
+    // MARK: - Full-Height Streaming Translation Card
+
+    private var translationContentCard: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let error = viewModel.translationError {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Color(hex: palette.statusDangerHex))
+                            Text(error)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(hex: palette.statusDangerHex).opacity(0.08))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+
+                    if !viewModel.translatedText.isEmpty {
+                        NativeMarkdownView(
+                            markdown: viewModel.translatedText,
+                            palette: palette,
+                            baseFontSize: viewModel.fontSize
+                        )
+                    } else if viewModel.isTranslating {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("正在流式翻译为 \(viewModel.translationTargetLanguage)…")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        }
+                        .padding(.top, 12)
+                    } else {
+                        VStack(spacing: 10) {
+                            Image(systemName: "character.book.closed")
+                                .font(.system(size: 24))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.55))
+                            Text("点击下方按钮将左侧原文流式翻译为「\(viewModel.translationTargetLanguage)」")
+                                .font(.system(size: 12.2))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .multilineTextAlignment(.center)
+                            Button("立即翻译左侧原文") {
+                                viewModel.triggerTranslation()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Color(hex: palette.accentPrimaryHex))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 64)
+                    }
+                }
+                .padding(14)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            HStack {
+                Text("\(viewModel.translationEngine.displayName) · \(viewModel.activeModelName.isEmpty ? "未配置模型" : viewModel.activeModelName) · \(viewModel.translationStyle.displayName)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer()
+                if viewModel.isTranslating {
+                    ProgressView()
+                        .controlSize(.small)
+                        .scaleEffect(0.65)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(Color(hex: palette.bgPaneAltHex))
+        }
+        .background(Color(hex: palette.bgWindowHex))
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+}

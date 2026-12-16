@@ -8,6 +8,13 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
     case invalidImageData
     case noLastCaptureRegion
     case storageError(String)
+    case ocrFailed(String)
+    case aiConfigurationMissing(String)
+    case aiNetworkFailed(String)
+    case aiStreamParseFailed(String)
+    case webSearchFailed(String)
+    case mcpConnectionFailed(String)
+    case mcpToolExecutionFailed(String)
     case unsupportedOperation(String)
 
     public var errorDescription: String? {
@@ -28,6 +35,20 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
             return "暂无历史截图选区记录，请先使用 ⇧⌘A 框选一次区域。"
         case let .storageError(detail):
             return "本地存储读写异常：\(detail)"
+        case let .ocrFailed(detail):
+            return "本地 OCR 识别失败：\(detail)"
+        case let .aiConfigurationMissing(detail):
+            return "AI 模型配置不完整：\(detail)"
+        case let .aiNetworkFailed(detail):
+            return "AI 接口请求失败：\(detail)"
+        case let .aiStreamParseFailed(detail):
+            return "AI 流式响应解析失败：\(detail)"
+        case let .webSearchFailed(detail):
+            return "联网检索失败：\(detail)"
+        case let .mcpConnectionFailed(detail):
+            return "MCP 服务连接失败：\(detail)"
+        case let .mcpToolExecutionFailed(detail):
+            return "MCP 工具执行失败：\(detail)"
         case let .unsupportedOperation(detail):
             return detail
         }
@@ -41,6 +62,18 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
             return "请前往「系统设置 → 隐私与安全性 → 辅助功能」勾选 ScreenMind。"
         case .permissionDenied(.microphone):
             return "请前往「系统设置 → 隐私与安全性 → 麦克风」勾选 ScreenMind。"
+        case .aiConfigurationMissing:
+            return "请前往「偏好设置 → 大模型」配置服务商 Base URL、模型名称与 Keychain API Key。"
+        case .aiNetworkFailed:
+            #if DEBUG
+            return "请检查网络连接、代理端口（如本机 LocalProxy / Ollama 是否已启动）或 API Key 权限。"
+            #else
+            return "请检查网络连接、自定义 Base URL、本地模型服务（如 Ollama / LM Studio）或 API Key 权限。"
+            #endif
+        case .webSearchFailed:
+            return "请前往「偏好设置 → 搜索与联网」检查检索服务 API Key 或服务地址。"
+        case .mcpConnectionFailed:
+            return "请前往「偏好设置 → MCP 扩展」检查命令路径、环境变量或服务地址后重新连接。"
         default:
             return nil
         }

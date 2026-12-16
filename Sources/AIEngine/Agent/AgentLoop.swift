@@ -1,0 +1,469 @@
+import Foundation
+import ScreenMindCore
+
+/// Minimal Layer-1 streaming seam consumed by `AgentLoop`, `TranslationService`, and `VLMOCRService`.
+public protocol AIModelStreaming: Sendable {
+    func streamChat(
+        config: AIProviderConfig,
+        messages: [AIMessage],
+        tools: [MCPToolDefinition]
+    ) -> AsyncThrowingStream<ProviderStreamEvent, Error>
+}
+
+extension ProviderGateway: AIModelStreaming {}
+
+/// Layer-2 Pi-style transparent async event stream state machine (`pi-agent-core` equivalent).
+/// Zero hidden/bloated prompt injection: only injects explicitly attached OCR, clipboard, image, and web-search context.
+public struct AgentLoop: Sendable {
+    public typealias ContextTransformer = @Sendable (
+        _ history: [AIMessage],
+        _ context: AgentContextInput,
+        _ searchResponse: WebSearchResponse?
+    ) -> [AIMessage]
+
+    private let streamer: any AIModelStreaming
+    private let mcpManager: (any MCPClientManaging)?
+    private let webSearch: (any WebSearchProviding)?
+    private let contextTransformer: ContextTransformer
+
+    public init(
+        streamer: any AIModelStreaming,
+        mcpManager: (any MCPClientManaging)? = nil,
+        webSearch: (any WebSearchProviding)? = nil,
+        contextTransformer: ContextTransformer? = nil
+    ) {
+        self.streamer = streamer
+        self.mcpManager = mcpManager
+        self.webSearch = webSearch
+        self.contextTransformer = contextTransformer ?? Self.defaultTransformContext
+    }
+
+    public init(
+        gateway: ProviderGateway,
+        mcpManager: (any MCPClientManaging)? = nil,
+        webSearch: (any WebSearchProviding)? = nil,
+        contextTransformer: ContextTransformer? = nil
+    ) {
+        self.init(
+            streamer: gateway,
+            mcpManager: mcpManager,
+            webSearch: webSearch,
+            contextTransformer: contextTransformer
+        )
+    }
+
+    public func run(
+        config: AIProviderConfig,
+        messages: [AIMessage],
+        context: AgentContextInput = AgentContextInput(),
+        approvalGate: ToolApprovalGate? = nil
+    ) -> AsyncThrowingStream<AgentEvent, Error> {
+        let streamer = self.streamer
+        let mcpManager = self.mcpManager
+        let webSearch = self.webSearch
+        let transformContext = self.contextTransformer
+
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    try Task.checkCancellation()
+                    continuation.yield(.agentStart)
+
+                    // 1. Optional pre-turn web search grounding
+                    var citations: [SearchCitation] = []
+                    var searchResponse: WebSearchResponse?
+
+                    if context.webSearchEnabled,
+                       let webSearch,
+                       let query = Self.extractSearchQuery(from: messages),
+                       !query.isEmpty {
+                        try Task.checkCancellation()
+                        continuation.yield(.webSearchStart(query: query, backend: context.webSearchBackend))
+
+                        let request = WebSearchRequest(
+                            query: query,
+                            backend: context.webSearchBackend,
+                            maxResults: 5,
+                            baseURL: context.webSearchBackend == .searxng ? context.searxngBaseURL : nil
+                        )
+                        let response = try await webSearch.search(request)
+                        try Task.checkCancellation()
+
+                        searchResponse = response
+                        citations = response.citations
+                        continuation.yield(.webSearchCompleted(citations))
+                    }
+
+                    // 2. Transparent context assembly (zero hidden prompt injection when inputs are empty)
+                    var workingMessages = transformContext(messages, context, searchResponse)
+
+                    // 3. Collect enabled MCP tools & build collision-free wire tool mapping
+                    let discoveredTools: [MCPToolDefinition]
+                    if let mcpManager, !context.enabledMCPServers.isEmpty {
+                        discoveredTools = await mcpManager.enabledTools(forServerNames: context.enabledMCPServers)
+                    } else {
+                        discoveredTools = []
+                    }
+
+                    let toolRegistry = ToolRoutingTable(tools: discoveredTools)
+
+                    // 4. Bounded multi-turn agent loop
+                    let maxTurns = max(1, context.maxTurns)
+                    var accumulatedText = ""
+                    var accumulatedReasoning = ""
+
+                    for turn in 1...maxTurns {
+                        try Task.checkCancellation()
+                        continuation.yield(.turnStart(turn))
+
+                        var turnText = ""
+                        var turnToolCalls: [AIToolCallRequest] = []
+
+                        let providerStream = streamer.streamChat(
+                            config: config,
+                            messages: workingMessages,
+                            tools: toolRegistry.wireTools
+                        )
+
+                        for try await event in providerStream {
+                            try Task.checkCancellation()
+                            switch event {
+                            case let .reasoningDelta(delta):
+                                accumulatedReasoning.append(delta)
+                                continuation.yield(.reasoningDelta(delta))
+                            case let .textDelta(delta):
+                                turnText.append(delta)
+                                accumulatedText.append(delta)
+                                continuation.yield(.textDelta(delta))
+                            case let .toolCall(call):
+                                turnToolCalls.append(call)
+                            case .finished:
+                                break
+                            }
+                        }
+
+                        try Task.checkCancellation()
+
+                        guard !turnToolCalls.isEmpty else {
+                            continuation.yield(.turnEnd(turn))
+                            break
+                        }
+
+                        workingMessages.append(AIMessage(
+                            role: .assistant,
+                            content: turnText,
+                            toolCalls: turnToolCalls
+                        ))
+
+                        for call in turnToolCalls {
+                            try Task.checkCancellation()
+
+                            guard let resolvedTool = toolRegistry.resolve(wireOrDirectName: call.name) else {
+                                let missingResult = MCPToolCallResult(
+                                    content: "Tool '\(call.name)' is not available in the enabled MCP servers.",
+                                    isError: true
+                                )
+                                continuation.yield(.toolCallRequested(
+                                    serverName: "unknown",
+                                    toolCall: call,
+                                    isMutating: false
+                                ))
+                                continuation.yield(.toolExecutionFinished(
+                                    serverName: "unknown",
+                                    toolCallID: call.id,
+                                    toolName: call.name,
+                                    result: missingResult
+                                ))
+                                workingMessages.append(.toolResult(AIToolResultMessage(
+                                    toolCallID: call.id,
+                                    toolName: call.name,
+                                    content: missingResult.content,
+                                    isError: true
+                                )))
+                                continue
+                            }
+
+                            continuation.yield(.toolCallRequested(
+                                serverName: resolvedTool.serverName,
+                                toolCall: call,
+                                isMutating: resolvedTool.isMutating
+                            ))
+
+                            let executionResult: MCPToolCallResult
+                            if resolvedTool.isMutating && context.confirmBeforeWriteMCPTool {
+                                let approvalRequest = MCPToolApprovalRequest(
+                                    serverName: resolvedTool.serverName,
+                                    toolName: resolvedTool.toolName,
+                                    argumentsJSON: call.argumentsJSON,
+                                    description: resolvedTool.description
+                                )
+                                continuation.yield(.toolApprovalRequired(approvalRequest))
+
+                                let approved: Bool
+                                if let approvalGate {
+                                    approved = await approvalGate(approvalRequest)
+                                } else {
+                                    approved = false
+                                }
+                                try Task.checkCancellation()
+
+                                if approved {
+                                    executionResult = try await Self.executeMCPTool(
+                                        resolvedTool,
+                                        argumentsJSON: call.argumentsJSON,
+                                        mcpManager: mcpManager
+                                    )
+                                } else {
+                                    executionResult = MCPToolCallResult(
+                                        content: "User denied execution of mutating tool '\(resolvedTool.toolName)'.",
+                                        isError: true
+                                    )
+                                }
+                            } else {
+                                executionResult = try await Self.executeMCPTool(
+                                    resolvedTool,
+                                    argumentsJSON: call.argumentsJSON,
+                                    mcpManager: mcpManager
+                                )
+                            }
+
+                            continuation.yield(.toolExecutionFinished(
+                                serverName: resolvedTool.serverName,
+                                toolCallID: call.id,
+                                toolName: resolvedTool.toolName,
+                                result: executionResult
+                            ))
+
+                            workingMessages.append(.toolResult(AIToolResultMessage(
+                                toolCallID: call.id,
+                                toolName: call.name,
+                                content: executionResult.content,
+                                isError: executionResult.isError
+                            )))
+                        }
+
+                        continuation.yield(.turnEnd(turn))
+                    }
+
+                    try Task.checkCancellation()
+                    continuation.yield(.agentEnd(
+                        finalText: accumulatedText,
+                        reasoningText: accumulatedReasoning,
+                        citations: citations
+                    ))
+                    continuation.finish()
+                } catch is CancellationError {
+                    continuation.finish(throwing: CancellationError())
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    // MARK: - Transparent Default Context Assembly
+
+    public static func defaultTransformContext(
+        history: [AIMessage],
+        context: AgentContextInput,
+        searchResponse: WebSearchResponse?
+    ) -> [AIMessage] {
+        var sections: [String] = []
+
+        if let ocrText = context.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !ocrText.isEmpty {
+            sections.append("【当前屏幕识别文本（OCR）】\n\(ocrText)")
+        }
+
+        let validSnippets = context.clipboardSnippets
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !validSnippets.isEmpty {
+            let formattedSnippets = validSnippets.enumerated()
+                .map { "(\($0.offset + 1)) \($0.element)" }
+                .joined(separator: "\n")
+            sections.append("【引用的剪贴板片段】\n\(formattedSnippets)")
+        }
+
+        if let searchResponse,
+           (!searchResponse.citations.isEmpty || searchResponse.summary != nil) {
+            if context.includeCitations {
+                sections.append(searchResponse.formattedPromptContext())
+            } else {
+                var lines: [String] = ["【实时联网检索结果（来源：\(searchResponse.backend.displayName)）】"]
+                if let summary = searchResponse.summary, !summary.isEmpty {
+                    lines.append("摘要：\(summary)")
+                }
+                for citation in searchResponse.citations {
+                    lines.append("- \(citation.title) (\(citation.url)): \(citation.snippet)")
+                }
+                sections.append(lines.joined(separator: "\n"))
+            }
+        }
+
+        var result = history
+
+        if !sections.isEmpty {
+            let combinedContext = sections.joined(separator: "\n\n")
+            if let first = result.first, first.role == .system {
+                let merged = first.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? combinedContext
+                    : "\(first.content)\n\n\(combinedContext)"
+                result[0] = AIMessage(
+                    id: first.id,
+                    role: .system,
+                    content: merged
+                )
+            } else {
+                result.insert(AIMessage(role: .system, content: combinedContext), at: 0)
+            }
+        }
+
+        if let imagePNGData = context.imagePNGData, !imagePNGData.isEmpty,
+           let lastUserIndex = result.lastIndex(where: { $0.role == .user }),
+           result[lastUserIndex].imagePNGData == nil {
+            let original = result[lastUserIndex]
+            result[lastUserIndex] = AIMessage(
+                id: original.id,
+                role: .user,
+                content: original.content,
+                imagePNGData: imagePNGData,
+                toolCalls: original.toolCalls,
+                toolCallID: original.toolCallID,
+                toolName: original.toolName
+            )
+        }
+
+        return result
+    }
+
+    // MARK: - Helpers
+
+    public static func namespacedToolName(serverName: String, toolName: String) -> String {
+        let safeServer = sanitizeIdentifier(serverName)
+        let safeTool = sanitizeIdentifier(toolName)
+        return "mcp__\(safeServer)__\(safeTool)"
+    }
+
+    private static func sanitizeIdentifier(_ raw: String) -> String {
+        let mapped = raw.map { ch -> Character in
+            if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "-") {
+                return ch
+            }
+            return "_"
+        }
+        let str = String(mapped)
+        return str.isEmpty ? "mcp" : str
+    }
+
+    private static func extractSearchQuery(from messages: [AIMessage]) -> String? {
+        messages.last(where: { $0.role == .user })?
+            .content
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func executeMCPTool(
+        _ tool: MCPToolDefinition,
+        argumentsJSON: String,
+        mcpManager: (any MCPClientManaging)?
+    ) async throws -> MCPToolCallResult {
+        guard let mcpManager else {
+            return MCPToolCallResult(
+                content: "MCP client manager is not configured.",
+                isError: true
+            )
+        }
+        do {
+            return try await mcpManager.callTool(
+                serverName: tool.serverName,
+                toolName: tool.toolName,
+                argumentsJSON: argumentsJSON
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return MCPToolCallResult(
+                content: "Tool execution error: \(error.localizedDescription)",
+                isError: true
+            )
+        }
+    }
+}
+
+// MARK: - Collision-Free Wire Tool Registry
+
+private struct ToolRoutingTable: Sendable {
+    let wireTools: [MCPToolDefinition]
+    private let byWireName: [String: MCPToolDefinition]
+    private let byDirectName: [String: MCPToolDefinition]
+    private let ambiguousDirectNames: Set<String>
+
+    init(tools: [MCPToolDefinition]) {
+        var usedWireNames: Set<String> = []
+        var wireList: [MCPToolDefinition] = []
+        var wireMap: [String: MCPToolDefinition] = [:]
+        var directMap: [String: MCPToolDefinition] = [:]
+        var directCounts: [String: Int] = [:]
+
+        for tool in tools {
+            directCounts[tool.toolName, default: 0] += 1
+        }
+        let ambiguous = Set(directCounts.filter { $0.value > 1 }.keys)
+
+        for tool in tools {
+            let baseWire = AgentLoop.namespacedToolName(serverName: tool.serverName, toolName: tool.toolName)
+            var candidate = baseWire
+            var suffix = 2
+            while !usedWireNames.insert(candidate).inserted {
+                candidate = "\(baseWire)_\(suffix)"
+                suffix += 1
+            }
+
+            wireMap[candidate] = tool
+            if !ambiguous.contains(tool.toolName) {
+                directMap[tool.toolName] = tool
+            }
+
+            wireList.append(MCPToolDefinition(
+                serverName: tool.serverName,
+                toolName: candidate,
+                description: tool.description.isEmpty ? "[\(tool.serverName)] \(tool.toolName)" : "[\(tool.serverName)] \(tool.description)",
+                isMutating: tool.isMutating,
+                readOnlyHint: tool.readOnlyHint,
+                destructiveHint: tool.destructiveHint,
+                inputSchemaJSON: tool.inputSchemaJSON
+            ))
+        }
+
+        self.wireTools = wireList
+        self.byWireName = wireMap
+        self.byDirectName = directMap
+        self.ambiguousDirectNames = ambiguous
+    }
+
+    func resolve(wireOrDirectName name: String) -> MCPToolDefinition? {
+        if let exact = byWireName[name] {
+            return exact
+        }
+        if !ambiguousDirectNames.contains(name), let direct = byDirectName[name] {
+            return direct
+        }
+        if name.hasPrefix("mcp__") {
+            let stripped = String(name.dropFirst("mcp__".count))
+            if let separatorRange = stripped.range(of: "__") {
+                let serverPart = String(stripped[..<separatorRange.lowerBound])
+                let toolPart = String(stripped[separatorRange.upperBound...])
+                if let matched = byWireName.values.first(where: {
+                    $0.serverName == serverPart && $0.toolName == toolPart
+                }) {
+                    return matched
+                }
+            }
+        }
+        return nil
+    }
+}

@@ -1,6 +1,7 @@
 import CaptureEngine
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 import ScreenMindCore
 import Testing
 
@@ -476,5 +477,27 @@ struct PinImageTransformerTests {
         #expect(state.rotationSteps == 0)
         #expect(state.scale == 1.0)
         #expect(!state.isThumbnailMode)
+    }
+
+    @Test("ScreenSnapshotter maps ScreenCaptureKit userDeclined (-3801) to permissionDenied(.screenRecording)")
+    func screenCaptureKitPermissionErrorMapping() {
+        let declined = NSError(
+            domain: SCStreamErrorDomain,
+            code: SCStreamError.userDeclined.rawValue,
+            userInfo: [NSLocalizedDescriptionKey: "The user declined TCCs for application, window, display capture"]
+        )
+        let mappedDeclined = ScreenSnapshotter.mapCaptureError(declined)
+        #expect(mappedDeclined == .permissionDenied(.screenRecording))
+
+        let failedStart = NSError(
+            domain: SCStreamErrorDomain,
+            code: SCStreamError.failedToStart.rawValue,
+            userInfo: [NSLocalizedDescriptionKey: "Stream failed"]
+        )
+        let mappedOther = ScreenSnapshotter.mapCaptureError(failedStart)
+        guard case .captureFailed = mappedOther else {
+            Issue.record("Expected captureFailed for non-TCC SCStreamError, got \(mappedOther)")
+            return
+        }
     }
 }

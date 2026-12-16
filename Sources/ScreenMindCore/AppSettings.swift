@@ -70,35 +70,67 @@ public enum MaskBlurStyle: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public struct CustomSearchEngineTemplate: Identifiable, Equatable, Codable, Sendable {
+    public let id: UUID
+    public var name: String
+    /// URL template containing `{query}`, e.g. `"https://docs.swift.org/search?q={query}"`.
+    public var urlTemplate: String
+
+    public init(id: UUID = UUID(), name: String, urlTemplate: String) {
+        self.id = id
+        self.name = name
+        self.urlTemplate = urlTemplate
+    }
+}
+
 /// Non-sensitive application preferences persisted to UserDefaults.
 /// Secrets (API keys, MCP tokens) are strictly stored in `KeychainStore` and NEVER placed here.
 public struct AppSettings: Equatable, Codable, Sendable {
+    #if DEBUG
+    public static let defaultAIProviderIDForBuild = "openAICompatible"
+    public static let defaultAIModelNameForBuild = "openai/gpt-4o"
+    public static let defaultCustomAIBaseURLForBuild = "http://127.0.0.1:8000/v1"
+    public static let defaultVLMModelNameForBuild = "openai/gpt-4o"
+    #else
+    public static let defaultAIProviderIDForBuild = "openAICompatible"
+    public static let defaultAIModelNameForBuild = ""
+    public static let defaultCustomAIBaseURLForBuild = ""
+    public static let defaultVLMModelNameForBuild = ""
+    #endif
+
     // 1. 外观与主题
     public var theme: AppTheme = .appleMonochrome
     public var syncIconWithTheme: Bool = true
     public var launchAtLogin: Bool = true
     public var rememberWindowGeometry: Bool = true
 
-    // 2. 大模型（非敏感配置，API Key 走 KeychainStore）
-    public var defaultAIProviderID: String = "openAICompatible"
-    public var defaultAIModelName: String = "openai/gpt-4o"
-    public var customAIBaseURL: String = "http://127.0.0.1:8000/v1"
+    // 2. 大模型（非敏感配置，API Key 走 KeychainStore；DEBUG 隔离遵循 ADR-0004）
+    public var defaultAIProviderID: String = AppSettings.defaultAIProviderIDForBuild
+    public var defaultAIModelName: String = AppSettings.defaultAIModelNameForBuild
+    public var customAIBaseURL: String = AppSettings.defaultCustomAIBaseURLForBuild
+    public var providerBaseURLs: [String: String] = [:]
+    public var providerDefaultModels: [String: String] = [:]
     public var activeWindowAIOnlyFrontmost: Bool = true
     public var enableAIStreaming: Bool = true
 
     // 3. MCP 扩展
     public var confirmBeforeWriteMCPTool: Bool = true
+    public var enabledMCPServerNames: [String] = []
 
     // 4. OCR 与翻译
     public var autoCopyAfterOCR: Bool = true
     public var mergeOCRLineBreaksByDefault: Bool = false
-    public var defaultVLMModelName: String = "openai/gpt-4o"
-    public var defaultTranslateTarget: String = "自动（中 ↔ 英）"
+    public var defaultVLMModelName: String = AppSettings.defaultVLMModelNameForBuild
+    public var defaultTranslateSourceLanguage: String = "自动检测"
+    public var defaultTranslateTarget: String = "简体中文"
     public var defaultTranslateStyle: String = "技术文档 · 精准直白"
 
     // 5. 搜索与联网
     public var defaultAISearchBackend: String = "Tavily AI Search"
+    public var searxngBaseURL: String = "http://127.0.0.1:8080"
+    public var aiWebSearchEnabledByDefault: Bool = false
     public var includeSearchCitations: Bool = true
+    public var customSearchEngines: [CustomSearchEngineTemplate] = []
 
     // 6. 截图与录制 + 双模式本地导出路径
     public var completeActionPinAndCopy: Bool = true
@@ -126,7 +158,68 @@ public struct AppSettings: Equatable, Codable, Sendable {
         "com.apple.keychainaccess"
     ]
 
+    // 8. 双栏窗口几何记忆
+    public var splitWindowRatio: Double = 0.5
+    public var splitWindowWidth: Double = 1080
+    public var splitWindowHeight: Double = 700
+
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let defaults = AppSettings()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+
+        theme = try c.decodeIfPresent(AppTheme.self, forKey: .theme) ?? defaults.theme
+        syncIconWithTheme = try c.decodeIfPresent(Bool.self, forKey: .syncIconWithTheme) ?? defaults.syncIconWithTheme
+        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
+        rememberWindowGeometry = try c.decodeIfPresent(Bool.self, forKey: .rememberWindowGeometry) ?? defaults.rememberWindowGeometry
+
+        defaultAIProviderID = try c.decodeIfPresent(String.self, forKey: .defaultAIProviderID) ?? defaults.defaultAIProviderID
+        defaultAIModelName = try c.decodeIfPresent(String.self, forKey: .defaultAIModelName) ?? defaults.defaultAIModelName
+        customAIBaseURL = try c.decodeIfPresent(String.self, forKey: .customAIBaseURL) ?? defaults.customAIBaseURL
+        providerBaseURLs = try c.decodeIfPresent([String: String].self, forKey: .providerBaseURLs) ?? defaults.providerBaseURLs
+        providerDefaultModels = try c.decodeIfPresent([String: String].self, forKey: .providerDefaultModels) ?? defaults.providerDefaultModels
+        activeWindowAIOnlyFrontmost = try c.decodeIfPresent(Bool.self, forKey: .activeWindowAIOnlyFrontmost) ?? defaults.activeWindowAIOnlyFrontmost
+        enableAIStreaming = try c.decodeIfPresent(Bool.self, forKey: .enableAIStreaming) ?? defaults.enableAIStreaming
+
+        confirmBeforeWriteMCPTool = try c.decodeIfPresent(Bool.self, forKey: .confirmBeforeWriteMCPTool) ?? defaults.confirmBeforeWriteMCPTool
+        enabledMCPServerNames = try c.decodeIfPresent([String].self, forKey: .enabledMCPServerNames) ?? defaults.enabledMCPServerNames
+
+        autoCopyAfterOCR = try c.decodeIfPresent(Bool.self, forKey: .autoCopyAfterOCR) ?? defaults.autoCopyAfterOCR
+        mergeOCRLineBreaksByDefault = try c.decodeIfPresent(Bool.self, forKey: .mergeOCRLineBreaksByDefault) ?? defaults.mergeOCRLineBreaksByDefault
+        defaultVLMModelName = try c.decodeIfPresent(String.self, forKey: .defaultVLMModelName) ?? defaults.defaultVLMModelName
+        defaultTranslateSourceLanguage = try c.decodeIfPresent(String.self, forKey: .defaultTranslateSourceLanguage) ?? defaults.defaultTranslateSourceLanguage
+        defaultTranslateTarget = try c.decodeIfPresent(String.self, forKey: .defaultTranslateTarget) ?? defaults.defaultTranslateTarget
+        defaultTranslateStyle = try c.decodeIfPresent(String.self, forKey: .defaultTranslateStyle) ?? defaults.defaultTranslateStyle
+
+        defaultAISearchBackend = try c.decodeIfPresent(String.self, forKey: .defaultAISearchBackend) ?? defaults.defaultAISearchBackend
+        searxngBaseURL = try c.decodeIfPresent(String.self, forKey: .searxngBaseURL) ?? defaults.searxngBaseURL
+        aiWebSearchEnabledByDefault = try c.decodeIfPresent(Bool.self, forKey: .aiWebSearchEnabledByDefault) ?? defaults.aiWebSearchEnabledByDefault
+        includeSearchCitations = try c.decodeIfPresent(Bool.self, forKey: .includeSearchCitations) ?? defaults.includeSearchCitations
+        customSearchEngines = try c.decodeIfPresent([CustomSearchEngineTemplate].self, forKey: .customSearchEngines) ?? defaults.customSearchEngines
+
+        completeActionPinAndCopy = try c.decodeIfPresent(Bool.self, forKey: .completeActionPinAndCopy) ?? defaults.completeActionPinAndCopy
+        defaultMaskStyle = try c.decodeIfPresent(MaskBlurStyle.self, forKey: .defaultMaskStyle) ?? defaults.defaultMaskStyle
+        enablePinSpaceInlineEdit = try c.decodeIfPresent(Bool.self, forKey: .enablePinSpaceInlineEdit) ?? defaults.enablePinSpaceInlineEdit
+        exportSaveMode = try c.decodeIfPresent(ExportSaveMode.self, forKey: .exportSaveMode) ?? defaults.exportSaveMode
+        customScreenshotDirectoryPath = try c.decodeIfPresent(String.self, forKey: .customScreenshotDirectoryPath)
+        customRecordingDirectoryPath = try c.decodeIfPresent(String.self, forKey: .customRecordingDirectoryPath)
+        customOCRDirectoryPath = try c.decodeIfPresent(String.self, forKey: .customOCRDirectoryPath)
+        defaultRecordingFormat = try c.decodeIfPresent(String.self, forKey: .defaultRecordingFormat) ?? defaults.defaultRecordingFormat
+        defaultRecordingFPS = try c.decodeIfPresent(Int.self, forKey: .defaultRecordingFPS) ?? defaults.defaultRecordingFPS
+        captureSystemAudioByDefault = try c.decodeIfPresent(Bool.self, forKey: .captureSystemAudioByDefault) ?? defaults.captureSystemAudioByDefault
+
+        clipboardInitialLayout = try c.decodeIfPresent(ClipboardInitialLayout.self, forKey: .clipboardInitialLayout) ?? defaults.clipboardInitialLayout
+        clipboardSingleClickCopies = try c.decodeIfPresent(Bool.self, forKey: .clipboardSingleClickCopies) ?? defaults.clipboardSingleClickCopies
+        clipboardBackgroundImageOCR = try c.decodeIfPresent(Bool.self, forKey: .clipboardBackgroundImageOCR) ?? defaults.clipboardBackgroundImageOCR
+        clipboardRetentionDays = try c.decodeIfPresent(Int.self, forKey: .clipboardRetentionDays) ?? defaults.clipboardRetentionDays
+        clipboardMaxItems = try c.decodeIfPresent(Int.self, forKey: .clipboardMaxItems) ?? defaults.clipboardMaxItems
+        ignoredBundleIDs = try c.decodeIfPresent([String].self, forKey: .ignoredBundleIDs) ?? defaults.ignoredBundleIDs
+
+        splitWindowRatio = try c.decodeIfPresent(Double.self, forKey: .splitWindowRatio) ?? defaults.splitWindowRatio
+        splitWindowWidth = try c.decodeIfPresent(Double.self, forKey: .splitWindowWidth) ?? defaults.splitWindowWidth
+        splitWindowHeight = try c.decodeIfPresent(Double.self, forKey: .splitWindowHeight) ?? defaults.splitWindowHeight
+    }
 
     public func directoryURL(for category: ExportCategory) -> URL {
         let customPath: String?
@@ -155,6 +248,65 @@ public struct AppSettings: Equatable, Codable, Sendable {
         case .screenshot: customScreenshotDirectoryPath = value
         case .recording: customRecordingDirectoryPath = value
         case .ocrText: customOCRDirectoryPath = value
+        }
+    }
+
+    public mutating func switchActiveProvider(to newProviderID: String) {
+        let previousID = defaultAIProviderID
+        if previousID != newProviderID {
+            let trimmedPrevURL = customAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPrevURL.isEmpty {
+                providerBaseURLs[previousID] = trimmedPrevURL
+            }
+            let trimmedPrevModel = defaultAIModelName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPrevModel.isEmpty {
+                providerDefaultModels[previousID] = trimmedPrevModel
+            }
+        }
+        defaultAIProviderID = newProviderID
+        customAIBaseURL = resolvedBaseURL(for: newProviderID)
+        defaultAIModelName = resolvedModelName(for: newProviderID)
+    }
+
+    public func resolvedBaseURL(for providerID: String) -> String {
+        if let stored = providerBaseURLs[providerID], !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return stored
+        }
+        switch providerID {
+        case "claude": return "https://api.anthropic.com"
+        case "openAI": return "https://api.openai.com/v1"
+        case "gemini": return "https://generativelanguage.googleapis.com"
+        case "ollama": return "http://127.0.0.1:11434"
+        case "lmStudio": return "http://127.0.0.1:1234/v1"
+        case "openAICompatible":
+            if defaultAIProviderID == "openAICompatible",
+               !customAIBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return customAIBaseURL
+            }
+            return Self.defaultCustomAIBaseURLForBuild
+        default:
+            return ""
+        }
+    }
+
+    public func resolvedModelName(for providerID: String) -> String {
+        if let stored = providerDefaultModels[providerID], !stored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return stored
+        }
+        switch providerID {
+        case "claude": return "claude-3-7-sonnet-latest"
+        case "openAI": return "gpt-4o"
+        case "gemini": return "gemini-2.5-flash"
+        case "ollama": return "qwen2.5:7b"
+        case "lmStudio": return "local-model"
+        case "openAICompatible":
+            if defaultAIProviderID == "openAICompatible",
+               !defaultAIModelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return defaultAIModelName
+            }
+            return Self.defaultAIModelNameForBuild
+        default:
+            return ""
         }
     }
 }

@@ -85,6 +85,9 @@ public struct ThemePalette: Equatable, Sendable {
     public let selectionStrokeHex: UInt32
     public let statusDangerHex: UInt32
     public let statusSuccessHex: UInt32
+    public let statusWarningHex: UInt32
+    public let highlightMatchHex: UInt32
+    public let highlightActiveMatchHex: UInt32
 
     public init(
         bgCanvasHex: UInt32,
@@ -96,7 +99,10 @@ public struct ThemePalette: Equatable, Sendable {
         accentSoftHex: UInt32,
         selectionStrokeHex: UInt32,
         statusDangerHex: UInt32,
-        statusSuccessHex: UInt32
+        statusSuccessHex: UInt32,
+        statusWarningHex: UInt32 = 0xD97706,
+        highlightMatchHex: UInt32 = 0xFDE047,
+        highlightActiveMatchHex: UInt32 = 0xFB923C
     ) {
         self.bgCanvasHex = bgCanvasHex
         self.bgWindowHex = bgWindowHex
@@ -108,6 +114,9 @@ public struct ThemePalette: Equatable, Sendable {
         self.selectionStrokeHex = selectionStrokeHex
         self.statusDangerHex = statusDangerHex
         self.statusSuccessHex = statusSuccessHex
+        self.statusWarningHex = statusWarningHex
+        self.highlightMatchHex = highlightMatchHex
+        self.highlightActiveMatchHex = highlightActiveMatchHex
     }
 }
 
@@ -218,6 +227,11 @@ public struct PermissionSnapshot: Equatable, Sendable {
         self.screenRecording = screenRecording
         self.accessibility = accessibility
         self.microphone = microphone
+    }
+
+    /// Core capture/OCR/AI workflows only require Screen Recording; Accessibility is optional (auto-paste).
+    public var isCaptureReady: Bool {
+        screenRecording
     }
 
     public var isCoreReady: Bool {

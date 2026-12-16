@@ -164,6 +164,14 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         finish(with: .saveLocal(asset, overrideMode: overrideMode))
     }
 
+    func canvasDidRequestInstantOCR(on canvas: SelectionCanvasView) {
+        guard let asset = canvas.renderFinalCapturedAsset() else {
+            finish(with: .cancelled)
+            return
+        }
+        finish(with: .handoffOCR(asset))
+    }
+
     func canvasDidPickColor(_ color: SampledColor, format: ColorCopyFormat, finishSession: Bool) {
         let value = color.formatted(as: format)
         NSPasteboard.general.clearContents()

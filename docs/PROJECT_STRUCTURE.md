@@ -30,21 +30,24 @@ ScreenMind/
 │
 ├── Sources/                         # 正式业务源代码（SwiftPM Target）
 │   ├── ScreenMindApp/               # 应用入口（@main）、菜单栏、浮窗 UI、设置页
+│   │   ├── ActiveWindowAI/          # 抓当前活动窗口悬浮 AI 问答卡片（⌥⌘A）
+│   │   ├── OCRAISplit/              # 1:1 等宽双栏 OCR / AI 问答 / 翻译对照工作台（⇧⌘O）
 │   │   ├── Overlay/                 # 全屏多屏选区覆盖层、放大镜、双层悬浮工具条与调色板
 │   │   ├── Pin/                     # 无边框桌面贴图（Pin）、Space 原地标注与 5 组右键菜单
-│   │   └── Shared/                  # 跨页面共享 UI（ToastHUD、AnnotationCanvasInteractor）
-│   ├── ScreenMindCore/              # 跨模块共享：领域模型、日志、错误、权限、Keychain、全局热键、导出
-│   ├── ScreenMindStorage/           # 本地存储：SQLite3 + FTS5、媒体文件与自动清理器
+│   │   ├── Settings/                # 分模块设置子页（大模型 / MCP 扩展 / 搜索与联网）
+│   │   └── Shared/                  # 跨页面共享 UI（NativeMarkdownView、ChatBubbleView、ToastHUD、AnnotationCanvasInteractor）
+│   ├── ScreenMindCore/              # 跨模块共享：领域模型、分栏几何数学、日志、错误、权限、Keychain、全局热键、导出
+│   ├── ScreenMindStorage/           # 本地存储：SQLite3 WAL + FTS5、Migrations/ 线性迁移器与媒体文件托管
 │   ├── CaptureEngine/               # 截图与贴图引擎（Capture/ 快照与变换 + Annotation/ 矢量标注与渲染）
-│   ├── OCREngine/                   # Apple Vision 本地 OCR、VLM AI 增强识别适配
+│   ├── OCREngine/                   # 100% 离线 Apple Vision 本地 OCR 与纯函数文本清洗/划词搜索管线
 │   ├── ClipboardEngine/             # 剪贴板监听、隐私过滤、去重、后台 OCR 队列、模拟粘贴
-│   ├── AIEngine/                    # 多模型提供商协议、SSE 流式解析、快捷指令
+│   ├── AIEngine/                    # Pi 风格纯 Swift 6 AI Harness（Models/ + Providers/ + Search/ + MCP/ + Agent/）
 │   └── RecorderEngine/              # ScreenCaptureKit 录屏、音频采集、MP4/GIF 编码
 │
 ├── Resources/                       # 应用打包资源（Info.plist、权限声明与图标）
-│   ├── Info.plist                   # LSUIElement=true 与系统权限说明文案
+│   ├── Info.plist                   # LSUIElement=true、AppIcon 与系统权限说明文案
 │   ├── ScreenMind.entitlements      # 非沙盒权限声明
-│   └── Assets/                      # （规划中，按需创建）菜单栏图标与应用图标资源
+│   └── Assets/                      # 应用图标资源（AppIcon.icns）
 │
 ├── Tests/                           # 正式自动化测试（SwiftPM Test Target，基于 Swift Testing）
 │   ├── ScreenMindCoreTests/         # ScreenMindCore 单元测试
@@ -73,7 +76,7 @@ ScreenMind/
 │   │   └── data-model.md            # ER 图、SQLite3+FTS5 Schema、迁移与磁盘生命周期
 │   ├── adr/                         # 架构决策记录（ADR，NNNN-kebab-case.md）
 │   │   ├── README.md                # ADR 索引与新增规范
-│   │   └── 0001-*.md ~ 0004-*.md    # 关键技术栈、存储、解耦与安全决策记录
+│   │   └── 0001-*.md ~ 0005-*.md    # 关键技术栈、存储、解耦、安全与 Pi 风格 AI/MCP 决策记录
 │   ├── guides/                      # 工程开发、调试与发布指南
 │   │   └── development-guide.md     # CLT 工具链、Swift 6 并发、测试与多 Agent 协作指南
 │   ├── features/                    # 模块级详细子 PRD 与 UI 设计规范
