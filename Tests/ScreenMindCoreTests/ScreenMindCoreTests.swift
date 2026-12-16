@@ -534,6 +534,27 @@ struct ScreenMindCoreTests {
         }
     }
 
+    @Test("RecordingStudio titlebar segmented center never overlaps 322pt left title cluster at 960pt minWidth")
+    func recordingStudioTitlebarMinWidthNoOverlap() {
+        let minWidth: CGFloat = 960
+        let leftReserved: CGFloat = 322
+        let rightReserved: CGFloat = 104
+
+        for segmentedWidth in [CGFloat(296), CGFloat(316)] {
+            let centerX = SplitPaneLayoutMath.segmentedCenterX(
+                totalWidth: minWidth,
+                ratio: 0.50,
+                segmentedWidth: segmentedWidth,
+                leftReservedWidth: leftReserved,
+                rightReservedWidth: rightReserved
+            )
+            let segMinX = centerX - segmentedWidth / 2
+            let segMaxX = centerX + segmentedWidth / 2
+            #expect(segMinX >= leftReserved, "Segmented control (\(segMinX)) overlaps left titlebar (\(leftReserved)) for width \(segmentedWidth)")
+            #expect(segMaxX <= minWidth - rightReserved, "Segmented control (\(segMaxX)) overlaps right toolbar for width \(segmentedWidth)")
+        }
+    }
+
     @Test("HotKeyManager.teardown() is idempotent and safely clears registrations on MainActor")
     @MainActor
     func hotKeyManagerTeardownIdempotency() {

@@ -92,6 +92,46 @@ struct ScreenMindStorageTests {
         #expect(loadedAfterDelete == nil)
     }
 
+    @Test("Built-in AI prompt templates localize cleanly in English while preserving user-edited & custom prompts")
+    func builtinPromptLocalizationAndUserEditPreservation() async throws {
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let seeded = try await store.listPrompts()
+        #expect(seeded.count == 4)
+
+        // Chinese mode returns original seeded names & bodies
+        #expect(seeded.map { $0.localizedDisplayName(for: .zhHans) } == ["总结要点", "解释代码", "诊断报错", "提取表格"])
+
+        // English mode returns crisp ASCII names & English prompt instructions (zero CJK leakage)
+        let enNames = seeded.map { $0.localizedDisplayName(for: .en) }
+        #expect(enNames == ["Summarize", "Explain Code", "Diagnose Error", "Extract Table"])
+        for prompt in seeded {
+            let enBody = prompt.localizedPromptBody(for: .en)
+            #expect(enBody != prompt.promptBody)
+            #expect(enBody.allSatisfy { $0.isASCII })
+        }
+
+        // User-customized built-in prompt (renamed or edited body) is preserved untouched
+        var editedBuiltin = seeded[0]
+        editedBuiltin.name = "我的自定义总结"
+        editedBuiltin.promptBody = "Custom user body"
+        #expect(editedBuiltin.localizedDisplayName(for: .en) == "我的自定义总结")
+        #expect(editedBuiltin.localizedPromptBody(for: .en) == "Custom user body")
+
+        // Non-builtin custom prompt is never altered
+        let custom = AIPromptTemplate(
+            name: "总结要点",
+            icon: "sparkles",
+            promptBody: "用户自建同名模板",
+            sortOrder: 99,
+            isBuiltin: false
+        )
+        #expect(custom.localizedDisplayName(for: .en) == "总结要点")
+        #expect(custom.localizedPromptBody(for: .en) == "用户自建同名模板")
+    }
+
     @Test("Custom AI prompts support upsert and deletion")
     func customPromptCrud() async throws {
         let (store, dir) = try makeTempStore()
