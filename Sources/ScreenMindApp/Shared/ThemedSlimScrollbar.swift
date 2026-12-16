@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import ScreenMindCore
 import SwiftUI
 
@@ -7,8 +8,6 @@ import SwiftUI
 struct SlimScrollbarStyle: Equatable {
     let restColor: NSColor
     let hoverColor: NSColor
-    let hoverTrackColor: NSColor
-    let rimColor: NSColor?
     let appearanceName: NSAppearance.Name
 
     static func resolve(
@@ -19,21 +18,17 @@ struct SlimScrollbarStyle: Equatable {
 
         if isDarkSurface {
             if palette.hasLuminousRim {
-                // Liquid Crystal Glass: frosted luminous white capsule + sky frost hover + delicate rim
+                // Liquid Crystal Glass: frosted luminous white capsule -> sky frost hover
                 return SlimScrollbarStyle(
-                    restColor: NSColor(hex: 0xFFFFFF, alpha: 0.28),
+                    restColor: NSColor(hex: 0xFFFFFF, alpha: 0.30),
                     hoverColor: NSColor(hex: 0x7DD3FC, alpha: 0.72),
-                    hoverTrackColor: NSColor(hex: 0xFFFFFF, alpha: 0.08),
-                    rimColor: NSColor(hex: 0xFFFFFF, alpha: 0.22),
                     appearanceName: .darkAqua
                 )
             } else {
-                // Obsidian Smoked Glass: cool mist slate capsule + aurora sky hover
+                // Obsidian Smoked Glass: cool mist slate capsule -> aurora sky hover
                 return SlimScrollbarStyle(
-                    restColor: NSColor(hex: 0xF1F5F9, alpha: 0.22),
-                    hoverColor: NSColor(hex: 0x38BDF8, alpha: 0.66),
-                    hoverTrackColor: NSColor(hex: 0xFFFFFF, alpha: 0.07),
-                    rimColor: NSColor(hex: 0xFFFFFF, alpha: 0.14),
+                    restColor: NSColor(hex: 0xF1F5F9, alpha: 0.24),
+                    hoverColor: NSColor(hex: 0x38BDF8, alpha: 0.64),
                     appearanceName: .darkAqua
                 )
             }
@@ -41,39 +36,34 @@ struct SlimScrollbarStyle: Equatable {
 
         // Light themes & optional light reading sheets
         if palette.accentPrimaryHex == 0xEA580C {
-            // Citrus Frost: warm stone capsule + caramel citrus hover
+            // Citrus Frost: warm stone capsule -> caramel citrus hover
             return SlimScrollbarStyle(
-                restColor: NSColor(hex: 0x574B42, alpha: 0.22),
-                hoverColor: NSColor(hex: 0xEA580C, alpha: 0.56),
-                hoverTrackColor: NSColor(hex: 0xEA580C, alpha: 0.06),
-                rimColor: nil,
+                restColor: NSColor(hex: 0x574B42, alpha: 0.24),
+                hoverColor: NSColor(hex: 0xEA580C, alpha: 0.60),
                 appearanceName: .aqua
             )
         } else if palette.accentPrimaryHex == 0x0A84FF {
-            // Mist Frosted Light: cool ink capsule + glacier blue hover
+            // Mist Frosted Light: cool ink capsule -> glacier blue hover
             return SlimScrollbarStyle(
-                restColor: NSColor(hex: 0x141A1F, alpha: 0.20),
-                hoverColor: NSColor(hex: 0x0A84FF, alpha: 0.54),
-                hoverTrackColor: NSColor(hex: 0x0A84FF, alpha: 0.06),
-                rimColor: nil,
+                restColor: NSColor(hex: 0x141A1F, alpha: 0.22),
+                hoverColor: NSColor(hex: 0x0A84FF, alpha: 0.56),
                 appearanceName: .aqua
             )
         } else {
             // Apple Monochrome & neutral light reading sheet
             return SlimScrollbarStyle(
-                restColor: NSColor(hex: 0x1D1D1F, alpha: 0.20),
-                hoverColor: NSColor(hex: 0x1D1D1F, alpha: 0.48),
-                hoverTrackColor: NSColor(hex: 0x1D1D1F, alpha: 0.05),
-                rimColor: nil,
+                restColor: NSColor(hex: 0x1D1D1F, alpha: 0.24),
+                hoverColor: NSColor(hex: 0x1D1D1F, alpha: 0.50),
                 appearanceName: .aqua
             )
         }
     }
 }
 
-/// Ultra-slim (`3.5pt` rest / `5.0pt` hover) native AppKit `NSScroller` with a completely
-/// transparent track and theme-matched capsule thumb that adapts seamlessly across all 5 themes
-/// in both macOS `.overlay` (trackpad) and `.legacy` (mouse / "Always show scroll bars") modes.
+/// Single-bar (`7pt` rest / `8.5pt` hover) native AppKit `NSScroller` rendered via a dedicated
+/// `CALayer` capsule that suppresses AppKit's internal `NSRegularLegacyScrollerImp` /
+/// `NSOverlayScrollerImp` ghost sublayers so there is strictly ONE clean, theme-adapted pill
+/// with zero duplicate bars and zero opaque track gutter across all 5 themes.
 @MainActor
 final class SlimThemedScroller: NSScroller {
     var style: SlimScrollbarStyle = SlimScrollbarStyle.resolve(
@@ -81,7 +71,7 @@ final class SlimThemedScroller: NSScroller {
     ) {
         didSet {
             if oldValue != style {
-                needsDisplay = true
+                syncCustomLayer()
             }
         }
     }
@@ -89,9 +79,20 @@ final class SlimThemedScroller: NSScroller {
     /// Preserves reading-surface polarity when window-wide theme re-scans visit this scroller.
     var usesReadingSurfacePolarity: Bool = false
 
+    private let thumbLayer = CALayer()
     private var isHovering: Bool = false
     private var isDraggingThumb: Bool = false
     private var hoverTrackingArea: NSTrackingArea?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        wantsLayer = true
+    }
 
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
@@ -99,12 +100,64 @@ final class SlimThemedScroller: NSScroller {
         for controlSize: NSControl.ControlSize,
         scrollerStyle: NSScroller.Style
     ) -> CGFloat {
-        8.0
+        11.0
     }
 
     override var isOpaque: Bool { false }
 
-    override var wantsUpdateLayer: Bool { false }
+    override var wantsUpdateLayer: Bool { true }
+
+    override var doubleValue: Double {
+        didSet { syncCustomLayer() }
+    }
+
+    override var floatValue: Float {
+        didSet { syncCustomLayer() }
+    }
+
+    override var knobProportion: CGFloat {
+        didSet { syncCustomLayer() }
+    }
+
+    override var isEnabled: Bool {
+        didSet { syncCustomLayer() }
+    }
+
+    override var scrollerStyle: NSScroller.Style {
+        didSet { syncCustomLayer() }
+    }
+
+    func refreshCustomLayer() {
+        syncCustomLayer()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        wantsLayer = true
+        syncCustomLayer()
+    }
+
+    override func layout() {
+        super.layout()
+        syncCustomLayer()
+    }
+
+    override func updateLayer() {
+        super.updateLayer()
+        syncCustomLayer()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        syncCustomLayer()
+    }
+
+    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
+        // Intentionally empty: zero opaque legacy slot background.
+    }
+
+    override func drawKnob() {
+        syncCustomLayer()
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -124,112 +177,101 @@ final class SlimThemedScroller: NSScroller {
     override func mouseEntered(with event: NSEvent) {
         super.mouseEntered(with: event)
         isHovering = true
-        needsDisplay = true
+        syncCustomLayer()
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         isHovering = false
-        needsDisplay = true
+        syncCustomLayer()
     }
 
     override func mouseDown(with event: NSEvent) {
         isDraggingThumb = true
-        needsDisplay = true
+        syncCustomLayer()
         super.mouseDown(with: event)
         isDraggingThumb = false
-        needsDisplay = true
+        syncCustomLayer()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard isEnabled, knobProportion > 0.0, knobProportion < 0.999 else {
+    private func syncCustomLayer() {
+        if !wantsLayer {
+            wantsLayer = true
+        }
+        guard let hostLayer = layer else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        hostLayer.backgroundColor = NSColor.clear.cgColor
+        hostLayer.borderWidth = 0
+
+        // Hide all AppKit-injected legacy/overlay scroller imp sublayers so strictly ONE bar renders.
+        for sub in hostLayer.sublayers ?? [] where sub !== thumbLayer {
+            sub.isHidden = true
+            sub.opacity = 0
+        }
+
+        if thumbLayer.superlayer !== hostLayer {
+            hostLayer.addSublayer(thumbLayer)
+        }
+
+        let shouldShow = isEnabled && knobProportion > 0.0 && knobProportion < 0.999
+        guard shouldShow else {
+            thumbLayer.isHidden = true
             return
         }
-        if isHovering || isDraggingThumb {
-            drawSubtleHoverTrack()
-        }
-        drawKnob()
-    }
 
-    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {
-        // Intentionally transparent: never draw macOS's thick opaque legacy scrollbar groove.
-    }
-
-    override func drawKnob() {
-        guard isEnabled, knobProportion > 0.0, knobProportion < 0.999 else {
-            return
-        }
         let rawKnob = rect(for: .knob)
-        guard !rawKnob.isEmpty else { return }
+        guard !rawKnob.isEmpty else {
+            thumbLayer.isHidden = true
+            return
+        }
 
         let active = isHovering || isDraggingThumb
-        let thickness: CGFloat = active ? 5.0 : 3.5
-        let edgeMargin: CGFloat = 2.0
-        let endInset: CGFloat = 6.0
-        let isVertical = bounds.height >= bounds.width
-
-        let pillRect: NSRect
-        if isVertical {
-            let maxAvail = max(0, bounds.height - endInset * 2)
-            let h = min(maxAvail, max(22.0, rawKnob.height - endInset * 2))
-            guard h > 2.0 else { return }
-            let clampedY = min(max(rawKnob.minY + endInset, endInset), max(endInset, bounds.height - h - endInset))
-            let x = bounds.maxX - edgeMargin - thickness
-            pillRect = NSRect(x: x, y: clampedY, width: thickness, height: h)
-        } else {
-            let maxAvail = max(0, bounds.width - endInset * 2)
-            let w = min(maxAvail, max(22.0, rawKnob.width - endInset * 2))
-            guard w > 2.0 else { return }
-            let clampedX = min(max(rawKnob.minX + endInset, endInset), max(endInset, bounds.width - w - endInset))
-            let y = bounds.maxY - edgeMargin - thickness
-            pillRect = NSRect(x: clampedX, y: y, width: w, height: thickness)
-        }
-
-        let radius = thickness / 2.0
-        let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
-        (active ? style.hoverColor : style.restColor).setFill()
-        path.fill()
-
-        if let rim = style.rimColor {
-            let insetRect = pillRect.insetBy(dx: 0.25, dy: 0.25)
-            let rimRadius = max(0.5, min(insetRect.width, insetRect.height) / 2.0)
-            let rimPath = NSBezierPath(roundedRect: insetRect, xRadius: rimRadius, yRadius: rimRadius)
-            rimPath.lineWidth = 0.5
-            rim.setStroke()
-            rimPath.stroke()
-        }
-    }
-
-    private func drawSubtleHoverTrack() {
-        let isVertical = bounds.height >= bounds.width
-        let trackThickness: CGFloat = 6.0
+        let thickness: CGFloat = active ? 8.5 : 7.0
         let edgeMargin: CGFloat = 1.5
         let endInset: CGFloat = 5.0
+        let isVertical = bounds.height >= bounds.width
 
-        let trackRect: NSRect
+        let pillFrame: CGRect
         if isVertical {
-            trackRect = NSRect(
-                x: bounds.maxX - edgeMargin - trackThickness,
-                y: endInset,
-                width: trackThickness,
-                height: max(0, bounds.height - endInset * 2)
+            let maxAvail = max(0, bounds.height - endInset * 2)
+            let h = min(maxAvail, max(26.0, rawKnob.height - endInset * 2))
+            guard h > 2.0 else {
+                thumbLayer.isHidden = true
+                return
+            }
+            let clampedTopY = min(
+                max(rawKnob.minY + endInset, endInset),
+                max(endInset, bounds.height - h - endInset)
             )
+            let finalY = hostLayer.isGeometryFlipped ? clampedTopY : (bounds.height - clampedTopY - h)
+            let x = max(0, bounds.maxX - edgeMargin - thickness)
+            pillFrame = CGRect(x: x, y: finalY, width: thickness, height: h)
         } else {
-            trackRect = NSRect(
-                x: endInset,
-                y: bounds.maxY - edgeMargin - trackThickness,
-                width: max(0, bounds.width - endInset * 2),
-                height: trackThickness
+            let maxAvail = max(0, bounds.width - endInset * 2)
+            let w = min(maxAvail, max(26.0, rawKnob.width - endInset * 2))
+            guard w > 2.0 else {
+                thumbLayer.isHidden = true
+                return
+            }
+            let clampedX = min(
+                max(rawKnob.minX + endInset, endInset),
+                max(endInset, bounds.width - w - endInset)
             )
+            let topOffset = max(0, bounds.maxY - edgeMargin - thickness)
+            let finalY = hostLayer.isGeometryFlipped ? topOffset : edgeMargin
+            pillFrame = CGRect(x: clampedX, y: finalY, width: w, height: thickness)
         }
-        guard trackRect.width > 0, trackRect.height > 0 else { return }
-        let path = NSBezierPath(
-            roundedRect: trackRect,
-            xRadius: trackThickness / 2.0,
-            yRadius: trackThickness / 2.0
-        )
-        style.hoverTrackColor.setFill()
-        path.fill()
+
+        thumbLayer.isHidden = false
+        thumbLayer.opacity = 1.0
+        thumbLayer.frame = pillFrame
+        thumbLayer.cornerRadius = thickness / 2.0
+        thumbLayer.borderWidth = 0
+        thumbLayer.backgroundColor = (active ? style.hoverColor : style.restColor).cgColor
     }
 }
 
@@ -270,7 +312,7 @@ enum SlimScrollbarStyler {
                 scroller = existing
             } else {
                 let replacement = SlimThemedScroller(
-                    frame: scrollView.verticalScroller?.frame ?? NSRect(x: 0, y: 0, width: 7.5, height: 100)
+                    frame: scrollView.verticalScroller?.frame ?? NSRect(x: 0, y: 0, width: 11.0, height: 100)
                 )
                 if let previous = scrollView.verticalScroller {
                     replacement.controlSize = previous.controlSize
@@ -282,6 +324,7 @@ enum SlimScrollbarStyler {
             }
             scroller.usesReadingSurfacePolarity = resolvedReadingPolarity
             scroller.style = style
+            scroller.refreshCustomLayer()
         }
 
         if scrollView.hasHorizontalScroller {
@@ -290,7 +333,7 @@ enum SlimScrollbarStyler {
                 scroller = existing
             } else {
                 let replacement = SlimThemedScroller(
-                    frame: scrollView.horizontalScroller?.frame ?? NSRect(x: 0, y: 0, width: 100, height: 7.5)
+                    frame: scrollView.horizontalScroller?.frame ?? NSRect(x: 0, y: 0, width: 100, height: 11.0)
                 )
                 if let previous = scrollView.horizontalScroller {
                     replacement.controlSize = previous.controlSize
@@ -302,6 +345,7 @@ enum SlimScrollbarStyler {
             }
             scroller.usesReadingSurfacePolarity = resolvedReadingPolarity
             scroller.style = style
+            scroller.refreshCustomLayer()
         }
 
         if didChangeStructure {
@@ -487,7 +531,7 @@ private struct ThemedSlimScrollbarEnforcer: NSViewRepresentable {
 }
 
 extension View {
-    /// Installs slim, theme-adapted scrollbars on every `NSScrollView` in the enclosing window.
+    /// Installs slim, theme-adapted single-bar scrollbars on every `NSScrollView` in the enclosing window.
     func themedWindowSlimScrollbars(
         palette: ThemePalette,
         trigger: Int = 0

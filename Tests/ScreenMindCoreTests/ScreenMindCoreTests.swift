@@ -428,7 +428,12 @@ struct ScreenMindCoreTests {
             let accentContrast = Self.contrastRatio(palette.accentForegroundHex, palette.accentPrimaryHex)
             #expect(accentContrast >= 3.5, "Accent foreground/background contrast too low: \(accentContrast)")
 
-            let readContrast = Self.contrastRatio(palette.readTextPrimaryHex, palette.surfaceReadHex)
+            let effectiveReadBg = Self.alphaComposite(
+                foreground: palette.surfaceReadHex,
+                alpha: palette.surfaceReadAlpha,
+                over: palette.bgWindowHex
+            )
+            let readContrast = Self.contrastRatio(palette.readTextPrimaryHex, effectiveReadBg)
             #expect(readContrast >= 7.0, "Reading surface text contrast too low: \(readContrast)")
 
             let shellContrast = Self.contrastRatio(palette.textPrimaryHex, palette.bgWindowHex)
@@ -458,6 +463,18 @@ struct ScreenMindCoreTests {
                 #expect(decoded.resolvedPalette == theme.palette(readingMode: mode))
             }
         }
+    }
+
+    private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
+        let a = min(max(alpha, 0), 1)
+        func blend(_ fg: UInt32, _ bg: UInt32) -> UInt32 {
+            let v = Double(fg) * a + Double(bg) * (1.0 - a)
+            return UInt32(min(255, max(0, Int(v.rounded()))))
+        }
+        let r = blend((foreground >> 16) & 0xFF, (background >> 16) & 0xFF)
+        let g = blend((foreground >> 8) & 0xFF, (background >> 8) & 0xFF)
+        let b = blend(foreground & 0xFF, background & 0xFF)
+        return (r << 16) | (g << 8) | b
     }
 
     private static func relativeLuminance(_ hex: UInt32) -> Double {
