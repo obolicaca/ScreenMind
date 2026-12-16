@@ -131,6 +131,7 @@ struct SuperClipboardListView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.items.isEmpty)
+                .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
                 .darkTooltip(
                     hasMultiSelected
                         ? t("删除已勾选的 \(viewModel.multiSelectedIDs.count) 条记录", "Delete \(viewModel.multiSelectedIDs.count) selected items")
@@ -161,6 +162,7 @@ struct SuperClipboardListView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.items.isEmpty)
+                .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
                 .darkTooltip(t("一键清空历史（可选保留置顶收藏或彻底清空）", "Clear history (keep pinned or erase all)"), edge: .bottom, alignment: .trailing)
                 .popover(isPresented: $showClearAllPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                     clearAllConfirmationPopover
@@ -432,6 +434,7 @@ struct SuperClipboardListView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.items.isEmpty)
+            .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
             .darkTooltip(t("全选或取消全选当前列表条目", "Select or deselect all visible items"), edge: .top)
 
             Text(
@@ -472,7 +475,7 @@ struct SuperClipboardListView: View {
             } else {
                 Text(
                     viewModel.isDetailExpanded
-                        ? t("单击复制 · 双击粘贴 · ⌘I 展开", "Click Copy · Double-Click Paste · ⌘I")
+                        ? t("单击复制 · 双击粘贴 · ⌘I 收起", "Click Copy · Double-Click Paste · ⌘I")
                         : t("单击复制 · 双击详情 · ⌘I 展开", "Click Copy · Double-Click Preview · ⌘I")
                 )
                     .font(.system(size: 10.5))

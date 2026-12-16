@@ -128,7 +128,7 @@ struct AnnotationPropertyBarView: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(
+                    .strokeBorder(
                         palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
                         lineWidth: palette.hasLuminousRim ? 1.25 : 1
                     )
@@ -355,13 +355,14 @@ struct AnnotationPropertyBarView: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(palette.textPrimaryColor)
                     .lineLimit(1)
+                    .layoutPriority(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
                     .foregroundStyle(palette.textSecondaryColor)
             }
             .padding(.horizontal, 7)
-            .frame(width: 82, height: 24)
+            .frame(width: lang == .en ? 104 : 92, height: 24)
             .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(

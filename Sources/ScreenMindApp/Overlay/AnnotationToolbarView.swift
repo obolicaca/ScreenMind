@@ -149,7 +149,7 @@ struct AnnotationToolbarView: View {
 
     private func floatingBarBorder(cornerRadius: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .stroke(
+            .strokeBorder(
                 palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
                 lineWidth: palette.hasLuminousRim ? 1.25 : 1
             )
@@ -547,8 +547,9 @@ private struct FloatingPopupMenuContentView: View {
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.16), lineWidth: 1)
+                .strokeBorder(palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.16), lineWidth: 1)
         )
+        .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
         .fixedSize()
     }
 }

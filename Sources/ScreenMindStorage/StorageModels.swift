@@ -204,6 +204,35 @@ public struct AIPromptTemplate: Identifiable, Equatable, Codable, Sendable {
         self.sortOrder = sortOrder
         self.isBuiltin = isBuiltin
     }
+
+    /// Returns a clean localized title for unmodified built-in quick prompts while preserving any custom user edits.
+    public func localizedDisplayName(for language: AppLanguage) -> String {
+        guard language == .en, isBuiltin else { return name }
+        switch name {
+        case "总结要点": return "Summarize"
+        case "解释代码": return "Explain Code"
+        case "诊断报错": return "Diagnose Error"
+        case "提取表格": return "Extract Table"
+        default: return name
+        }
+    }
+
+    /// Returns a clean localized prompt body for unmodified built-in quick prompts while preserving custom edits.
+    public func localizedPromptBody(for language: AppLanguage) -> String {
+        guard language == .en, isBuiltin else { return promptBody }
+        switch name {
+        case "总结要点":
+            return "Summarize the key points and main conclusions from the provided text and image using clear bullet points."
+        case "解释代码":
+            return "Explain the core logic, data structures, edge cases, and potential improvements of this code step by step."
+        case "诊断报错":
+            return "Analyze the root cause of this error or issue, and provide prioritized troubleshooting steps with actionable fixes."
+        case "提取表格":
+            return "Extract the structured fields, metrics, or comparisons from this content into a clean Markdown table."
+        default:
+            return promptBody
+        }
+    }
 }
 
 public protocol StorageManaging: Sendable {

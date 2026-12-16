@@ -289,15 +289,15 @@ struct SettingsVoicePaneView: View {
                 .labelsHidden()
                 .frame(maxWidth: 210, alignment: .trailing)
 
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: "arrow.clockwise",
+                    palette: palette,
+                    size: 24,
+                    iconFontSize: 11.5,
+                    cornerRadius: 6
+                ) {
                     refreshInputDevices()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.textSecondaryColor)
-                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
                 .darkTooltip(L10n.text("刷新麦克风设备列表", "Refresh Audio Input Devices", language: lang), edge: .bottom)
             }
             .padding(.vertical, 5)

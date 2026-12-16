@@ -203,14 +203,15 @@ private struct RecordingStudioRootView: View {
     }
 
     private func unifiedTitlebar(totalWidth: CGFloat) -> some View {
-        let segmentedWidth: CGFloat = 320
+        let segmentedWidth: CGFloat = lang == .en ? 296 : 316
         let centerX = SplitPaneLayoutMath.segmentedCenterX(
             totalWidth: totalWidth,
             ratio: viewModel.splitRatio,
             segmentedWidth: segmentedWidth,
-            leftReservedWidth: 255,
+            leftReservedWidth: 322,
             rightReservedWidth: 96
         )
+        let maxLeftContentWidth = max(120, centerX - segmentedWidth / 2.0 - 82)
 
         return ZStack {
             (palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
@@ -218,18 +219,27 @@ private struct RecordingStudioRootView: View {
             HStack(spacing: 8) {
                 Spacer().frame(width: 72)
 
-                Text(L10n.text("录屏回放与导出", "Recording Studio", language: lang))
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(palette.textPrimaryColor)
-                    .glassTextShadow(palette)
+                HStack(spacing: 7) {
+                    Text(L10n.text("录屏回放与导出", "Recording Studio", language: lang))
+                        .font(.system(size: 13.2, weight: .semibold))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .glassTextShadow(palette)
 
-                if let clip = viewModel.clip {
-                    Text("\(Int(clip.pixelSize.width)) × \(Int(clip.pixelSize.height)) · \(clip.framesPerSecond)fps")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(palette.textSecondaryColor)
+                    if let clip = viewModel.clip {
+                        let w = Int(clip.pixelSize.width)
+                        let h = Int(clip.pixelSize.height)
+                        Text(verbatim: "\(w)×\(h) · \(clip.framesPerSecond)fps")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
+                .frame(maxWidth: maxLeftContentWidth, alignment: .leading)
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
                     ThemedToolbarIconButton(

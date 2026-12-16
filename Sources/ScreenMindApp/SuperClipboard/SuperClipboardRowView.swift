@@ -84,20 +84,25 @@ struct SuperClipboardRowView: View {
                         Text(record.sourceAppName.isEmpty ? L10n.text("系统", "System", language: language) : record.sourceAppName)
                             .font(.system(size: 10.4, weight: .medium))
                             .foregroundStyle(palette.textSecondaryColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         if !record.metaSummary.isEmpty {
                             Text("· \(record.metaSummary)")
                                 .font(.system(size: 10.2, design: .monospaced))
                                 .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt, language: language))")
                             .font(.system(size: 10.2))
                             .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         if record.copyCount > 1 {
                             Text("×\(record.copyCount)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                 }
@@ -151,10 +156,12 @@ struct SuperClipboardRowView: View {
                         Text(shortcutLabel)
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
+                            .lineLimit(1)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }

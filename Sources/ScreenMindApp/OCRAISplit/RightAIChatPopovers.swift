@@ -188,10 +188,10 @@ struct RightAIChatPromptManagerPopover: View {
                                 .frame(width: 16)
                                 .foregroundStyle(palette.textSecondaryColor)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(prompt.name)
+                                Text(prompt.localizedDisplayName(for: language))
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(palette.textPrimaryColor)
-                                Text(prompt.promptBody)
+                                Text(prompt.localizedPromptBody(for: language))
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(palette.textSecondaryColor)
                                     .lineLimit(1)
@@ -199,8 +199,8 @@ struct RightAIChatPromptManagerPopover: View {
                             Spacer()
                             Button {
                                 editingPrompt = prompt
-                                draftName = prompt.name
-                                draftBody = prompt.promptBody
+                                draftName = prompt.localizedDisplayName(for: language)
+                                draftBody = prompt.localizedPromptBody(for: language)
                             } label: {
                                 Image(systemName: "pencil")
                                     .font(.system(size: 11))

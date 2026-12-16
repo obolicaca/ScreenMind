@@ -169,7 +169,10 @@ final class ActiveWindowAIViewModel: ObservableObject {
         self.asset = asset
         self.pngData = asset.pngData()
         self.ocrResult = ocrResult
-        self.sourceAppName = sourceAppName.isEmpty ? (asset.sourceTitle ?? "当前活动窗口") : sourceAppName
+        let lang = coordinator.settingsStore.settings.language
+        self.sourceAppName = sourceAppName.isEmpty
+            ? (asset.sourceTitle ?? L10n.text("当前活动窗口", "Active Window", language: lang))
+            : sourceAppName
         self.messages = []
         self.inputText = ""
         self.statusHint = nil
@@ -184,10 +187,11 @@ final class ActiveWindowAIViewModel: ObservableObject {
     }
 
     func sendQuickPrompt(_ prompt: AIPromptTemplate) {
+        let body = prompt.localizedPromptBody(for: coordinator.settingsStore.settings.language)
         if isStreaming {
-            taskQueue.enqueue(prompt: prompt.promptBody)
+            taskQueue.enqueue(prompt: body)
         } else {
-            runTurn(prompt: prompt.promptBody)
+            runTurn(prompt: body)
         }
     }
 
@@ -232,7 +236,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
         guard let task = taskQueue.steer(id: id) else { return }
         let wasStreaming = isStreaming
         if wasStreaming {
-            freezeActiveAssistant(fallbackText: "（已被引导指令切入）")
+            freezeActiveAssistant(
+                fallbackText: L10n.text("（已被引导指令切入）", "(Steered to follow-up instruction)", language: coordinator.settingsStore.settings.language)
+            )
             turnGeneration &+= 1
             streamTask?.cancel()
             streamTask = nil
@@ -280,7 +286,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
         streamTask?.cancel()
         streamTask = nil
         cancelPendingApproval()
-        freezeActiveAssistant(fallbackText: "（已停止生成）")
+        freezeActiveAssistant(
+            fallbackText: L10n.text("（已停止生成）", "(Generation stopped)", language: coordinator.settingsStore.settings.language)
+        )
         isStreaming = false
         statusHint = nil
     }
@@ -567,11 +575,13 @@ private struct ActiveWindowAIPanelView: View {
                     viewModel.expandToSplitWindow()
                 } label: {
                     HStack(spacing: 3) {
-                        Text(L10n.text("展开至双栏问答", "Open in Split Workbench", language: language))
+                        Text(L10n.text("展开至双栏问答", "Split View", language: language))
                             .font(.system(size: 11.2, weight: .medium))
+                            .lineLimit(1)
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 9.5, weight: .semibold))
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(palette.textPrimaryColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -613,13 +623,16 @@ private struct ActiveWindowAIPanelView: View {
                             )
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.text(
-                                "已静默捕获当前活动窗口（\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px）",
-                                "Captured active window (\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px)",
+                            let w = Int(asset.pixelSize.width)
+                            let h = Int(asset.pixelSize.height)
+                            Text(verbatim: L10n.text(
+                                "已静默捕获当前活动窗口（\(w) × \(h) px）",
+                                "Captured active window (\(w) × \(h) px)",
                                 language: language
                             ))
                                 .font(.system(size: 11.2, weight: .medium))
                                 .foregroundStyle(palette.textPrimaryColor)
+                                .lineLimit(1)
                             let ocrLen = viewModel.ocrResult?.text.count ?? 0
                             Text(
                                 ocrLen > 0
@@ -642,7 +655,9 @@ private struct ActiveWindowAIPanelView: View {
                                 } label: {
                                     HStack(spacing: 4) {
                                         Image(systemName: prompt.icon).font(.system(size: 10.5))
-                                        Text(prompt.name).font(.system(size: 11.2, weight: .medium))
+                                        Text(prompt.localizedDisplayName(for: language))
+                                            .font(.system(size: 11.2, weight: .medium))
+                                            .lineLimit(1)
                                     }
                                     .foregroundStyle(palette.textPrimaryColor)
                                     .padding(.horizontal, 8)
@@ -739,8 +754,8 @@ private struct ActiveWindowAIPanelView: View {
                     ComposerMultilineTextView(
                         text: $viewModel.inputText,
                         placeholder: viewModel.isStreaming
-                            ? L10n.text("输入下一条指令…（回车排队，⌘/⇧+回车换行）", "Queue follow-up… (Return to queue, ⌘/⇧+Return for newline)", language: language)
-                            : L10n.text("针对当前窗口继续提问…（回车发送，⌘/⇧+回车换行）", "Ask about this window… (Return to send, ⌘/⇧+Return for newline)", language: language),
+                            ? L10n.text("输入下一条指令…（回车排队，⌘/⇧+回车换行）", "Queue follow-up… (↵ queue, ⇧↵ newline)", language: language)
+                            : L10n.text("针对当前窗口继续提问…（回车发送，⌘/⇧+回车换行）", "Ask about this window… (↵ send, ⇧↵ newline)", language: language),
                         fontSize: 12.5,
                         minHeight: 24,
                         maxHeight: 92,
@@ -756,10 +771,12 @@ private struct ActiveWindowAIPanelView: View {
                     HStack(spacing: 6) {
                         Spacer(minLength: 4)
 
+                        let hasAssistantReply = viewModel.messages.last(where: { $0.role == .assistant && !$0.content.isEmpty }) != nil
                         ThemedToolbarIconButton(
                             symbol: "doc.on.doc",
                             palette: palette,
                             isActive: false,
+                            isDisabled: !hasAssistantReply,
                             size: 26,
                             iconFontSize: 12.5,
                             cornerRadius: 6
@@ -767,7 +784,6 @@ private struct ActiveWindowAIPanelView: View {
                             viewModel.copyLatestAnswer()
                         }
                         .darkTooltip(L10n.text("复制最新回答", "Copy Latest Reply", language: language), edge: .top)
-                        .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
 
                         VoiceMicButton(
                             session: viewModel.voiceSession,

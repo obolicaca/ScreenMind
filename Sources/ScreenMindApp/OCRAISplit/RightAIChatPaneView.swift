@@ -86,11 +86,12 @@ struct RightAIChatPaneView: View {
                     toolbarDivider
 
                     ForEach(viewModel.quickPrompts.prefix(4)) { prompt in
+                        let promptTitle = prompt.localizedDisplayName(for: language)
                         toolbarIconButton(
                             symbol: prompt.icon,
                             tooltip: viewModel.isStreamingChat
-                                ? t("快捷指令：\(prompt.name)（点击加入排队）", "Quick Prompt: \(prompt.name) (Queue)")
-                                : t("快捷指令：\(prompt.name)", "Quick Prompt: \(prompt.name)"),
+                                ? t("快捷指令：\(promptTitle)（点击加入排队）", "Quick Prompt: \(promptTitle) (Queue)")
+                                : t("快捷指令：\(promptTitle)", "Quick Prompt: \(promptTitle)"),
                             active: false
                         ) {
                             viewModel.sendQuickPrompt(prompt)
@@ -395,9 +396,10 @@ struct RightAIChatPaneView: View {
                                 Image(systemName: prompt.icon)
                                     .font(.system(size: 12, weight: .medium))
                                     .foregroundStyle(palette.accentPrimaryColor)
-                                Text(prompt.name)
+                                Text(prompt.localizedDisplayName(for: language))
                                     .font(.system(size: 12.2, weight: .medium))
                                     .foregroundStyle(palette.textPrimaryColor)
+                                    .lineLimit(1)
                                 Spacer()
                             }
                             .padding(.horizontal, 10)

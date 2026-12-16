@@ -136,6 +136,7 @@ private struct ToastPillView: View {
         .overlay(
             Capsule().strokeBorder(palette.outerBorderColor, lineWidth: palette.hasLuminousRim ? 1.2 : 1)
         )
+        .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
         .fixedSize(horizontal: false, vertical: true)
         .padding(6)
     }

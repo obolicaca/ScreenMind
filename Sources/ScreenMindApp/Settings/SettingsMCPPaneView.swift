@@ -192,33 +192,42 @@ struct SettingsMCPPaneView: View {
 
             Spacer(minLength: 8)
 
-            SettingsSecondaryButton(palette: palette, action: {
+            let isConnecting: Bool = {
+                if case .connecting = state { return true }
+                return false
+            }()
+            SettingsSecondaryButton(palette: palette, disabled: isConnecting, action: {
                 toggleConnection(for: server, currentlyConnected: isConnected(state))
             }) {
-                Text(isConnected(state) ? L10n.text("断开", "Disconnect", language: lang) : L10n.text("连接", "Connect", language: lang))
-                    .font(.system(size: 11.2, weight: .medium))
+                Text(
+                    isConnecting
+                        ? L10n.text("连接中…", "Connecting…", language: lang)
+                        : (isConnected(state) ? L10n.text("断开", "Disconnect", language: lang) : L10n.text("连接", "Connect", language: lang))
+                )
+                .font(.system(size: 11.2, weight: .medium))
             }
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: "pencil",
+                palette: palette,
+                size: 24,
+                iconFontSize: 11.5,
+                cornerRadius: 6
+            ) {
                 openEditSheet(for: server)
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textSecondaryColor)
-                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
             .darkTooltip(L10n.text("编辑此 MCP 服务器", "Edit MCP Server", language: lang), edge: .bottom)
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: "trash",
+                palette: palette,
+                isDestructive: true,
+                size: 24,
+                iconFontSize: 11.5,
+                cornerRadius: 6
+            ) {
                 deleteServer(server)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: palette.statusDangerHex))
-                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
             .darkTooltip(L10n.text("删除此 MCP 服务器", "Delete MCP Server", language: lang), edge: .bottom)
         }
         .padding(.vertical, 6)
@@ -320,6 +329,7 @@ struct SettingsMCPPaneView: View {
         .frame(width: 440)
         .background(ThemeWindowBackdrop(theme: settingsStore.settings.theme, palette: palette))
         .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
         .tint(palette.accentPrimaryColor)
     }
 

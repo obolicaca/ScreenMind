@@ -111,15 +111,15 @@ struct RecordingPlayerPaneView: View {
     }
 
     private var playbackControlStrip: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             // Play / Pause rounded-square dark/accent button
             Button {
                 viewModel.togglePlayPause()
             } label: {
                 Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(palette.accentForegroundColor)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 26, height: 26)
                     .background(palette.accentPrimaryColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
@@ -133,21 +133,21 @@ struct RecordingPlayerPaneView: View {
             )
 
             // Stitched current / total timecode
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 Text(RecordingStudioViewModel.formatTimecode(viewModel.stitchedCurrentSeconds))
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 11.4, weight: .semibold, design: .monospaced))
                     .foregroundStyle(palette.textPrimaryColor)
                 Text("/")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11))
                     .foregroundStyle(palette.textSecondaryColor)
                 Text(RecordingStudioViewModel.formatTimecode(viewModel.timeline.stitchedDuration))
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: 11.4, design: .monospaced))
                     .foregroundStyle(palette.textSecondaryColor)
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
             // Inline playback speed bar (solid accent active pill + popover for all 9 rates: 0.5x..4x)
             HStack(spacing: 2) {
@@ -157,9 +157,11 @@ struct RecordingPlayerPaneView: View {
                         viewModel.setPlaybackRate(rate)
                     } label: {
                         Text(Self.formatRate(rate))
-                            .font(.system(size: 11, weight: active ? .semibold : .medium, design: .monospaced))
+                            .font(.system(size: 10.6, weight: active ? .semibold : .medium, design: .monospaced))
                             .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor)
-                            .padding(.horizontal, 7)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 5.5)
                             .frame(height: 22)
                             .background(active ? palette.accentPrimaryColor : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -171,9 +173,9 @@ struct RecordingPlayerPaneView: View {
                     isShowingSpeedPopover.toggle()
                 } label: {
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(palette.textSecondaryColor)
-                        .frame(width: 20, height: 22)
+                        .frame(width: 18, height: 22)
                         .background(isShowingSpeedPopover ? palette.cardHoverColor : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
@@ -189,83 +191,69 @@ struct RecordingPlayerPaneView: View {
             .padding(2)
             .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .fixedSize(horizontal: true, vertical: false)
 
-            // Beautify preview toggle
-            Button {
-                viewModel.showBeautifyPreview.toggle()
-            } label: {
-                Image(systemName: viewModel.showBeautifyPreview ? "inset.filled.center.rectangle" : "rectangle")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(
-                        viewModel.showBeautifyPreview
-                            ? palette.textPrimaryColor
-                            : palette.textSecondaryColor.opacity(0.65)
-                    )
-                    .frame(width: 26, height: 26)
-                    .background(viewModel.showBeautifyPreview ? palette.controlFillColor : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .darkTooltip(L10n.text("切换画框美化实时预览", "Toggle Beautify Preview", language: lang), edge: .top)
-
-            // Loop toggle
-            Button {
-                viewModel.isLoopEnabled.toggle()
-            } label: {
-                Image(systemName: "repeat")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(
-                        viewModel.isLoopEnabled
-                            ? palette.textPrimaryColor
-                            : palette.textSecondaryColor.opacity(0.55)
-                    )
-                    .frame(width: 26, height: 26)
-                    .background(viewModel.isLoopEnabled ? palette.controlFillColor : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .darkTooltip(L10n.text("循环播放拼接片段", "Loop Playback", language: lang), edge: .top)
-
-            // Mute toggle
-            Button {
-                viewModel.toggleMute()
-            } label: {
-                Image(systemName: viewModel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(
-                        viewModel.isMuted
-                            ? palette.textSecondaryColor
-                            : palette.textPrimaryColor
-                    )
-                    .frame(width: 26, height: 26)
-                    .background(palette.controlFillColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .darkTooltip(
-                viewModel.isMuted
-                    ? L10n.text("取消静音", "Unmute", language: lang)
-                    : L10n.text("静音预览", "Mute Preview", language: lang),
-                edge: .top
-            )
-
-            // Fullscreen Cinema Preview (`F`)
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    viewModel.isShowingFullscreenCinema = true
+            HStack(spacing: 4) {
+                // Beautify preview toggle
+                ThemedToolbarIconButton(
+                    symbol: viewModel.showBeautifyPreview ? "inset.filled.center.rectangle" : "rectangle",
+                    palette: palette,
+                    isActive: viewModel.showBeautifyPreview,
+                    size: 24,
+                    iconFontSize: 12.2,
+                    cornerRadius: 6
+                ) {
+                    viewModel.showBeautifyPreview.toggle()
                 }
-            } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.textPrimaryColor)
-                    .frame(width: 26, height: 26)
-                    .background(palette.controlFillColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .darkTooltip(L10n.text("切换画框美化实时预览", "Toggle Beautify Preview", language: lang), edge: .top)
+
+                // Loop toggle
+                ThemedToolbarIconButton(
+                    symbol: "repeat",
+                    palette: palette,
+                    isActive: viewModel.isLoopEnabled,
+                    size: 24,
+                    iconFontSize: 11.8,
+                    cornerRadius: 6
+                ) {
+                    viewModel.isLoopEnabled.toggle()
+                }
+                .darkTooltip(L10n.text("循环播放拼接片段", "Loop Playback", language: lang), edge: .top)
+
+                // Mute toggle
+                ThemedToolbarIconButton(
+                    symbol: viewModel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    palette: palette,
+                    isActive: !viewModel.isMuted,
+                    size: 24,
+                    iconFontSize: 11.4,
+                    cornerRadius: 6
+                ) {
+                    viewModel.toggleMute()
+                }
+                .darkTooltip(
+                    viewModel.isMuted
+                        ? L10n.text("取消静音", "Unmute", language: lang)
+                        : L10n.text("静音预览", "Mute Preview", language: lang),
+                    edge: .top
+                )
+
+                // Fullscreen Cinema Preview (`F`)
+                ThemedToolbarIconButton(
+                    symbol: "arrow.up.left.and.arrow.down.right",
+                    palette: palette,
+                    size: 24,
+                    iconFontSize: 11.4,
+                    cornerRadius: 6
+                ) {
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        viewModel.isShowingFullscreenCinema = true
+                    }
+                }
+                .darkTooltip(L10n.text("全屏沉浸影院回放 (F)", "Fullscreen Cinema Playback (F)", language: lang), edge: .top, alignment: .trailing)
             }
-            .buttonStyle(.plain)
-            .darkTooltip(L10n.text("全屏沉浸影院回放 (F)", "Fullscreen Cinema Playback (F)", language: lang), edge: .top, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 9)
         .padding(.vertical, 7)
         .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -393,6 +381,10 @@ struct RecordingFullscreenCinemaOverlay: View {
                 NativeVideoPlayerView(player: viewModel.player)
                     .aspectRatio(aspectRatio, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: showBeautify ? 10 : 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: showBeautify ? 10 : 6, style: .continuous)
+                            .stroke(showBeautify ? Color.clear : Color.white.opacity(0.14), lineWidth: 1)
+                    )
                     .padding(showBeautify ? min(36, opts.effectivePadding) : 0)
                     .background(
                         Group {
@@ -445,7 +437,7 @@ struct RecordingFullscreenCinemaOverlay: View {
                         ),
                         in: 0 ... max(0.05, viewModel.timeline.stitchedDuration)
                     )
-                    .tint(Color(hex: palette.accentPrimaryHex))
+                    .tint(cinemaSliderTint)
 
                     Text(RecordingStudioViewModel.formatTimecode(viewModel.timeline.stitchedDuration))
                         .font(.system(size: 11.5, design: .monospaced))
@@ -470,6 +462,14 @@ struct RecordingFullscreenCinemaOverlay: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var cinemaSliderTint: Color {
+        // Never apply Apple Monochrome's near-black charcoal (#1D1D1F) on the #0B0B0E dark cinema backdrop.
+        if palette.accentPrimaryHex == 0x1D1D1F {
+            return .white
+        }
+        return Color(hex: palette.accentPrimaryHex)
     }
 }
 

@@ -602,14 +602,14 @@ struct RecordingExportPaneView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(palette.textPrimaryColor)
+                    .foregroundStyle(palette.textPrimaryColor.opacity(viewModel.isExporting ? 0.42 : 1.0))
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
                     .background(palette.isGlass ? palette.controlFillColor : palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(palette.strongBorderColor, lineWidth: 1)
+                            .stroke(palette.strongBorderColor.opacity(viewModel.isExporting ? 0.55 : 1.0), lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -706,7 +706,7 @@ struct RecordingExportPaneView: View {
                     Text(L10n.text("另存到其他位置…", "Save As…", language: lang))
                         .font(.system(size: 10.8, weight: .medium))
                         .underline()
-                        .foregroundStyle(palette.textSecondaryColor)
+                        .foregroundStyle(palette.textSecondaryColor.opacity(viewModel.isExporting ? 0.45 : 1.0))
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)

@@ -131,13 +131,13 @@ struct LeftOCRWorkbenchView: View {
                     toolbarIconButton(
                         symbol: "photo",
                         tooltip: t("展开 / 折叠原始截图对照抽屉", "Toggle Original Screenshot Preview"),
-                        active: viewModel.showOriginalImageDrawer
+                        active: viewModel.showOriginalImageDrawer && viewModel.capturedAsset != nil,
+                        disabled: viewModel.capturedAsset == nil
                     ) {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             viewModel.showOriginalImageDrawer.toggle()
                         }
                     }
-                    .disabled(viewModel.capturedAsset == nil)
 
                     toolbarIconButton(
                         symbol: "viewfinder",
@@ -206,6 +206,7 @@ struct LeftOCRWorkbenchView: View {
             }
 
             // 6. Primary VLM AI Visual Enhance button pinned at trailing edge
+            let vlmDisabled = viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil
             Button {
                 viewModel.runVLMVisualEnhance()
             } label: {
@@ -222,11 +223,11 @@ struct LeftOCRWorkbenchView: View {
                     }
                 }
                 .frame(width: 28, height: 26)
-                .background(palette.accentPrimaryColor)
+                .background(palette.accentPrimaryColor.opacity(vlmDisabled && !viewModel.isRunningVLMOCR ? 0.36 : 1.0))
                 .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil)
+            .disabled(vlmDisabled)
             .darkTooltip(
                 L10n.text(
                     "AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）",
@@ -257,12 +258,14 @@ struct LeftOCRWorkbenchView: View {
         symbol: String,
         tooltip: String,
         active: Bool,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         ThemedToolbarIconButton(
             symbol: symbol,
             palette: palette,
             isActive: active,
+            isDisabled: disabled,
             size: 24,
             iconFontSize: 12.5,
             action: action
@@ -460,22 +463,26 @@ struct LeftOCRWorkbenchView: View {
                 Text(count == 0 ? t("0 匹配", "0 matches") : "\(viewModel.activeFindMatchIndex + 1) / \(count)")
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(palette.textSecondaryColor)
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: "chevron.up",
+                    palette: palette,
+                    isDisabled: count == 0,
+                    size: 22,
+                    iconFontSize: 11,
+                    cornerRadius: 5
+                ) {
                     viewModel.navigateFindMatch(delta: -1)
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .disabled(count == 0)
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: "chevron.down",
+                    palette: palette,
+                    isDisabled: count == 0,
+                    size: 22,
+                    iconFontSize: 11,
+                    cornerRadius: 5
+                ) {
                     viewModel.navigateFindMatch(delta: 1)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .disabled(count == 0)
             }
 
             Button {
@@ -503,10 +510,12 @@ struct LeftOCRWorkbenchView: View {
     private func originalImageDrawer(asset: CapturedImageAsset) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
+                let w = Int(asset.pixelSize.width)
+                let h = Int(asset.pixelSize.height)
                 Label(
                     t(
-                        "原始截图对照（\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px）",
-                        "Original Capture (\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px)"
+                        "原始截图对照（\(w) × \(h) px）",
+                        "Original Capture (\(w) × \(h) px)"
                     ),
                     systemImage: "photo"
                 )

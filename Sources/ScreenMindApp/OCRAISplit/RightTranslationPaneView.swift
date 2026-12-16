@@ -21,10 +21,34 @@ struct RightTranslationPaneView: View {
     }
 
     private func localizedLanguageOptionTitle(_ canonical: String) -> String {
-        if canonical == "自动检测" {
-            return L10n.text("自动检测", "Auto", language: lang)
+        switch canonical {
+        case "自动检测": L10n.text("自动检测", "Auto", language: lang)
+        case "简体中文": L10n.text("简体中文", "Chinese", language: lang)
+        case "繁體中文": L10n.text("繁體中文", "Trad. ZH", language: lang)
+        case "English": "English"
+        case "日本語": L10n.text("日本語", "Japanese", language: lang)
+        case "한국어": L10n.text("한국어", "Korean", language: lang)
+        default: canonical
         }
-        return canonical
+    }
+
+    private func localizedLanguageLongTitle(_ canonical: String) -> String {
+        switch canonical {
+        case "自动检测": L10n.text("自动检测", "Auto-detect", language: lang)
+        case "简体中文": L10n.text("简体中文", "Simplified Chinese", language: lang)
+        case "繁體中文": L10n.text("繁體中文", "Traditional Chinese", language: lang)
+        case "English": "English"
+        case "日本語": L10n.text("日本語", "Japanese", language: lang)
+        case "한국어": L10n.text("한국어", "Korean", language: lang)
+        default: canonical
+        }
+    }
+
+    private func localizedEnginePickerTitle(_ engine: TranslationEngineOption) -> String {
+        switch engine {
+        case .llmAccurate: L10n.text("大模型精译", "AI Pro", language: lang)
+        case .fastLite: L10n.text("轻量直译", "Fast Lite", language: lang)
+        }
     }
 
     private func localizedEngineTitle(_ engine: TranslationEngineOption) -> String {
@@ -49,17 +73,17 @@ struct RightTranslationPaneView: View {
     // MARK: - Single-Row 38pt Rounded Toolbar (Equal Height to Left OCR Toolbar)
 
     private var translationToolbar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: lang == .en ? 3 : 4) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
+                HStack(spacing: lang == .en ? 3 : 5) {
                     Picker("", selection: $viewModel.translationEngine) {
                         ForEach(TranslationEngineOption.allCases) { engine in
-                            Text(localizedEngineTitle(engine)).tag(engine)
+                            Text(localizedEnginePickerTitle(engine)).tag(engine)
                         }
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: lang == .en ? 102 : 88)
+                    .frame(width: lang == .en ? 76 : 88)
                     .darkTooltip(L10n.text("切换翻译引擎模式", "Switch Translation Engine", language: lang), edge: .bottom)
 
                     Rectangle()
@@ -73,12 +97,12 @@ struct RightTranslationPaneView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: lang == .en ? 76 : 82)
+                    .frame(width: lang == .en ? 74 : 82)
 
                     ThemedToolbarIconButton(
                         symbol: "arrow.left.arrow.right",
                         palette: palette,
-                        size: 24,
+                        size: lang == .en ? 22 : 24,
                         iconFontSize: 11,
                         cornerRadius: 6
                     ) {
@@ -88,12 +112,12 @@ struct RightTranslationPaneView: View {
 
                     Picker("", selection: $viewModel.translationTargetLanguage) {
                         ForEach(targetLanguages, id: \.self) { option in
-                            Text(option).tag(option)
+                            Text(localizedLanguageOptionTitle(option)).tag(option)
                         }
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: 82)
+                    .frame(width: lang == .en ? 74 : 82)
 
                     Rectangle()
                         .fill(palette.subtleBorderColor)
@@ -106,7 +130,7 @@ struct RightTranslationPaneView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: lang == .en ? 92 : 86)
+                    .frame(width: lang == .en ? 80 : 86)
                     .darkTooltip(
                         L10n.text("翻译风格：\(viewModel.translationStyle.localizedDisplayName(for: lang))", "Style: \(viewModel.translationStyle.localizedDisplayName(for: lang))", language: lang),
                         edge: .bottom
@@ -115,7 +139,7 @@ struct RightTranslationPaneView: View {
                 .padding(.vertical, 2)
             }
 
-            HStack(spacing: 3) {
+            HStack(spacing: lang == .en ? 2 : 3) {
                 ThemedToolbarIconButton(
                     symbol: viewModel.isSpeakingTranslation ? "speaker.slash.fill" : "speaker.wave.2",
                     palette: palette,
@@ -173,7 +197,7 @@ struct RightTranslationPaneView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, lang == .en ? 6 : 8)
         .frame(height: 38)
         .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -222,7 +246,7 @@ struct RightTranslationPaneView: View {
                         HStack(spacing: 8) {
                             ProgressView()
                                 .controlSize(.small)
-                            Text(L10n.text("正在流式翻译为 \(viewModel.translationTargetLanguage)…", "Translating to \(viewModel.translationTargetLanguage)…", language: lang))
+                            Text(L10n.text("正在流式翻译为 \(viewModel.translationTargetLanguage)…", "Translating to \(localizedLanguageLongTitle(viewModel.translationTargetLanguage))…", language: lang))
                                 .font(.system(size: 12.5))
                                 .foregroundStyle(palette.readTextSecondaryColor)
                         }
@@ -232,7 +256,7 @@ struct RightTranslationPaneView: View {
                             Image(systemName: "character.book.closed")
                                 .font(.system(size: 24))
                                 .foregroundStyle(palette.readTextSecondaryColor.opacity(0.55))
-                            Text(L10n.text("点击下方按钮将左侧原文流式翻译为「\(viewModel.translationTargetLanguage)」", "Click below to translate the left text into \(viewModel.translationTargetLanguage)", language: lang))
+                            Text(L10n.text("点击下方按钮将左侧原文流式翻译为「\(viewModel.translationTargetLanguage)」", "Click below to translate the left text into \(localizedLanguageLongTitle(viewModel.translationTargetLanguage))", language: lang))
                                 .font(.system(size: 12.2))
                                 .foregroundStyle(palette.readTextSecondaryColor)
                                 .multilineTextAlignment(.center)

@@ -294,6 +294,7 @@ struct MCPWriteApprovalSheet: View {
         .padding(18)
         .frame(width: 460)
         .themedPopoverChrome(palette: palette)
+        .environment(\.locale, language.locale)
         .interactiveDismissDisabled(true)
     }
 }

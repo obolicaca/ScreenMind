@@ -152,15 +152,16 @@ struct SettingsSearchPaneView: View {
                                     .truncationMode(.middle)
                             }
                             Spacer(minLength: 8)
-                            Button {
+                            ThemedToolbarIconButton(
+                                symbol: "trash",
+                                palette: palette,
+                                isDestructive: true,
+                                size: 24,
+                                iconFontSize: 11.2,
+                                cornerRadius: 6
+                            ) {
                                 settingsStore.settings.customSearchEngines.removeAll { $0.id == engine.id }
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color(hex: palette.statusDangerHex))
-                                    .frame(width: 24, height: 24)
                             }
-                            .buttonStyle(.plain)
                             .darkTooltip(L10n.text("删除此搜索引擎", "Delete Search Engine", language: lang), edge: .bottom)
                         }
                         SettingsCardDivider(palette: palette)

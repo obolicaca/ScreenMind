@@ -88,10 +88,12 @@ struct SuperClipboardDetailView: View {
             Text(localizedKindLabel(record.contentKind))
                 .font(.system(size: 10.2, weight: .medium))
                 .foregroundStyle(palette.textSecondaryColor)
+                .lineLimit(1)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(palette.controlFillColor)
                 .clipShape(Capsule())
+                .fixedSize(horizontal: true, vertical: false)
 
             Spacer()
 
@@ -107,10 +109,12 @@ struct SuperClipboardDetailView: View {
                                 .foregroundStyle(
                                     selected ? palette.textPrimaryColor : palette.textSecondaryColor
                                 )
+                                .lineLimit(1)
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
                                 .background(selected ? palette.controlActiveColor : Color.clear)
                                 .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         .buttonStyle(.plain)
                     }
@@ -118,6 +122,7 @@ struct SuperClipboardDetailView: View {
                 .padding(2)
                 .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             ThemedToolbarIconButton(

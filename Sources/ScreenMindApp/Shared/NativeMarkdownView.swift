@@ -20,6 +20,7 @@ struct NativeMarkdownView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .textSelection(.enabled)
+        .tint(palette.readAccentColor)
     }
 
     @ViewBuilder

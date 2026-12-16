@@ -63,6 +63,8 @@ struct RecordingTimelineView: View {
                             Text(L10n.text("重置", "Reset", language: lang))
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(palette.textSecondaryColor)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 7)
                                 .frame(height: 22)
                                 .background(palette.controlFillColor)
@@ -185,15 +187,17 @@ struct RecordingTimelineView: View {
             .frame(height: trackHeight)
 
             // Subtle interaction hint row
-            HStack {
+            HStack(spacing: 8) {
                 Text(L10n.text(
-                    "点击轨道定位红线 · 按 S 分割 · 双击片段或按 Backspace 剔除/恢复",
-                    "Click to scrub · Press S to split · Double-click or Backspace to exclude/restore",
+                    "点击轨道定位红线 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复",
+                    "Click to scrub · S split · Double-click or ⌫ exclude/restore",
                     language: lang
                 ))
                 .font(.system(size: 10.2))
                 .foregroundStyle(palette.textSecondaryColor)
-                Spacer()
+                .lineLimit(1)
+                .truncationMode(.tail)
+                Spacer(minLength: 4)
                 Text(L10n.text(
                     "原始 \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.totalDuration))",
                     "Raw \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.totalDuration))",
@@ -201,6 +205,8 @@ struct RecordingTimelineView: View {
                 ))
                 .font(.system(size: 10.2, design: .monospaced))
                 .foregroundStyle(palette.textSecondaryColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
         .padding(.horizontal, 12)
@@ -310,10 +316,12 @@ struct RecordingTimelineView: View {
                     .font(.system(size: 10.5, weight: .medium))
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
                 Text(shortcut)
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(palette.textSecondaryColor)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(Color(hex: palette.textPrimaryHex))
             .padding(.horizontal, 7)
             .frame(height: 22)
