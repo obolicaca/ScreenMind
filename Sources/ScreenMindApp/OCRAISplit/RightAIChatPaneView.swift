@@ -449,8 +449,10 @@ struct RightAIChatPaneView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 9)
 
-                // Clean bottom row: ghost clipboard icon left, STRICTLY 2 buttons right (Voice + Send/Pause)
+                // Clean bottom row: all controls neatly grouped on the right ([Clipboard] [Voice] [Send/Pause])
                 HStack(spacing: 6) {
+                    Spacer(minLength: 4)
+
                     Button {
                         Task { await viewModel.refreshRecentClipboardItems() }
                         showClipboardPopover.toggle()
@@ -473,8 +475,6 @@ struct RightAIChatPaneView: View {
                             showClipboardPopover = false
                         }
                     }
-
-                    Spacer(minLength: 4)
 
                     VoiceMicButton(
                         session: viewModel.voiceSession,

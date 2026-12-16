@@ -684,6 +684,8 @@ private struct ActiveWindowAIPanelView: View {
                     .padding(.top, 7)
 
                     HStack(spacing: 6) {
+                        Spacer(minLength: 4)
+
                         Button {
                             viewModel.copyLatestAnswer()
                         } label: {
@@ -696,8 +698,6 @@ private struct ActiveWindowAIPanelView: View {
                         .buttonStyle(.plain)
                         .darkTooltip("复制最新回答", edge: .top)
                         .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
-
-                        Spacer(minLength: 4)
 
                         VoiceMicButton(
                             session: viewModel.voiceSession,
