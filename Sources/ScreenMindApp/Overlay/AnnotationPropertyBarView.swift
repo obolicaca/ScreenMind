@@ -151,7 +151,7 @@ struct AnnotationPropertyBarView: View {
                 editorState.handleScrollWheel(deltaY: deltaY, isPrecise: isPrecise, isMomentum: isMomentum)
             }
         }
-        .frame(width: 68, height: 24)
+        .frame(width: 26, height: 26)
         .darkTooltip(tooltip, edge: .bottom)
     }
 

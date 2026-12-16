@@ -38,8 +38,8 @@ struct AnnotationToolbarView: View {
             // Group 1: 8 Annotation Tools
             toolButton(.shape, symbol: "square.on.circle", help: "形状（矩形 / 圆形）")
             toolButton(.lineArrow, symbol: "arrow.up.right", help: "直线与箭头")
-            toolButton(.pen, symbol: "pencil.tip", help: "自由画笔")
-            toolButton(.highlighter, symbol: "highlighter", help: "荧光记号笔")
+            toolButton(.pen, symbol: "highlighter", help: "自由画笔")
+            toolButton(.highlighter, symbol: "pencil.tip", help: "荧光记号笔")
             toolButton(.gaussianBlur, symbol: "aqi.medium", help: "高斯模糊隐私打码")
             toolButton(.stepCounter, symbol: "1.circle", help: "步骤序号标 (①②③)")
             serifTextToolButton
