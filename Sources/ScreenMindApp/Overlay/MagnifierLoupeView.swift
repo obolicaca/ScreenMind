@@ -2,11 +2,12 @@ import AppKit
 import CaptureEngine
 import ScreenMindCore
 
-/// High-contrast 60fps AppKit pixel magnifier loupe displaying an 11x11 pixel grid,
-/// center crosshair, live pixel coordinates, and HEX / RGB readout with `C` copy hint.
+/// High-contrast 60fps light Apple-minimalist pixel magnifier loupe matching prototype Image 2:
+/// Edge-to-edge top pixel zoom grid with subtle gridlines and centered target square,
+/// paired with a crisp white 3-row metadata footer (`POS`, `HEX/RGB` swatch, and `C` / `Tab` hint).
 @MainActor
 final class MagnifierLoupeView: NSView {
-    static let loupeSize = NSSize(width: 146, height: 184)
+    static let loupeSize = NSSize(width: 168, height: 170)
 
     var patch: MagnifierPatch? {
         didSet { needsDisplay = true }
@@ -32,103 +33,170 @@ final class MagnifierLoupeView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext, let patch else { return }
 
-        let cardRect = bounds.insetBy(dx: 3, dy: 3)
-        let cardPath = CGPath(roundedRect: cardRect, cornerWidth: 11, cornerHeight: 11, transform: nil)
+        let cardRect = bounds.insetBy(dx: 4, dy: 4)
+        let cardCorner: CGFloat = 10
+        let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cardCorner, cornerHeight: cardCorner, transform: nil)
 
-        // Card drop shadow + obsidian surface
+        // 1. Clean frosted-white card with subtle soft elevation
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 12, color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.34))
-        ctx.setFillColor(CGColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.94))
+        ctx.setShadow(
+            offset: CGSize(width: 0, height: -3),
+            blur: 10,
+            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.16)
+        )
+        ctx.setFillColor(CGColor(srgbRed: 0.99, green: 0.99, blue: 0.995, alpha: 0.97))
         ctx.addPath(cardPath)
         ctx.fillPath()
         ctx.restoreGState()
 
-        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16))
-        ctx.setLineWidth(1)
-        ctx.addPath(cardPath)
-        ctx.strokePath()
-
-        // 11x11 pixel grid area
-        let gridSide: CGFloat = 121
-        let gridOrigin = CGPoint(x: cardRect.minX + (cardRect.width - gridSide) / 2, y: cardRect.minY + 9)
-        let gridRect = CGRect(origin: gridOrigin, size: CGSize(width: gridSide, height: gridSide))
-        let cellSide = gridSide / CGFloat(patch.gridSize)
+        // 2. Top edge-to-edge magnified pixel grid clipped cleanly to card corners
+        let gridHeight: CGFloat = 92
+        let gridRect = CGRect(x: cardRect.minX, y: cardRect.minY, width: cardRect.width, height: gridHeight)
 
         ctx.saveGState()
-        let gridClip = CGPath(roundedRect: gridRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        ctx.addPath(gridClip)
+        ctx.addPath(cardPath)
         ctx.clip()
+        ctx.clip(to: gridRect)
 
-        for row in 0..<patch.gridSize {
-            for col in 0..<patch.gridSize {
-                let sample = patch.pixels[row * patch.gridSize + col]
+        // Square cells filling full card width, vertically centered on the exact sampled pixel (centerIdx, centerIdx)
+        let gridCount = max(1, patch.gridSize)
+        let cellSide = cardRect.width / CGFloat(gridCount)
+        let centerIdx = gridCount / 2
+        let originX = gridRect.minX
+        let originY = gridRect.midY - (CGFloat(centerIdx) + 0.5) * cellSide
+
+        for row in 0 ..< gridCount {
+            let y = originY + CGFloat(row) * cellSide
+            if y + cellSide < gridRect.minY || y > gridRect.maxY { continue }
+            for col in 0 ..< gridCount {
+                let sample = patch.pixels[row * gridCount + col]
                 let cellRect = CGRect(
-                    x: gridRect.minX + CGFloat(col) * cellSide,
-                    y: gridRect.minY + CGFloat(row) * cellSide,
-                    width: cellSide + 0.25,
-                    height: cellSide + 0.25
+                    x: originX + CGFloat(col) * cellSide,
+                    y: y,
+                    width: cellSide + 0.35,
+                    height: cellSide + 0.35
                 )
                 ctx.setFillColor(sample.nsColor.cgColor)
                 ctx.fill(cellRect)
             }
         }
 
-        // Subtle pixel grid lines
-        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14))
+        // Subtle crisp pixel grid lines
+        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08))
         ctx.setLineWidth(0.5)
-        for i in 1..<patch.gridSize {
-            let offset = CGFloat(i) * cellSide
-            ctx.move(to: CGPoint(x: gridRect.minX + offset, y: gridRect.minY))
-            ctx.addLine(to: CGPoint(x: gridRect.minX + offset, y: gridRect.maxY))
-            ctx.move(to: CGPoint(x: gridRect.minX, y: gridRect.minY + offset))
-            ctx.addLine(to: CGPoint(x: gridRect.maxX, y: gridRect.minY + offset))
+        for col in 1 ..< gridCount {
+            let x = (originX + CGFloat(col) * cellSide).rounded() + 0.5
+            ctx.move(to: CGPoint(x: x, y: gridRect.minY))
+            ctx.addLine(to: CGPoint(x: x, y: gridRect.maxY))
+        }
+        for row in 0 ... gridCount {
+            let y = (originY + CGFloat(row) * cellSide).rounded() + 0.5
+            if y > gridRect.minY && y < gridRect.maxY {
+                ctx.move(to: CGPoint(x: gridRect.minX, y: y))
+                ctx.addLine(to: CGPoint(x: gridRect.maxX, y: y))
+            }
         }
         ctx.strokePath()
 
-        // Center pixel highlight box
-        let centerIdx = patch.gridSize / 2
+        // High-contrast centered target pixel square (white inner halo + crisp dark border)
         let centerCell = CGRect(
-            x: gridRect.minX + CGFloat(centerIdx) * cellSide,
-            y: gridRect.minY + CGFloat(centerIdx) * cellSide,
+            x: originX + CGFloat(centerIdx) * cellSide,
+            y: originY + CGFloat(centerIdx) * cellSide,
             width: cellSide,
             height: cellSide
-        )
-        let accent = AnnotationRGBA(hex: palette.selectionStrokeHex == 0x1D1D1F ? 0xFFFFFF : palette.selectionStrokeHex)
-        ctx.setStrokeColor(accent.cgColor)
-        ctx.setLineWidth(1.8)
+        ).integral
+
+        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92))
+        ctx.setLineWidth(2.6)
+        ctx.stroke(centerCell.insetBy(dx: 0.5, dy: 0.5))
+
+        ctx.setStrokeColor(CGColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 0.95))
+        ctx.setLineWidth(1.5)
         ctx.stroke(centerCell)
         ctx.restoreGState()
 
-        // Border around grid
-        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.22))
+        // Horizontal divider between pixel viewport and white metadata footer
+        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08))
         ctx.setLineWidth(1)
-        ctx.addPath(gridClip)
+        let divY = gridRect.maxY + 0.5
+        ctx.move(to: CGPoint(x: cardRect.minX, y: divY))
+        ctx.addLine(to: CGPoint(x: cardRect.maxX, y: divY))
         ctx.strokePath()
 
-        // Metadata readout below grid
+        // 3. Clean 3-row light metadata footer (matching prototype Image 2)
         let center = patch.centerColor
-        let swatchRect = CGRect(x: gridRect.minX, y: gridRect.maxY + 9, width: 11, height: 11)
+        let leftX = cardRect.minX + 10
+        let rightEdge = cardRect.maxX - 10
+
+        let keyAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 10.0, weight: .regular),
+            .foregroundColor: NSColor(calibratedWhite: 0.44, alpha: 1.0)
+        ]
+        let valueAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 10.2, weight: .semibold),
+            .foregroundColor: NSColor(calibratedWhite: 0.12, alpha: 1.0)
+        ]
+        let hintAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 9.2, weight: .regular),
+            .foregroundColor: NSColor(calibratedWhite: 0.54, alpha: 1.0)
+        ]
+
+        // Row 1: POS  |  351, 34
+        let row1Y = gridRect.maxY + 8
+        NSAttributedString(string: "POS", attributes: keyAttrs)
+            .draw(at: CGPoint(x: leftX, y: row1Y))
+
+        let posStr = NSAttributedString(
+            string: "\(Int(center.pixelPoint.x)), \(Int(center.pixelPoint.y))",
+            attributes: valueAttrs
+        )
+        let posSize = posStr.size()
+        posStr.draw(at: CGPoint(x: rightEdge - posSize.width, y: row1Y))
+
+        // Row 2: HEX / RGB  |  [swatch] #EA580C
+        let row2Y = gridRect.maxY + 26
+        let formatLabel = colorFormat == .hex ? "HEX" : "RGB"
+        NSAttributedString(string: formatLabel, attributes: keyAttrs)
+            .draw(at: CGPoint(x: leftX, y: row2Y))
+
+        let rawColorText = center.formatted(as: colorFormat)
+        let colorText = colorFormat == .hex
+            ? rawColorText
+            : rawColorText
+                .replacingOccurrences(of: "rgb(", with: "")
+                .replacingOccurrences(of: ")", with: "")
+                .replacingOccurrences(of: ", ", with: ",")
+        let colorAttrStr = NSAttributedString(string: colorText, attributes: valueAttrs)
+        let colorTextSize = colorAttrStr.size()
+        let colorTextX = rightEdge - colorTextSize.width
+        colorAttrStr.draw(at: CGPoint(x: colorTextX, y: row2Y))
+
+        let swatchSize: CGFloat = 10
+        let swatchRect = CGRect(
+            x: colorTextX - swatchSize - 5,
+            y: row2Y + (colorTextSize.height - swatchSize) / 2.0,
+            width: swatchSize,
+            height: swatchSize
+        )
+        let swatchPath = CGPath(roundedRect: swatchRect, cornerWidth: 2.8, cornerHeight: 2.8, transform: nil)
         ctx.setFillColor(center.nsColor.cgColor)
-        ctx.addPath(CGPath(roundedRect: swatchRect, cornerWidth: 3, cornerHeight: 3, transform: nil))
+        ctx.addPath(swatchPath)
         ctx.fillPath()
-        ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.45))
-        ctx.setLineWidth(0.8)
-        ctx.addPath(CGPath(roundedRect: swatchRect, cornerWidth: 3, cornerHeight: 3, transform: nil))
+        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.16))
+        ctx.setLineWidth(0.75)
+        ctx.addPath(swatchPath)
         ctx.strokePath()
 
-        let valueAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        NSAttributedString(string: center.formatted(as: colorFormat), attributes: valueAttrs)
-            .draw(at: CGPoint(x: swatchRect.maxX + 6, y: swatchRect.minY - 1.5))
+        // Row 3: Centered subtle footer hint
+        let row3Y = gridRect.maxY + 46
+        let hintStr = NSAttributedString(string: "按 C 复制色值 · Tab 切格式", attributes: hintAttrs)
+        let hintSize = hintStr.size()
+        hintStr.draw(at: CGPoint(x: cardRect.midX - hintSize.width / 2.0, y: row3Y))
 
-        let subAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 9.2, weight: .regular),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.68)
-        ]
-        let coordText = "(\(Int(center.pixelPoint.x)), \(Int(center.pixelPoint.y))) · C复制 · Tab切换"
-        NSAttributedString(string: coordText, attributes: subAttrs)
-            .draw(at: CGPoint(x: gridRect.minX, y: swatchRect.maxY + 5))
+        // Outer crisp 1px border around entire card
+        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
+        ctx.setLineWidth(1)
+        ctx.addPath(cardPath)
+        ctx.strokePath()
     }
 }
