@@ -67,6 +67,61 @@ struct MenuBarPopoverView: View {
                 .buttonStyle(.plain)
             }
 
+            // 1B. Live active recording status banner (when recording/paused)
+            if coordinator.isRecordingActive {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(coordinator.isRecordingPaused ? Color(hex: 0xF59E0B) : Color(hex: palette.statusDangerHex))
+                        .frame(width: 8, height: 8)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(
+                            coordinator.isRecordingPaused
+                                ? L10n.text("录屏已暂停", "Recording Paused", language: lang)
+                                : L10n.text("正在录屏中", "Recording Active", language: lang)
+                        )
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        Text(coordinator.recordingElapsedText)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    }
+                    Spacer()
+                    Button {
+                        coordinator.toggleActiveRecordingPause()
+                    } label: {
+                        Image(systemName: coordinator.isRecordingPaused ? "play.fill" : "pause.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .frame(width: 24, height: 24)
+                            .background(Color(hex: palette.bgWindowHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        coordinator.onClosePopover?()
+                        coordinator.stopActiveRecordingAndOpenStudio()
+                    } label: {
+                        Text(L10n.text("停止并导出", "Stop", language: lang))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(Color(hex: palette.statusDangerHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color(hex: palette.statusDangerHex).opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(Color(hex: palette.statusDangerHex).opacity(0.24), lineWidth: 1)
+                )
+            }
+
             // 2. 2x2 Core Workflow Tiles (strict 1:1 mapping to Sub-PRDs 02–05)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
                 workflowTile(

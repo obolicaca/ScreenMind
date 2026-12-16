@@ -32,10 +32,14 @@ final class AppCoordinator: ObservableObject {
     let selectionOverlayController: SelectionOverlayController
     let pinWindowManager: PinWindowManager
 
-    // Sub-PRD 03 & 04 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
+    // Sub-PRD 03, 04 & 05 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
     private var splitWindowControllerStorage: OCRAISplitWindowController?
     private var activeWindowAIControllerStorage: ActiveWindowAIController?
     var superClipboardControllerStorage: SuperClipboardWindowController?
+    let recordingSetupController = RecordingSetupOverlayController()
+    let recordingHUDController = RecordingActiveHUDController()
+    var recordingStudioControllerStorage: RecordingStudioWindowController?
+    var recordingTelemetryTask: Task<Void, Never>?
 
     var splitWindowController: OCRAISplitWindowController {
         if let existing = splitWindowControllerStorage { return existing }
@@ -71,6 +75,9 @@ final class AppCoordinator: ObservableObject {
     @Published var activePinCount: Int = 0
     @Published var clickThroughPinCount: Int = 0
     @Published var lastStatusBanner: String?
+    @Published var isRecordingActive: Bool = false
+    @Published var isRecordingPaused: Bool = false
+    @Published var recordingElapsedText: String = "00:00"
 
     private var settingsWindow: NSWindow?
     private var moduleStubPanel: NSPanel?
@@ -135,10 +142,12 @@ final class AppCoordinator: ObservableObject {
         splitWindowControllerStorage?.closeWindow()
         activeWindowAIControllerStorage?.close()
         superClipboardControllerStorage?.shutdown()
+        shutdownRecorderComponents()
         hotKeyManager.unregisterAll()
         // Synchronous STDIO MCP child teardown guarantees zero orphan subprocesses before applicationWillTerminate returns.
         aiService.terminateAllSubprocessesSynchronously()
         Task {
+            await recorderService.discardCurrentRecording()
             await aiService.shutdown()
             await clipboardService.stopMonitoring()
         }
@@ -235,10 +244,7 @@ final class AppCoordinator: ObservableObject {
             startActiveWindowAIFlow()
 
         case .recordScreen:
-            presentModuleStub(
-                title: "区域 / 全屏屏幕录制 (⇧⌘R)",
-                subtitle: "已连接 RecorderEngine.startRecording() 预留接口，将在 Phase 5（子 PRD 05）填充 ScreenCaptureKit 录屏与多段拼接工作台。"
-            )
+            handleRecordScreenTrigger()
 
         case .clipboardHistory:
             superClipboardController.toggleOrPresent()
@@ -433,7 +439,7 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func routeAssetToAI(_ asset: CapturedImageAsset) {
+    func routeAssetToAI(_ asset: CapturedImageAsset) {
         let sizeText = "\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height))"
         AppLogger.ai.info("AI handoff received captured asset (\(sizeText, privacy: .public) px)")
         lastStatusBanner = "已携带截图进入双栏 AI 问答（\(sizeText) px）"
@@ -443,6 +449,10 @@ final class AppCoordinator: ObservableObject {
             initialRightMode: .aiChat,
             focusComposer: true
         )
+    }
+
+    func routeAssetToAIForRecorder(_ asset: CapturedImageAsset) {
+        routeAssetToAI(asset)
     }
 
     func expandActiveWindowToSplitWindow(
@@ -516,24 +526,15 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func routeRegionToRecorder(_ region: CaptureRegionDescriptor) {
-        let w = Int(region.displayLocalRect.width.rounded())
-        let h = Int(region.displayLocalRect.height.rounded())
-        let options = RecordingOptions(
-            region: .customRect(region.appKitRect),
-            framesPerSecond: settingsStore.settings.defaultRecordingFPS,
-            captureSystemAudio: settingsStore.settings.captureSystemAudioByDefault
-        )
-        Task { [recorderService] in
-            do {
-                try await recorderService.startRecording(options: options)
-            } catch {
-                AppLogger.recorder.error("Recorder handoff failed: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-        presentModuleStub(
-            title: "已直传选区至录屏引擎（\(w) × \(h)）",
-            subtitle: "免重复框选直录接缝已打通，选区坐标与显示器 ID 已送达 RecorderEngine；Phase 5（子 PRD 05）完成后将直接启动录制与回放剪辑工作台。"
-        )
+        startDirectRegionRecording(region: region)
+    }
+
+    func markScreenRecordingGrantedForRecorder() {
+        markScreenRecordingGranted()
+    }
+
+    func presentScreenRecordingPermissionAlertForRecorder() {
+        presentScreenRecordingPermissionAlert()
     }
 
     private func markScreenRecordingGranted() {

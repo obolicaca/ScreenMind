@@ -14,6 +14,7 @@ private final class SpyPasteboardWriter: PasteboardWriting, @unchecked Sendable 
     private var nextCount = 100
     var lastText: String?
     var lastImageData: Data?
+    var lastFilePaths: [String] = []
     var lastIncludedInternalMarker: Bool = false
 
     func writeText(_ text: String, includeInternalMarker: Bool) async -> Int {
@@ -39,6 +40,7 @@ private final class SpyPasteboardWriter: PasteboardWriting, @unchecked Sendable 
     func writeFilePaths(_ paths: [String], plainTextOnly: Bool, includeInternalMarker: Bool) async -> Int {
         lock.withLock {
             nextCount += 1
+            lastFilePaths = paths
             lastText = paths.joined(separator: "\n")
             lastImageData = nil
             lastIncludedInternalMarker = includeInternalMarker
@@ -247,6 +249,39 @@ struct ClipboardEngineIntegrationTests {
         )
         #expect(collapsedBack.origin.x == 200)
         #expect(collapsedBack.width == 480)
+    }
+
+    @Test("Exported recording file ingest persists searchable file record and marks anti-loop copy cleanly")
+    func exportedRecordingFileIngestAndAntiLoopCopy() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ScreenMindClipExportIngestTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = SQLiteStore(databaseURL: tempDir.appendingPathComponent("clipboard.sqlite"))
+        try await store.initializeSchema()
+        let writer = SpyPasteboardWriter()
+        let service = ClipboardService(
+            storage: store,
+            ocr: OCRService(),
+            writer: writer,
+            keyDispatcher: SpyPasteKeyDispatcher(trusted: false)
+        )
+
+        let exportedGIF = tempDir.appendingPathComponent("ScreenMind-Rec-Demo.gif")
+        try Data(repeating: 0x42, count: 4096).write(to: exportedGIF)
+
+        await service.ingestExportedFile(url: exportedGIF, sourceAppName: "ScreenMind")
+        let hits = try await service.search(query: "ScreenMind-Rec-Demo", filter: .all)
+        #expect(hits.count == 1)
+        let record = try #require(hits.first)
+        #expect(record.contentKind == .file)
+        #expect(record.textContent == exportedGIF.path)
+        #expect(record.metaSummary.contains("GIF"))
+
+        await service.copyFileMarkedInternal(url: exportedGIF)
+        #expect(writer.lastIncludedInternalMarker == true)
+        #expect(writer.lastFilePaths == [exportedGIF.path])
     }
 
     @Test("ClipboardAIContextBuilder merges multiple selected clips into numbered context and picks primary image attachment")

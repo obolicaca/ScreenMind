@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ScreenMindCore
 import SwiftUI
 
@@ -18,12 +19,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private let coordinator = AppCoordinator()
+    private var recordingStatusCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOlderDuplicateInstances()
         NSApp.setActivationPolicy(.accessory)
         configurePopover()
         setupStatusBarItem()
+        observeRecordingStatusForMenuBar()
         coordinator.onClosePopover = { [weak self] in
             self?.popover.performClose(nil)
         }
@@ -73,6 +76,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.action = #selector(togglePopover(_:))
         }
         statusItem = item
+    }
+
+    private func observeRecordingStatusForMenuBar() {
+        recordingStatusCancellable = Publishers.CombineLatest3(
+            coordinator.$isRecordingActive,
+            coordinator.$isRecordingPaused,
+            coordinator.$recordingElapsedText
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] isActive, isPaused, elapsed in
+            self?.updateStatusItemAppearance(isRecording: isActive, isPaused: isPaused, elapsed: elapsed)
+        }
+    }
+
+    private func updateStatusItemAppearance(isRecording: Bool, isPaused: Bool, elapsed: String) {
+        guard let item = statusItem, let button = item.button else { return }
+        if isRecording {
+            item.length = NSStatusItem.variableLength
+            let dotConfig = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
+                .applying(.init(paletteColors: [isPaused ? .systemOrange : .systemRed]))
+            let dotImage = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Recording")?
+                .withSymbolConfiguration(dotConfig)
+            dotImage?.isTemplate = false
+            button.image = dotImage
+            button.imagePosition = .imageLeading
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
+                .foregroundColor: isPaused ? NSColor.systemOrange : NSColor.systemRed
+            ]
+            button.attributedTitle = NSAttributedString(string: " \(elapsed)", attributes: attrs)
+            button.toolTip = isPaused
+                ? "ScreenMind 录屏已暂停（\(elapsed)）· 按 ⇧⌘R 停止"
+                : "ScreenMind 正在录屏（\(elapsed)）· 按 ⇧⌘R 停止并剪辑导出"
+        } else {
+            item.length = NSStatusItem.squareLength
+            button.attributedTitle = NSAttributedString(string: "")
+            button.title = ""
+            button.image = BrandIcons.menuBarTemplateImage()
+            button.imagePosition = .imageOnly
+            button.toolTip = "\(AppConstants.appName) — \(AppConstants.tagline)"
+        }
     }
 
     private func presentMainEntryUI(showStartupToast: Bool) {

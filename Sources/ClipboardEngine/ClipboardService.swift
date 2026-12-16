@@ -96,6 +96,8 @@ public protocol ClipboardManaging: Sendable {
     func stopMonitoring() async
     func ingestCapturedImage(pngData: Data, pixelSize: CGSize, sourceAppName: String) async
     func ingestCapturedText(_ text: String, sourceAppName: String) async
+    func ingestExportedFile(url: URL, sourceAppName: String) async
+    func copyFileMarkedInternal(url: URL) async
     func recentItems(limit: Int) async throws -> [ClipboardRecord]
     func search(query: String, filter: ClipboardFilter) async throws -> [ClipboardRecord]
     func copyToSystemPasteboard(itemID: UUID) async throws
@@ -222,6 +224,16 @@ public actor ClipboardService: ClipboardManaging {
         await poller.markSelfWrite(changeCount: count)
     }
 
+    /// Writes an exported local file URL (e.g. GIF / MP4 / MOV) to the pasteboard stamped with ScreenMind's internal marker.
+    public func copyFileMarkedInternal(url: URL) async {
+        let count = await autoPaste.writer.writeFilePaths(
+            [url.path],
+            plainTextOnly: false,
+            includeInternalMarker: true
+        )
+        await poller.markSelfWrite(changeCount: count)
+    }
+
     // MARK: - Ingestion
 
     @discardableResult
@@ -275,6 +287,37 @@ public actor ClipboardService: ClipboardManaging {
             plainText: text
         )
         guard let payload = ClipboardContentClassifier.classify(snapshot) else { return }
+        _ = await persistClassifiedPayload(
+            payload,
+            sourceAppBundleID: AppConstants.bundleIdentifier,
+            sourceAppName: sourceAppName
+        )
+    }
+
+    /// Indexes an exported local media file (GIF / MP4 / MOV) directly into Super Clipboard history.
+    public func ingestExportedFile(url: URL, sourceAppName: String) async {
+        let path = url.path
+        guard !path.isEmpty else { return }
+        let ext = url.pathExtension.uppercased()
+        let byteSize = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
+        let sizeText: String
+        if byteSize >= 1024 * 1024 {
+            sizeText = String(format: "%.1f MB", Double(byteSize) / (1024.0 * 1024.0))
+        } else if byteSize >= 1024 {
+            sizeText = "\(max(1, byteSize / 1024)) KB"
+        } else {
+            sizeText = "\(byteSize) B"
+        }
+        let summary = ext.isEmpty ? "文件 · \(sizeText)" : "\(ext) · \(sizeText)"
+        let payload = ClassifiedClipboardPayload(
+            contentType: .file,
+            contentHash: ClipboardContentClassifier.sha256Hex(Data(("file:" + path).utf8)),
+            textContent: path,
+            pngData: nil,
+            thumbJPEGData: nil,
+            pixelSize: nil,
+            metaSummary: summary
+        )
         _ = await persistClassifiedPayload(
             payload,
             sourceAppBundleID: AppConstants.bundleIdentifier,
