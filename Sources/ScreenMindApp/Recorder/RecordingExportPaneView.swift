@@ -108,21 +108,17 @@ struct RecordingExportPaneView: View {
                 viewModel.openRecordingDirectoryInFinder()
             }
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: "trash.fill",
+                palette: palette,
+                isActive: viewModel.isShowingDeletePopover,
+                isDestructive: true,
+                size: 28,
+                iconFontSize: 12.5,
+                cornerRadius: 6
+            ) {
                 viewModel.isShowingDeletePopover.toggle()
-            } label: {
-                Image(systemName: "trash.fill")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.statusDangerHex))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        viewModel.isShowingDeletePopover
-                            ? Color(hex: palette.statusDangerHex).opacity(0.10)
-                            : Color.clear
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(.plain)
             .darkTooltip(L10n.text("删除已导出文件或彻底删除本次录屏", "Delete Exported File or Entire Recording", language: lang), edge: .bottom)
             .popover(isPresented: $viewModel.isShowingDeletePopover, arrowEdge: .bottom) {
                 deleteConfirmationPopover
@@ -621,6 +617,7 @@ struct RecordingExportPaneView: View {
 
                 HStack(spacing: 0) {
                     Button {
+                        guard !viewModel.isExporting else { return }
                         viewModel.exportToDisk(overrideMode: nil)
                     } label: {
                         HStack(spacing: 6) {
@@ -637,15 +634,17 @@ struct RecordingExportPaneView: View {
                         .foregroundStyle(palette.accentForegroundColor)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.isExporting)
+                    .allowsHitTesting(!viewModel.isExporting)
 
                     Rectangle()
                         .fill(palette.accentForegroundColor.opacity(0.24))
                         .frame(width: 1, height: 20)
 
                     Button {
+                        guard !viewModel.isExporting else { return }
                         ToolbarPopupMenuHelper.popUp(
                             items: [
                                 (L10n.text("一键存至默认路径", "Save to Default Folder", language: lang), {
@@ -668,16 +667,16 @@ struct RecordingExportPaneView: View {
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(palette.accentForegroundColor)
+                            .foregroundStyle(palette.accentForegroundColor.opacity(viewModel.isExporting ? 0.50 : 1.0))
                             .frame(width: 30, height: 36)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.isExporting)
+                    .allowsHitTesting(!viewModel.isExporting)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
-                .background(palette.accentPrimaryColor)
+                .background(palette.accentPrimaryColor.opacity(viewModel.isExporting ? 0.86 : 1.0))
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
@@ -735,14 +734,14 @@ struct RecordingExportPaneView: View {
         tooltip: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(palette.textPrimaryColor)
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        ThemedToolbarIconButton(
+            symbol: icon,
+            palette: palette,
+            size: 28,
+            iconFontSize: 12.5,
+            cornerRadius: 6,
+            action: action
+        )
         .darkTooltip(tooltip, edge: .bottom)
     }
 

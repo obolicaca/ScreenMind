@@ -186,6 +186,7 @@ private struct RecordingStudioRootView: View {
             }
             .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
             .preferredColorScheme(theme.swiftUIColorScheme)
+            .environment(\.locale, lang.locale)
             .tint(palette.accentPrimaryColor)
             .themedWindowSlimScrollbars(palette: palette)
             .ignoresSafeArea(.container, edges: .top)
@@ -231,33 +232,27 @@ private struct RecordingStudioRootView: View {
                 Spacer()
 
                 HStack(spacing: 6) {
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: "gearshape",
+                        palette: palette,
+                        size: 28,
+                        iconFontSize: 13,
+                        cornerRadius: 7
+                    ) {
                         viewModel.onRequestOpenSettings?()
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(palette.textPrimaryColor.opacity(0.84))
-                            .frame(width: 28, height: 28)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
 
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: viewModel.isWindowPinned ? "pin.fill" : "pin",
+                        palette: palette,
+                        isActive: viewModel.isWindowPinned,
+                        size: 28,
+                        iconFontSize: 12.5,
+                        cornerRadius: 7
+                    ) {
                         viewModel.toggleWindowPinned()
-                    } label: {
-                        Image(systemName: viewModel.isWindowPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(
-                                viewModel.isWindowPinned
-                                    ? palette.accentPrimaryColor
-                                    : palette.textPrimaryColor.opacity(0.84)
-                            )
-                            .frame(width: 28, height: 28)
-                            .background(viewModel.isWindowPinned ? palette.accentSoftColor : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(
                         viewModel.isWindowPinned
                             ? L10n.text("取消窗口置顶", "Unpin Window", language: lang)

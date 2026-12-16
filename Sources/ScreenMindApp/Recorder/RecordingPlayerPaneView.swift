@@ -75,12 +75,19 @@ struct RecordingPlayerPaneView: View {
             return 16.0 / 9.0
         }()
 
+        let frameBorderColor: Color = {
+            if showBeautify {
+                return opts.backdrop == .obsidian ? Color.white.opacity(0.20) : Color.black.opacity(0.12)
+            }
+            return palette.strongBorderColor
+        }()
+
         return NativeVideoPlayerView(player: viewModel.player)
             .aspectRatio(aspectRatio, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: showBeautify ? 8 : 5, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: showBeautify ? 8 : 5, style: .continuous)
-                    .stroke(Color.black.opacity(showBeautify ? 0.12 : 0.08), lineWidth: 1)
+                    .stroke(frameBorderColor, lineWidth: 1)
             )
             .padding(previewPadding)
             .background(

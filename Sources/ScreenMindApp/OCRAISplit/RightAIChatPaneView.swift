@@ -131,15 +131,23 @@ struct RightAIChatPaneView: View {
                     viewModel.copyLatestAssistantReply()
                 }
 
-                toolbarIconButton(symbol: "arrow.clockwise", tooltip: t("重新生成最新回答", "Regenerate Latest Reply"), active: false) {
+                toolbarIconButton(
+                    symbol: "arrow.clockwise",
+                    tooltip: t("重新生成最新回答", "Regenerate Latest Reply"),
+                    active: false,
+                    disabled: viewModel.isStreamingChat || viewModel.messages.isEmpty
+                ) {
                     viewModel.regenerateLastReply()
                 }
-                .disabled(viewModel.isStreamingChat || viewModel.messages.isEmpty)
 
-                toolbarIconButton(symbol: "trash", tooltip: t("清空当前对话", "Clear Conversation"), active: false) {
+                toolbarIconButton(
+                    symbol: "trash",
+                    tooltip: t("清空当前对话", "Clear Conversation"),
+                    active: false,
+                    disabled: viewModel.messages.isEmpty
+                ) {
                     viewModel.clearConversation()
                 }
-                .disabled(viewModel.messages.isEmpty)
             }
         }
         .padding(.horizontal, 8)
@@ -153,34 +161,29 @@ struct RightAIChatPaneView: View {
     }
 
     private var mcpToolbarButton: some View {
-        Button {
-            Task { await viewModel.refreshMCPServers() }
-            showMCPPopover.toggle()
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 12.2, weight: !viewModel.mcpEnabledServers.isEmpty ? .semibold : .regular))
-                    .foregroundStyle(
-                        !viewModel.mcpEnabledServers.isEmpty
-                            ? palette.accentPrimaryColor
-                            : palette.textPrimaryColor.opacity(0.86)
-                    )
-                    .frame(width: 24, height: 24)
-                    .background(!viewModel.mcpEnabledServers.isEmpty ? palette.accentSoftColor : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        ZStack(alignment: .topTrailing) {
+            ThemedToolbarIconButton(
+                symbol: "point.3.connected.trianglepath.dotted",
+                palette: palette,
+                isActive: !viewModel.mcpEnabledServers.isEmpty,
+                size: 24,
+                iconFontSize: 12.2
+            ) {
+                Task { await viewModel.refreshMCPServers() }
+                showMCPPopover.toggle()
+            }
 
-                if !viewModel.mcpEnabledServers.isEmpty {
-                    Text("\(viewModel.mcpEnabledServers.count)")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(palette.accentForegroundColor)
-                        .padding(.horizontal, 3)
-                        .background(palette.accentPrimaryColor)
-                        .clipShape(Capsule())
-                        .offset(x: 3, y: -2)
-                }
+            if !viewModel.mcpEnabledServers.isEmpty {
+                Text("\(viewModel.mcpEnabledServers.count)")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(palette.accentForegroundColor)
+                    .padding(.horizontal, 3)
+                    .background(palette.accentPrimaryColor)
+                    .clipShape(Capsule())
+                    .offset(x: 3, y: -2)
+                    .allowsHitTesting(false)
             }
         }
-        .buttonStyle(.plain)
         .darkTooltip(
             L10n.text(
                 "MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）",
@@ -293,12 +296,14 @@ struct RightAIChatPaneView: View {
         symbol: String,
         tooltip: String,
         active: Bool,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         ThemedToolbarIconButton(
             symbol: symbol,
             palette: palette,
             isActive: active,
+            isDisabled: disabled,
             size: 24,
             iconFontSize: 12.2,
             action: action
@@ -465,22 +470,17 @@ struct RightAIChatPaneView: View {
                 HStack(spacing: 6) {
                     Spacer(minLength: 4)
 
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: "clipboard",
+                        palette: palette,
+                        isActive: showClipboardPopover,
+                        size: 28,
+                        iconFontSize: 13.5,
+                        cornerRadius: 6
+                    ) {
                         Task { await viewModel.refreshRecentClipboardItems() }
                         showClipboardPopover.toggle()
-                    } label: {
-                        Image(systemName: "clipboard")
-                            .font(.system(size: 13.5, weight: .regular))
-                            .foregroundStyle(
-                                showClipboardPopover
-                                    ? palette.accentPrimaryColor
-                                    : palette.textSecondaryColor
-                            )
-                            .frame(width: 28, height: 28)
-                            .background(showClipboardPopover ? palette.controlFillColor : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(L10n.text("引用剪贴板历史（点击插入行内标签）", "Insert clipboard reference inline", language: language), edge: .top)
                     .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
                         RightAIChatClipboardPopover(viewModel: viewModel, palette: palette, language: language) {

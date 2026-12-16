@@ -286,6 +286,7 @@ private struct SuperClipboardRootView: View {
         }
         .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
         .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(palette: palette, trigger: viewModel.isDetailExpanded ? 1 : 0)
         .ignoresSafeArea(.container, edges: .top)

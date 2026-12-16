@@ -59,7 +59,7 @@ struct RightTranslationPaneView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: 88)
+                    .frame(width: lang == .en ? 102 : 88)
                     .darkTooltip(L10n.text("切换翻译引擎模式", "Switch Translation Engine", language: lang), edge: .bottom)
 
                     Rectangle()
@@ -73,19 +73,17 @@ struct RightTranslationPaneView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: 82)
+                    .frame(width: lang == .en ? 76 : 82)
 
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: "arrow.left.arrow.right",
+                        palette: palette,
+                        size: 24,
+                        iconFontSize: 11,
+                        cornerRadius: 6
+                    ) {
                         viewModel.swapTranslationLanguages()
-                    } label: {
-                        Image(systemName: "arrow.left.arrow.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(palette.textPrimaryColor.opacity(0.86))
-                            .frame(width: 24, height: 24)
-                            .background(palette.controlFillColor)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(L10n.text("互换源语种与目标语种", "Swap Source & Target Languages", language: lang), edge: .bottom)
 
                     Picker("", selection: $viewModel.translationTargetLanguage) {
@@ -108,7 +106,7 @@ struct RightTranslationPaneView: View {
                     }
                     .labelsHidden()
                     .controlSize(.small)
-                    .frame(width: 86)
+                    .frame(width: lang == .en ? 92 : 86)
                     .darkTooltip(
                         L10n.text("翻译风格：\(viewModel.translationStyle.localizedDisplayName(for: lang))", "Style: \(viewModel.translationStyle.localizedDisplayName(for: lang))", language: lang),
                         edge: .bottom
@@ -118,20 +116,16 @@ struct RightTranslationPaneView: View {
             }
 
             HStack(spacing: 3) {
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: viewModel.isSpeakingTranslation ? "speaker.slash.fill" : "speaker.wave.2",
+                    palette: palette,
+                    isActive: viewModel.isSpeakingTranslation,
+                    isDisabled: viewModel.translatedText.isEmpty,
+                    size: 24,
+                    iconFontSize: 12.2
+                ) {
                     viewModel.toggleSpeakTranslation()
-                } label: {
-                    Image(systemName: viewModel.isSpeakingTranslation ? "speaker.slash.fill" : "speaker.wave.2")
-                        .font(.system(size: 12.2))
-                        .foregroundStyle(
-                            viewModel.isSpeakingTranslation
-                                ? palette.accentPrimaryColor
-                                : palette.textPrimaryColor.opacity(0.84)
-                        )
-                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
-                .disabled(viewModel.translatedText.isEmpty)
                 .darkTooltip(
                     viewModel.isSpeakingTranslation
                         ? L10n.text("停止朗读译文", "Stop Speaking", language: lang)
@@ -139,16 +133,15 @@ struct RightTranslationPaneView: View {
                     edge: .bottom
                 )
 
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: "doc.on.doc",
+                    palette: palette,
+                    isDisabled: viewModel.translatedText.isEmpty,
+                    size: 24,
+                    iconFontSize: 12.2
+                ) {
                     viewModel.copyTranslation()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 12.2))
-                        .foregroundStyle(palette.textPrimaryColor.opacity(0.84))
-                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.plain)
-                .disabled(viewModel.translatedText.isEmpty)
                 .darkTooltip(L10n.text("复制译文", "Copy Translation", language: lang), edge: .bottom)
 
                 if viewModel.isTranslating {

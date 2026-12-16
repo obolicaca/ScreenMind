@@ -66,9 +66,9 @@ struct MenuBarPopoverView: View {
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(palette.cardSurfaceColor)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(palette.cardBorderColor, lineWidth: 1))
+                    .background(Capsule().fill(palette.cardSurfaceColor))
+                    .overlay(Capsule().strokeBorder(palette.cardBorderColor, lineWidth: 1))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -180,9 +180,10 @@ struct MenuBarPopoverView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 1.5) {
-                        Text(L10n.text("抓取当前窗口并问 AI", "Capture Active Window & Ask AI", language: lang))
+                        Text(L10n.text("抓取当前窗口并问 AI", "Capture Window & Ask AI", language: lang))
                             .font(.system(size: 12.2, weight: .semibold))
                             .foregroundStyle(palette.textPrimaryColor)
+                            .lineLimit(1)
                         Text(L10n.text("当前活动窗口：\(coordinator.frontmostAppName)", "Frontmost: \(coordinator.frontmostAppName)", language: lang))
                             .font(.system(size: 10.5))
                             .foregroundStyle(palette.textSecondaryColor)
@@ -302,6 +303,7 @@ struct MenuBarPopoverView: View {
         .frame(width: 312)
         .background(popoverBackground)
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
         .tint(palette.accentPrimaryColor)
     }
 

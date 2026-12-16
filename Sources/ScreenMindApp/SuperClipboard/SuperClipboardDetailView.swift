@@ -120,19 +120,16 @@ struct SuperClipboardDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             }
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: record.isPinned ? "pin.fill" : "pin",
+                palette: palette,
+                isActive: record.isPinned,
+                size: 24,
+                iconFontSize: 11.8,
+                cornerRadius: 6
+            ) {
                 viewModel.togglePin(record)
-            } label: {
-                Image(systemName: record.isPinned ? "pin.fill" : "pin")
-                    .font(.system(size: 11.8, weight: .medium))
-                    .foregroundStyle(
-                        record.isPinned ? palette.accentPrimaryColor : palette.textSecondaryColor
-                    )
-                    .frame(width: 24, height: 24)
-                    .background(record.isPinned ? palette.accentSoftColor : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(.plain)
             .darkTooltip(
                 record.isPinned
                     ? L10n.text("取消置顶收藏", "Unpin Item", language: lang)
@@ -140,15 +137,16 @@ struct SuperClipboardDetailView: View {
                 edge: .bottom
             )
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: "trash",
+                palette: palette,
+                isDestructive: true,
+                size: 24,
+                iconFontSize: 11.8,
+                cornerRadius: 6
+            ) {
                 viewModel.deleteItems([record.id])
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 11.8, weight: .medium))
-                    .foregroundStyle(palette.statusDangerColor.opacity(0.85))
-                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
             .darkTooltip(L10n.text("删除此条历史记录", "Delete History Item", language: lang), edge: .bottom)
         }
         .padding(.horizontal, 12)
@@ -483,13 +481,15 @@ struct SuperClipboardDetailView: View {
     private func bottomActionBar(_ record: ClipboardRecord) -> some View {
         let isImage = record.isImageRecord
         let multiCount = viewModel.multiSelectedIDs.count
+        let isCompactEnglish = isImage && lang == .en
 
-        return HStack(spacing: 6) {
+        return HStack(spacing: isCompactEnglish ? 4.5 : 6) {
             if isImage {
                 compactActionButton(
                     symbol: "pin",
                     title: L10n.text("贴图 Pin", "Pin", language: lang),
-                    tooltip: L10n.text("将此历史截图作为无边框贴图置顶到桌面", "Pin this screenshot floating above windows", language: lang)
+                    tooltip: L10n.text("将此历史截图作为无边框贴图置顶到桌面", "Pin this screenshot floating above windows", language: lang),
+                    compactPadding: isCompactEnglish
                 ) {
                     viewModel.sendSelectedToPin()
                 }
@@ -500,7 +500,8 @@ struct SuperClipboardDetailView: View {
                 title: isImage ? L10n.text("OCR / 翻译", "OCR / Translate", language: lang) : L10n.text("翻译", "Translate", language: lang),
                 tooltip: isImage
                     ? L10n.text("送入双栏工作台执行 OCR 与翻译对照", "Open in Split Workbench for OCR & Translation", language: lang)
-                    : L10n.text("送入双栏翻译对照", "Open in Split Translation Workbench", language: lang)
+                    : L10n.text("送入双栏翻译对照", "Open in Split Translation Workbench", language: lang),
+                compactPadding: isCompactEnglish
             ) {
                 viewModel.sendSelectedToOCRorTranslate()
             }
@@ -508,7 +509,8 @@ struct SuperClipboardDetailView: View {
             compactActionButton(
                 symbol: "textformat",
                 title: L10n.text("纯文本", "Plain Text", language: lang),
-                tooltip: L10n.text("去格式纯文本粘贴 (⇧↵)", "Paste as Plain Text (⇧↵)", language: lang)
+                tooltip: L10n.text("去格式纯文本粘贴 (⇧↵)", "Paste as Plain Text (⇧↵)", language: lang),
+                compactPadding: isCompactEnglish
             ) {
                 viewModel.pasteItem(record, plainTextOnly: true)
             }
@@ -518,7 +520,8 @@ struct SuperClipboardDetailView: View {
                 title: multiCount > 1 ? L10n.text("送入 AI (\(multiCount))", "Ask AI (\(multiCount))", language: lang) : L10n.text("送入 AI", "Ask AI", language: lang),
                 tooltip: multiCount > 1
                     ? L10n.text("将勾选的 \(multiCount) 条记录合并为上下文送入双栏 AI 问答", "Send \(multiCount) selected items as context to Split AI", language: lang)
-                    : L10n.text("携带此条内容直接进入双栏 AI 问答", "Send this item as context to Split AI", language: lang)
+                    : L10n.text("携带此条内容直接进入双栏 AI 问答", "Send this item as context to Split AI", language: lang),
+                compactPadding: isCompactEnglish
             ) {
                 viewModel.sendSelectionToAI()
             }
@@ -533,17 +536,19 @@ struct SuperClipboardDetailView: View {
                         .font(.system(size: 10.5, weight: .bold))
                     Text(L10n.text("直接粘贴", "Paste", language: lang))
                         .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(palette.accentForegroundColor)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, isCompactEnglish ? 9.5 : 11)
                 .frame(height: 26)
                 .background(palette.accentPrimaryColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
             .darkTooltip(L10n.text("立即粘贴至前一个活跃应用 (↵)", "Paste into previous active app (↵)", language: lang), edge: .top)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, isCompactEnglish ? 10 : 12)
         .frame(height: 42)
         .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
     }
@@ -552,18 +557,19 @@ struct SuperClipboardDetailView: View {
         symbol: String,
         title: String,
         tooltip: String,
+        compactPadding: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: compactPadding ? 3.5 : 4) {
                 Image(systemName: symbol)
                     .font(.system(size: 10.5, weight: .medium))
                 Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: compactPadding ? 10.6 : 11, weight: .medium))
                     .lineLimit(1)
             }
             .foregroundStyle(palette.textPrimaryColor)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, compactPadding ? 6.5 : 8)
             .frame(height: 26)
             .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -573,6 +579,7 @@ struct SuperClipboardDetailView: View {
             )
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
         .darkTooltip(tooltip, edge: .top)
     }
 

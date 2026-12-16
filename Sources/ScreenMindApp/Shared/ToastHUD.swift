@@ -134,7 +134,7 @@ private struct ToastPillView: View {
         )
         .clipShape(Capsule())
         .overlay(
-            Capsule().stroke(palette.outerBorderColor, lineWidth: palette.hasLuminousRim ? 1.2 : 1)
+            Capsule().strokeBorder(palette.outerBorderColor, lineWidth: palette.hasLuminousRim ? 1.2 : 1)
         )
         .fixedSize(horizontal: false, vertical: true)
         .padding(6)

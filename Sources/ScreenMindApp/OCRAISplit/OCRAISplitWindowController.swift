@@ -297,6 +297,7 @@ struct OCRAISplitRootView: View {
         }
         .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
         .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(
             palette: palette,
@@ -357,21 +358,16 @@ struct OCRAISplitRootView: View {
                 // Right unified window controls: [◫] (⌘I) · divider · ⚙️ (⌘,) · 📌 (Pin) — matching Image 3 & Image 4
                 HStack(spacing: 6) {
                     if !viewModel.isShowingInlineSettings {
-                        Button {
+                        ThemedToolbarIconButton(
+                            symbol: "sidebar.right",
+                            palette: palette,
+                            isActive: viewModel.isRightPaneVisible,
+                            size: 28,
+                            iconFontSize: 13,
+                            cornerRadius: 7
+                        ) {
                             viewModel.toggleRightPaneVisible()
-                        } label: {
-                            Image(systemName: "sidebar.right")
-                                .font(.system(size: 13, weight: viewModel.isRightPaneVisible ? .semibold : .regular))
-                                .foregroundStyle(
-                                    viewModel.isRightPaneVisible
-                                        ? palette.accentPrimaryColor
-                                        : palette.textPrimaryColor.opacity(0.84)
-                                )
-                                .frame(width: 28, height: 28)
-                                .background(viewModel.isRightPaneVisible ? palette.accentSoftColor : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
-                        .buttonStyle(.plain)
                         .darkTooltip(
                             viewModel.isRightPaneVisible
                                 ? L10n.text("收起右侧栏，仅保留左侧 OCR (⌘I)", "Collapse Right Pane (⌘I)", language: lang)
@@ -386,38 +382,28 @@ struct OCRAISplitRootView: View {
                             .padding(.horizontal, 1)
                     }
 
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: "gearshape",
+                        palette: palette,
+                        isActive: viewModel.isShowingInlineSettings,
+                        size: 28,
+                        iconFontSize: 13,
+                        cornerRadius: 7
+                    ) {
                         viewModel.toggleInlineSettings()
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(
-                                viewModel.isShowingInlineSettings
-                                    ? palette.accentPrimaryColor
-                                    : palette.textPrimaryColor.opacity(0.84)
-                            )
-                            .frame(width: 28, height: 28)
-                            .background(viewModel.isShowingInlineSettings ? palette.accentSoftColor : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
 
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: viewModel.isWindowPinned ? "pin.fill" : "pin",
+                        palette: palette,
+                        isActive: viewModel.isWindowPinned,
+                        size: 28,
+                        iconFontSize: 12.5,
+                        cornerRadius: 7
+                    ) {
                         viewModel.toggleWindowPinned()
-                    } label: {
-                        Image(systemName: viewModel.isWindowPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(
-                                viewModel.isWindowPinned
-                                    ? palette.accentPrimaryColor
-                                    : palette.textPrimaryColor.opacity(0.84)
-                            )
-                            .frame(width: 28, height: 28)
-                            .background(viewModel.isWindowPinned ? palette.accentSoftColor : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(
                         viewModel.isWindowPinned
                             ? L10n.text("取消窗口置顶", "Unpin Window", language: lang)

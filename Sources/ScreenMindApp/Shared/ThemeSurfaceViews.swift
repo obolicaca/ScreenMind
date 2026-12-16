@@ -420,6 +420,8 @@ struct ThemedToolbarIconButton: View {
     let symbol: String
     let palette: ThemePalette
     var isActive: Bool = false
+    var isDisabled: Bool = false
+    var isDestructive: Bool = false
     var size: CGFloat = 24
     var iconFontSize: CGFloat = 12.4
     var cornerRadius: CGFloat = 6.5
@@ -427,25 +429,44 @@ struct ThemedToolbarIconButton: View {
 
     @State private var isHovered: Bool = false
 
+    private var effectiveHover: Bool {
+        isHovered && !isDisabled
+    }
+
+    private var foregroundColor: Color {
+        let base: Color
+        if isDestructive {
+            base = palette.statusDangerColor.opacity(effectiveHover ? 1.0 : 0.88)
+        } else if isActive {
+            base = palette.accentPrimaryColor
+        } else {
+            base = effectiveHover ? palette.textPrimaryColor : palette.textPrimaryColor.opacity(0.84)
+        }
+        return base.opacity(isDisabled ? 0.36 : 1.0)
+    }
+
+    private var backgroundColor: Color {
+        if isDestructive {
+            return (isActive || effectiveHover) ? palette.statusDangerColor.opacity(0.12) : Color.clear
+        }
+        if isActive {
+            return palette.accentSoftColor
+        }
+        return effectiveHover ? palette.cardHoverColor : Color.clear
+    }
+
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: iconFontSize, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(
-                    isActive
-                        ? palette.accentPrimaryColor
-                        : (isHovered ? palette.textPrimaryColor : palette.textPrimaryColor.opacity(0.84))
-                )
+                .foregroundStyle(foregroundColor)
                 .frame(width: size, height: size)
-                .background(
-                    isActive
-                        ? palette.accentSoftColor
-                        : (isHovered ? palette.cardHoverColor : Color.clear)
-                )
+                .background(backgroundColor)
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
+        .disabled(isDisabled)
         .onHover { hovering in
             withAnimation(.easeOut(duration: 0.10)) {
                 isHovered = hovering

@@ -809,6 +809,7 @@ private struct ActiveWindowAIPanelView: View {
         }
         .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .environment(\.locale, language.locale)
         .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(palette: palette)
         .ignoresSafeArea(.container, edges: .top)

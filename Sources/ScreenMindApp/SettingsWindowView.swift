@@ -49,6 +49,7 @@ struct SettingsWindowView: View {
             }
         )
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
         .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(palette: palette, trigger: coordinator.selectedSettingsTab.hashValue)
     }
@@ -851,16 +852,16 @@ private struct ThemeMiniCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(isHovered ? activePalette.cardHoverColor : activePalette.cardSurfaceColor)
             .clipShape(shape)
-            .overlay(
+            .background(
                 shape.stroke(
-                    isSelected ? activePalette.accentPrimaryColor : activePalette.cardBorderColor,
-                    lineWidth: isSelected ? 1.8 : 1
+                    isSelected ? activePalette.accentSoftColor : Color.clear,
+                    lineWidth: isSelected ? 4.5 : 0
                 )
             )
             .overlay(
-                shape.stroke(
-                    isSelected ? activePalette.accentSoftColor : Color.clear,
-                    lineWidth: isSelected ? 3.5 : 0
+                shape.strokeBorder(
+                    isSelected ? activePalette.accentPrimaryColor : activePalette.cardBorderColor,
+                    lineWidth: isSelected ? 1.8 : 1
                 )
             )
             .contentShape(shape)
