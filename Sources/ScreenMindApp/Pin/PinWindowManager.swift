@@ -68,14 +68,25 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
         syncTelemetry()
     }
 
+    func applyTheme(palette: ThemePalette) {
+        for panel in panels.values {
+            panel.applyTheme(palette: palette)
+        }
+    }
+
     func createPinFromSystemClipboard() {
+        let s = settingsProvider()
         let pb = NSPasteboard.general
         var cgImage: CGImage?
         if let nsImg = NSImage(pasteboard: pb) {
             cgImage = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         guard let image = cgImage else {
-            ToastHUD.shared.show("剪贴板中暂无图像，无法新建贴图", systemImage: "exclamationmark.triangle", palette: settingsProvider().theme.palette)
+            ToastHUD.shared.show(
+                L10n.text("剪贴板中暂无图像，无法新建贴图", "No image in clipboard to pin", language: s.language),
+                systemImage: "exclamationmark.triangle",
+                palette: s.resolvedPalette
+            )
             return
         }
         let scale = NSScreen.main?.backingScaleFactor ?? 2.0
@@ -84,10 +95,14 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
             cgImage: image,
             logicalSize: logical,
             backingScaleFactor: scale,
-            sourceTitle: "剪贴板图像"
+            sourceTitle: L10n.text("剪贴板图像", "Clipboard Image", language: s.language)
         )
         _ = pin(asset: asset, initialOrigin: nil)
-        ToastHUD.shared.show("已从剪贴板创建新贴图", systemImage: "pin.fill", palette: settingsProvider().theme.palette)
+        ToastHUD.shared.show(
+            L10n.text("已从剪贴板创建新贴图", "Created new pin from clipboard", language: s.language),
+            systemImage: "pin.fill",
+            palette: s.resolvedPalette
+        )
     }
 
     func closeAllPins() {
@@ -126,7 +141,12 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
 
     func pinPanel(_ panel: PinnedImagePanel, didRequestDuplicatePin asset: CapturedImageAsset, offsetFrom origin: NSPoint) {
         _ = pin(asset: asset, initialOrigin: origin)
-        ToastHUD.shared.show("已复制生成新贴图副本", systemImage: "pin.fill", palette: settingsProvider().theme.palette)
+        let s = settingsProvider()
+        ToastHUD.shared.show(
+            L10n.text("已复制生成新贴图副本", "Duplicated pin", language: s.language),
+            systemImage: "pin.fill",
+            palette: s.resolvedPalette
+        )
     }
 
     func pinPanel(_ panel: PinnedImagePanel, didRequestStartRecording region: CaptureRegionDescriptor) {

@@ -217,6 +217,7 @@ struct RecordingExportPaneView: View {
         }
         .padding(12)
         .frame(width: 268)
+        .themedPopoverChrome(palette: palette)
     }
 
     // MARK: - 2. Encoding Parameters Card (Prototype Image 2)
@@ -412,26 +413,32 @@ struct RecordingExportPaneView: View {
                 }
             }
 
-            // Row 3: `[波纹 开]` `[按键 开]` status pills (Prototype Image 2)
+            // Row 3: `[波纹 开]` `[按键 开]` captured-effects status pills (honestly reflects overlays baked during recording)
             prototypeRow(label: L10n.text("鼠标点击波纹 / 快捷键气泡", "Click Ripple / Keystroke HUD", language: lang)) {
                 HStack(spacing: 6) {
-                    effectTogglePill(
+                    capturedEffectStatusPill(
                         title: viewModel.showClickRippleOverlay
-                            ? L10n.text("波纹 开", "Ripple On", language: lang)
-                            : L10n.text("波纹 关", "Ripple Off", language: lang),
-                        isOn: viewModel.showClickRippleOverlay
-                    ) {
-                        viewModel.showClickRippleOverlay.toggle()
-                    }
+                            ? L10n.text("波纹 已录", "Ripple Captured", language: lang)
+                            : L10n.text("波纹 未开", "Ripple Off", language: lang),
+                        isOn: viewModel.showClickRippleOverlay,
+                        tooltip: L10n.text(
+                            "鼠标点击波纹在录制画面时实时叠加；如需修改请在开录前选区工具条切换。",
+                            "Click ripple is captured live during recording; toggle it in the pre-recording setup bar.",
+                            language: lang
+                        )
+                    )
 
-                    effectTogglePill(
+                    capturedEffectStatusPill(
                         title: viewModel.showKeystrokeOverlay
-                            ? L10n.text("按键 开", "Keys On", language: lang)
-                            : L10n.text("按键 关", "Keys Off", language: lang),
-                        isOn: viewModel.showKeystrokeOverlay
-                    ) {
-                        viewModel.showKeystrokeOverlay.toggle()
-                    }
+                            ? L10n.text("按键 已录", "Keys Captured", language: lang)
+                            : L10n.text("按键 未开", "Keys Off", language: lang),
+                        isOn: viewModel.showKeystrokeOverlay,
+                        tooltip: L10n.text(
+                            "快捷键气泡在录制画面时实时叠加；如需修改请在开录前选区工具条切换。",
+                            "Keystroke HUD is captured live during recording; toggle it in the pre-recording setup bar.",
+                            language: lang
+                        )
+                    )
                 }
             }
         }
@@ -492,21 +499,19 @@ struct RecordingExportPaneView: View {
         .darkTooltip(backdrop.localizedTitle(for: lang), edge: .top)
     }
 
-    private func effectTogglePill(title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
-                .foregroundStyle(isOn ? palette.accentForegroundColor : palette.textSecondaryColor)
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(isOn ? palette.accentPrimaryColor : palette.controlFillColor)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(isOn ? Color.clear : palette.cardBorderColor, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
+    private func capturedEffectStatusPill(title: String, isOn: Bool, tooltip: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
+            .foregroundStyle(isOn ? palette.accentPrimaryColor : palette.textSecondaryColor)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(isOn ? palette.accentSoftColor : palette.controlFillColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(isOn ? palette.accentPrimaryColor.opacity(0.32) : palette.cardBorderColor, lineWidth: 1)
+            )
+            .darkTooltip(tooltip, edge: .top, alignment: .trailing)
     }
 
     // MARK: - 4. Pinned Bottom Export Card (Prototype Image 1)
@@ -518,7 +523,8 @@ struct RecordingExportPaneView: View {
         let durationStr = String(format: "%.1fs", viewModel.timeline.stitchedDuration)
         let specsLine: String = {
             if viewModel.studioMode == .gif {
-                return "GIF · \(Int(outSize.width))×\(Int(outSize.height)) · \(viewModel.gifOptions.framesPerSecond)fps · \(viewModel.gifOptions.maxColors)色 · \(durationStr)"
+                let colorTag = L10n.text("\(viewModel.gifOptions.maxColors)色", "\(viewModel.gifOptions.maxColors) colors", language: lang)
+                return "GIF · \(Int(outSize.width))×\(Int(outSize.height)) · \(viewModel.gifOptions.framesPerSecond)fps · \(colorTag) · \(durationStr)"
             } else {
                 let audioTag = (viewModel.clip?.hasAudioTrack == true && viewModel.videoOptions.includeAudio)
                     ? L10n.text("含音轨", "Audio", language: lang)
@@ -533,31 +539,31 @@ struct RecordingExportPaneView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L10n.text("实时预估输出体积", "Estimated Output Size", language: lang))
                         .font(.system(size: 11.8, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                     Spacer()
                     Text(estimate.formattedString)
                         .font(.system(size: 16.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(estimate.isLargeWarning ? palette.statusWarningColor : palette.textPrimaryColor)
                 }
 
                 Text(specsLine)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
 
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.statusSuccessHex))
+                        .fill(estimate.isLargeWarning ? palette.statusWarningColor : palette.statusSuccessColor)
                         .frame(width: 6.5, height: 6.5)
                     if let summary = viewModel.lastExportSummary {
                         Text(L10n.text("已导出：\(summary)", "Exported: \(summary)", language: lang))
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                            .foregroundStyle(palette.statusSuccessColor)
                             .lineLimit(1)
                     } else if let hint = lang == .zhHans ? estimate.hintZh : estimate.hintEn {
                         Text(hint)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.statusSuccessHex))
+                            .foregroundStyle(estimate.isLargeWarning ? palette.statusWarningColor : palette.statusSuccessColor)
                             .lineLimit(1)
                     }
                 }
@@ -641,6 +647,7 @@ struct RecordingExportPaneView: View {
                                 })
                             ],
                             separatorIndices: [2],
+                            menuID: "recordingExportMode",
                             palette: palette
                         )
                     } label: {

@@ -62,7 +62,8 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
         created.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         created.titleVisibility = .hidden
         created.isMovableByWindowBackground = false
-        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: created, customTitlebar: true)
+        let settings = coordinator.settingsStore.settings
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.setContentSize(NSSize(width: 1120, height: 680))
         created.minSize = NSSize(width: 960, height: 580)
         created.center()
@@ -74,9 +75,9 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
         return created
     }
 
-    func applyThemeAppearance(_ theme: AppTheme) {
+    func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
         if let window {
-            ThemeWindowStyler.apply(theme: theme, to: window, customTitlebar: true)
+            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: window, customTitlebar: true)
         }
     }
 
@@ -152,6 +153,9 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        ToolbarPopupMenuHelper.dismiss()
+        removeKeyEventMonitor()
+        viewModel.cancelActiveExport()
         viewModel.stopPlayback()
     }
 }

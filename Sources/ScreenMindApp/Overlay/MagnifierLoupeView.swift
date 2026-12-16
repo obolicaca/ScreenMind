@@ -18,6 +18,9 @@ final class MagnifierLoupeView: NSView {
     var palette: ThemePalette = AppTheme.appleMonochrome.palette {
         didSet { needsDisplay = true }
     }
+    var language: AppLanguage = .zhHans {
+        didSet { needsDisplay = true }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -196,7 +199,8 @@ final class MagnifierLoupeView: NSView {
 
         // Row 3: Centered subtle footer hint
         let row3Y = gridRect.maxY + 46
-        let hintStr = NSAttributedString(string: "按 C 复制色值 · Tab 切格式", attributes: hintAttrs)
+        let hintText = L10n.text("按 C 复制色值 · Tab 切格式", "C to copy · Tab to toggle", language: language)
+        let hintStr = NSAttributedString(string: hintText, attributes: hintAttrs)
         let hintSize = hintStr.size()
         hintStr.draw(at: CGPoint(x: cardRect.midX - hintSize.width / 2.0, y: row3Y))
 

@@ -113,12 +113,14 @@ extension PinnedImagePanel {
     }
 
     @objc func menuReplaceWithFile() {
+        let s = settingsProvider()
         let panel = NSOpenPanel()
-        panel.title = "选择图片以替换当前贴图"
+        panel.title = L10n.text("选择图片以替换当前贴图", "Choose Image to Replace Pin", language: s.language)
         panel.allowedContentTypes = [.image]
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
+        panel.level = NSWindow.Level(rawValue: max(level.rawValue, NSWindow.Level.statusBar.rawValue) + 2)
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK, let url = panel.url,
               let nsImg = NSImage(contentsOf: url),
@@ -142,25 +144,36 @@ extension PinnedImagePanel {
     @objc func menuMoveToGroup(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
         transformState.groupName = name
-        ToastHUD.shared.show("已移至分组「\(name)」", systemImage: "folder", palette: settingsProvider().theme.palette)
+        let s = settingsProvider()
+        ToastHUD.shared.show(
+            L10n.text("已移至分组「\(name)」", "Moved to group “\(name)”", language: s.language),
+            systemImage: "folder",
+            palette: s.resolvedPalette
+        )
     }
 
     @objc func menuCreateNewGroup() {
+        let s = settingsProvider()
         let alert = NSAlert()
-        alert.messageText = "新建贴图分组"
-        alert.informativeText = "输入分组名称，便于归类多张桌面贴图："
+        alert.messageText = L10n.text("新建贴图分组", "New Pin Group", language: s.language)
+        alert.informativeText = L10n.text("输入分组名称，便于归类多张桌面贴图：", "Enter a name to organize pinned images:", language: s.language)
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
-        input.placeholderString = "例如：接口对照"
+        input.placeholderString = L10n.text("例如：接口对照", "e.g. API Reference", language: s.language)
         alert.accessoryView = input
-        alert.addButton(withTitle: "创建")
-        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: L10n.text("创建", "Create", language: s.language))
+        alert.addButton(withTitle: L10n.text("取消", "Cancel", language: s.language))
+        alert.window.level = NSWindow.Level(rawValue: max(level.rawValue, NSWindow.Level.statusBar.rawValue) + 2)
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             let trimmed = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 pinDelegate?.pinPanel(self, didCreateGroup: trimmed)
                 transformState.groupName = trimmed
-                ToastHUD.shared.show("已移至新分组「\(trimmed)」", systemImage: "folder.badge.plus", palette: settingsProvider().theme.palette)
+                ToastHUD.shared.show(
+                    L10n.text("已移至新分组「\(trimmed)」", "Moved to new group “\(trimmed)”", language: s.language),
+                    systemImage: "folder.badge.plus",
+                    palette: s.resolvedPalette
+                )
             }
         }
     }
@@ -179,21 +192,36 @@ extension PinnedImagePanel {
     }
 
     @objc func menuCopySize() {
+        let s = settingsProvider()
         let text = "\(currentTransformedImage.width) × \(currentTransformedImage.height)"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        ToastHUD.shared.show("已复制尺寸 \(text)", systemImage: "ruler", palette: settingsProvider().theme.palette)
+        ToastHUD.shared.show(
+            L10n.text("已复制尺寸 \(text)", "Copied size \(text)", language: s.language),
+            systemImage: "ruler",
+            palette: s.resolvedPalette
+        )
     }
 
     @objc func menuCopyOrigin() {
+        let s = settingsProvider()
         let text = "(\(Int(frame.origin.x.rounded())), \(Int(frame.origin.y.rounded())))"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-        ToastHUD.shared.show("已复制坐标 \(text)", systemImage: "scope", palette: settingsProvider().theme.palette)
+        ToastHUD.shared.show(
+            L10n.text("已复制坐标 \(text)", "Copied origin \(text)", language: s.language),
+            systemImage: "scope",
+            palette: s.resolvedPalette
+        )
     }
 
     @objc func menuToggleLockPositionAndScale() {
         transformState.isPositionAndScaleLocked.toggle()
-        showBriefHUD(transformState.isPositionAndScaleLocked ? "已锁定位置与缩放" : "已解锁位置与缩放")
+        let lang = settingsProvider().language
+        showBriefHUD(
+            transformState.isPositionAndScaleLocked
+                ? L10n.text("已锁定位置与缩放", "Position & Scale Locked", language: lang)
+                : L10n.text("已解锁位置与缩放", "Position & Scale Unlocked", language: lang)
+        )
     }
 }

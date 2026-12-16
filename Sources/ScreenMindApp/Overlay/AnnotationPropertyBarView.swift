@@ -285,19 +285,23 @@ struct AnnotationPropertyBarView: View {
     // MARK: - Step Counter & Text Controls
 
     private var stepCounterControls: some View {
-        HStack(spacing: 6) {
-            Text("下一序号")
+        let badgeColor = editorState.style.color
+        let badgeLuminance = 0.2126 * badgeColor.red + 0.7152 * badgeColor.green + 0.0722 * badgeColor.blue
+        let badgeDigitColor: Color = badgeLuminance > 0.62 ? Color(hex: 0x1D1D1F) : .white
+        return HStack(spacing: 6) {
+            Text(L10n.text("下一序号", "Next", language: editorState.language))
                 .font(.system(size: 11))
                 .foregroundStyle(palette.textSecondaryColor)
 
             Text("\(editorState.document.nextStepNumber)")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white)
+                .foregroundStyle(badgeDigitColor)
                 .frame(width: 20, height: 20)
-                .background(Color(nsColor: editorState.style.color.nsColor))
+                .background(Color(nsColor: badgeColor.nsColor))
                 .clipShape(Circle())
+                .overlay(Circle().stroke(palette.subtleBorderColor, lineWidth: 0.75))
 
-            Button("重置为 1") {
+            Button(L10n.text("重置为 1", "Reset 1", language: editorState.language)) {
                 editorState.resetStepCounter()
             }
             .font(.system(size: 11, weight: .medium))
@@ -640,6 +644,7 @@ struct AnnotationPropertyBarView: View {
                 ColorPalettePopoverView(
                     selectedColor: editorState.style.color,
                     palette: palette,
+                    language: editorState.language,
                     onSelect: { picked in
                         editorState.updateStyle { $0.color = picked }
                     },

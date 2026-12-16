@@ -16,6 +16,9 @@ final class RecordingStudioViewModel: ObservableObject {
     let player = AVPlayer()
     private var timeObserverToken: Any?
     private var endObserver: NSObjectProtocol?
+    private var exportTask: Task<Void, Never>?
+    private var frameExtractTask: Task<Void, Never>?
+    private var exportGeneration: UInt64 = 0
 
     // Studio window & layout state
     @Published var studioMode: RecordingStudioMode = .gif
@@ -87,6 +90,9 @@ final class RecordingStudioViewModel: ObservableObject {
     }
 
     func loadClip(_ clip: RecordedClipInfo) {
+        cancelActiveExport()
+        frameExtractTask?.cancel()
+        frameExtractTask = nil
         cleanupTemporaryMasterClip(excluding: clip.fileURL)
         stopPlayback()
         self.clip = clip
@@ -109,7 +115,20 @@ final class RecordingStudioViewModel: ObservableObject {
         seek(toSourceSeconds: 0)
     }
 
+    func cancelActiveExport() {
+        exportGeneration &+= 1
+        exportTask?.cancel()
+        exportTask = nil
+        if isExporting {
+            isExporting = false
+            exportProgress = 0
+        }
+    }
+
     func teardownPlayer() {
+        cancelActiveExport()
+        frameExtractTask?.cancel()
+        frameExtractTask = nil
         stopPlayback()
         if let token = timeObserverToken {
             player.removeTimeObserver(token)
@@ -268,7 +287,7 @@ final class RecordingStudioViewModel: ObservableObject {
 
     func splitAtPlayhead() {
         let lang = coordinator.settingsStore.settings.language
-        let palette = coordinator.settingsStore.settings.theme.palette
+        let palette = coordinator.settingsStore.settings.resolvedPalette
         if timeline.split(at: currentSourceSeconds) {
             ToastHUD.shared.show(
                 L10n.text("已在红线处分割片段", "Split segment at playhead", language: lang),
@@ -288,7 +307,7 @@ final class RecordingStudioViewModel: ObservableObject {
 
     func toggleKeepSegment(id: UUID) {
         let lang = coordinator.settingsStore.settings.language
-        let palette = coordinator.settingsStore.settings.theme.palette
+        let palette = coordinator.settingsStore.settings.resolvedPalette
         let wasKept = timeline.segments.first(where: { $0.id == id })?.isKept ?? true
         if !timeline.toggleKeep(segmentID: id) {
             ToastHUD.shared.show(
@@ -324,11 +343,12 @@ final class RecordingStudioViewModel: ObservableObject {
     func captureCurrentFramePNG() {
         guard let clip else { return }
         let lang = coordinator.settingsStore.settings.language
-        let palette = coordinator.settingsStore.settings.theme.palette
+        let palette = coordinator.settingsStore.settings.resolvedPalette
         let sec = currentSourceSeconds
         let beautify = showBeautifyPreview ? beautifyOptions : nil
 
-        Task { @MainActor [weak self] in
+        frameExtractTask?.cancel()
+        frameExtractTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let cgImage = try await self.coordinator.recorderService.extractFrame(
@@ -336,7 +356,11 @@ final class RecordingStudioViewModel: ObservableObject {
                     atSeconds: sec,
                     beautify: beautify
                 )
-                let asset = Self.makeCapturedAsset(from: cgImage, title: "录屏截帧")
+                guard !Task.isCancelled else { return }
+                let asset = Self.makeCapturedAsset(
+                    from: cgImage,
+                    title: L10n.text("录屏截帧", "Recording Frame", language: lang)
+                )
                 if let png = asset.pngData() {
                     await self.coordinator.clipboardService.copyImageMarkedInternal(pngData: png)
                     await self.coordinator.clipboardService.ingestCapturedImage(
@@ -350,6 +374,8 @@ final class RecordingStudioViewModel: ObservableObject {
                         palette: palette
                     )
                 }
+            } catch is CancellationError {
+                return
             } catch {
                 self.errorBanner = error.localizedDescription
             }
@@ -376,9 +402,11 @@ final class RecordingStudioViewModel: ObservableObject {
 
     private func extractCurrentFrameAndRoute(_ handler: @escaping @MainActor (CapturedImageAsset) -> Void) {
         guard let clip else { return }
+        let lang = coordinator.settingsStore.settings.language
         let sec = currentSourceSeconds
         let beautify = showBeautifyPreview ? beautifyOptions : nil
-        Task { @MainActor [weak self] in
+        frameExtractTask?.cancel()
+        frameExtractTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let cgImage = try await self.coordinator.recorderService.extractFrame(
@@ -386,8 +414,14 @@ final class RecordingStudioViewModel: ObservableObject {
                     atSeconds: sec,
                     beautify: beautify
                 )
-                let asset = Self.makeCapturedAsset(from: cgImage, title: "录屏关键帧")
+                guard !Task.isCancelled else { return }
+                let asset = Self.makeCapturedAsset(
+                    from: cgImage,
+                    title: L10n.text("录屏关键帧", "Recording Keyframe", language: lang)
+                )
                 handler(asset)
+            } catch is CancellationError {
+                return
             } catch {
                 self.errorBanner = error.localizedDescription
             }
@@ -400,7 +434,7 @@ final class RecordingStudioViewModel: ObservableObject {
         guard let clip, !isExporting else { return }
         let settings = coordinator.settingsStore.settings
         let lang = settings.language
-        let palette = settings.theme.palette
+        let palette = settings.resolvedPalette
         let format = activeFormat
         let suggested = Self.timestampedExportFileName(extension: format.fileExtension)
 
@@ -428,7 +462,7 @@ final class RecordingStudioViewModel: ObservableObject {
         guard let clip, !isExporting else { return }
         let settings = coordinator.settingsStore.settings
         let lang = settings.language
-        let palette = settings.theme.palette
+        let palette = settings.resolvedPalette
         let format = activeFormat
 
         // Export into default recording directory (auto-created) so pasted Finder/chat file URL stays valid
@@ -450,6 +484,9 @@ final class RecordingStudioViewModel: ObservableObject {
         lang: AppLanguage,
         palette: ThemePalette
     ) {
+        exportGeneration &+= 1
+        let runGen = exportGeneration
+        exportTask?.cancel()
         isExporting = true
         exportProgress = 0.02
         errorBanner = nil
@@ -473,16 +510,19 @@ final class RecordingStudioViewModel: ObservableObject {
             destinationURL: destinationURL
         )
 
-        Task { @MainActor [weak self] in
+        exportTask = Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 let result = try await self.coordinator.recorderService.exportClip(request: request) { [weak self] progress in
                     Task { @MainActor [weak self] in
-                        self?.exportProgress = progress
+                        guard let self, self.exportGeneration == runGen else { return }
+                        self.exportProgress = progress
                     }
                 }
+                guard self.exportGeneration == runGen, !Task.isCancelled else { return }
                 self.isExporting = false
                 self.exportProgress = 1.0
+                self.exportTask = nil
                 self.lastExportedURL = result.outputURL
                 let sizeText = RecordingSizeEstimator.formatByteCount(result.fileSizeBytes)
                 self.lastExportSummary = "\(result.outputURL.lastPathComponent) · \(sizeText)"
@@ -510,9 +550,17 @@ final class RecordingStudioViewModel: ObservableObject {
                         palette: palette
                     )
                 }
+            } catch is CancellationError {
+                if self.exportGeneration == runGen {
+                    self.isExporting = false
+                    self.exportProgress = 0
+                    self.exportTask = nil
+                }
             } catch {
+                guard self.exportGeneration == runGen else { return }
                 self.isExporting = false
                 self.exportProgress = 0
+                self.exportTask = nil
                 self.errorBanner = error.localizedDescription
                 AppLogger.recorder.error("Export failed: \(error.localizedDescription, privacy: .public)")
                 ToastHUD.shared.show(
@@ -529,7 +577,7 @@ final class RecordingStudioViewModel: ObservableObject {
     func trashLastExportedFile() {
         guard let url = lastExportedURL else { return }
         let lang = coordinator.settingsStore.settings.language
-        let palette = coordinator.settingsStore.settings.theme.palette
+        let palette = coordinator.settingsStore.settings.resolvedPalette
         isShowingDeletePopover = false
 
         Task { @MainActor [weak self] in
@@ -551,8 +599,11 @@ final class RecordingStudioViewModel: ObservableObject {
     }
 
     func trashEntireCurrentRecordingAndRestart() {
+        cancelActiveExport()
+        frameExtractTask?.cancel()
+        frameExtractTask = nil
         let lang = coordinator.settingsStore.settings.language
-        let palette = coordinator.settingsStore.settings.theme.palette
+        let palette = coordinator.settingsStore.settings.resolvedPalette
         let sourceURL = clip?.fileURL
         isShowingDeletePopover = false
         stopPlayback()

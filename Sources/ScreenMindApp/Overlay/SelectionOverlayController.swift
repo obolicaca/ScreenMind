@@ -39,6 +39,8 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
 
         let state = AnnotationEditorState(
             theme: settings.theme,
+            palette: settings.resolvedPalette,
+            language: settings.language,
             defaultBlurStyle: settings.defaultMaskStyle
         )
         self.editorState = state
@@ -86,14 +88,19 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
 
     func dismiss() {
         isActive = false
+        onComplete = nil
         cancellables.removeAll()
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         ToolbarPopupMenuHelper.dismiss()
+        SystemColorPanelBridge.shared.unbind(closePanel: true)
 
         toolbarPanel?.orderOut(nil)
         toolbarPanel = nil
         toolbarHosting = nil
 
+        for canvas in canvases.values {
+            canvas.renderer.clearCache()
+        }
         for panel in panels.values {
             panel.orderOut(nil)
         }
@@ -178,7 +185,11 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         let value = color.formatted(as: format)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(value, forType: .string)
-        ToastHUD.shared.show("已复制色值 \(value)", systemImage: "eyedropper", palette: settings.theme.palette)
+        ToastHUD.shared.show(
+            L10n.text("已复制色值 \(value)", "Copied color \(value)", language: settings.language),
+            systemImage: "eyedropper",
+            palette: settings.resolvedPalette
+        )
         if finishSession {
             finish(with: .pickedColor(color, format: format))
         }
@@ -206,9 +217,9 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
             onScrollCapture: { [weak self] in
                 guard let self else { return }
                 ToastHUD.shared.show(
-                    "滚动长截图入口已预留，将在后续增强迭代中支持自动拼接",
+                    L10n.text("滚动长截图入口已预留，将在后续增强迭代中支持自动拼接", "Scrolling capture is planned for an upcoming release", language: self.settings.language),
                     systemImage: "arrow.up.and.down.text.horizontal",
-                    palette: self.settings.theme.palette
+                    palette: self.settings.resolvedPalette
                 )
             },
             onStartRecording: { [weak self] in

@@ -161,7 +161,7 @@ final class RecordingSetupOverlayController {
         self.state = setupState
         self.completion = onComplete
 
-        let palette = settingsStore.settings.theme.palette
+        let palette = settingsStore.settings.resolvedPalette
 
         for screen in screens {
             let dID = Self.displayID(for: screen)
@@ -280,6 +280,7 @@ final class RecordingSetupOverlayController {
 
     private func repositionToolbar(for state: RecordingSetupState) {
         guard let panel = toolbarPanel, let contentView = panel.contentView else { return }
+        contentView.layoutSubtreeIfNeeded()
         let fitting = contentView.fittingSize
         let width = max(480, min(660, fitting.width.rounded(.up)))
         let height = max(76, fitting.height.rounded(.up))

@@ -294,13 +294,7 @@ struct RecordingTimelineView: View {
         }
         .frame(width: handleHitWidth, height: trackHeight)
         .contentShape(Rectangle())
-        .onHover { hovering in
-            if hovering {
-                NSCursor.resizeLeftRight.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
+        .hoverResizeLeftRightCursor()
     }
 
     private func timelineMiniButton(

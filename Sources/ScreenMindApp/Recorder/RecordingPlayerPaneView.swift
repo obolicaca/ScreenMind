@@ -310,6 +310,7 @@ struct RecordingPlayerPaneView: View {
             }
         }
         .padding(10)
+        .themedPopoverChrome(palette: palette)
     }
 
     static func formatRate(_ rate: Float) -> String {
@@ -461,6 +462,7 @@ struct RecordingFullscreenCinemaOverlay: View {
                 .padding(.bottom, 18)
             }
         }
+        .preferredColorScheme(.dark)
     }
 }
 

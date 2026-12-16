@@ -83,6 +83,7 @@ final class SelectionCanvasView: NSView {
 
         wantsLayer = true
         loupeView.palette = editorState.palette
+        loupeView.language = editorState.language
         loupeView.isHidden = true
         addSubview(loupeView)
 
@@ -306,9 +307,10 @@ final class SelectionCanvasView: NSView {
     }
 
     private func drawDimensionPill(text: String, above rect: CGRect, in ctx: CGContext) {
+        let palette = editorState.palette
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.white
+            .foregroundColor: NSColor(hex: palette.tooltipForegroundHex)
         ]
         let attrStr = NSAttributedString(string: text, attributes: attrs)
         let textSize = attrStr.size()
@@ -319,10 +321,18 @@ final class SelectionCanvasView: NSView {
         let x = max(8, min(bounds.maxX - pillW - 8, rect.minX))
         let y = (rect.minY - pillH - 6 < 8) ? (rect.minY + 8) : (rect.minY - pillH - 6)
         let pillRect = CGRect(x: x, y: y, width: pillW, height: pillH)
+        let path = CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
 
-        ctx.setFillColor(AnnotationRGBA(hex: editorState.palette.textPrimaryHex, alpha: 0.88).cgColor)
-        ctx.addPath(CGPath(roundedRect: pillRect, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.saveGState()
+        ctx.setFillColor(NSColor(hex: palette.tooltipBackgroundHex, alpha: 0.90).cgColor)
+        ctx.addPath(path)
         ctx.fillPath()
+        ctx.setStrokeColor(NSColor(hex: palette.tooltipForegroundHex, alpha: 0.16).cgColor)
+        ctx.setLineWidth(0.8)
+        ctx.addPath(path)
+        ctx.strokePath()
+        ctx.restoreGState()
+
         attrStr.draw(at: CGPoint(x: pillRect.minX + padH, y: pillRect.minY + (pillH - textSize.height) / 2))
     }
 
@@ -714,7 +724,9 @@ final class SelectionCanvasView: NSView {
         var y = flippedPoint.y + offset
         if x + size.width > bounds.maxX - 10 { x = flippedPoint.x - size.width - offset }
         if y + size.height > bounds.maxY - 10 { y = flippedPoint.y - size.height - offset }
-        loupeView.frame = CGRect(x: max(8, x), y: max(8, y), width: size.width, height: size.height)
+        let clampedX = min(max(8, bounds.maxX - size.width - 8), max(8, x))
+        let clampedY = min(max(8, bounds.maxY - size.height - 8), max(8, y))
+        loupeView.frame = CGRect(x: clampedX, y: clampedY, width: size.width, height: size.height)
     }
 
     private func selectionHandlePoints(for rect: CGRect) -> [(SelectionHandle, CGPoint)] {

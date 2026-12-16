@@ -102,7 +102,12 @@ final class RecordingActiveHUDController {
         self.countdownPanel = panel
 
         final class CancelFlag: @unchecked Sendable {
-            var isCancelled = false
+            private let lock = NSLock()
+            private var value = false
+            var isCancelled: Bool {
+                get { lock.lock(); defer { lock.unlock() }; return value }
+                set { lock.lock(); value = newValue; lock.unlock() }
+            }
         }
         let flag = CancelFlag()
 
@@ -530,9 +535,13 @@ private struct RecordingActiveHUDView: View {
             Button(action: onTogglePause) {
                 Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(state.isPaused ? Color(hex: 0xD97706) : palette.textPrimaryColor)
+                    .foregroundStyle(state.isPaused ? palette.statusWarningColor : palette.textPrimaryColor)
                     .frame(width: 28, height: 28)
-                    .background(state.isPaused ? Color(hex: 0xFEF3C7) : palette.controlFillColor)
+                    .background(
+                        state.isPaused
+                            ? palette.statusWarningColor.opacity(palette.isDarkSurface ? 0.22 : 0.16)
+                            : palette.controlFillColor
+                    )
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -650,6 +659,8 @@ private final class LiveRecordingBrushCanvas: NSView {
     private var strokes: [[CGPoint]] = []
     private var currentStroke: [CGPoint] = []
     var onStrokesChanged: ((Bool) -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         guard !strokes.isEmpty || !currentStroke.isEmpty else { return }

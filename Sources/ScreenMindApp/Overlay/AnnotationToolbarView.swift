@@ -300,6 +300,7 @@ final class ToolbarPopupMenuHelper {
     private static var lastDismissedAt: TimeInterval = 0
     private static var localEventMonitor: Any?
     private static var globalEventMonitor: Any?
+    private static var resignActiveObserver: NSObjectProtocol?
 
     static func dismiss() {
         if let local = localEventMonitor {
@@ -309,6 +310,10 @@ final class ToolbarPopupMenuHelper {
         if let global = globalEventMonitor {
             NSEvent.removeMonitor(global)
             globalEventMonitor = nil
+        }
+        if let observer = resignActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            resignActiveObserver = nil
         }
         if let id = activeMenuID {
             lastDismissedMenuID = id
@@ -421,6 +426,16 @@ final class ToolbarPopupMenuHelper {
                 if let currentPanel = activePanel, !currentPanel.frame.contains(NSEvent.mouseLocation) {
                     dismiss()
                 }
+            }
+        }
+
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { @MainActor in
+                dismiss()
             }
         }
     }

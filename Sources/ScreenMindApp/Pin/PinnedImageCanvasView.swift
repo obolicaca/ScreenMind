@@ -140,17 +140,25 @@ final class PinnedImageCanvasView: NSView {
     private func drawTransientHUD(_ text: String, in ctx: CGContext) {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: NSColor.white
+            .foregroundColor: NSColor(hex: palette.tooltipForegroundHex)
         ]
         let attrStr = NSAttributedString(string: text, attributes: attrs)
         let sz = attrStr.size()
         let pillW = sz.width + 20
         let pillH = sz.height + 10
         let rect = CGRect(x: (bounds.width - pillW) / 2, y: (bounds.height - pillH) / 2, width: pillW, height: pillH)
+        let path = CGPath(roundedRect: rect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
 
-        ctx.setFillColor(AnnotationRGBA(hex: palette.textPrimaryHex, alpha: 0.86).cgColor)
-        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil))
+        ctx.saveGState()
+        ctx.setFillColor(NSColor(hex: palette.tooltipBackgroundHex, alpha: 0.90).cgColor)
+        ctx.addPath(path)
         ctx.fillPath()
+        ctx.setStrokeColor(NSColor(hex: palette.tooltipForegroundHex, alpha: 0.16).cgColor)
+        ctx.setLineWidth(0.8)
+        ctx.addPath(path)
+        ctx.strokePath()
+        ctx.restoreGState()
+
         attrStr.draw(at: CGPoint(x: rect.minX + 10, y: rect.minY + 5))
     }
 
