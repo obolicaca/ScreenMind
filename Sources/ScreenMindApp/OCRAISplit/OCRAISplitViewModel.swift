@@ -2,6 +2,7 @@ import AIEngine
 import AppKit
 import AVFoundation
 import CaptureEngine
+import ClipboardEngine
 import Foundation
 import OCREngine
 import ScreenMindCore
@@ -348,6 +349,42 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         }
     }
 
+    func loadTextContext(
+        text: String,
+        sourceLabel: String,
+        initialRightMode: SplitRightPaneMode = .aiChat,
+        autoTriggerTranslation: Bool = false,
+        focusComposer: Bool = false
+    ) {
+        stopAllTasks()
+        if isShowingInlineSettings {
+            setInlineSettings(false)
+        }
+        self.capturedAsset = nil
+        self.capturedPNGData = nil
+        self.showOriginalImageDrawer = false
+        self.rightMode = initialRightMode
+        self.ocrErrorBanner = nil
+        self.translationError = nil
+        self.translatedText = ""
+        self.currentConversationID = nil
+        self.messages = []
+        self.ocrEngineLabel = sourceLabel
+        self.ocrDurationMs = 0
+        self.detectedLanguageTags = []
+        self.initialRawOCRText = text
+        self.ocrText = text
+        self.preMergeTextSnapshot = nil
+        self.isLineBreakMerged = false
+        self.isRunningLocalOCR = false
+
+        if autoTriggerTranslation && initialRightMode == .translation {
+            triggerTranslation()
+        } else if focusComposer {
+            composerFocusTrigger += 1
+        }
+    }
+
     // MARK: - Window Chrome Controls
 
     func persistSplitRatio(_ ratio: Double, windowWidth: CGFloat) {
@@ -408,8 +445,14 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     }
 
     func copyTextToSystemPasteboard(_ text: String, showToast: Bool) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        pb.setData(Data([1]), forType: NSPasteboard.PasteboardType(ClipboardPrivacyFilter.internalSelfWritePasteboardType))
+        let count = pb.changeCount
+        Task { [clipboardService = coordinator.clipboardService] in
+            await clipboardService.markExternalSelfWrite(changeCount: count)
+        }
         if showToast {
             ToastHUD.shared.show("已复制到剪贴板", systemImage: "doc.on.doc", palette: palette)
         }

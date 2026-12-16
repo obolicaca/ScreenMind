@@ -39,7 +39,8 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         initialRightMode: SplitRightPaneMode = .aiChat,
         autoPrompt: String? = nil,
         focusComposer: Bool = false,
-        prefilledMessages: [ChatDisplayMessage]? = nil
+        prefilledMessages: [ChatDisplayMessage]? = nil,
+        autoTriggerTranslation: Bool = false
     ) {
         viewModel.syncDefaultsFromSettings()
         viewModel.loadCaptureAndOCR(
@@ -49,6 +50,27 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
             autoPrompt: autoPrompt,
             focusComposer: focusComposer,
             prefilledMessages: prefilledMessages
+        )
+        if autoTriggerTranslation && initialRightMode == .translation {
+            viewModel.triggerTranslation()
+        }
+        showWindow()
+    }
+
+    func presentTextContext(
+        text: String,
+        sourceLabel: String,
+        initialRightMode: SplitRightPaneMode,
+        autoTriggerTranslation: Bool = false,
+        focusComposer: Bool = false
+    ) {
+        viewModel.syncDefaultsFromSettings()
+        viewModel.loadTextContext(
+            text: text,
+            sourceLabel: sourceLabel,
+            initialRightMode: initialRightMode,
+            autoTriggerTranslation: autoTriggerTranslation,
+            focusComposer: focusComposer
         )
         showWindow()
     }
