@@ -117,8 +117,8 @@ struct RecordingExportPaneView: View {
                     .frame(width: 28, height: 28)
                     .background(
                         viewModel.isShowingDeletePopover
-                            ? Color(hex: palette.statusDangerHex).opacity(0.12)
-                            : Color(hex: palette.bgCanvasHex)
+                            ? Color(hex: palette.statusDangerHex).opacity(0.10)
+                            : Color.clear
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
@@ -713,7 +713,6 @@ struct RecordingExportPaneView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 .frame(width: 28, height: 28)
-                .background(Color(hex: palette.bgCanvasHex))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
