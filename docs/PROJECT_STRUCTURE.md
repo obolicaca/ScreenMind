@@ -34,6 +34,7 @@ ScreenMind/
 │   │   ├── OCRAISplit/              # 1:1 等宽双栏 OCR / AI 问答 / 翻译对照工作台（⇧⌘O）
 │   │   ├── Overlay/                 # 全屏多屏选区覆盖层、放大镜、双层悬浮工具条与调色板
 │   │   ├── Pin/                     # 无边框桌面贴图（Pin）、Space 原地标注与 5 组右键菜单
+│   │   ├── Recorder/                # 三阶段屏幕录制 UI（录前选区参数覆盖层、红框/悬浮 HUD/圈注/特效、1:1 等宽剪辑导出工作台）
 │   │   ├── Settings/                # 分模块设置子页（大模型 / MCP 扩展 / 搜索与联网 / 语音输入 / 剪贴板与隐私）
 │   │   ├── Shared/                  # 跨页面共享 UI（NativeMarkdownView、ChatBubbleView、ModelSelectorPopoverView、ComposerMultilineTextView、QueuedTasksTrayView、VoiceComposerControls、FloatingDarkTooltip、ToastHUD、AnnotationCanvasInteractor）
 │   │   └── SuperClipboard/          # 超级剪贴板 480pt↔960pt 浮窗、Maccy 来源卡与多选 AI 联动（⇧⌘V）
@@ -43,7 +44,7 @@ ScreenMind/
 │   ├── OCREngine/                   # 100% 离线 Apple Vision 本地 OCR 与纯函数文本清洗/划词搜索管线
 │   ├── ClipboardEngine/             # 0.35s 轮询、隐私过滤、内容分类与缩略图、后台串行图片 OCR、自动粘贴降级与定时清理
 │   ├── AIEngine/                    # Pi 风格纯 Swift 6 AI Harness（Models/ + Providers/ + Search/ + MCP/ + Agent/ + Voice/）
-│   └── RecorderEngine/              # ScreenCaptureKit 录屏、音频采集、MP4/GIF 编码
+│   └── RecorderEngine/              # ScreenCaptureKit 录屏、零漂移双轨音视频采集、多段剪辑时间轴、体积预估、CoreImage 美化、VideoToolbox MP4/HEVC/MOV 与帧差去重 GIF 编码
 │
 ├── Resources/                       # 应用打包资源（Info.plist、权限声明、本地化包与图标）
 │   ├── Info.plist                   # LSUIElement=true、AppIcon、中英本地化声明与系统权限说明文案
@@ -59,13 +60,14 @@ ScreenMind/
 │   ├── OCREngineTests/              # OCREngine 单元测试
 │   ├── ClipboardEngineTests/        # ClipboardEngine 隐私过滤/分类/真实离线 Vision OCR 入库/自动粘贴/布局测试
 │   ├── AIEngineTests/               # AIEngine 单元测试与流式解析测试
+│   ├── RecorderEngineTests/         # RecorderEngine 时间轴、体积预估、PTS 暂停偏移、音频回调安全与真实 MP4/HEVC/MOV/GIF 导出集成测试
 │   └── Fixtures/                    # （规划中，按需创建）测试图片、样例文本、Mock 响应
 │
 ├── scripts/                         # 可长期复用的工程脚本
 │   ├── bundle-app.sh                # 编译并组装/ad-hoc 签名 build/ScreenMind.app
 │   ├── run.sh                       # 编译、打包并启动 ScreenMind.app
 │   ├── test.sh                      # 兼容纯 CLT 与 Xcode 环境的 Swift Testing 自动化测试入口
-│   └── package-dmg.sh               # （规划中，M4 按需创建）DMG 打包与 Homebrew Cask 脚本
+│   └── package-dmg.sh               # 基于原生 hdiutil 的压缩 UDZO DMG 镜像打包与 SHA-256 校验脚本
 │
 ├── docs/                            # 正式项目文档
 │   ├── README.md                    # 文档总索引与导航
@@ -105,7 +107,7 @@ ScreenMind/
 │
 ├── build/                           # 本地打包产物（build/ScreenMind.app，Git 忽略）
 ├── .output/                         # 阶段交付成品输出目录（.output/ScreenMind.app，Git 忽略）
-├── dist/                            # （规划中，按需生成）正式分发产物如 DMG（Git 忽略）
+├── dist/                            # 正式分发产物目录（ScreenMind-*.dmg 与 .sha256，Git 忽略）
 ├── logs/                            # （规划中，按需生成）本地运行日志（Git 忽略）
 └── coverage/                        # （规划中，按需生成）测试覆盖率报告（Git 忽略）
 ```

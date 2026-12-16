@@ -1,5 +1,6 @@
 import AppKit
 import CaptureEngine
+import Combine
 import CoreGraphics
 import ScreenMindCore
 
@@ -32,6 +33,8 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
 
     private var dragOp: DragOp = .none
     private var inlineTextField: NSTextField?
+    private var inlineTextMaxWidth: CGFloat = 260
+    private var inlineStyleCancellable: AnyCancellable?
     private weak var hostView: NSView?
     private weak var activeEditor: AnnotationEditorState?
 
@@ -45,6 +48,8 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
 
     func commitInlineTextIfNeeded(restoringResponder responder: NSResponder? = nil) {
         guard let field = inlineTextField, let editor = activeEditor else { return }
+        inlineStyleCancellable?.cancel()
+        inlineStyleCancellable = nil
         editor.inlineTextDraft?.text = field.stringValue
         field.removeFromSuperview()
         inlineTextField = nil
@@ -56,6 +61,8 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
     }
 
     func cancelInlineText(restoringResponder responder: NSResponder? = nil) {
+        inlineStyleCancellable?.cancel()
+        inlineStyleCancellable = nil
         inlineTextField?.removeFromSuperview()
         inlineTextField = nil
         activeEditor?.cancelInlineText()
@@ -79,7 +86,7 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
 
         let origin: CGPoint
         let initialText: String
-        if let existing, case let .text(content, orig, _) = existing.payload {
+        if let existing, case let .text(content, orig, _, _) = existing.payload {
             origin = orig
             initialText = content
             editor.beginInlineText(at: orig, existingElement: existing)
@@ -89,16 +96,27 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
             editor.beginInlineText(at: canvasPoint, existingElement: nil)
         }
 
-        let fieldX = canvasOriginInHost.x + origin.x
-        let fieldY = canvasOriginInHost.y + origin.y
-        let maxW = max(100, canvasSize.width - origin.x - 8)
+        let fieldX = canvasOriginInHost.x + origin.x - 4
+        let fieldY = canvasOriginInHost.y + origin.y - 4
+        let maxW = max(120, canvasSize.width - origin.x - 4)
+        self.inlineTextMaxWidth = maxW
+
         let field = NSTextField(
-            frame: CGRect(x: fieldX, y: fieldY, width: min(260, maxW), height: editor.style.fontSize + 12)
+            frame: CGRect(x: fieldX, y: fieldY, width: min(240, maxW), height: max(24, ceil(editor.style.fontSize * 1.25) + 8))
         )
+        let centeredCell = VerticallyCenteredTextFieldCell(textCell: initialText)
+        centeredCell.isEditable = true
+        centeredCell.isSelectable = true
+        centeredCell.isScrollable = true
+        centeredCell.wraps = false
+        centeredCell.usesSingleLineMode = true
+        centeredCell.isBordered = false
+        centeredCell.drawsBackground = true
+        centeredCell.backgroundColor = NSColor.white.withAlphaComponent(0.15)
+        centeredCell.placeholderString = "输入标注文字…"
+        field.cell = centeredCell
+        field.allowsEditingTextAttributes = true
         field.stringValue = initialText
-        field.placeholderString = "输入标注文字…"
-        field.font = NSFont.systemFont(ofSize: editor.style.fontSize, weight: .semibold)
-        field.textColor = editor.style.color.withAlpha(Double(editor.style.opacity)).nsColor
         field.backgroundColor = NSColor.white.withAlphaComponent(0.15)
         field.drawsBackground = true
         field.isBordered = false
@@ -111,6 +129,77 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         hostView.addSubview(field)
         inlineTextField = field
         hostView.window?.makeFirstResponder(field)
+        applyStyleToInlineTextField(field, style: editor.style)
+
+        inlineStyleCancellable = editor.$style
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] nextStyle in
+                guard let self, let activeField = self.inlineTextField else { return }
+                self.applyStyleToInlineTextField(activeField, style: nextStyle)
+            }
+    }
+
+    private func applyStyleToInlineTextField(_ field: NSTextField, style: AnnotationStyle) {
+        let attrs = style.textStyle.attributedAttributes(
+            fontSize: style.fontSize,
+            color: style.color,
+            opacity: style.opacity,
+            includeShadow: false
+        )
+        if let font = attrs[.font] as? NSFont {
+            field.font = font
+        }
+        if let fg = attrs[.foregroundColor] as? NSColor {
+            field.textColor = fg
+        }
+
+        if let textView = field.currentEditor() as? NSTextView {
+            textView.typingAttributes = attrs
+            if !textView.hasMarkedText(), let storage = textView.textStorage, storage.length > 0 {
+                let sel = textView.selectedRange()
+                storage.setAttributes(attrs, range: NSRange(location: 0, length: storage.length))
+                textView.setSelectedRange(sel)
+            }
+        } else {
+            field.attributedStringValue = NSAttributedString(string: field.stringValue, attributes: attrs)
+        }
+
+        // Resize field frame tightly around actual glyph metrics (4pt symmetric vertical & horizontal padding)
+        let sample = field.stringValue.isEmpty ? "输入标注文字…" : field.stringValue
+        let measured = NSAttributedString(string: sample, attributes: attrs).size()
+        var frame = field.frame
+        frame.size.height = max(24, ceil(measured.height) + 8)
+        frame.size.width = min(inlineTextMaxWidth, max(120, ceil(measured.width) + 20))
+        field.frame = frame
+        if let textView = field.currentEditor() as? NSTextView,
+           let cell = field.cell as? VerticallyCenteredTextFieldCell {
+            let target = cell.drawingRect(forBounds: field.bounds)
+            textView.superview?.frame = target
+        }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = inlineTextField, let editor = activeEditor else { return }
+        if let textView = field.currentEditor() as? NSTextView, !textView.hasMarkedText() {
+            let attrs = editor.style.textStyle.attributedAttributes(
+                fontSize: editor.style.fontSize,
+                color: editor.style.color,
+                opacity: editor.style.opacity,
+                includeShadow: false
+            )
+            textView.typingAttributes = attrs
+            let sample = field.stringValue.isEmpty ? "输入标注文字…" : field.stringValue
+            let measured = NSAttributedString(string: sample, attributes: attrs).size()
+            var frame = field.frame
+            frame.size.width = min(inlineTextMaxWidth, max(120, ceil(measured.width) + 20))
+            frame.size.height = max(24, ceil(measured.height) + 8)
+            field.frame = frame
+            if let cell = field.cell as? VerticallyCenteredTextFieldCell {
+                let target = cell.drawingRect(forBounds: field.bounds)
+                textView.superview?.frame = target
+            }
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -328,7 +417,12 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
                     height: abs(canvasPt.y - startPoint.y)
                 )
                 editor.activeDraft = AnnotationElement(
-                    payload: .blur(rect: rect, radius: style.blurRadius, blurStyle: style.blurStyle),
+                    payload: .blur(
+                        rect: rect,
+                        radius: style.blurRadius,
+                        blurStyle: style.blurStyle,
+                        geometry: style.blurGeometry
+                    ),
                     color: style.color,
                     opacity: 1.0,
                     lineWidth: 1.0
@@ -375,7 +469,7 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         if case .drawingNew = dragOp, let draft = editor.activeDraft {
             let valid: Bool = {
                 switch draft.payload {
-                case let .shape(_, _, r), let .blur(r, _, _):
+                case let .shape(_, _, r), let .blur(r, _, _, _):
                     return r.width >= 4 && r.height >= 4
                 case let .lineArrow(_, s, e):
                     return hypot(e.x - s.x, e.y - s.y) >= 4
@@ -461,5 +555,65 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         }
         ctx.strokeEllipse(in: ring)
         ctx.restoreGState()
+    }
+}
+
+/// Vertically centers single-line text and the active field editor inside inline `NSTextField`
+/// so there is never an asymmetric blank gap below the text.
+private final class VerticallyCenteredTextFieldCell: NSTextFieldCell {
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        let insetRect = NSRect(
+            x: rect.minX + 4,
+            y: rect.minY,
+            width: max(1, rect.width - 8),
+            height: rect.height
+        )
+        let textHeight: CGFloat
+        if !stringValue.isEmpty {
+            textHeight = ceil(attributedStringValue.size().height)
+        } else if let font = self.font {
+            textHeight = ceil(NSAttributedString(string: "中A", attributes: [.font: font]).size().height)
+        } else {
+            textHeight = insetRect.height
+        }
+        let offsetY = max(0, floor((insetRect.height - textHeight) / 2.0))
+        return NSRect(
+            x: insetRect.minX,
+            y: insetRect.minY + offsetY,
+            width: insetRect.width,
+            height: min(insetRect.height, textHeight + 1)
+        )
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        drawingRect(forBounds: rect)
+    }
+
+    override func edit(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        event: NSEvent?
+    ) {
+        super.edit(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        start selStart: Int,
+        length selLength: Int
+    ) {
+        super.select(
+            withFrame: drawingRect(forBounds: rect),
+            in: controlView,
+            editor: textObj,
+            delegate: delegate,
+            start: selStart,
+            length: selLength
+        )
     }
 }

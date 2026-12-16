@@ -88,6 +88,9 @@ public enum SplitPaneLayoutMath: Sendable {
             return trimmed
         }
         let lower = trimmed.lowercased()
+        if trimmed.contains("自动") || lower.contains("auto") {
+            return "简体中文"
+        }
         if trimmed.contains("繁") || lower.contains("traditional") {
             return "繁體中文"
         }

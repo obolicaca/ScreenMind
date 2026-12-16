@@ -23,9 +23,37 @@ struct SettingsVoicePaneView: View {
         settingsStore.settings.language
     }
 
+    private static let silencePresets: [Double] = [0.0, 1.5, 2.5, 4.0]
+
+    private var normalizedLocaleBinding: Binding<String> {
+        Binding(
+            get: {
+                let raw = settingsStore.settings.voiceInputLocaleID
+                return VoiceInputLocaleOption.allOptions.contains(where: { $0.id == raw }) ? raw : "zh-CN"
+            },
+            set: { settingsStore.settings.voiceInputLocaleID = $0 }
+        )
+    }
+
+    private var normalizedSilenceBinding: Binding<Double> {
+        Binding(
+            get: {
+                let current = settingsStore.settings.voiceAutoStopSilenceSeconds
+                return Self.silencePresets.min(by: { abs($0 - current) < abs($1 - current) }) ?? 2.5
+            },
+            set: { settingsStore.settings.voiceAutoStopSilenceSeconds = $0 }
+        )
+    }
+
     private var microphoneSelectionBinding: Binding<String> {
         Binding(
-            get: { settingsStore.settings.voicePreferredMicrophoneUID ?? "__system_default__" },
+            get: {
+                guard let uid = settingsStore.settings.voicePreferredMicrophoneUID,
+                      inputDevices.contains(where: { $0.id == uid }) else {
+                    return "__system_default__"
+                }
+                return uid
+            },
             set: { newValue in
                 let uid: String? = (newValue == "__system_default__") ? nil : newValue
                 settingsStore.settings.voicePreferredMicrophoneUID = uid
@@ -38,7 +66,16 @@ struct SettingsVoicePaneView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            paneHeader
+            SettingsPaneHeader(
+                icon: "waveform.and.mic",
+                title: L10n.text("语音输入与转写", "Voice Input & Dictation", language: lang),
+                subtitle: L10n.text(
+                    "在双栏 AI 问答与 ⌥⌘A 抓窗口悬浮窗中直接语音下达指令（窗口内快捷键 ⇧⌘M）。",
+                    "Dictate prompts directly in the Split AI workbench and ⌥⌘A floating AI card (in-window shortcut ⇧⌘M).",
+                    language: lang
+                ),
+                palette: palette
+            )
 
             engineSelectionCard
 
@@ -56,34 +93,6 @@ struct SettingsVoicePaneView: View {
         }
         .onDisappear {
             micMonitor.stop()
-        }
-    }
-
-    // MARK: - Header
-
-    private var paneHeader: some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: "waveform.and.mic")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                .frame(width: 32, height: 32)
-                .background(Color(hex: palette.bgWindowHex))
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.black.opacity(0.10), lineWidth: 1))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(L10n.text("语音输入与转写", "Voice Input & Dictation", language: lang))
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                Text(L10n.text(
-                    "在双栏 AI 问答与 ⌥⌘A 抓窗口悬浮窗中直接语音下达指令（窗口内快捷键 ⇧⌘M）。",
-                    "Dictate prompts directly in the Split AI workbench and ⌥⌘A floating AI card (in-window shortcut ⇧⌘M).",
-                    language: lang
-                ))
-                .font(.system(size: 11.8))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                .fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 
@@ -135,7 +144,7 @@ struct SettingsVoicePaneView: View {
                     Text(title)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    Spacer()
+                    Spacer(minLength: 0)
                     if active {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 13))
@@ -173,62 +182,70 @@ struct SettingsVoicePaneView: View {
     // MARK: - 2. Recognition & Interaction Behavior
 
     private var recognitionBehaviorCard: some View {
-        groupedCard {
-            HStack {
+        SettingsGroupedCard(palette: palette) {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.text("语音识别语种", "Recognition Language", language: lang))
                         .font(.system(size: 12.8))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     Text(L10n.text("影响 Apple 原生识别模型及 Whisper 语言提示", "Sets Apple Speech locale and Whisper language hint", language: lang))
                         .font(.system(size: 11.2))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                Picker("", selection: $settingsStore.settings.voiceInputLocaleID) {
+                Spacer(minLength: 8)
+                Picker("", selection: normalizedLocaleBinding) {
                     ForEach(VoiceInputLocaleOption.allOptions) { option in
                         Text(option.localizedTitle(for: lang)).tag(option.id)
                     }
                 }
+                .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 196)
+                .fixedSize()
             }
             .padding(.vertical, 5)
 
             if settingsStore.settings.voiceInputEngine == .appleSpeech {
                 Divider()
-                toggleRow(
+                SettingsToggleRow(
                     title: L10n.text("优先使用端侧离线识别", "Prefer On-Device Recognition", language: lang),
                     subtitle: L10n.text("若当前 macOS 已下载离线语言包则完全本地转写，更低延迟且不上传音频", "Uses local Apple Speech pack when installed for faster, private dictation", language: lang),
+                    palette: palette,
                     isOn: $settingsStore.settings.voicePreferOnDevice
                 )
             }
 
             Divider()
 
-            HStack {
+            HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.text("静音自动停止录音", "Auto-Stop on Silence", language: lang))
                         .font(.system(size: 12.8))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     Text(L10n.text("检测到说话后，持续静音超过设定时长自动结束录音并落入文本", "Automatically finishes dictation after continuous silence following speech", language: lang))
                         .font(.system(size: 11.2))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                Picker("", selection: $settingsStore.settings.voiceAutoStopSilenceSeconds) {
+                Spacer(minLength: 8)
+                Picker("", selection: normalizedSilenceBinding) {
                     Text(L10n.text("关闭（手动停止）", "Off (Manual Stop)", language: lang)).tag(0.0)
                     Text(L10n.text("1.5 秒（紧凑）", "1.5s (Fast)", language: lang)).tag(1.5)
                     Text(L10n.text("2.5 秒（推荐）", "2.5s (Recommended)", language: lang)).tag(2.5)
                     Text(L10n.text("4.0 秒（思考留白）", "4.0s (Relaxed)", language: lang)).tag(4.0)
                 }
+                .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 172)
+                .fixedSize()
             }
             .padding(.vertical, 5)
 
             Divider()
 
-            toggleRow(
+            SettingsToggleRow(
                 title: L10n.text("识别结束后自动发送给 AI", "Auto-Send After Dictation", language: lang),
                 subtitle: L10n.text("关闭时仅追加填入输入框供核对后按回车发送；开启后说完即自动提问", "When off, appends text for review before pressing Enter; when on, sends immediately", language: lang),
+                palette: palette,
                 isOn: $settingsStore.settings.voiceAutoSendAfterRecognition
             )
         }
@@ -237,16 +254,18 @@ struct SettingsVoicePaneView: View {
     // MARK: - 3. Microphone Input & Live Level Test
 
     private var microphoneAndTestCard: some View {
-        groupedCard {
+        SettingsGroupedCard(palette: palette) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.text("麦克风输入设备", "Microphone Input Device", language: lang))
                         .font(.system(size: 12.8))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     Text(L10n.text("可固定使用外接 USB 麦、AirPods 或跟随系统默认输入", "Choose a specific microphone or follow macOS default input", language: lang))
                         .font(.system(size: 11.2))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 Picker("", selection: microphoneSelectionBinding) {
                     Text(L10n.text("跟随系统默认麦克风", "System Default Microphone", language: lang))
                         .tag("__system_default__")
@@ -255,8 +274,9 @@ struct SettingsVoicePaneView: View {
                             .tag(device.id)
                     }
                 }
+                .pickerStyle(.menu)
                 .labelsHidden()
-                .frame(width: 186)
+                .frame(maxWidth: 210, alignment: .trailing)
 
                 Button {
                     refreshInputDevices()
@@ -274,9 +294,13 @@ struct SettingsVoicePaneView: View {
             Divider()
 
             HStack(spacing: 12) {
-                Button {
-                    micMonitor.toggle(preferredDeviceUID: settingsStore.settings.voicePreferredMicrophoneUID)
-                } label: {
+                SettingsSecondaryButton(
+                    palette: palette,
+                    isDestructive: micMonitor.isMonitoring,
+                    action: {
+                        micMonitor.toggle(preferredDeviceUID: settingsStore.settings.voicePreferredMicrophoneUID)
+                    }
+                ) {
                     HStack(spacing: 5) {
                         Image(systemName: micMonitor.isMonitoring ? "stop.circle.fill" : "mic.fill")
                             .font(.system(size: 11.5))
@@ -285,21 +309,19 @@ struct SettingsVoicePaneView: View {
                                 ? L10n.text("停止试麦", "Stop Test", language: lang)
                                 : L10n.text("测试麦克风", "Test Mic", language: lang)
                         )
-                        .font(.system(size: 11.8, weight: .medium))
                     }
                 }
-                .buttonStyle(.bordered)
-                .tint(micMonitor.isMonitoring ? Color(hex: palette.statusDangerHex) : Color(hex: palette.accentPrimaryHex))
 
                 liveLevelMeterBar
 
                 if !coordinator.permissions.microphone || !coordinator.permissions.speechRecognition {
-                    Button(L10n.text("检查权限", "Permissions", language: lang)) {
+                    SettingsLinkButton(
+                        title: L10n.text("检查权限", "Permissions", language: lang),
+                        palette: palette
+                    ) {
                         coordinator.selectedSettingsTab = .permissions
                         coordinator.refreshRuntimeStatus()
                     }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11.2))
                 }
             }
             .padding(.vertical, 6)
@@ -341,47 +363,53 @@ struct SettingsVoicePaneView: View {
     // MARK: - 4. Cloud Whisper Configuration
 
     private var whisperConfigurationCard: some View {
-        groupedCard {
-            toggleRow(
+        SettingsGroupedCard(palette: palette) {
+            SettingsToggleRow(
                 title: L10n.text("复用「大模型」页的 Base URL 与钥匙串密钥", "Reuse AI Provider Base URL & Keychain Key", language: lang),
                 subtitle: L10n.text(
                     "开启后直接向当前大模型端点发送 /audio/transcriptions（当前：\(resolvedPreviewURL)）",
                     "Reuses your active AI provider endpoint and Keychain API key (\(resolvedPreviewURL))",
                     language: lang
                 ),
+                palette: palette,
                 isOn: $settingsStore.settings.voiceWhisperReuseAIProvider
             )
 
             if !settingsStore.settings.voiceWhisperReuseAIProvider {
                 Divider()
 
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("Whisper Base URL", "Whisper Base URL", language: lang))
                             .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("支持 OpenAI、Groq 或本地 whisper.cpp 服务地址", "OpenAI, Groq, or local whisper.cpp base URL", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     TextField("https://api.openai.com/v1", text: $settingsStore.settings.voiceWhisperBaseURL)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         .frame(width: 224)
                 }
                 .padding(.vertical, 5)
 
                 Divider()
 
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("独立 Whisper API Key", "Dedicated Whisper API Key", language: lang))
                             .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("加密存储于 macOS 钥匙串（本地环回端点可留空）", "Stored exclusively in macOS Keychain (optional for localhost)", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     HStack(spacing: 6) {
                         Group {
                             if showVoiceAPIKey {
@@ -392,20 +420,22 @@ struct SettingsVoicePaneView: View {
                         }
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 158)
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .frame(width: 150)
 
-                        Button {
+                        SettingsSecondaryButton(palette: palette, action: {
                             showVoiceAPIKey.toggle()
-                        } label: {
+                        }) {
                             Image(systemName: showVoiceAPIKey ? "eye.slash" : "eye")
+                                .font(.system(size: 11.5))
                         }
-                        .buttonStyle(.bordered)
 
-                        Button(L10n.text("保存", "Save", language: lang)) {
+                        SettingsPrimaryButton(
+                            title: L10n.text("保存", "Save", language: lang),
+                            palette: palette
+                        ) {
                             saveVoiceKeyToKeychain()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Color(hex: palette.accentPrimaryHex))
                     }
                 }
                 .padding(.vertical, 5)
@@ -425,18 +455,21 @@ struct SettingsVoicePaneView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("语音转写模型 ID", "Transcription Model ID", language: lang))
                             .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("常用：whisper-1 / gpt-4o-mini-transcribe / whisper-large-v3-turbo", "Common: whisper-1, gpt-4o-mini-transcribe, whisper-large-v3-turbo", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     TextField("whisper-1", text: $settingsStore.settings.voiceWhisperModelName)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         .frame(width: 210)
                 }
 
@@ -448,10 +481,10 @@ struct SettingsVoicePaneView: View {
                         } label: {
                             Text(preset)
                                 .font(.system(size: 10.2, weight: .medium, design: .monospaced))
-                                .foregroundStyle(selected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex))
-                                .padding(.horizontal, 7)
+                                .foregroundStyle(selected ? .white : Color(hex: palette.textSecondaryHex))
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(selected ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgCanvasHex))
+                                .background(selected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
@@ -500,32 +533,5 @@ struct SettingsVoicePaneView: View {
             isKeychainError = true
             keychainStatusMessage = L10n.text("钥匙串保存失败：\(error.localizedDescription)", "Keychain save failed: \(error.localizedDescription)", language: lang)
         }
-    }
-
-    private func groupedCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            content()
-        }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 8)
-        .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
-    }
-
-    private func toggleRow(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 12.8))
-                Text(subtitle).font(.system(size: 11.2)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .tint(Color(hex: palette.accentPrimaryHex))
-        }
-        .padding(.vertical, 5)
     }
 }

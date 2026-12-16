@@ -38,11 +38,11 @@ struct AnnotationToolbarView: View {
             // Group 1: 8 Annotation Tools
             toolButton(.shape, symbol: "square.on.circle", help: "形状（矩形 / 圆形）")
             toolButton(.lineArrow, symbol: "arrow.up.right", help: "直线与箭头")
-            toolButton(.pen, symbol: "pencil.tip", help: "自由画笔")
-            toolButton(.highlighter, symbol: "highlighter", help: "荧光记号笔")
+            toolButton(.pen, symbol: "highlighter", help: "自由画笔")
+            toolButton(.highlighter, symbol: "pencil.tip", help: "荧光记号笔")
             toolButton(.gaussianBlur, symbol: "aqi.medium", help: "高斯模糊隐私打码")
             toolButton(.stepCounter, symbol: "1.circle", help: "步骤序号标 (①②③)")
-            toolButton(.text, symbol: "textformat", help: "原地文字标注")
+            serifTextToolButton
             toolButton(.eraser, symbol: "eraser", help: "橡皮擦（局部擦除 / 整条擦除）")
 
             toolbarDivider
@@ -130,55 +130,83 @@ struct AnnotationToolbarView: View {
         return completeActionPinAndCopy ? "完成：同时贴图置顶 + 复制到剪贴板 (↵)" : "完成：复制到剪贴板 (↵)"
     }
 
-    /// Dual-mode local save button (`⌘S` default mode + `▾` instant choice between default path and `NSSavePanel`).
+    /// Dual-mode local save button (`⌘S` default mode + compact `▾` instant choice, pure borderless matching sibling icons).
     private var dualModeSaveControl: some View {
         HStack(spacing: 0) {
-            Button {
-                onSave(nil)
-            } label: {
+            ToolbarHoverIconTile(
+                width: 24,
+                height: 28,
+                cornerRadius: 8,
+                isActive: false,
+                isDisabled: false,
+                activeFill: Color(hex: palette.accentPrimaryHex),
+                action: { onSave(nil) }
+            ) { _ in
                 Image(systemName: "square.and.arrow.down")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(width: 26, height: 28)
             }
-            .buttonStyle(.plain)
             .darkTooltip("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)", edge: .top)
 
-            Menu {
-                Button("一键存至默认路径 (\(defaultSaveDisplayPath))") {
-                    onSave(.defaultDirectory)
-                }
-                Button("自选路径另存为… (⇧⌘S)") {
-                    onSave(.askEveryTime)
-                }
-            } label: {
+            ToolbarHoverIconTile(
+                width: 14,
+                height: 28,
+                cornerRadius: 6,
+                isActive: false,
+                isDisabled: false,
+                activeFill: Color(hex: palette.accentPrimaryHex),
+                action: { presentSaveModeMenu() }
+            ) { _ in
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .frame(width: 14, height: 28)
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.72))
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
             .darkTooltip("切换本次保存方式", edge: .top)
         }
-        .background(Color.black.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var serifTextToolButton: some View {
+        let isActive = editorState.activeTool == .text
+        return ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: isActive,
+            isDisabled: false,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: { editorState.selectTool(.text) }
+        ) { _ in
+            Text("T")
+                .font(.system(size: 15.5, weight: isActive ? .semibold : .regular, design: .serif))
+                .foregroundStyle(isActive ? .white : Color(hex: palette.textPrimaryHex))
+        }
+        .darkTooltip("原地文字标注", edge: .top)
+    }
+
+    private func presentSaveModeMenu() {
+        let onSaveAction = onSave
+        let items: [(title: String, action: () -> Void)] = [
+            ("一键存至默认路径 (\(defaultSaveDisplayPath))", { onSaveAction(.defaultDirectory) }),
+            ("自选路径另存为… (⇧⌘S)", { onSaveAction(.askEveryTime) })
+        ]
+        ToolbarPopupMenuHelper.popUp(items: items, menuID: "saveMode", palette: palette)
     }
 
     private func toolButton(_ tool: AnnotationToolKind, symbol: String, help: String) -> some View {
         let isActive = editorState.activeTool == tool
-        return Button {
-            editorState.selectTool(tool)
-        } label: {
+        return ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: isActive,
+            isDisabled: false,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: { editorState.selectTool(tool) }
+        ) { _ in
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: isActive ? .semibold : .regular))
                 .foregroundStyle(isActive ? .white : Color(hex: palette.textPrimaryHex))
-                .frame(width: 28, height: 28)
-                .background(isActive ? Color(hex: palette.accentPrimaryHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
         .darkTooltip(help, edge: .top)
     }
 
@@ -188,15 +216,19 @@ struct AnnotationToolbarView: View {
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: false,
+            isDisabled: disabled,
+            activeFill: Color(hex: palette.accentPrimaryHex),
+            action: action
+        ) { _ in
             Image(systemName: symbol)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(disabled ? 0.30 : 1.0))
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .disabled(disabled)
         .darkTooltip(help, edge: .top)
     }
 
@@ -205,5 +237,304 @@ struct AnnotationToolbarView: View {
             .fill(Color.black.opacity(0.10))
             .frame(width: 1, height: 18)
             .padding(.horizontal, 2)
+    }
+}
+
+/// High-level (`screenSaver + 10`) non-activating floating dropdown menu rendered via a crisp `NSPanel`.
+/// Why not `NSMenu.popUp`? Because `SelectionOverlayPanel` lives at `.screenSaver` (1000) and
+/// `FloatingToolbarPanel` at `.screenSaver + 2` (1002), whereas AppKit's `NSMenu` renders at `.popUpMenu` (101) —
+/// completely invisible behind full-screen screenshot overlays!
+@MainActor
+final class ToolbarPopupMenuHelper {
+    struct MenuEntry: Identifiable {
+        let id: Int
+        let title: String
+        let previewFont: NSFont?
+        let isSelected: Bool
+        let action: () -> Void
+
+        init(
+            id: Int = 0,
+            title: String,
+            previewFont: NSFont? = nil,
+            isSelected: Bool = false,
+            action: @escaping () -> Void
+        ) {
+            self.id = id
+            self.title = title
+            self.previewFont = previewFont
+            self.isSelected = isSelected
+            self.action = action
+        }
+    }
+
+    private static var activePanel: NSPanel?
+    private static var activeMenuID: String?
+    private static var lastDismissedMenuID: String?
+    private static var lastDismissedAt: TimeInterval = 0
+    private static var localEventMonitor: Any?
+    private static var globalEventMonitor: Any?
+
+    static func dismiss() {
+        if let local = localEventMonitor {
+            NSEvent.removeMonitor(local)
+            localEventMonitor = nil
+        }
+        if let global = globalEventMonitor {
+            NSEvent.removeMonitor(global)
+            globalEventMonitor = nil
+        }
+        if let id = activeMenuID {
+            lastDismissedMenuID = id
+            lastDismissedAt = ProcessInfo.processInfo.systemUptime
+        }
+        activePanel?.orderOut(nil)
+        activePanel = nil
+        activeMenuID = nil
+    }
+
+    static func popUp(
+        items: [(title: String, action: () -> Void)],
+        separatorIndices: Set<Int> = [],
+        menuID: String? = nil,
+        palette: ThemePalette = AppTheme.appleMonochrome.palette
+    ) {
+        popUp(
+            entries: items.enumerated().map { MenuEntry(id: $0.offset, title: $0.element.title, action: $0.element.action) },
+            separatorIndices: separatorIndices,
+            menuID: menuID,
+            palette: palette
+        )
+    }
+
+    static func popUp(
+        entries: [MenuEntry],
+        separatorIndices: Set<Int> = [],
+        menuID: String? = nil,
+        palette: ThemePalette = AppTheme.appleMonochrome.palette
+    ) {
+        // Clicking the same trigger while open (or right after mouseDown outside-dismiss) toggles closed cleanly
+        if let menuID {
+            if activePanel != nil, activeMenuID == menuID {
+                dismiss()
+                return
+            }
+            if lastDismissedMenuID == menuID,
+               (ProcessInfo.processInfo.systemUptime - lastDismissedAt) < 0.25 {
+                lastDismissedMenuID = nil
+                return
+            }
+        }
+        dismiss()
+
+        let indexedEntries = entries.enumerated().map { idx, e in
+            MenuEntry(
+                id: idx,
+                title: e.title,
+                previewFont: e.previewFont,
+                isSelected: e.isSelected,
+                action: e.action
+            )
+        }
+
+        let menuView = FloatingPopupMenuContentView(
+            entries: indexedEntries,
+            separatorIndices: separatorIndices,
+            palette: palette
+        ) { entry in
+            dismiss()
+            entry.action()
+        }
+
+        let hosting = NSHostingController(rootView: menuView)
+        hosting.view.wantsLayer = true
+        hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
+        hosting.view.layoutSubtreeIfNeeded()
+        let size = hosting.view.fittingSize
+
+        let mouseLoc = NSEvent.mouseLocation
+        let screenFrame = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let margin: CGFloat = 10
+        var originX = mouseLoc.x - min(size.width * 0.35, 42)
+        originX = max(screenFrame.minX + margin, min(screenFrame.maxX - size.width - margin, originX))
+
+        var originY = mouseLoc.y - size.height - 14
+        if originY < screenFrame.minY + margin {
+            originY = min(screenFrame.maxY - size.height - margin, mouseLoc.y + 14)
+        }
+
+        let panel = FloatingPopupMenuPanel(
+            contentRect: NSRect(origin: NSPoint(x: originX, y: originY), size: size)
+        )
+        panel.contentViewController = hosting
+        panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: size), display: true)
+        panel.orderFrontRegardless()
+
+        activePanel = panel
+        activeMenuID = menuID
+
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { event in
+            if event.type == .keyDown {
+                if event.keyCode == AppKeyCode.escape {
+                    dismiss()
+                    return nil
+                }
+                return event
+            }
+            if let currentPanel = activePanel, !currentPanel.frame.contains(NSEvent.mouseLocation) {
+                dismiss()
+            }
+            return event
+        }
+
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+            Task { @MainActor in
+                if let currentPanel = activePanel, !currentPanel.frame.contains(NSEvent.mouseLocation) {
+                    dismiss()
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class FloatingPopupMenuPanel: NSPanel {
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 10)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private struct FloatingPopupMenuContentView: View {
+    let entries: [ToolbarPopupMenuHelper.MenuEntry]
+    let separatorIndices: Set<Int>
+    let palette: ThemePalette
+    let onSelect: (ToolbarPopupMenuHelper.MenuEntry) -> Void
+
+    @State private var hoveredID: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(entries) { entry in
+                if separatorIndices.contains(entry.id) {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(height: 1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                }
+
+                let isHovered = hoveredID == entry.id
+                Button {
+                    onSelect(entry)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(isHovered ? .white : Color(hex: palette.accentPrimaryHex))
+                            .opacity(entry.isSelected ? 1 : 0)
+                            .frame(width: 12)
+
+                        Text(entry.title)
+                            .font(entry.previewFont.map { Font($0) } ?? .system(size: 12.5, weight: entry.isSelected ? .semibold : .regular))
+                            .foregroundStyle(isHovered ? .white : Color(hex: palette.textPrimaryHex))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .frame(minWidth: 118, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isHovered ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredID = hovering ? entry.id : (hoveredID == entry.id ? nil : hoveredID)
+                }
+            }
+        }
+        .padding(5)
+        .background(Color(hex: palette.bgWindowHex).opacity(0.99))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.black.opacity(0.16), lineWidth: 1)
+        )
+        .fixedSize()
+    }
+}
+
+/// Reusable tactile icon tile for annotation toolbars: displays a soft gray shaded pill backdrop
+/// with subtle depth when hovered (while inactive & enabled).
+struct ToolbarHoverIconTile<Content: View>: View {
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+    let isActive: Bool
+    let isDisabled: Bool
+    let activeFill: Color
+    let action: () -> Void
+    @ViewBuilder let content: (Bool) -> Content
+
+    @State private var isHovered: Bool = false
+
+    private var showHoverBackdrop: Bool {
+        isHovered && !isActive && !isDisabled
+    }
+
+    var body: some View {
+        Button(action: action) {
+            content(isHovered)
+                .frame(width: width, height: height)
+                .background(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(
+                            isActive
+                                ? activeFill
+                                : (showHoverBackdrop ? Color.black.opacity(0.085) : Color.clear)
+                        )
+                        .shadow(
+                            color: showHoverBackdrop ? Color.black.opacity(0.14) : Color.clear,
+                            radius: showHoverBackdrop ? 2.5 : 0,
+                            x: 0,
+                            y: showHoverBackdrop ? 1 : 0
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .stroke(
+                            showHoverBackdrop ? Color.black.opacity(0.08) : Color.clear,
+                            lineWidth: 0.75
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.10)) {
+                isHovered = hovering
+            }
+        }
     }
 }

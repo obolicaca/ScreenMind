@@ -5,9 +5,13 @@ public enum ExportSaveMode: String, CaseIterable, Codable, Sendable {
     case askEveryTime = "ask_every_time"
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .defaultDirectory: "一键存至默认路径（点 ▾ 可自选）"
-        case .askEveryTime: "每次弹出 macOS 路径窗口选择"
+        case .defaultDirectory: L10n.text("一键存至默认路径（点 ▾ 可自选）", "Save to Default Folder (▾ to choose)", language: language)
+        case .askEveryTime: L10n.text("每次弹出 macOS 路径窗口选择", "Ask Location Every Time", language: language)
         }
     }
 }
@@ -18,10 +22,14 @@ public enum ExportCategory: String, CaseIterable, Codable, Sendable {
     case ocrText
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .screenshot: "截图"
-        case .recording: "录屏与 GIF"
-        case .ocrText: "OCR 与文本"
+        case .screenshot: L10n.text("截图", "Screenshots", language: language)
+        case .recording: L10n.text("录屏与 GIF", "Recordings & GIF", language: language)
+        case .ocrText: L10n.text("OCR 与文本", "OCR & Text", language: language)
         }
     }
 
@@ -51,9 +59,13 @@ public enum ClipboardInitialLayout: String, CaseIterable, Codable, Sendable {
     case splitPreview = "split_preview"
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .slimList: "极简单栏列表（480pt）"
-        case .splitPreview: "1:1 等宽双栏预览（960pt）"
+        case .slimList: L10n.text("极简单栏列表（480pt）", "Compact List (480pt)", language: language)
+        case .splitPreview: L10n.text("1:1 等宽双栏预览（960pt）", "1:1 Split Preview (960pt)", language: language)
         }
     }
 }
@@ -63,9 +75,13 @@ public enum MaskBlurStyle: String, CaseIterable, Codable, Sendable {
     case pixelMosaic = "pixel_mosaic"
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .frostedGaussian: "半透明毛玻璃高斯模糊"
-        case .pixelMosaic: "精细像素马赛克"
+        case .frostedGaussian: L10n.text("高斯模糊", "Gaussian Blur", language: language)
+        case .pixelMosaic: L10n.text("像素马赛克", "Pixel Mosaic", language: language)
         }
     }
 }
@@ -258,7 +274,8 @@ public struct AppSettings: Equatable, Codable, Sendable {
         mergeOCRLineBreaksByDefault = try c.decodeIfPresent(Bool.self, forKey: .mergeOCRLineBreaksByDefault) ?? defaults.mergeOCRLineBreaksByDefault
         defaultVLMModelName = try c.decodeIfPresent(String.self, forKey: .defaultVLMModelName) ?? defaults.defaultVLMModelName
         defaultTranslateSourceLanguage = try c.decodeIfPresent(String.self, forKey: .defaultTranslateSourceLanguage) ?? defaults.defaultTranslateSourceLanguage
-        defaultTranslateTarget = try c.decodeIfPresent(String.self, forKey: .defaultTranslateTarget) ?? defaults.defaultTranslateTarget
+        let rawTranslateTarget = try c.decodeIfPresent(String.self, forKey: .defaultTranslateTarget) ?? defaults.defaultTranslateTarget
+        defaultTranslateTarget = SplitPaneLayoutMath.normalizedTranslationTarget(rawTranslateTarget)
         defaultTranslateStyle = try c.decodeIfPresent(String.self, forKey: .defaultTranslateStyle) ?? defaults.defaultTranslateStyle
 
         defaultAISearchBackend = try c.decodeIfPresent(String.self, forKey: .defaultAISearchBackend) ?? defaults.defaultAISearchBackend
@@ -285,7 +302,8 @@ public struct AppSettings: Equatable, Codable, Sendable {
         customRecordingDirectoryPath = try c.decodeIfPresent(String.self, forKey: .customRecordingDirectoryPath)
         customOCRDirectoryPath = try c.decodeIfPresent(String.self, forKey: .customOCRDirectoryPath)
         defaultRecordingFormat = try c.decodeIfPresent(String.self, forKey: .defaultRecordingFormat) ?? defaults.defaultRecordingFormat
-        defaultRecordingFPS = try c.decodeIfPresent(Int.self, forKey: .defaultRecordingFPS) ?? defaults.defaultRecordingFPS
+        let rawFPS = try c.decodeIfPresent(Int.self, forKey: .defaultRecordingFPS) ?? defaults.defaultRecordingFPS
+        defaultRecordingFPS = (rawFPS == 30 || rawFPS == 60) ? rawFPS : defaults.defaultRecordingFPS
         captureSystemAudioByDefault = try c.decodeIfPresent(Bool.self, forKey: .captureSystemAudioByDefault) ?? defaults.captureSystemAudioByDefault
 
         clipboardInitialLayout = try c.decodeIfPresent(ClipboardInitialLayout.self, forKey: .clipboardInitialLayout) ?? defaults.clipboardInitialLayout

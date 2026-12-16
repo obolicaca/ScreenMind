@@ -134,5 +134,26 @@
 
 ---
 
-## 后续待开发阶段（最后收官）
-- [ ] **Phase 5（子 PRD 05：屏幕录制与导出）**：在 `RecorderEngine` 实现区域/全屏录屏、系统音+麦克风、多段拼接时间轴、GIF/MP4 硬件编码导出、一键删除、自动入库剪贴板与 DMG 分发
+## 已完成：Phase 5 / M4 收官（子 PRD 05 完整闭环 — 区域/全屏录屏、多段剪辑拼接时间轴、GIF/视频硬件导出与原生 DMG 分发）
+
+> 详细规格与 6 张任务票据见 `.scratch/sub-prd-05-screen-recording/spec.md`。
+
+- [x] **T1：`RecorderEngine` 框架配置、领域模型、多段剪辑时间轴与体积预估器**
+  - [x] 在 `Package.swift` 为 `RecorderEngine` 链接 `AppKit`/`AVFoundation`/`CoreGraphics`/`CoreImage`/`CoreMedia`/`CoreVideo`/`ImageIO`/`ScreenCaptureKit`/`UniformTypeIdentifiers`/`VideoToolbox` 并注册 `RecorderEngineTests`
+  - [x] 实现 `RecordingModels`（比例预设、录制状态、遥测、GIF/视频参数、4 档画面美化底框/留白与 `RecordingManaging` 协议）、`TimelineDocument`（`S` 多段分割、最小 `0.15s` 边界钳制、无损剔除/恢复与末段保护、自动跳段映射、双向时间换算与拼接摘要）与 `RecordingSizeEstimator`
+- [x] **T2：`ScreenCaptureRecorder` 原生录屏、系统音与麦克风采集及零漂移暂停/继续**
+  - [x] 实现 `RecordingTimestampRetimer`（视频/系统音/麦克风三轨独立单调 PTS + 共享累计暂停偏移，杜绝多轮暂停与双轨音频漂移）、`RecordingRegionGeometry`（多屏 AppKit→ScreenCaptureKit 裁剪与偶数像素对齐）与非隔离 `RecorderMicTapFactory`（规避 Swift 6 `@MainActor` 音频线程陷阱）
+  - [x] 实现 `ScreenCaptureRecorder`（排除红框与 HUD 窗口、免虚拟声卡 `SCStreamConfiguration.capturesAudio`、按需授权麦克风采集、`AVAssetWriter` 实时 `.mov` 母版写入与 10Hz 遥测流）并接入 `RecorderService`
+- [x] **T3：`FrameBeautifier`、`ClipExporter`（MP4/HEVC/MOV）与帧差去重 `GIFEncoder`**
+  - [x] 实现 Metal 加速 `FrameBeautifier`（4 档底框 + `0–48px` 留白 + 圆角/柔影）、`ClipExporter`（`AVMutableComposition` 无损多段拼接、VideoToolbox H.264/HEVC/MOV 硬件编码、`extractFrame(at:)`）与 `GIFEncoder`（缩放、256/128/64 色彩压缩与 24×24 RGB 静止帧去重延迟合并）
+  - [x] 在 `RecorderEngineTests` 落地动态合成真实多帧 `.mov` 的离线端到端集成测试，实测验证多段拼接时长、美化尺寸、MP4 H.264 / HEVC / MOV 容器可读性及 GIF 去重体积压缩
+- [x] **T4：阶段一录前选区参数覆盖层与阶段二红框/悬浮 HUD/圈注/特效层**
+  - [x] 实现 `RecordingSetupOverlayController`（多屏选区覆盖层、全屏/自由/16:9/4:3/1:1 比例锁定、8 控制点缩放、实时 `W × H` 像素读数与无阴影录前参数条）
+  - [x] 实现 `RecordingActiveHUDController`（3-2-1 倒计时含全局/局部 `Esc` 取消、不入画红框与 `● REC 00:xx` 徽标、自动扩宽的无阴影悬浮 HUD、可入画临时画笔圈注层含一键清屏及鼠标点击波纹/快捷键气泡特效层）
+- [x] **T5：阶段三严格 1:1 等宽录屏回放剪辑与 GIF/视频导出工作台**
+  - [x] 实现 `RecordingStudioViewModel`、`RecordingTimelineView`（轨道坐标对齐拖拽定位红线、`S` 分割、边界手柄拖拽、双击/`Backspace` 无损剔除/恢复与自动跳段回放）、`RecordingPlayerPaneView`（实时美化预览 + `F` 全屏沉浸影院模态回放）、`RecordingExportPaneView`（顶置单行快捷条含两档确认 `🗑️` 移入废纸篓浮层与 `✨ 发给 AI 分析`、编码参数卡、美化卡、实时体积预估、复制与双模式拆分导出按钮）与 `RecordingStudioWindowController`（`SplitPaneLayoutMath` 严格 50%/50% 等宽锁死顶栏中缝）
+- [x] **T6：`AppCoordinator+Recorder` 全链路闭环、超级剪贴板文件入库、原生 DMG 打包、双轴 Review 与发布**
+  - [x] 扩展 `ClipboardService`（`ingestExportedFile` + `copyFileMarkedInternal` 防回环）并补充 `ClipboardEngineTests` 回归验证
+  - [x] 落地 `AppCoordinator+Recorder.swift`、菜单栏红点实时计时与录制中快捷暂停/停止条、截图/贴图选区免重框直录、工作台当前帧 Pin/OCR/AI 路由及退出临时母版清理
+  - [x] 新增 `scripts/package-dmg.sh`（原生 `hdiutil` UDZO 压缩镜像 + `/Applications` 快捷方式 + SHA-256 校验）
+  - [x] 完成并行双轴 Code Review（Standards + Spec），清零时间轴点击/拖拽坐标系、窗口重开快捷键、双轨音频 PTS 碰撞、全屏红框裁切与导出失败挂起等全部缺陷；全套 `./scripts/test.sh` **137/137 通过（30 Suites）**，构建稳定签名 Release 版 `.output/ScreenMind.app` 与 `dist/` DMG 安装包

@@ -7,6 +7,7 @@ import OCREngine
 import RecorderEngine
 import ScreenMindCore
 import ScreenMindStorage
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -32,10 +33,14 @@ final class AppCoordinator: ObservableObject {
     let selectionOverlayController: SelectionOverlayController
     let pinWindowManager: PinWindowManager
 
-    // Sub-PRD 03 & 04 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
+    // Sub-PRD 03, 04 & 05 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
     private var splitWindowControllerStorage: OCRAISplitWindowController?
     private var activeWindowAIControllerStorage: ActiveWindowAIController?
     var superClipboardControllerStorage: SuperClipboardWindowController?
+    let recordingSetupController = RecordingSetupOverlayController()
+    let recordingHUDController = RecordingActiveHUDController()
+    var recordingStudioControllerStorage: RecordingStudioWindowController?
+    var recordingTelemetryTask: Task<Void, Never>?
 
     var splitWindowController: OCRAISplitWindowController {
         if let existing = splitWindowControllerStorage { return existing }
@@ -71,14 +76,18 @@ final class AppCoordinator: ObservableObject {
     @Published var activePinCount: Int = 0
     @Published var clickThroughPinCount: Int = 0
     @Published var lastStatusBanner: String?
+    @Published var isRecordingActive: Bool = false
+    @Published var isRecordingPaused: Bool = false
+    @Published var recordingElapsedText: String = "00:00"
 
     private var settingsWindow: NSWindow?
     private var moduleStubPanel: NSPanel?
     var onClosePopover: (() -> Void)?
 
-    init() {
-        let settingsStore = SettingsStore()
-        let keychainStore = KeychainStore()
+    init(
+        settingsStore: SettingsStore = SettingsStore(),
+        keychainStore: KeychainStore = KeychainStore()
+    ) {
         let permissionChecker = PermissionChecker()
         let storage = SQLiteStore()
         let ocrService = OCRService()
@@ -135,10 +144,12 @@ final class AppCoordinator: ObservableObject {
         splitWindowControllerStorage?.closeWindow()
         activeWindowAIControllerStorage?.close()
         superClipboardControllerStorage?.shutdown()
+        shutdownRecorderComponents()
         hotKeyManager.unregisterAll()
         // Synchronous STDIO MCP child teardown guarantees zero orphan subprocesses before applicationWillTerminate returns.
         aiService.terminateAllSubprocessesSynchronously()
         Task {
+            await recorderService.discardCurrentRecording()
             await aiService.shutdown()
             await clipboardService.stopMonitoring()
         }
@@ -165,11 +176,26 @@ final class AppCoordinator: ObservableObject {
     func setLanguage(_ language: AppLanguage) {
         settingsStore.settings.language = language
         language.syncSystemAppleLanguagesPreference()
+        settingsWindow?.title = L10n.text("偏好设置", "Preferences", language: language)
         ToastHUD.shared.show(
             L10n.text("已切换为简体中文界面", "Switched interface language to English", language: language),
             systemImage: "globe",
             palette: settingsStore.settings.theme.palette
         )
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        settingsStore.settings.launchAtLogin = enabled
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            AppLogger.core.warning("Launch-at-login sync skipped: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func applyAppIconForCurrentTheme() {
@@ -235,10 +261,7 @@ final class AppCoordinator: ObservableObject {
             startActiveWindowAIFlow()
 
         case .recordScreen:
-            presentModuleStub(
-                title: "区域 / 全屏屏幕录制 (⇧⌘R)",
-                subtitle: "已连接 RecorderEngine.startRecording() 预留接口，将在 Phase 5（子 PRD 05）填充 ScreenCaptureKit 录屏与多段拼接工作台。"
-            )
+            handleRecordScreenTrigger()
 
         case .clipboardHistory:
             superClipboardController.toggleOrPresent()
@@ -433,7 +456,7 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func routeAssetToAI(_ asset: CapturedImageAsset) {
+    func routeAssetToAI(_ asset: CapturedImageAsset) {
         let sizeText = "\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height))"
         AppLogger.ai.info("AI handoff received captured asset (\(sizeText, privacy: .public) px)")
         lastStatusBanner = "已携带截图进入双栏 AI 问答（\(sizeText) px）"
@@ -516,24 +539,15 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func routeRegionToRecorder(_ region: CaptureRegionDescriptor) {
-        let w = Int(region.displayLocalRect.width.rounded())
-        let h = Int(region.displayLocalRect.height.rounded())
-        let options = RecordingOptions(
-            region: .customRect(region.appKitRect),
-            framesPerSecond: settingsStore.settings.defaultRecordingFPS,
-            captureSystemAudio: settingsStore.settings.captureSystemAudioByDefault
-        )
-        Task { [recorderService] in
-            do {
-                try await recorderService.startRecording(options: options)
-            } catch {
-                AppLogger.recorder.error("Recorder handoff failed: \(error.localizedDescription, privacy: .public)")
-            }
-        }
-        presentModuleStub(
-            title: "已直传选区至录屏引擎（\(w) × \(h)）",
-            subtitle: "免重复框选直录接缝已打通，选区坐标与显示器 ID 已送达 RecorderEngine；Phase 5（子 PRD 05）完成后将直接启动录制与回放剪辑工作台。"
-        )
+        startDirectRegionRecording(region: region)
+    }
+
+    func markScreenRecordingGrantedForRecorder() {
+        markScreenRecordingGranted()
+    }
+
+    func presentScreenRecordingPermissionAlertForRecorder() {
+        presentScreenRecordingPermissionAlert()
     }
 
     private func markScreenRecordingGranted() {
@@ -607,6 +621,7 @@ final class AppCoordinator: ObservableObject {
         if let tab { selectedSettingsTab = tab }
 
         if let window = settingsWindow {
+            window.title = L10n.text("偏好设置", "Preferences", language: settingsStore.settings.language)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -615,8 +630,9 @@ final class AppCoordinator: ObservableObject {
         let contentView = SettingsWindowView(coordinator: self)
         let hosting = NSHostingController(rootView: contentView)
         let window = NSWindow(contentViewController: hosting)
-        window.title = "偏好设置"
-        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        window.title = L10n.text("偏好设置", "Preferences", language: settingsStore.settings.language)
+        window.appearance = NSAppearance(named: .aqua)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = false
         window.setContentSize(NSSize(width: 790, height: 560))
         window.minSize = NSSize(width: 720, height: 520)
@@ -629,15 +645,28 @@ final class AppCoordinator: ObservableObject {
     }
 
     func pickCustomDirectory(for category: ExportCategory) {
+        let lang = settingsStore.settings.language
         if let picked = exportManager.pickDefaultDirectory(for: category, currentSettings: settingsStore.settings) {
             settingsStore.settings.setCustomDirectory(picked, for: category)
-            lastStatusBanner = "已更新\(category.displayName)默认路径：\(settingsStore.settings.displayPath(for: category))"
+            let path = settingsStore.settings.displayPath(for: category)
+            let catName = category.localizedDisplayName(for: lang)
+            lastStatusBanner = L10n.text(
+                "已更新\(catName)默认路径：\(path)",
+                "Updated default \(catName) folder: \(path)",
+                language: lang
+            )
         }
     }
 
     func resetDefaultDirectory(for category: ExportCategory) {
+        let lang = settingsStore.settings.language
         settingsStore.resetExportDirectory(for: category)
-        lastStatusBanner = "已恢复\(category.displayName)初始默认路径：\(category.initialDefaultDisplayPath)"
+        let catName = category.localizedDisplayName(for: lang)
+        lastStatusBanner = L10n.text(
+            "已恢复\(catName)初始默认路径：\(category.initialDefaultDisplayPath)",
+            "Restored default \(catName) folder: \(category.initialDefaultDisplayPath)",
+            language: lang
+        )
     }
 
     private func presentModuleStub(title: String, subtitle: String) {
@@ -646,6 +675,7 @@ final class AppCoordinator: ObservableObject {
             title: title,
             subtitle: subtitle,
             palette: settingsStore.settings.theme.palette,
+            language: settingsStore.settings.language,
             onOpenSettings: { [weak self] in
                 self?.moduleStubPanel?.close()
                 self?.openSettings(tab: .appearance)

@@ -256,14 +256,35 @@ struct ScreenMindCoreTests {
         #expect(L10n.text("识别结果", "OCR Result", language: .zhHans) == "识别结果")
         #expect(L10n.text("识别结果", "OCR Result", language: .en) == "OCR Result")
 
-        let legacyJSON = Data("{\"theme\":\"citrus_frost\"}".utf8)
+        let legacyJSON = Data("{\"theme\":\"citrus_frost\",\"defaultTranslateTarget\":\"自动（中 ↔ 英）\",\"defaultRecordingFPS\":99}".utf8)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
         #expect(decoded.language == .zhHans)
+        #expect(decoded.defaultTranslateTarget == "简体中文")
+        #expect(decoded.defaultRecordingFPS == 60)
 
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("自动（中 ↔ 英）") == "简体中文")
         #expect(SplitPaneLayoutMath.normalizedTranslationTarget("英文") == "English")
         #expect(SplitPaneLayoutMath.normalizedTranslationTarget("English") == "English")
         #expect(SplitPaneLayoutMath.normalizedTranslationTarget("日语") == "日本語")
         #expect(SplitPaneLayoutMath.normalizedTranslationTarget("未知语言") == "简体中文")
+
+        // All core settings enums must return distinct localized Chinese & English strings
+        for theme in AppTheme.allCases {
+            #expect(theme.localizedDisplayName(for: .zhHans) != theme.localizedDisplayName(for: .en))
+            #expect(theme.localizedSummary(for: .zhHans) != theme.localizedSummary(for: .en))
+        }
+        for action in HotkeyAction.allCases {
+            #expect(action.localizedTitle(for: .zhHans) != action.localizedTitle(for: .en))
+        }
+        for mode in ExportSaveMode.allCases {
+            #expect(mode.localizedDisplayName(for: .zhHans) != mode.localizedDisplayName(for: .en))
+        }
+        for layout in ClipboardInitialLayout.allCases {
+            #expect(layout.localizedDisplayName(for: .zhHans) != layout.localizedDisplayName(for: .en))
+        }
+        for mask in MaskBlurStyle.allCases {
+            #expect(mask.localizedDisplayName(for: .zhHans) != mask.localizedDisplayName(for: .en))
+        }
     }
 
     @Test("ComposerReturnKeyBehavior submits on plain Return, inserts newline on Cmd/Shift/Option+Return, and respects IME")

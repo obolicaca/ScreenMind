@@ -192,7 +192,7 @@ public final class AnnotationRenderer: @unchecked Sendable {
             }
             ctx.strokePath()
 
-        case let .blur(rawRect, radius, blurStyle):
+        case let .blur(rawRect, radius, blurStyle, geometry):
             let rect = rawRect.standardized
             guard rect.width >= 2, rect.height >= 2 else { return }
             if let blurred = cachedBlurredImage(
@@ -201,7 +201,9 @@ public final class AnnotationRenderer: @unchecked Sendable {
                 blurStyle: blurStyle
             ) {
                 ctx.saveGState()
-                let clipPath = Self.safeRoundedRectPath(rect, desiredCorner: 4)
+                let clipPath: CGPath = (geometry == .ellipse)
+                    ? CGPath(ellipseIn: rect, transform: nil)
+                    : Self.safeRoundedRectPath(rect, desiredCorner: 4)
                 ctx.addPath(clipPath)
                 ctx.clip()
 
@@ -238,18 +240,14 @@ public final class AnnotationRenderer: @unchecked Sendable {
             let drawPoint = CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2)
             drawAttributedString(attrStr, at: drawPoint, in: ctx)
 
-        case let .text(content, origin, fontSize):
+        case let .text(content, origin, fontSize, textStyle):
             guard !content.isEmpty else { return }
-            let font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
-            shadow.shadowOffset = NSSize(width: 0, height: -1)
-            shadow.shadowBlurRadius = 2
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font,
-                .foregroundColor: element.color.withAlpha(Double(element.opacity)).nsColor,
-                .shadow: shadow
-            ]
+            let attrs = textStyle.attributedAttributes(
+                fontSize: fontSize,
+                color: element.color,
+                opacity: element.opacity,
+                includeShadow: true
+            )
             let attrStr = NSAttributedString(string: content, attributes: attrs)
             drawAttributedString(attrStr, at: origin, in: ctx)
 

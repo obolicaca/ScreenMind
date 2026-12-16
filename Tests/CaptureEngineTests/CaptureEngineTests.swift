@@ -389,6 +389,87 @@ struct AnnotationEngineTests {
         #expect(abs(scaledBounds.midX - 40) < 0.01)
         #expect(abs(scaledBounds.midY - 30) < 0.01)
     }
+
+    @Test("Elliptical blur clips to circle leaving bounding-box corners untouched and uses ellipse hit-testing")
+    func ellipticalBlurClipsAndHitTestsAsEllipse() {
+        let base = makeSyntheticTestImage(width: 120, height: 120) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [0, 0, 0, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 60, height: 120))
+            ctx.setFillColor(CGColor(colorSpace: space, components: [1, 1, 1, 1])!)
+            ctx.fill(CGRect(x: 60, y: 0, width: 60, height: 120))
+        }
+
+        let elem = AnnotationElement(
+            payload: .blur(
+                rect: CGRect(x: 20, y: 20, width: 80, height: 80),
+                radius: 14,
+                blurStyle: .frostedGaussian,
+                geometry: .ellipse
+            )
+        )
+        #expect(elem.hitTest(point: CGPoint(x: 60, y: 60)))
+        #expect(!elem.hitTest(point: CGPoint(x: 21, y: 21)))
+
+        var doc = AnnotationDocument()
+        doc.addElement(elem)
+        let renderer = AnnotationRenderer()
+        let composite = renderer.renderComposite(
+            baseImage: base,
+            logicalSize: CGSize(width: 120, height: 120),
+            document: doc
+        )!
+
+        let centerPixel = PixelColorSampler.sampleColor(in: composite, atPixel: CGPoint(x: 60, y: 60))!
+        let cornerInsideRectOutsideCircle = PixelColorSampler.sampleColor(in: composite, atPixel: CGPoint(x: 22, y: 22))!
+        #expect(centerPixel.red > 70 && centerPixel.red < 200)
+        #expect(cornerInsideRectOutsideCircle.hexString == "#000000")
+    }
+
+    @Test("Rich text style resolves CJK fonts with synthetic italic/bold/underline attributes and updates selected text")
+    func richTextStyleAttributesAndDocumentSync() {
+        let style = AnnotationTextStyle(fontFamily: .songti, isBold: true, isItalic: true, isUnderline: true)
+        let attrs = style.attributedAttributes(
+            fontSize: 24,
+            color: AnnotationRGBA(hex: 0xE30000),
+            opacity: 1.0,
+            includeShadow: true
+        )
+        #expect(attrs[.font] != nil)
+        #expect((attrs[.underlineStyle] as? Int) == NSUnderlineStyle.single.rawValue)
+        // Songti SC has no native italic face on macOS, so synthetic obliqueness must be present
+        #expect((attrs[.obliqueness] as? Double ?? 0) > 0.1)
+
+        var doc = AnnotationDocument()
+        doc.addElement(
+            AnnotationElement(
+                payload: .text(content: "测试文字", origin: CGPoint(x: 10, y: 10), fontSize: 16, textStyle: AnnotationTextStyle())
+            )
+        )
+        var nextStyle = AnnotationStyle()
+        nextStyle.fontSize = 32
+        nextStyle.textStyle = style
+        doc.applyStyleToSelected(nextStyle, recordUndo: true)
+
+        if case let .text(_, _, fontSize, appliedStyle) = doc.selectedElement?.payload {
+            #expect(fontSize == 32)
+            #expect(appliedStyle == style)
+        } else {
+            Issue.record("Expected updated text payload")
+        }
+
+        let base = makeSyntheticTestImage(width: 200, height: 100) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [1, 1, 1, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+        }
+        let rendered = AnnotationRenderer().renderComposite(
+            baseImage: base,
+            logicalSize: CGSize(width: 200, height: 100),
+            document: doc
+        )
+        #expect(rendered != nil)
+    }
 }
 
 // MARK: - T6: Pin Image Transforms (Rotation, Flip, Grayscale & Thumbnail Sizing)

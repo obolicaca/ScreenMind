@@ -149,6 +149,148 @@ public enum BlurIntensityPreset: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum AnnotationFontFamily: String, CaseIterable, Codable, Sendable, Hashable {
+    case system
+    case yahei
+    case songti
+    case heiti
+    case kaiti
+    case fangsong
+    case yuanti
+    case helvetica
+    case georgia
+    case menlo
+
+    public var displayName: String {
+        switch self {
+        case .system: "系统默认"
+        case .yahei: "微软雅黑"
+        case .songti: "宋体"
+        case .heiti: "黑体"
+        case .kaiti: "楷体"
+        case .fangsong: "仿宋"
+        case .yuanti: "圆体"
+        case .helvetica: "Helvetica"
+        case .georgia: "Georgia"
+        case .menlo: "Menlo 等宽"
+        }
+    }
+
+    /// Preferred macOS font family candidates in priority order.
+    public var candidateFamilies: [String] {
+        switch self {
+        case .system: []
+        case .yahei: ["Microsoft YaHei", "PingFang SC", "Hiragino Sans GB"]
+        case .songti: ["Songti SC", "STSong", "SimSong"]
+        case .heiti: ["Heiti SC", "STHeiti", "Hiragino Sans GB"]
+        case .kaiti: ["Kaiti SC", "STKaiti"]
+        case .fangsong: ["STFangsong", "Songti SC"]
+        case .yuanti: ["Yuanti SC", "Hiragino Maru Gothic ProN"]
+        case .helvetica: ["Helvetica Neue", "Helvetica"]
+        case .georgia: ["Georgia", "Times New Roman"]
+        case .menlo: ["Menlo", "SF Mono", "Courier New"]
+        }
+    }
+
+    public func resolvedBaseFont(size: CGFloat, preferBold: Bool) -> NSFont {
+        if self == .system {
+            return NSFont.systemFont(ofSize: size, weight: preferBold ? .bold : .regular)
+        }
+        for family in candidateFamilies {
+            if let font = NSFontManager.shared.font(
+                withFamily: family,
+                traits: preferBold ? .boldFontMask : [],
+                weight: preferBold ? 9 : 5,
+                size: size
+            ) {
+                return font
+            }
+            if let named = NSFont(name: family, size: size) {
+                return preferBold ? NSFontManager.shared.convert(named, toHaveTrait: .boldFontMask) : named
+            }
+        }
+        return NSFont.systemFont(ofSize: size, weight: preferBold ? .bold : .regular)
+    }
+}
+
+public struct AnnotationTextStyle: Equatable, Codable, Sendable, Hashable {
+    public var fontFamily: AnnotationFontFamily
+    public var isBold: Bool
+    public var isItalic: Bool
+    public var isUnderline: Bool
+
+    public init(
+        fontFamily: AnnotationFontFamily = .system,
+        isBold: Bool = false,
+        isItalic: Bool = false,
+        isUnderline: Bool = false
+    ) {
+        self.fontFamily = fontFamily
+        self.isBold = isBold
+        self.isItalic = isItalic
+        self.isUnderline = isUnderline
+    }
+
+    /// Builds `NSAttributedString` attributes with genuine + synthetic Bold/Italic/Underline support
+    /// so CJK fonts without native oblique or bold faces (e.g. Songti/Kaiti/PingFang/STFangsong) render reliably.
+    public func attributedAttributes(
+        fontSize: CGFloat,
+        color: AnnotationRGBA,
+        opacity: CGFloat = 1.0,
+        includeShadow: Bool = true
+    ) -> [NSAttributedString.Key: Any] {
+        var font = fontFamily.resolvedBaseFont(size: fontSize, preferBold: isBold)
+        var needsSyntheticBold = false
+        if isBold {
+            if !font.fontDescriptor.symbolicTraits.contains(.bold) {
+                let converted = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask)
+                if converted.fontDescriptor.symbolicTraits.contains(.bold) {
+                    font = converted
+                } else {
+                    needsSyntheticBold = true
+                }
+            }
+        }
+
+        var needsSyntheticItalic = false
+        if isItalic {
+            let converted = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask)
+            if converted.fontDescriptor.symbolicTraits.contains(.italic) {
+                font = converted
+            } else {
+                needsSyntheticItalic = true
+            }
+        }
+
+        let fgColor = color.withAlpha(Double(opacity)).nsColor
+        var attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: fgColor
+        ]
+
+        if needsSyntheticBold {
+            attrs[.strokeWidth] = NSNumber(value: -3.2)
+            attrs[.strokeColor] = fgColor
+        }
+        if needsSyntheticItalic {
+            attrs[.obliqueness] = NSNumber(value: 0.22)
+        }
+        if isUnderline {
+            attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attrs[.underlineColor] = fgColor
+        }
+        if includeShadow {
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+            shadow.shadowOffset = NSSize(width: 0, height: -1)
+            shadow.shadowBlurRadius = 2
+            attrs[.shadow] = shadow
+        }
+
+        return attrs
+    }
+}
+
 public struct AnnotationStyle: Equatable, Codable, Sendable {
     public var color: AnnotationRGBA
     public var opacity: CGFloat
@@ -158,9 +300,11 @@ public struct AnnotationStyle: Equatable, Codable, Sendable {
     public var lineArrowStyle: LineArrowStyle
     public var blurRadius: CGFloat
     public var blurStyle: MaskBlurStyle
+    public var blurGeometry: ShapeGeometry
     public var eraserMode: EraserMode
     public var eraserDiameter: CGFloat
     public var fontSize: CGFloat
+    public var textStyle: AnnotationTextStyle
 
     public init(
         color: AnnotationRGBA = AnnotationPalette.quickPresets[0],
@@ -171,9 +315,11 @@ public struct AnnotationStyle: Equatable, Codable, Sendable {
         lineArrowStyle: LineArrowStyle = .solidArrow,
         blurRadius: CGFloat = BlurIntensityPreset.standard.radius,
         blurStyle: MaskBlurStyle = .frostedGaussian,
+        blurGeometry: ShapeGeometry = .rectangle,
         eraserMode: EraserMode = .partial,
         eraserDiameter: CGFloat = 8.0,
-        fontSize: CGFloat = 16.0
+        fontSize: CGFloat = 16.0,
+        textStyle: AnnotationTextStyle = AnnotationTextStyle()
     ) {
         self.color = color
         self.opacity = min(1.0, max(0.15, opacity))
@@ -183,9 +329,11 @@ public struct AnnotationStyle: Equatable, Codable, Sendable {
         self.lineArrowStyle = lineArrowStyle
         self.blurRadius = min(42.0, max(4.0, blurRadius))
         self.blurStyle = blurStyle
+        self.blurGeometry = blurGeometry
         self.eraserMode = eraserMode
         self.eraserDiameter = min(48.0, max(3.0, eraserDiameter))
-        self.fontSize = min(48.0, max(11.0, fontSize))
+        self.fontSize = min(72.0, max(10.0, fontSize))
+        self.textStyle = textStyle
     }
 }
 
@@ -209,9 +357,9 @@ public enum AnnotationElementPayload: Equatable, Sendable {
     case lineArrow(style: LineArrowStyle, start: CGPoint, end: CGPoint)
     case pen(points: [CGPoint])
     case highlighter(points: [CGPoint])
-    case blur(rect: CGRect, radius: CGFloat, blurStyle: MaskBlurStyle)
+    case blur(rect: CGRect, radius: CGFloat, blurStyle: MaskBlurStyle, geometry: ShapeGeometry = .rectangle)
     case stepCounter(number: Int, center: CGPoint, radius: CGFloat)
-    case text(content: String, origin: CGPoint, fontSize: CGFloat)
+    case text(content: String, origin: CGPoint, fontSize: CGFloat, textStyle: AnnotationTextStyle = AnnotationTextStyle())
     case partialEraser(points: [CGPoint], diameter: CGFloat)
 }
 
@@ -255,7 +403,7 @@ public struct AnnotationElement: Identifiable, Equatable, Sendable {
     /// Bounding rectangle in logical top-left canvas coordinates.
     public var boundingRect: CGRect {
         switch payload {
-        case let .shape(_, _, rect), let .blur(rect, _, _):
+        case let .shape(_, _, rect), let .blur(rect, _, _, _):
             return rect.standardized
         case let .lineArrow(_, start, end):
             let minX = min(start.x, end.x)
@@ -267,11 +415,16 @@ public struct AnnotationElement: Identifiable, Equatable, Sendable {
             return Self.pointsBounds(points).insetBy(dx: -diameter / 2, dy: -diameter / 2)
         case let .stepCounter(_, center, radius):
             return CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        case let .text(content, origin, fontSize):
-            let lines = max(1, content.components(separatedBy: .newlines).count)
-            let maxLineChars = max(1, content.components(separatedBy: .newlines).map(\.count).max() ?? 1)
-            let estW = max(fontSize * 1.5, CGFloat(maxLineChars) * fontSize * 0.72 + 12)
-            let estH = CGFloat(lines) * (fontSize * 1.35) + 8
+        case let .text(content, origin, fontSize, textStyle):
+            let attrs = textStyle.attributedAttributes(
+                fontSize: fontSize,
+                color: color,
+                opacity: opacity,
+                includeShadow: false
+            )
+            let measured = NSAttributedString(string: content.isEmpty ? " " : content, attributes: attrs).size()
+            let estW = max(fontSize * 0.8, ceil(measured.width))
+            let estH = max(fontSize * 1.05, ceil(measured.height))
             return CGRect(x: origin.x, y: origin.y, width: estW, height: estH)
         }
     }
@@ -279,7 +432,7 @@ public struct AnnotationElement: Identifiable, Equatable, Sendable {
     /// Interactive handles shown while this element is selected.
     public var handles: [(ElementHandle, CGPoint)] {
         switch payload {
-        case let .shape(_, _, rawRect), let .blur(rawRect, _, _):
+        case let .shape(_, _, rawRect), let .blur(rawRect, _, _, _):
             let r = rawRect.standardized
             return [
                 (.topLeft, CGPoint(x: r.minX, y: r.minY)),
@@ -329,8 +482,9 @@ public struct AnnotationElement: Identifiable, Equatable, Sendable {
                 return inner.width <= 0 || inner.height <= 0 || !inner.contains(point)
             }
 
-        case let .blur(rawRect, _, _):
-            return rawRect.standardized.insetBy(dx: -4, dy: -4).contains(point)
+        case let .blur(rawRect, _, _, geometry):
+            let expanded = rawRect.standardized.insetBy(dx: -4, dy: -4)
+            return geometry == .ellipse ? Self.pointInEllipse(point, rect: expanded) : expanded.contains(point)
 
         case let .lineArrow(_, start, end):
             let threshold = max(tolerance, lineWidth / 2 + 5)
@@ -368,19 +522,20 @@ public struct AnnotationElement: Identifiable, Equatable, Sendable {
             copy.payload = .pen(points: points.map { CGPoint(x: $0.x + delta.width, y: $0.y + delta.height) })
         case let .highlighter(points):
             copy.payload = .highlighter(points: points.map { CGPoint(x: $0.x + delta.width, y: $0.y + delta.height) })
-        case let .blur(rect, radius, blurStyle):
-            copy.payload = .blur(rect: rect.offsetBy(dx: delta.width, dy: delta.height), radius: radius, blurStyle: blurStyle)
+        case let .blur(rect, radius, blurStyle, geometry):
+            copy.payload = .blur(rect: rect.offsetBy(dx: delta.width, dy: delta.height), radius: radius, blurStyle: blurStyle, geometry: geometry)
         case let .stepCounter(number, center, radius):
             copy.payload = .stepCounter(
                 number: number,
                 center: CGPoint(x: center.x + delta.width, y: center.y + delta.height),
                 radius: radius
             )
-        case let .text(content, origin, fontSize):
+        case let .text(content, origin, fontSize, textStyle):
             copy.payload = .text(
                 content: content,
                 origin: CGPoint(x: origin.x + delta.width, y: origin.y + delta.height),
-                fontSize: fontSize
+                fontSize: fontSize,
+                textStyle: textStyle
             )
         case let .partialEraser(points, diameter):
             copy.payload = .partialEraser(
@@ -396,8 +551,8 @@ public struct AnnotationElement: Identifiable, Equatable, Sendable {
         switch payload {
         case let .shape(geometry, fillMode, rawRect):
             copy.payload = .shape(geometry: geometry, fillMode: fillMode, rect: Self.resizeRect(rawRect.standardized, handle: handle, to: point))
-        case let .blur(rawRect, radius, blurStyle):
-            copy.payload = .blur(rect: Self.resizeRect(rawRect.standardized, handle: handle, to: point), radius: radius, blurStyle: blurStyle)
+        case let .blur(rawRect, radius, blurStyle, geometry):
+            copy.payload = .blur(rect: Self.resizeRect(rawRect.standardized, handle: handle, to: point), radius: radius, blurStyle: blurStyle, geometry: geometry)
         case let .lineArrow(style, start, end):
             if handle == .lineStart {
                 copy.payload = .lineArrow(style: style, start: point, end: end)

@@ -88,6 +88,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         isActive = false
         cancellables.removeAll()
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        ToolbarPopupMenuHelper.dismiss()
 
         toolbarPanel?.orderOut(nil)
         toolbarPanel = nil

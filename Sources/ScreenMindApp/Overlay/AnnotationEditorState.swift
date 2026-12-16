@@ -42,6 +42,7 @@ final class AnnotationEditorState: ObservableObject {
 
     func selectTool(_ tool: AnnotationToolKind) {
         commitInlineTextIfNeeded()
+        ToolbarPopupMenuHelper.dismiss()
         colorPopoverVisible = false
         hoverWholeEraseElementID = nil
 
@@ -58,6 +59,7 @@ final class AnnotationEditorState: ObservableObject {
 
     func deactivateTool() {
         commitInlineTextIfNeeded()
+        ToolbarPopupMenuHelper.dismiss()
         activeTool = nil
         isPropertyBarExpanded = false
         colorPopoverVisible = false
@@ -107,7 +109,9 @@ final class AnnotationEditorState: ObservableObject {
                 document.applyStyleToSelected(style, recordUndo: false)
             }
         case .text, .stepCounter:
-            style.fontSize = min(48, max(11, style.fontSize + CGFloat(steps)))
+            let maxSize: CGFloat = (activeTool == .text) ? 72 : 48
+            let minSize: CGFloat = (activeTool == .text) ? 10 : 11
+            style.fontSize = min(maxSize, max(minSize, style.fontSize + CGFloat(steps)))
             if document.selectedElementID != nil {
                 document.applyStyleToSelected(style, recordUndo: false)
             }
@@ -156,8 +160,9 @@ final class AnnotationEditorState: ObservableObject {
 
     func beginInlineText(at origin: CGPoint, existingElement: AnnotationElement? = nil) {
         commitInlineTextIfNeeded()
-        if let existing = existingElement, case let .text(content, orig, fontSize) = existing.payload {
+        if let existing = existingElement, case let .text(content, orig, fontSize, textStyle) = existing.payload {
             style.fontSize = fontSize
+            style.textStyle = textStyle
             style.color = existing.color
             style.opacity = existing.opacity
             inlineTextDraft = InlineTextDraft(origin: orig, text: content, editingElementID: existing.id)
@@ -177,14 +182,24 @@ final class AnnotationEditorState: ObservableObject {
                 document.deleteSelectedElement()
             } else {
                 document.updateElement(id: editID, recordUndo: true) { elem in
-                    elem.payload = .text(content: trimmed, origin: draft.origin, fontSize: style.fontSize)
+                    elem.payload = .text(
+                        content: trimmed,
+                        origin: draft.origin,
+                        fontSize: style.fontSize,
+                        textStyle: style.textStyle
+                    )
                     elem.color = style.color
                     elem.opacity = style.opacity
                 }
             }
         } else if !trimmed.isEmpty {
             let elem = AnnotationElement(
-                payload: .text(content: trimmed, origin: draft.origin, fontSize: style.fontSize),
+                payload: .text(
+                    content: trimmed,
+                    origin: draft.origin,
+                    fontSize: style.fontSize,
+                    textStyle: style.textStyle
+                ),
                 color: style.color,
                 opacity: style.opacity,
                 lineWidth: style.lineWidth
@@ -215,12 +230,14 @@ final class AnnotationEditorState: ObservableObject {
         case let .lineArrow(lineStyle, _, _):
             style.lineArrowStyle = lineStyle
             matchedTool = .lineArrow
-        case let .blur(_, radius, blurStyle):
+        case let .blur(_, radius, blurStyle, geometry):
             style.blurRadius = radius
             style.blurStyle = blurStyle
+            style.blurGeometry = geometry
             matchedTool = .gaussianBlur
-        case let .text(_, _, fontSize):
+        case let .text(_, _, fontSize, textStyle):
             style.fontSize = fontSize
+            style.textStyle = textStyle
             matchedTool = .text
         case let .stepCounter(_, _, radius):
             style.fontSize = min(48, max(11, (radius / 0.85).rounded()))
