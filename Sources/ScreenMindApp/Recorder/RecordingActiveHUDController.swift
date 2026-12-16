@@ -202,7 +202,6 @@ final class RecordingActiveHUDController {
         let aCanvas = LiveRecordingBrushCanvas(frame: NSRect(origin: .zero, size: captureAppKitRect.size))
         aCanvas.onStrokesChanged = { [weak self] hasStrokes in
             self?.hudState.hasBrushStrokes = hasStrokes
-            self?.resizeHUDPanelToFit()
         }
         let aPanel = NSPanel(
             contentRect: captureAppKitRect,
@@ -264,7 +263,7 @@ final class RecordingActiveHUDController {
         hudHosting.view.layer?.backgroundColor = NSColor.clear.cgColor
 
         let fitting = hudHosting.view.fittingSize
-        let hudW: CGFloat = max(472, fitting.width + 8)
+        let hudW: CGFloat = max(516, fitting.width.rounded(.up))
         let hudH: CGFloat = 44
         let hudX = min(
             max(captureAppKitRect.midX - hudW / 2.0, screenFrame.minX + 14),
@@ -276,7 +275,7 @@ final class RecordingActiveHUDController {
             : (screenFrame.minY + 24)
 
         let hPanel = NSPanel(
-            contentRect: NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW.rounded(), height: hudH),
+            contentRect: NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW, height: hudH),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -291,19 +290,6 @@ final class RecordingActiveHUDController {
         hPanel.contentViewController = hudHosting
         hPanel.orderFrontRegardless()
         self.hudPanel = hPanel
-    }
-
-    private func resizeHUDPanelToFit() {
-        guard let panel = hudPanel, let contentView = panel.contentView else { return }
-        DispatchQueue.main.async {
-            let fittingW = max(472, contentView.fittingSize.width + 6)
-            var frame = panel.frame
-            let deltaW = fittingW - frame.width
-            guard abs(deltaW) > 1 else { return }
-            frame.origin.x = (frame.origin.x - deltaW / 2.0).rounded()
-            frame.size.width = fittingW.rounded()
-            panel.setFrame(frame, display: true)
-        }
     }
 
     func updateTelemetry(_ telemetry: RecordingTelemetry) {
@@ -324,7 +310,6 @@ final class RecordingActiveHUDController {
     func clearBrushStrokes() {
         annotationCanvas?.clearAll()
         hudState.hasBrushStrokes = false
-        resizeHUDPanelToFit()
     }
 
     func dismissAll() {
@@ -510,10 +495,14 @@ private struct RecordingActiveHUDView: View {
                 Text(state.formattedElapsed)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Text(state.formattedSize)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .frame(minWidth: 52, alignment: .leading)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 56, alignment: .leading)
             }
 
             // 5-bar real-time audio level meter
@@ -569,18 +558,27 @@ private struct RecordingActiveHUDView: View {
                 edge: .top
             )
 
-            if state.hasBrushStrokes {
-                Button(action: onClearBrush) {
-                    Image(systemName: "eraser.fill")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        .frame(width: 26, height: 28)
-                        .background(Color(hex: palette.bgCanvasHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .darkTooltip(L10n.text("一键清除临时圈注笔迹", "Clear Live Strokes", language: lang), edge: .top)
+            // Clear live strokes (kept in a fixed slot so HUD width & position never shift while drawing)
+            Button(action: onClearBrush) {
+                Image(systemName: "eraser.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        state.hasBrushStrokes
+                            ? Color(hex: palette.textPrimaryHex)
+                            : Color(hex: palette.textSecondaryHex).opacity(0.45)
+                    )
+                    .frame(width: 28, height: 28)
+                    .background(Color(hex: palette.bgCanvasHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
+            .buttonStyle(.plain)
+            .disabled(!state.hasBrushStrokes)
+            .darkTooltip(
+                state.hasBrushStrokes
+                    ? L10n.text("一键清除临时圈注笔迹", "Clear Live Strokes", language: lang)
+                    : L10n.text("暂无可清除的圈注笔迹", "No Live Strokes to Clear", language: lang),
+                edge: .top
+            )
 
             // Discard & Restart
             Button(action: onDiscard) {
@@ -603,6 +601,8 @@ private struct RecordingActiveHUDView: View {
                     Text(L10n.text("停止并导出", "Stop & Edit", language: lang))
                         .font(.system(size: 11.8, weight: .semibold))
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 11)
                 .frame(height: 28)
