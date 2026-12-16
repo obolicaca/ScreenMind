@@ -223,14 +223,15 @@ struct RecordingPlayerPaneView: View {
             Button {
                 viewModel.toggleMute()
             } label: {
-                Image(systemName: viewModel.isMuted ? "speaker.slash" : "speaker.wave.2")
-                    .font(.system(size: 12.5, weight: .medium))
+                Image(systemName: viewModel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
                         viewModel.isMuted
-                            ? Color(hex: palette.textSecondaryHex).opacity(0.6)
+                            ? Color(hex: palette.textSecondaryHex)
                             : Color(hex: palette.textPrimaryHex)
                     )
                     .frame(width: 26, height: 26)
+                    .background(Color(hex: palette.bgCanvasHex))
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -247,10 +248,11 @@ struct RecordingPlayerPaneView: View {
                     viewModel.isShowingFullscreenCinema = true
                 }
             } label: {
-                Image(systemName: "viewfinder")
-                    .font(.system(size: 13, weight: .medium))
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     .frame(width: 26, height: 26)
+                    .background(Color(hex: palette.bgCanvasHex))
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)

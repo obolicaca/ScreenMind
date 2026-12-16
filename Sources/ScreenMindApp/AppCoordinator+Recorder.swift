@@ -131,6 +131,10 @@ extension AppCoordinator {
                 settingsStore: self.settingsStore
             )
 
+            // Allow one WindowServer compositing cycle so countdown is completely cleared and
+            // border/HUD windowNumbers are registered in SCShareableContent before frame 0.
+            try? await Task.sleep(nanoseconds: 60_000_000)
+
             var finalOptions = options
             finalOptions.excludedWindowNumbers = self.recordingHUDController.excludedWindowNumbers
 
