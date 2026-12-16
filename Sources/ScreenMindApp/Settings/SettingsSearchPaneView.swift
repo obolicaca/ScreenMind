@@ -3,7 +3,7 @@ import ScreenMindCore
 import SwiftUI
 
 /// Upgraded Search & Web Retrieval settings pane supporting SearXNG, Keychain-backed search keys,
-/// and editable custom selection search engine templates (`{query}`).
+/// editable custom selection search engine templates (`{query}`), unified theme chrome, and full L10n.
 struct SettingsSearchPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
@@ -13,57 +13,78 @@ struct SettingsSearchPaneView: View {
     @State private var isSearchKeyError = false
     @State private var newEngineName = ""
     @State private var newEngineTemplate = ""
+    @State private var templateValidationHint: String?
 
     private var palette: ThemePalette {
         settingsStore.settings.theme.palette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
+    private var normalizedBackendBinding: Binding<WebSearchBackend> {
+        Binding(
+            get: { WebSearchBackend.from(settingValue: settingsStore.settings.defaultAISearchBackend) },
+            set: { newBackend in
+                settingsStore.settings.defaultAISearchBackend = newBackend.displayName
+                loadSearchKey()
+            }
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("搜索与联网检索")
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                Text("左栏划词一键直达常用与自定义搜索引擎，右栏结合实时网页检索输出带来源角标的 AI 回答。")
-                    .font(.system(size: 11.8))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SettingsPaneHeader(
+                icon: "magnifyingglass",
+                title: L10n.text("搜索与联网检索", "Search & Web Retrieval", language: lang),
+                subtitle: L10n.text(
+                    "左栏划词一键直达常用与自定义搜索引擎，右栏结合实时网页检索输出带来源角标的 AI 回答。",
+                    "Send selected text to built-in or custom search engines, and enrich AI answers with live web citations.",
+                    language: lang
+                ),
+                palette: palette
+            )
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("AI 联网检索后端").font(.system(size: 12.8))
-                    Spacer()
-                    Picker("", selection: $settingsStore.settings.defaultAISearchBackend) {
+            SettingsGroupedCard(palette: palette) {
+                HStack(spacing: 12) {
+                    Text(L10n.text("AI 联网检索后端", "AI Web Search Backend", language: lang))
+                        .font(.system(size: 12.8))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    Spacer(minLength: 8)
+                    Picker("", selection: normalizedBackendBinding) {
                         ForEach(WebSearchBackend.allCases) { backend in
-                            Text(backend.displayName).tag(backend.displayName)
+                            Text(backend.localizedDisplayName(for: lang)).tag(backend)
                         }
                     }
+                    .pickerStyle(.menu)
                     .labelsHidden()
-                    .frame(width: 220)
-                    .onChange(of: settingsStore.settings.defaultAISearchBackend) { _, _ in
-                        loadSearchKey()
-                    }
+                    .fixedSize()
                 }
                 .padding(.vertical, 6)
 
-                if WebSearchBackend.from(settingValue: settingsStore.settings.defaultAISearchBackend) == .searxng {
+                if normalizedBackendBinding.wrappedValue == .searxng {
                     Divider()
-                    HStack {
-                        Text("SearXNG 实例地址").font(.system(size: 12.8))
-                        Spacer()
+                    HStack(spacing: 12) {
+                        Text(L10n.text("SearXNG 实例地址", "SearXNG Instance URL", language: lang))
+                            .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        Spacer(minLength: 8)
                         TextField("http://127.0.0.1:8080", text: $settingsStore.settings.searxngBaseURL)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 220)
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .frame(width: 224)
                     }
                     .padding(.vertical, 6)
                 }
 
                 Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("搜索 API Key（钥匙串存储）").font(.system(size: 12.8))
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.text("搜索 API Key（钥匙串存储）", "Search API Key (Keychain)", language: lang))
+                            .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         if let searchKeyStatus {
                             Text(searchKeyStatus)
                                 .font(.system(size: 10.5))
@@ -74,99 +95,114 @@ struct SettingsSearchPaneView: View {
                                 )
                         }
                     }
-                    Spacer()
-                    SecureField("可选（SearXNG / MCP 无需）", text: $searchKeyInput)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 170)
-                    Button("保存") {
+                    Spacer(minLength: 8)
+                    SecureField(
+                        L10n.text("可选（SearXNG / MCP 无需）", "Optional (SearXNG/MCP)", language: lang),
+                        text: $searchKeyInput
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .frame(width: 184)
+
+                    SettingsSecondaryButton(palette: palette, action: {
                         saveSearchKey()
+                    }) {
+                        Text(L10n.text("保存", "Save", language: lang))
                     }
-                    .buttonStyle(.bordered)
                 }
                 .padding(.vertical, 6)
 
                 Divider()
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("回答末尾附上来源引用角标 [1][2]").font(.system(size: 12.8))
-                        Text("便于一键溯源查证原始文档与网页").font(.system(size: 11.2)).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $settingsStore.settings.includeSearchCitations)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(Color(hex: palette.accentPrimaryHex))
-                }
-                .padding(.vertical, 5)
+                SettingsToggleRow(
+                    title: L10n.text("回答末尾附上来源引用角标 [1][2]", "Append Citation Footnotes [1][2]", language: lang),
+                    subtitle: L10n.text("便于一键溯源查证原始文档与网页", "Makes it easy to jump back and verify original docs and web sources", language: lang),
+                    palette: palette,
+                    isOn: $settingsStore.settings.includeSearchCitations
+                )
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 8)
-            .background(Color(hex: palette.bgWindowHex))
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
 
             // Custom Selection Search Engine Templates
-            VStack(alignment: .leading, spacing: 8) {
-                Text("左栏划词自定义搜索引擎模板（使用 {query} 占位）")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .padding(.leading, 4)
+            SettingsSectionLabel(
+                text: L10n.text("左栏划词自定义搜索引擎模板（使用 {query} 占位）", "Custom Selection Search Engines (use {query} placeholder)", language: lang),
+                palette: palette
+            )
 
+            SettingsGroupedCard(palette: palette) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(settingsStore.settings.customSearchEngines) { engine in
-                        HStack {
+                        HStack(spacing: 8) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(engine.name).font(.system(size: 12.2, weight: .semibold))
+                                Text(engine.name)
+                                    .font(.system(size: 12.2, weight: .semibold))
+                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
                                 Text(engine.urlTemplate)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
                                     .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
                             Button {
                                 settingsStore.settings.customSearchEngines.removeAll { $0.id == engine.id }
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 11))
                                     .foregroundStyle(Color(hex: palette.statusDangerHex))
+                                    .frame(width: 24, height: 24)
                             }
                             .buttonStyle(.plain)
+                            .darkTooltip(L10n.text("删除此搜索引擎", "Delete Search Engine", language: lang), edge: .bottom)
                         }
                         Divider()
                     }
 
                     HStack(spacing: 8) {
-                        TextField("名称（如 Apple Docs）", text: $newEngineName)
+                        TextField(L10n.text("名称（如 Docs）", "e.g. Apple Docs", language: lang), text: $newEngineName)
                             .textFieldStyle(.roundedBorder)
-                            .frame(width: 120)
-                        TextField("https://developer.apple.com/search/?q={query}", text: $newEngineTemplate)
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .frame(width: 126)
+                        TextField("https://example.com/search?q={query}", text: $newEngineTemplate)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11.5, design: .monospaced))
-                        Button("添加") {
-                            let name = newEngineName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let tpl = newEngineTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !name.isEmpty, tpl.contains("{query}") else { return }
-                            settingsStore.settings.customSearchEngines.append(
-                                CustomSearchEngineTemplate(name: name, urlTemplate: tpl)
-                            )
-                            newEngineName = ""
-                            newEngineTemplate = ""
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .onSubmit { addCustomEngine() }
+                        SettingsSecondaryButton(
+                            palette: palette,
+                            disabled: newEngineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || newEngineTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            action: { addCustomEngine() }
+                        ) {
+                            Text(L10n.text("添加", "Add", language: lang))
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(
-                            newEngineName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || !newEngineTemplate.contains("{query}")
-                        )
+                    }
+
+                    if let templateValidationHint {
+                        Text(templateValidationHint)
+                            .font(.system(size: 10.8))
+                            .foregroundStyle(Color(hex: palette.statusDangerHex))
                     }
                 }
-                .padding(14)
-                .background(Color(hex: palette.bgWindowHex))
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                .padding(.vertical, 4)
             }
         }
         .onAppear(perform: loadSearchKey)
+    }
+
+    private func addCustomEngine() {
+        let name = newEngineName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tpl = newEngineTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        guard tpl.contains("{query}") else {
+            templateValidationHint = L10n.text("URL 模板必须包含 {query} 占位符。", "URL template must include the {query} placeholder.", language: lang)
+            return
+        }
+        templateValidationHint = nil
+        settingsStore.settings.customSearchEngines.append(
+            CustomSearchEngineTemplate(name: name, urlTemplate: tpl)
+        )
+        newEngineName = ""
+        newEngineTemplate = ""
     }
 
     private func loadSearchKey() {
@@ -191,17 +227,17 @@ struct SettingsSearchPaneView: View {
                 try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: backend.rawValue))
                 try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))
                 isSearchKeyError = false
-                searchKeyStatus = "已清空搜索 API Key"
+                searchKeyStatus = L10n.text("已清空搜索 API Key", "Cleared Search API Key", language: lang)
             } else {
                 try coordinator.keychainStore.save(trimmed, for: .searchAPIKey(backendID: backend.rawValue))
                 try coordinator.keychainStore.save(trimmed, for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))
                 isSearchKeyError = false
-                searchKeyStatus = "已加密保存至 Keychain"
+                searchKeyStatus = L10n.text("已加密保存至 Keychain", "Saved securely to Keychain", language: lang)
             }
         } catch {
             AppLogger.core.error("Failed saving search API key to Keychain: \(error.localizedDescription, privacy: .public)")
             isSearchKeyError = true
-            searchKeyStatus = "钥匙串保存失败：\(error.localizedDescription)"
+            searchKeyStatus = L10n.text("钥匙串保存失败：\(error.localizedDescription)", "Keychain save failed: \(error.localizedDescription)", language: lang)
         }
     }
 }

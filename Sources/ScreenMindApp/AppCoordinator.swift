@@ -7,6 +7,7 @@ import OCREngine
 import RecorderEngine
 import ScreenMindCore
 import ScreenMindStorage
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -83,9 +84,10 @@ final class AppCoordinator: ObservableObject {
     private var moduleStubPanel: NSPanel?
     var onClosePopover: (() -> Void)?
 
-    init() {
-        let settingsStore = SettingsStore()
-        let keychainStore = KeychainStore()
+    init(
+        settingsStore: SettingsStore = SettingsStore(),
+        keychainStore: KeychainStore = KeychainStore()
+    ) {
         let permissionChecker = PermissionChecker()
         let storage = SQLiteStore()
         let ocrService = OCRService()
@@ -174,11 +176,26 @@ final class AppCoordinator: ObservableObject {
     func setLanguage(_ language: AppLanguage) {
         settingsStore.settings.language = language
         language.syncSystemAppleLanguagesPreference()
+        settingsWindow?.title = L10n.text("偏好设置", "Preferences", language: language)
         ToastHUD.shared.show(
             L10n.text("已切换为简体中文界面", "Switched interface language to English", language: language),
             systemImage: "globe",
             palette: settingsStore.settings.theme.palette
         )
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        settingsStore.settings.launchAtLogin = enabled
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            AppLogger.core.warning("Launch-at-login sync skipped: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func applyAppIconForCurrentTheme() {
@@ -604,6 +621,7 @@ final class AppCoordinator: ObservableObject {
         if let tab { selectedSettingsTab = tab }
 
         if let window = settingsWindow {
+            window.title = L10n.text("偏好设置", "Preferences", language: settingsStore.settings.language)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -612,8 +630,9 @@ final class AppCoordinator: ObservableObject {
         let contentView = SettingsWindowView(coordinator: self)
         let hosting = NSHostingController(rootView: contentView)
         let window = NSWindow(contentViewController: hosting)
-        window.title = "偏好设置"
-        window.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        window.title = L10n.text("偏好设置", "Preferences", language: settingsStore.settings.language)
+        window.appearance = NSAppearance(named: .aqua)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.titlebarAppearsTransparent = false
         window.setContentSize(NSSize(width: 790, height: 560))
         window.minSize = NSSize(width: 720, height: 520)
@@ -626,15 +645,28 @@ final class AppCoordinator: ObservableObject {
     }
 
     func pickCustomDirectory(for category: ExportCategory) {
+        let lang = settingsStore.settings.language
         if let picked = exportManager.pickDefaultDirectory(for: category, currentSettings: settingsStore.settings) {
             settingsStore.settings.setCustomDirectory(picked, for: category)
-            lastStatusBanner = "已更新\(category.displayName)默认路径：\(settingsStore.settings.displayPath(for: category))"
+            let path = settingsStore.settings.displayPath(for: category)
+            let catName = category.localizedDisplayName(for: lang)
+            lastStatusBanner = L10n.text(
+                "已更新\(catName)默认路径：\(path)",
+                "Updated default \(catName) folder: \(path)",
+                language: lang
+            )
         }
     }
 
     func resetDefaultDirectory(for category: ExportCategory) {
+        let lang = settingsStore.settings.language
         settingsStore.resetExportDirectory(for: category)
-        lastStatusBanner = "已恢复\(category.displayName)初始默认路径：\(category.initialDefaultDisplayPath)"
+        let catName = category.localizedDisplayName(for: lang)
+        lastStatusBanner = L10n.text(
+            "已恢复\(catName)初始默认路径：\(category.initialDefaultDisplayPath)",
+            "Restored default \(catName) folder: \(category.initialDefaultDisplayPath)",
+            language: lang
+        )
     }
 
     private func presentModuleStub(title: String, subtitle: String) {
@@ -643,6 +675,7 @@ final class AppCoordinator: ObservableObject {
             title: title,
             subtitle: subtitle,
             palette: settingsStore.settings.theme.palette,
+            language: settingsStore.settings.language,
             onOpenSettings: { [weak self] in
                 self?.moduleStubPanel?.close()
                 self?.openSettings(tab: .appearance)

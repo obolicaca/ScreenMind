@@ -3,7 +3,8 @@ import ScreenMindCore
 import SwiftUI
 
 /// Upgraded Models settings pane with per-provider Base URL & model isolation,
-/// live `/v1/models` fetching, real connection testing, and explicit Keychain error handling.
+/// live `/v1/models` fetching, real connection testing, explicit Keychain error handling,
+/// unified theme chrome, and complete bilingual (`简体中文` / `English`) support.
 struct SettingsModelsPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
@@ -21,7 +22,7 @@ struct SettingsModelsPaneView: View {
         settingsStore.settings.theme.palette
     }
 
-    private var language: AppLanguage {
+    private var lang: AppLanguage {
         settingsStore.settings.language
     }
 
@@ -29,11 +30,11 @@ struct SettingsModelsPaneView: View {
         AIProviderKind(rawValue: settingsStore.settings.defaultAIProviderID) ?? .openAICompatible
     }
 
-    private var providerPickerBinding: Binding<String> {
+    private var providerPickerBinding: Binding<AIProviderKind> {
         Binding(
-            get: { settingsStore.settings.defaultAIProviderID },
-            set: { newProviderID in
-                settingsStore.settings.switchActiveProvider(to: newProviderID)
+            get: { currentProviderKind },
+            set: { newKind in
+                settingsStore.settings.switchActiveProvider(to: newKind.rawValue)
                 loadKeychainForCurrentProvider()
                 fetchedModelInfos = []
                 showModelPopover = false
@@ -44,62 +45,75 @@ struct SettingsModelsPaneView: View {
 
     private var modelPlaceholder: String {
         #if DEBUG
-        return "例如 openai/gpt-4o 或 gpt-4o"
+        return L10n.text("例如 openai/gpt-4o 或 gpt-4o", "e.g. openai/gpt-4o or gpt-4o", language: lang)
         #else
-        return "输入模型 ID（如 gpt-4o / claude-3-7-sonnet）"
+        return L10n.text("输入模型 ID（如 gpt-4o / claude-3-7-sonnet）", "Model ID (e.g. gpt-4o / claude-3-7-sonnet)", language: lang)
         #endif
     }
 
     private var baseURLHint: String {
         #if DEBUG
-        return "例：http://127.0.0.1:8000/v1 或 https://api.openai.com/v1"
+        return L10n.text("例：http://127.0.0.1:8000/v1 或 https://api.openai.com/v1", "e.g. http://127.0.0.1:8000/v1 or https://api.openai.com/v1", language: lang)
         #else
-        return "例：https://api.openai.com/v1 或本地 Ollama/LM Studio 地址"
+        return L10n.text("例：https://api.openai.com/v1 或本地 Ollama/LM Studio 地址", "e.g. https://api.openai.com/v1 or local Ollama/LM Studio URL", language: lang)
         #endif
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("大模型与安全密钥")
-                    .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                Text("自由连接云端或本地多模态模型；API Key 仅加密存放于本机 macOS 钥匙串，绝不写入明文文件。")
-                    .font(.system(size: 11.8))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SettingsPaneHeader(
+                icon: "cpu",
+                title: L10n.text("大模型与安全密钥", "AI Models & Keychain Secrets", language: lang),
+                subtitle: L10n.text(
+                    "自由连接云端或本地多模态模型；API Key 仅加密存放于本机 macOS 钥匙串，绝不写入明文文件。",
+                    "Connect cloud or local multimodal models freely. API keys are encrypted exclusively in macOS Keychain.",
+                    language: lang
+                ),
+                palette: palette
+            )
 
-            groupedCard {
-                HStack {
+            SettingsGroupedCard(palette: palette) {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("默认服务提供商").font(.system(size: 12.8, weight: .semibold))
-                        Text("各服务商独立记住各自的 Base URL、模型与 Keychain 密钥").font(.system(size: 11.2)).foregroundStyle(.secondary)
+                        Text(L10n.text("默认服务提供商", "Default AI Provider", language: lang))
+                            .font(.system(size: 12.8, weight: .semibold))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        Text(L10n.text("各服务商独立记住各自的 Base URL、模型与 Keychain 密钥", "Each provider remembers its own Base URL, model, and Keychain key", language: lang))
+                            .font(.system(size: 11.2))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     Picker("", selection: providerPickerBinding) {
                         ForEach(AIProviderKind.allCases) { kind in
-                            Text(kind.displayName).tag(kind.rawValue)
+                            Text(kind.localizedDisplayName(for: lang)).tag(kind)
                         }
                     }
+                    .pickerStyle(.menu)
                     .labelsHidden()
-                    .frame(width: 224)
+                    .fixedSize()
                 }
                 .padding(.vertical, 6)
 
                 Divider()
 
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("默认对话模型").font(.system(size: 12.8))
-                        Text("可手填模型 ID 或点击下方「自动获取模型」从端点选择").font(.system(size: 11.2)).foregroundStyle(.secondary)
+                        Text(L10n.text("默认对话模型", "Default Chat Model", language: lang))
+                            .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        Text(L10n.text("可手填模型 ID 或点击下方「自动获取模型」从端点选择", "Type a model ID or click \"Fetch Models\" below to search live", language: lang))
+                            .font(.system(size: 11.2))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     HStack(spacing: 6) {
                         TextField(modelPlaceholder, text: $settingsStore.settings.defaultAIModelName)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
-                            .frame(width: 192)
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .frame(width: fetchedModelInfos.isEmpty ? 224 : 192)
                             .onChange(of: settingsStore.settings.defaultAIModelName) { _, newVal in
                                 settingsStore.settings.providerDefaultModels[currentProviderKind.rawValue] = newVal
                             }
@@ -135,7 +149,7 @@ struct SettingsModelsPaneView: View {
                                     )
                             }
                             .buttonStyle(.plain)
-                            .darkTooltip(L10n.text("搜索并选择已拉取的模型", "Search & Select Fetched Model", language: language), edge: .bottom)
+                            .darkTooltip(L10n.text("搜索并选择已拉取的模型", "Search & Select Fetched Model", language: lang), edge: .bottom)
                             .popover(isPresented: $showModelPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                                 ModelSelectorPopoverView(
                                     models: fetchedModelInfos,
@@ -143,7 +157,7 @@ struct SettingsModelsPaneView: View {
                                     activeProviderKind: currentProviderKind,
                                     isFetchingModels: isFetchingModels,
                                     palette: palette,
-                                    language: language,
+                                    language: lang,
                                     allowCustomModelApply: true,
                                     onSelectModel: { model in
                                         settingsStore.settings.defaultAIModelName = model
@@ -166,49 +180,58 @@ struct SettingsModelsPaneView: View {
 
                 Divider()
 
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("API Key").font(.system(size: 12.8))
-                        Text("仅加密存储于 macOS 钥匙串（本地环回端点可留空）")
+                        Text("API Key")
+                            .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        Text(L10n.text("仅加密存储于 macOS 钥匙串（本地环回端点可留空）", "Stored encrypted in macOS Keychain (optional for localhost endpoints)", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     HStack(spacing: 6) {
                         Group {
                             if showAPIKey {
-                                TextField("输入 API Key", text: $apiKeyInput)
+                                TextField(L10n.text("输入 API Key", "Enter API Key", language: lang), text: $apiKeyInput)
                             } else {
-                                SecureField("输入 API Key", text: $apiKeyInput)
+                                SecureField(L10n.text("输入 API Key", "Enter API Key", language: lang), text: $apiKeyInput)
                             }
                         }
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
-                        .frame(width: 186)
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .frame(width: 188)
 
-                        Button {
+                        SettingsSecondaryButton(palette: palette, action: {
                             showAPIKey.toggle()
-                        } label: {
+                        }) {
                             Image(systemName: showAPIKey ? "eye.slash" : "eye")
+                                .font(.system(size: 11.5))
                         }
-                        .buttonStyle(.bordered)
+                        .darkTooltip(showAPIKey ? L10n.text("隐藏密钥", "Hide Key", language: lang) : L10n.text("显示密钥", "Show Key", language: lang), edge: .bottom)
                     }
                 }
                 .padding(.vertical, 6)
 
                 Divider()
 
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("自定义 Base URL").font(.system(size: 12.8))
+                        Text(L10n.text("自定义 Base URL", "Custom Base URL", language: lang))
+                            .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(baseURLHint)
                             .font(.system(size: 11.2))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     TextField("https://api.openai.com/v1", text: $settingsStore.settings.customAIBaseURL)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         .frame(width: 224)
                         .onChange(of: settingsStore.settings.customAIBaseURL) { _, newURL in
                             settingsStore.settings.providerBaseURLs[currentProviderKind.rawValue] = newURL
@@ -232,53 +255,52 @@ struct SettingsModelsPaneView: View {
                 Divider()
 
                 HStack(spacing: 8) {
-                    Button {
+                    SettingsSecondaryButton(palette: palette, disabled: isFetchingModels, action: {
                         fetchModelsNow()
-                    } label: {
+                    }) {
                         HStack(spacing: 4) {
                             if isFetchingModels {
                                 ProgressView().controlSize(.small).scaleEffect(0.65)
                             }
-                            Text("自动获取模型")
+                            Text(L10n.text("自动获取模型", "Fetch Models", language: lang))
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(isFetchingModels)
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
-                    Button {
+                    SettingsSecondaryButton(palette: palette, disabled: isTestingConnection, action: {
                         testConnectionNow()
-                    } label: {
+                    }) {
                         HStack(spacing: 4) {
                             if isTestingConnection {
                                 ProgressView().controlSize(.small).scaleEffect(0.65)
                             }
-                            Text("测试连通性")
+                            Text(L10n.text("测试连通性", "Test Connection", language: lang))
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(isTestingConnection)
 
-                    Button("保存至钥匙串") {
+                    SettingsPrimaryButton(
+                        title: L10n.text("保存至钥匙串", "Save to Keychain", language: lang),
+                        palette: palette
+                    ) {
                         _ = saveKeyToKeychain(showStatus: true)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(hex: palette.accentPrimaryHex))
                 }
                 .padding(.vertical, 6)
             }
 
-            groupedCard {
-                toggleRow(
-                    title: "抓窗口问 AI（⌥⌘A）仅发送当前活动窗口",
-                    subtitle: "避免将整块桌面无关内容上传至模型端点",
+            SettingsGroupedCard(palette: palette) {
+                SettingsToggleRow(
+                    title: L10n.text("抓窗口问 AI（⌥⌘A）仅发送当前活动窗口", "Ask Active Window (⌥⌘A) Captures Frontmost Only", language: lang),
+                    subtitle: L10n.text("避免将整块桌面无关内容上传至模型端点", "Prevents unrelated desktop background windows from being sent to AI", language: lang),
+                    palette: palette,
                     isOn: $settingsStore.settings.activeWindowAIOnlyFrontmost
                 )
                 Divider()
-                toggleRow(
-                    title: "开启流式逐字输出（SSE）",
-                    subtitle: "实时呈现思考过程与正文进度，支持随时中断生成",
+                SettingsToggleRow(
+                    title: L10n.text("开启流式逐字输出（SSE）", "Enable Streaming Output (SSE)", language: lang),
+                    subtitle: L10n.text("实时呈现思考过程与正文进度，支持随时中断生成", "Streams reasoning and reply tokens live with instant stop control", language: lang),
+                    palette: palette,
                     isOn: $settingsStore.settings.enableAIStreaming
                 )
             }
@@ -307,20 +329,28 @@ struct SettingsModelsPaneView: View {
                 try coordinator.keychainStore.delete(for: .aiProviderAPIKey(providerID: providerID))
                 if showStatus {
                     isErrorStatus = false
-                    statusMessage = "已清空该服务商的钥匙串密钥（本地端点可留空）。"
+                    statusMessage = L10n.text(
+                        "已清空该服务商的钥匙串密钥（本地端点可留空）。",
+                        "Cleared Keychain key for this provider (optional for local endpoints).",
+                        language: lang
+                    )
                 }
             } else {
                 try coordinator.keychainStore.save(trimmed, for: .aiProviderAPIKey(providerID: providerID))
                 if showStatus {
                     isErrorStatus = false
-                    statusMessage = "已加密保存至 macOS 钥匙串（Security.framework）。"
+                    statusMessage = L10n.text(
+                        "已加密保存至 macOS 钥匙串（Security.framework）。",
+                        "Saved securely to macOS Keychain (Security.framework).",
+                        language: lang
+                    )
                 }
             }
             return true
         } catch {
             AppLogger.core.error("Failed saving AI API key to Keychain: \(error.localizedDescription, privacy: .public)")
             isErrorStatus = true
-            statusMessage = "钥匙串保存失败：\(error.localizedDescription)"
+            statusMessage = L10n.text("钥匙串保存失败：\(error.localizedDescription)", "Keychain save failed: \(error.localizedDescription)", language: lang)
             return false
         }
     }
@@ -333,6 +363,7 @@ struct SettingsModelsPaneView: View {
         statusMessage = nil
         let kind = currentProviderKind
         let baseURL = settingsStore.settings.customAIBaseURL
+        let currentLang = lang
 
         Task {
             defer { isFetchingModels = false }
@@ -344,10 +375,14 @@ struct SettingsModelsPaneView: View {
                     settingsStore.settings.providerDefaultModels[kind.rawValue] = first
                 }
                 isErrorStatus = false
-                statusMessage = "成功拉取 \(modelInfos.count) 个可用模型（点击右侧下拉按钮可搜索选择）。"
+                statusMessage = L10n.text(
+                    "成功拉取 \(modelInfos.count) 个可用模型（点击右侧下拉按钮可搜索选择）。",
+                    "Fetched \(modelInfos.count) models (click the dropdown button to search and pick).",
+                    language: currentLang
+                )
             } catch {
                 isErrorStatus = true
-                statusMessage = "拉取模型失败：\(error.localizedDescription)"
+                statusMessage = L10n.text("拉取模型失败：\(error.localizedDescription)", "Failed to fetch models: \(error.localizedDescription)", language: currentLang)
             }
         }
     }
@@ -377,31 +412,5 @@ struct SettingsModelsPaneView: View {
                 statusMessage = error.localizedDescription
             }
         }
-    }
-
-    private func groupedCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            content()
-        }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 8)
-        .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
-    }
-
-    private func toggleRow(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 12.8))
-                Text(subtitle).font(.system(size: 11.2)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Toggle("", isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .tint(Color(hex: palette.accentPrimaryHex))
-        }
-        .padding(.vertical, 5)
     }
 }

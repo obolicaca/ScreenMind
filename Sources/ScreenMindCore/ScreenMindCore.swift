@@ -12,6 +12,10 @@ public enum AppConstants {
     public static let keychainService = "com.screenmind.secrets"
     public static let version = "0.1.0"
     public static let tagline = "所见即所捕获，所捕获即所问答"
+
+    public static func localizedTagline(for language: AppLanguage) -> String {
+        L10n.text("所见即所捕获，所捕获即所问答", "Capture what you see, ask what you capture", language: language)
+    }
 }
 
 // MARK: - Dual Theme System (Apple Monochrome Light & Citrus Frost)
@@ -23,23 +27,37 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     public var id: String { rawValue }
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .appleMonochrome: "苹果极简黑白灰"
-        case .citrusFrost: "柑橘冰霜"
+        case .appleMonochrome: L10n.text("苹果极简黑白灰", "Apple Monochrome", language: language)
+        case .citrusFrost: L10n.text("柑橘冰霜", "Citrus Frost", language: language)
         }
     }
 
     public var iconDisplayName: String {
+        localizedIconDisplayName(for: .zhHans)
+    }
+
+    public func localizedIconDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .appleMonochrome: "叠层折角（G1）"
-        case .citrusFrost: "柑橘双折（S3）"
+        case .appleMonochrome: L10n.text("叠层折角（G1）", "Layered Fold (G1)", language: language)
+        case .citrusFrost: L10n.text("柑橘双折（S3）", "Citrus Fold (S3)", language: language)
         }
     }
 
     public var summary: String {
+        localizedSummary(for: .zhHans)
+    }
+
+    public func localizedSummary(for language: AppLanguage) -> String {
         switch self {
-        case .appleMonochrome: "极净无彩色画廊风，视线完全聚焦内容本身。"
-        case .citrusFrost: "浅杏底托搭配焦糖活力橙，温和明快不刺眼。"
+        case .appleMonochrome:
+            L10n.text("极净无彩色画廊风，视线完全聚焦内容本身。", "Pure monochrome gallery look that keeps full focus on your content.", language: language)
+        case .citrusFrost:
+            L10n.text("浅杏底托搭配焦糖活力橙，温和明快不刺眼。", "Warm apricot canvas paired with crisp caramel citrus accents.", language: language)
         }
     }
 
@@ -163,15 +181,19 @@ public enum HotkeyAction: String, CaseIterable, Codable, Sendable, Identifiable 
     }
 
     public var displayTitle: String {
+        localizedTitle(for: .zhHans)
+    }
+
+    public func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .captureArea: "截图选区与桌面贴图"
-        case .ocrArea: "截图 OCR 与双栏翻译 / 问答"
-        case .recordScreen: "区域 / 全屏屏幕录制"
-        case .clipboardHistory: "唤出超级剪贴板"
-        case .askActiveWindow: "抓取当前活动窗口并问 AI"
-        case .togglePins: "一键显示 / 隐藏全部桌面贴图"
-        case .repeatLastCapture: "重复上次截图区域"
-        case .colorPicker: "屏幕取色器"
+        case .captureArea: L10n.text("截图选区与桌面贴图", "Area Screenshot & Desktop Pin", language: language)
+        case .ocrArea: L10n.text("截图 OCR 与双栏翻译 / 问答", "OCR Capture & Split Translate / AI", language: language)
+        case .recordScreen: L10n.text("区域 / 全屏屏幕录制", "Area / Fullscreen Recording", language: language)
+        case .clipboardHistory: L10n.text("唤出超级剪贴板", "Open Super Clipboard", language: language)
+        case .askActiveWindow: L10n.text("抓取当前活动窗口并问 AI", "Ask AI About Active Window", language: language)
+        case .togglePins: L10n.text("一键显示 / 隐藏全部桌面贴图", "Show / Hide All Desktop Pins", language: language)
+        case .repeatLastCapture: L10n.text("重复上次截图区域", "Repeat Last Capture Region", language: language)
+        case .colorPicker: L10n.text("屏幕取色器", "Screen Color Picker", language: language)
         }
     }
 

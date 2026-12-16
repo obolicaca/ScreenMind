@@ -72,6 +72,7 @@ struct ModuleStubSheetView: View {
     let title: String
     let subtitle: String
     let palette: ThemePalette
+    var language: AppLanguage = .zhHans
     let onOpenSettings: () -> Void
     let onClose: () -> Void
 
@@ -94,16 +95,20 @@ struct ModuleStubSheetView: View {
             Spacer()
 
             HStack {
-                Button("打开偏好设置…", action: onOpenSettings)
-                    .buttonStyle(.bordered)
+                SettingsSecondaryButton(palette: palette, action: onOpenSettings) {
+                    Text(L10n.text("打开偏好设置…", "Open Preferences…", language: language))
+                }
                 Spacer()
-                Button("知道了", action: onClose)
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(hex: palette.accentPrimaryHex))
+                SettingsPrimaryButton(
+                    title: L10n.text("知道了", "OK", language: language),
+                    palette: palette,
+                    action: onClose
+                )
             }
         }
         .padding(20)
         .frame(width: 420, height: 186)
         .background(Color(hex: palette.bgWindowHex))
+        .preferredColorScheme(.light)
     }
 }

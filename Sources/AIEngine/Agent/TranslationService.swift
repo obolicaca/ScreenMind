@@ -9,10 +9,14 @@ public enum TranslationStyle: String, CaseIterable, Codable, Sendable, Identifia
     public var id: String { rawValue }
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .technical: "技术文档 · 精准直白"
-        case .natural: "地道润色 · 自然流畅"
-        case .academic: "学术严谨 · 专业规范"
+        case .technical: L10n.text("技术文档 · 精准直白", "Technical · Accurate & Direct", language: language)
+        case .natural: L10n.text("地道润色 · 自然流畅", "Natural · Idiomatic & Smooth", language: language)
+        case .academic: L10n.text("学术严谨 · 专业规范", "Academic · Formal & Precise", language: language)
         }
     }
 

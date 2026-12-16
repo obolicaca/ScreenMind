@@ -1,4 +1,5 @@
 import Foundation
+import ScreenMindCore
 import ScreenMindStorage
 
 public enum AIProviderKind: String, CaseIterable, Codable, Sendable, Identifiable {
@@ -12,13 +13,20 @@ public enum AIProviderKind: String, CaseIterable, Codable, Sendable, Identifiabl
     public var id: String { rawValue }
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
         case .claude: "Anthropic Claude"
         case .openAI: "OpenAI"
         case .gemini: "Google Gemini"
-        case .openAICompatible: "OpenAI 兼容（LocalProxy / DeepSeek / OpenRouter）"
-        case .ollama: "Ollama 本地离线模型"
-        case .lmStudio: "LM Studio 本地模型"
+        case .openAICompatible:
+            L10n.text("OpenAI 兼容（自定义端点）", "OpenAI Compatible (Custom)", language: language)
+        case .ollama:
+            L10n.text("Ollama 本地离线模型", "Ollama Local Models", language: language)
+        case .lmStudio:
+            L10n.text("LM Studio 本地模型", "LM Studio Local Models", language: language)
         }
     }
 
@@ -238,12 +246,16 @@ public enum WebSearchBackend: String, CaseIterable, Codable, Sendable, Identifia
     public var id: String { rawValue }
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
         case .tavily: "Tavily AI Search"
         case .perplexitySonar: "Perplexity Sonar"
         case .brave: "Brave Search API"
         case .searxng: "SearXNG"
-        case .mcpSearch: "通过已启用的 MCP 搜索"
+        case .mcpSearch: L10n.text("通过已启用的 MCP 搜索", "Via Enabled MCP Servers", language: language)
         }
     }
 

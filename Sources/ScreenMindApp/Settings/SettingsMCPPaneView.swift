@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 
 /// Full MCP Server management tab in Settings (`FR-04.1`):
 /// STDIO & Streamable HTTP add/edit/toggle/delete, live connect/tool count probe,
-/// `mcp.json` import with Keychain secret stripping, and global write-tool confirmation toggle.
+/// `mcp.json` import with Keychain secret stripping, global write-tool confirmation toggle,
+/// unified theme chrome, and full bilingual (`简体中文` / `English`) support.
 struct SettingsMCPPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
@@ -30,30 +31,37 @@ struct SettingsMCPPaneView: View {
         settingsStore.settings.theme.palette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("MCP 工具扩展")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    Text("零依赖原生 JSON-RPC 2.0 客户端，支持 STDIO 与 Streamable HTTP / SSE，Token 自动托管 macOS Keychain。")
-                        .font(.system(size: 11.8))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
+            HStack(alignment: .top, spacing: 10) {
+                SettingsPaneHeader(
+                    icon: "point.3.connected.trianglepath.dotted",
+                    title: L10n.text("MCP 工具扩展", "MCP Tool Extensions", language: lang),
+                    subtitle: L10n.text(
+                        "零依赖原生 JSON-RPC 2.0 客户端，支持 STDIO 与 Streamable HTTP / SSE，Token 自动托管 macOS Keychain。",
+                        "Zero-dependency native JSON-RPC 2.0 client for STDIO & Streamable HTTP/SSE with automatic Keychain token storage.",
+                        language: lang
+                    ),
+                    palette: palette
+                )
+                Spacer(minLength: 6)
                 HStack(spacing: 6) {
-                    Button("导入 mcp.json…") {
+                    SettingsSecondaryButton(palette: palette, action: {
                         importMCPJSONFile()
+                    }) {
+                        Text(L10n.text("导入 mcp.json…", "Import mcp.json…", language: lang))
                     }
-                    .buttonStyle(.bordered)
 
-                    Button("添加服务") {
+                    SettingsPrimaryButton(
+                        title: L10n.text("添加服务", "Add Server", language: lang),
+                        palette: palette
+                    ) {
                         openAddSheet()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(hex: palette.accentPrimaryHex))
                 }
             }
 
@@ -64,7 +72,8 @@ struct SettingsMCPPaneView: View {
                     Text(banner)
                         .font(.system(size: 11.5))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -72,44 +81,37 @@ struct SettingsMCPPaneView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("执行写入 / 修改类 MCP 工具前弹窗确认")
-                            .font(.system(size: 12.8))
-                        Text("只读检索自动执行；写文件、发请求、改状态等副作用操作须经用户确认")
-                            .font(.system(size: 11.2))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $settingsStore.settings.confirmBeforeWriteMCPTool)
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(Color(hex: palette.accentPrimaryHex))
-                }
-                .padding(.vertical, 5)
+            SettingsGroupedCard(palette: palette) {
+                SettingsToggleRow(
+                    title: L10n.text("执行写入 / 修改类 MCP 工具前弹窗确认", "Confirm Before Running Write / Mutating MCP Tools", language: lang),
+                    subtitle: L10n.text("只读检索自动执行；写文件、发请求、改状态等副作用操作须经用户确认", "Read-only queries run automatically; file writes, mutations, and side effects ask first", language: lang),
+                    palette: palette,
+                    isOn: $settingsStore.settings.confirmBeforeWriteMCPTool
+                )
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 8)
-            .background(Color(hex: palette.bgWindowHex))
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("已配置服务器（\(servers.count)）")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .padding(.leading, 4)
+                SettingsSectionLabel(
+                    text: L10n.text("已配置服务器（\(servers.count)）", "Configured Servers (\(servers.count))", language: lang),
+                    palette: palette
+                )
+                .padding(.bottom, 4)
 
                 if servers.isEmpty {
                     VStack(spacing: 6) {
-                        Text("尚未配置任何 MCP 服务器")
+                        Text(L10n.text("尚未配置任何 MCP 服务器", "No MCP Servers Configured", language: lang))
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text("点击右上角「导入 mcp.json…」直接兼容导入 Claude Desktop / Cursor 配置，或手动添加 STDIO / HTTP 服务。")
-                            .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                            .multilineTextAlignment(.center)
+                        Text(
+                            L10n.text(
+                                "点击右上角「导入 mcp.json…」直接兼容导入 Claude Desktop / Cursor 配置，或手动添加 STDIO / HTTP 服务。",
+                                "Click \"Import mcp.json…\" to import Claude Desktop / Cursor configs, or click \"Add Server\" for STDIO / HTTP.",
+                                language: lang
+                            )
+                        )
+                        .font(.system(size: 11.2))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(20)
@@ -117,17 +119,12 @@ struct SettingsMCPPaneView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
                 } else {
-                    VStack(alignment: .leading, spacing: 0) {
+                    SettingsGroupedCard(palette: palette) {
                         ForEach(Array(servers.enumerated()), id: \.element.id) { idx, server in
                             if idx > 0 { Divider() }
                             serverRow(server)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(Color(hex: palette.bgWindowHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
                 }
             }
         }
@@ -153,7 +150,12 @@ struct SettingsMCPPaneView: View {
             .toggleStyle(.switch)
             .controlSize(.mini)
             .tint(Color(hex: palette.accentPrimaryHex))
-            .help(server.isEnabled ? "停用该 MCP 服务" : "启用该 MCP 服务")
+            .darkTooltip(
+                server.isEnabled
+                    ? L10n.text("停用该 MCP 服务", "Disable MCP server", language: lang)
+                    : L10n.text("启用该 MCP 服务", "Enable MCP server", language: lang),
+                edge: .bottom
+            )
 
             Circle()
                 .fill(stateColor(state))
@@ -166,6 +168,7 @@ struct SettingsMCPPaneView: View {
                         .foregroundStyle(server.isEnabled ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
                     Text(server.transport == .stdio ? "STDIO" : "HTTP")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
                         .background(Color(hex: palette.bgCanvasHex))
@@ -178,7 +181,7 @@ struct SettingsMCPPaneView: View {
                 }
                 Text(serverCommandSummary(server))
                     .font(.system(size: 10.6, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(stateDescription(state))
@@ -186,13 +189,14 @@ struct SettingsMCPPaneView: View {
                     .foregroundStyle(stateColor(state))
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            Button(isConnected(state) ? "断开" : "连接") {
+            SettingsSecondaryButton(palette: palette, action: {
                 toggleConnection(for: server, currentlyConnected: isConnected(state))
+            }) {
+                Text(isConnected(state) ? L10n.text("断开", "Disconnect", language: lang) : L10n.text("连接", "Connect", language: lang))
+                    .font(.system(size: 11.2, weight: .medium))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
 
             Button {
                 openEditSheet(for: server)
@@ -200,9 +204,10 @@ struct SettingsMCPPaneView: View {
                 Image(systemName: "pencil")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help("编辑此 MCP 服务器")
+            .darkTooltip(L10n.text("编辑此 MCP 服务器", "Edit MCP Server", language: lang), edge: .bottom)
 
             Button {
                 deleteServer(server)
@@ -210,75 +215,103 @@ struct SettingsMCPPaneView: View {
                 Image(systemName: "trash")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color(hex: palette.statusDangerHex))
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .help("删除此 MCP 服务器")
+            .darkTooltip(L10n.text("删除此 MCP 服务器", "Delete MCP Server", language: lang), edge: .bottom)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
     }
 
     private var serverEditorSheet: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(editingServerOriginal == nil ? "添加 MCP 工具服务器" : "编辑 MCP 工具服务器")
-                .font(.system(size: 14.5, weight: .semibold))
+            Text(
+                editingServerOriginal == nil
+                    ? L10n.text("添加 MCP 工具服务器", "Add MCP Tool Server", language: lang)
+                    : L10n.text("编辑 MCP 工具服务器", "Edit MCP Tool Server", language: lang)
+            )
+            .font(.system(size: 14.5, weight: .semibold))
+            .foregroundStyle(Color(hex: palette.textPrimaryHex))
 
-            Picker("传输协议", selection: $draftTransport) {
-                Text("本地子进程 (STDIO)").tag(MCPTransportKind.stdio)
-                Text("远程 HTTP / SSE (Streamable HTTP)").tag(MCPTransportKind.streamableHTTP)
-            }
-            .pickerStyle(.segmented)
+            SettingsSegmentedControl(
+                options: [
+                    .init(value: MCPTransportKind.stdio, title: L10n.text("本地子进程 (STDIO)", "Local Process (STDIO)", language: lang)),
+                    .init(value: MCPTransportKind.streamableHTTP, title: L10n.text("远程 HTTP / SSE", "Remote HTTP / SSE", language: lang))
+                ],
+                selection: $draftTransport,
+                palette: palette,
+                expandsFullWidth: true
+            )
 
-            TextField("服务器名称（如 filesystem / github）", text: $draftName)
+            TextField(L10n.text("服务器名称（如 filesystem / github）", "Server name (e.g. filesystem / github)", language: lang), text: $draftName)
                 .textFieldStyle(.roundedBorder)
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
 
             if draftTransport == .stdio {
-                TextField("可执行命令（如 npx / python3 / /usr/local/bin/...）", text: $draftCommandOrURL)
+                TextField(L10n.text("可执行命令（如 npx / python3 / /usr/local/bin/...）", "Executable command (e.g. npx / python3)", language: lang), text: $draftCommandOrURL)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
-                TextField("命令参数（空格分隔）", text: $draftArgs)
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                TextField(L10n.text("命令参数（空格分隔）", "Arguments (space-separated)", language: lang), text: $draftArgs)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
-                TextField("可选敏感环境变量名（如 GITHUB_TOKEN）", text: $draftSecretKeyName)
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                TextField(L10n.text("可选敏感环境变量名（如 GITHUB_TOKEN）", "Optional secret env var name (e.g. GITHUB_TOKEN)", language: lang), text: $draftSecretKeyName)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 SecureField(
-                    editingServerOriginal == nil ? "可选敏感环境变量值（存入 Keychain）" : "留空保留现有 Keychain 凭据，输入则覆盖",
+                    editingServerOriginal == nil
+                        ? L10n.text("可选敏感环境变量值（存入 Keychain）", "Optional secret env value (stored in Keychain)", language: lang)
+                        : L10n.text("留空保留现有 Keychain 凭据，输入则覆盖", "Leave blank to keep existing Keychain secret", language: lang),
                     text: $draftSecretValue
                 )
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
             } else {
-                TextField("服务 Endpoint URL（如 https://mcp.example.com/mcp）", text: $draftCommandOrURL)
+                TextField(L10n.text("服务 Endpoint URL（如 https://mcp.example.com/mcp）", "Endpoint URL (e.g. https://mcp.example.com/mcp)", language: lang), text: $draftCommandOrURL)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
-                TextField("可选鉴权 Header 名（默认 Authorization）", text: $draftSecretKeyName)
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                TextField(L10n.text("可选鉴权 Header 名（默认 Authorization）", "Optional auth header name (default Authorization)", language: lang), text: $draftSecretKeyName)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 SecureField(
-                    editingServerOriginal == nil ? "可选鉴权 Token / Header 值（存入 Keychain）" : "留空保留现有 Keychain 凭据，输入则覆盖",
+                    editingServerOriginal == nil
+                        ? L10n.text("可选鉴权 Token / Header 值（存入 Keychain）", "Optional auth token / header value (stored in Keychain)", language: lang)
+                        : L10n.text("留空保留现有 Keychain 凭据，输入则覆盖", "Leave blank to keep existing Keychain secret", language: lang),
                     text: $draftSecretValue
                 )
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
             }
 
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
-                Button("取消") { showServerSheet = false }
-                    .buttonStyle(.bordered)
-                Button(editingServerOriginal == nil ? "保存服务器" : "更新服务器") {
+                SettingsSecondaryButton(palette: palette, action: {
+                    showServerSheet = false
+                }) {
+                    Text(L10n.text("取消", "Cancel", language: lang))
+                }
+                SettingsPrimaryButton(
+                    title: editingServerOriginal == nil
+                        ? L10n.text("保存服务器", "Save Server", language: lang)
+                        : L10n.text("更新服务器", "Update Server", language: lang),
+                    palette: palette,
+                    disabled: draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || draftCommandOrURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) {
                     saveServerFromDraft()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(hex: palette.accentPrimaryHex))
-                .disabled(
-                    draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || draftCommandOrURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                )
             }
         }
         .padding(18)
         .frame(width: 440)
+        .background(Color(hex: palette.bgWindowHex))
+        .preferredColorScheme(.light)
     }
 
     // MARK: - Actions
@@ -290,7 +323,7 @@ struct SettingsMCPPaneView: View {
         } catch {
             AppLogger.ai.error("Failed reloading MCP servers: \(error.localizedDescription, privacy: .public)")
             isErrorBanner = true
-            statusBanner = "加载 MCP 配置失败：\(error.localizedDescription)"
+            statusBanner = L10n.text("加载 MCP 配置失败：\(error.localizedDescription)", "Failed loading MCP config: \(error.localizedDescription)", language: lang)
         }
     }
 
@@ -321,6 +354,7 @@ struct SettingsMCPPaneView: View {
     private func toggleServerEnabled(_ server: MCPServerConfig, isEnabled: Bool) {
         var updated = server
         updated.isEnabled = isEnabled
+        let currentLang = lang
         Task {
             do {
                 try await coordinator.aiService.mcpManager.upsertServer(updated)
@@ -334,12 +368,13 @@ struct SettingsMCPPaneView: View {
             } catch {
                 AppLogger.ai.error("Failed toggling MCP server \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 isErrorBanner = true
-                statusBanner = "切换服务器状态失败：\(error.localizedDescription)"
+                statusBanner = L10n.text("切换服务器状态失败：\(error.localizedDescription)", "Failed toggling server: \(error.localizedDescription)", language: currentLang)
             }
         }
     }
 
     private func toggleConnection(for server: MCPServerConfig, currentlyConnected: Bool) {
+        let currentLang = lang
         Task {
             if currentlyConnected {
                 await coordinator.aiService.mcpManager.disconnect(serverName: server.name)
@@ -347,10 +382,18 @@ struct SettingsMCPPaneView: View {
                 do {
                     let tools = try await coordinator.aiService.mcpManager.connect(serverName: server.name)
                     isErrorBanner = false
-                    statusBanner = "「\(server.name)」连接成功，发现 \(tools.count) 个工具。"
+                    statusBanner = L10n.text(
+                        "「\(server.name)」连接成功，发现 \(tools.count) 个工具。",
+                        "Connected to \"\(server.name)\" — discovered \(tools.count) tools.",
+                        language: currentLang
+                    )
                 } catch {
                     isErrorBanner = true
-                    statusBanner = "「\(server.name)」连接失败：\(error.localizedDescription)"
+                    statusBanner = L10n.text(
+                        "「\(server.name)」连接失败：\(error.localizedDescription)",
+                        "Connection to \"\(server.name)\" failed: \(error.localizedDescription)",
+                        language: currentLang
+                    )
                 }
             }
             states = await coordinator.aiService.mcpManager.allConnectionStates()
@@ -358,17 +401,18 @@ struct SettingsMCPPaneView: View {
     }
 
     private func deleteServer(_ server: MCPServerConfig) {
+        let currentLang = lang
         Task {
             do {
                 try await coordinator.aiService.mcpManager.removeServer(named: server.name)
                 settingsStore.settings.enabledMCPServerNames.removeAll { $0 == server.name }
                 await reloadServers()
                 isErrorBanner = false
-                statusBanner = "已删除 MCP 服务器「\(server.name)」。"
+                statusBanner = L10n.text("已删除 MCP 服务器「\(server.name)」。", "Removed MCP server \"\(server.name)\".", language: currentLang)
             } catch {
                 AppLogger.ai.error("Failed deleting MCP server \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 isErrorBanner = true
-                statusBanner = "删除失败：\(error.localizedDescription)"
+                statusBanner = L10n.text("删除失败：\(error.localizedDescription)", "Delete failed: \(error.localizedDescription)", language: currentLang)
             }
         }
     }
@@ -378,6 +422,7 @@ struct SettingsMCPPaneView: View {
         let cmdOrURL = draftCommandOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let parsedArgs = draftArgs.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let original = editingServerOriginal
+        let currentLang = lang
 
         var secretEnvKeys = original?.secretEnvKeys ?? []
         var secretHeaderKeys = original?.secretHeaderKeys ?? []
@@ -429,18 +474,21 @@ struct SettingsMCPPaneView: View {
                 )
                 await reloadServers()
                 isErrorBanner = false
-                statusBanner = original == nil ? "已保存 MCP 服务器「\(name)」。" : "已更新 MCP 服务器「\(name)」。"
+                statusBanner = original == nil
+                    ? L10n.text("已保存 MCP 服务器「\(name)」。", "Saved MCP server \"\(name)\".", language: currentLang)
+                    : L10n.text("已更新 MCP 服务器「\(name)」。", "Updated MCP server \"\(name)\".", language: currentLang)
             } catch {
                 AppLogger.ai.error("Failed saving MCP server \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 isErrorBanner = true
-                statusBanner = "保存失败（含 Keychain 写入检查）：\(error.localizedDescription)"
+                statusBanner = L10n.text("保存失败（含 Keychain 写入检查）：\(error.localizedDescription)", "Save failed (including Keychain check): \(error.localizedDescription)", language: currentLang)
             }
         }
     }
 
     private func importMCPJSONFile() {
+        let currentLang = lang
         let panel = NSOpenPanel()
-        panel.title = "选择标准 mcp.json 配置文件"
+        panel.title = L10n.text("选择标准 mcp.json 配置文件", "Choose Standard mcp.json File", language: currentLang)
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -453,11 +501,15 @@ struct SettingsMCPPaneView: View {
                 let secretCount = imported.reduce(0) { $0 + $1.secretEnvKeys.count + $1.secretHeaderKeys.count }
                 await reloadServers()
                 isErrorBanner = false
-                statusBanner = "已导入 \(imported.count) 个 MCP 服务器（\(secretCount) 项敏感凭据已自动剥离并转存至 Keychain）。"
+                statusBanner = L10n.text(
+                    "已导入 \(imported.count) 个 MCP 服务器（\(secretCount) 项敏感凭据已自动剥离并转存至 Keychain）。",
+                    "Imported \(imported.count) MCP servers (\(secretCount) secrets moved into macOS Keychain).",
+                    language: currentLang
+                )
             } catch {
                 AppLogger.ai.error("Failed importing mcp.json: \(error.localizedDescription, privacy: .public)")
                 isErrorBanner = true
-                statusBanner = "导入失败：\(error.localizedDescription)"
+                statusBanner = L10n.text("导入失败：\(error.localizedDescription)", "Import failed: \(error.localizedDescription)", language: currentLang)
             }
         }
     }
@@ -484,10 +536,10 @@ struct SettingsMCPPaneView: View {
 
     private func stateDescription(_ state: MCPServerConnectionState) -> String {
         switch state {
-        case .disconnected: "未连接"
-        case .connecting: "正在连接…"
-        case let .connected(count): "已连接 · \(count) 个工具"
-        case let .failed(msg): "失败：\(msg)"
+        case .disconnected: L10n.text("未连接", "Disconnected", language: lang)
+        case .connecting: L10n.text("正在连接…", "Connecting…", language: lang)
+        case let .connected(count): L10n.text("已连接 · \(count) 个工具", "Connected · \(count) tools", language: lang)
+        case let .failed(msg): L10n.text("失败：\(msg)", "Failed: \(msg)", language: lang)
         }
     }
 }
