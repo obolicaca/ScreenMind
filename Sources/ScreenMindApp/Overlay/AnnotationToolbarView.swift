@@ -140,30 +140,38 @@ struct AnnotationToolbarView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     .frame(width: 26, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .darkTooltip("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)", edge: .top)
 
-            Menu {
-                Button("一键存至默认路径 (\(defaultSaveDisplayPath))") {
-                    onSave(.defaultDirectory)
-                }
-                Button("自选路径另存为… (⇧⌘S)") {
-                    onSave(.askEveryTime)
-                }
+            Rectangle()
+                .fill(Color.black.opacity(0.14))
+                .frame(width: 1, height: 14)
+
+            Button {
+                presentSaveModeMenu()
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .frame(width: 14, height: 28)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .frame(width: 18, height: 28)
+                    .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .buttonStyle(.plain)
             .darkTooltip("切换本次保存方式", edge: .top)
         }
-        .background(Color.black.opacity(0.03))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(Color.black.opacity(0.05))
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private func presentSaveModeMenu() {
+        let onSaveAction = onSave
+        let items: [(title: String, action: () -> Void)] = [
+            ("一键存至默认路径 (\(defaultSaveDisplayPath))", { onSaveAction(.defaultDirectory) }),
+            ("自选路径另存为… (⇧⌘S)", { onSaveAction(.askEveryTime) })
+        ]
+        ToolbarPopupMenuHelper.popUp(items: items)
     }
 
     private func toolButton(_ tool: AnnotationToolKind, symbol: String, help: String) -> some View {
@@ -205,5 +213,40 @@ struct AnnotationToolbarView: View {
             .fill(Color.black.opacity(0.10))
             .frame(width: 1, height: 18)
             .padding(.horizontal, 2)
+    }
+}
+
+/// Lightweight AppKit `NSMenu` popup helper so split-button chevrons on non-activating floating panels
+/// render via plain SwiftUI `Button`s at 100% crisp contrast (never dimmed by `NSPopUpButton`).
+@MainActor
+final class ToolbarPopupMenuHelper: NSObject {
+    private static var activeHelper: ToolbarPopupMenuHelper?
+    private var actions: [Int: () -> Void] = [:]
+
+    static func popUp(items: [(title: String, action: () -> Void)], separatorIndices: Set<Int> = []) {
+        let helper = ToolbarPopupMenuHelper()
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        for (index, entry) in items.enumerated() {
+            if separatorIndices.contains(index) {
+                menu.addItem(.separator())
+            }
+            let item = NSMenuItem(title: entry.title, action: #selector(handleMenuItem(_:)), keyEquivalent: "")
+            item.target = helper
+            item.tag = index
+            item.isEnabled = true
+            helper.actions[index] = entry.action
+            menu.addItem(item)
+        }
+
+        activeHelper = helper
+        let location = NSEvent.mouseLocation
+        menu.popUp(positioning: nil, at: NSPoint(x: location.x - 16, y: location.y - 14), in: nil)
+        activeHelper = nil
+    }
+
+    @objc private func handleMenuItem(_ sender: NSMenuItem) {
+        actions[sender.tag]?()
     }
 }

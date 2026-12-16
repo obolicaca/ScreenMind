@@ -624,31 +624,32 @@ struct RecordingExportPaneView: View {
                         .fill(Color.white.opacity(0.22))
                         .frame(width: 1, height: 20)
 
-                    Menu {
-                        Button(L10n.text("一键存至默认路径", "Save to Default Folder", language: lang)) {
-                            viewModel.exportToDisk(overrideMode: .defaultDirectory)
-                        }
-                        Button(L10n.text("自选路径保存…（弹出保存窗口）", "Save As… (Choose Location)", language: lang)) {
-                            viewModel.exportToDisk(overrideMode: .askEveryTime)
-                        }
-                        Divider()
-                        Button(L10n.text("更改默认录屏目录…", "Change Default Folder…", language: lang)) {
-                            coordinator.pickCustomDirectory(for: .recording)
-                        }
-                        Button(L10n.text("在偏好设置中配置导出策略…", "Export Preferences…", language: lang)) {
-                            coordinator.openSettings(tab: .capture)
-                        }
+                    Button {
+                        ToolbarPopupMenuHelper.popUp(
+                            items: [
+                                (L10n.text("一键存至默认路径", "Save to Default Folder", language: lang), {
+                                    viewModel.exportToDisk(overrideMode: .defaultDirectory)
+                                }),
+                                (L10n.text("自选路径保存…（弹出保存窗口）", "Save As… (Choose Location)", language: lang), {
+                                    viewModel.exportToDisk(overrideMode: .askEveryTime)
+                                }),
+                                (L10n.text("更改默认录屏目录…", "Change Default Folder…", language: lang), {
+                                    coordinator.pickCustomDirectory(for: .recording)
+                                }),
+                                (L10n.text("在偏好设置中配置导出策略…", "Export Preferences…", language: lang), {
+                                    coordinator.openSettings(tab: .capture)
+                                })
+                            ],
+                            separatorIndices: [2]
+                        )
                     } label: {
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 28, height: 36)
+                            .frame(width: 30, height: 36)
                             .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .environment(\.colorScheme, .dark)
-                    .fixedSize()
+                    .buttonStyle(.plain)
                     .disabled(viewModel.isExporting)
                 }
                 .frame(maxWidth: .infinity)
