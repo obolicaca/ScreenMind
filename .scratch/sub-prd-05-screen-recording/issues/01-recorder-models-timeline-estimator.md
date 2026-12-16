@@ -1,6 +1,6 @@
 # Ticket 01: RecorderEngine 框架配置、领域模型、多段剪辑时间轴与体积预估器
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-05-screen-recording/spec.md
 Blocked by: none
 

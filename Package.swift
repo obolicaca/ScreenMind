@@ -80,7 +80,19 @@ let package = Package(
         ),
         .target(
             name: "RecorderEngine",
-            dependencies: ["ScreenMindCore"]
+            dependencies: ["ScreenMindCore"],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreImage"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("ScreenCaptureKit"),
+                .linkedFramework("UniformTypeIdentifiers"),
+                .linkedFramework("VideoToolbox")
+            ]
         ),
         .executableTarget(
             name: "ScreenMindApp",
@@ -119,6 +131,10 @@ let package = Package(
         .testTarget(
             name: "ClipboardEngineTests",
             dependencies: ["ClipboardEngine", "ScreenMindCore", "ScreenMindStorage", "OCREngine"]
+        ),
+        .testTarget(
+            name: "RecorderEngineTests",
+            dependencies: ["RecorderEngine", "ScreenMindCore"]
         )
     ]
 )

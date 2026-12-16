@@ -2,95 +2,66 @@ import CoreGraphics
 import Foundation
 import ScreenMindCore
 
-public enum RecordingFormat: String, CaseIterable, Codable, Sendable {
-    case mp4H264 = "mp4_h264"
-    case mp4HEVC = "mp4_hevc"
-    case mov
-    case webm
-    case gif
-}
-
-public enum RecordingRegionMode: Equatable, Sendable {
-    case fullScreen
-    case customRect(CGRect)
-}
-
-public struct RecordingOptions: Equatable, Sendable {
-    public var region: RecordingRegionMode
-    public var framesPerSecond: Int
-    public var captureSystemAudio: Bool
-    public var captureMicrophone: Bool
-    public var showClickRipple: Bool
-    public var showKeystrokeHUD: Bool
-
-    public init(
-        region: RecordingRegionMode = .fullScreen,
-        framesPerSecond: Int = 60,
-        captureSystemAudio: Bool = true,
-        captureMicrophone: Bool = false,
-        showClickRipple: Bool = true,
-        showKeystrokeHUD: Bool = true
-    ) {
-        self.region = region
-        self.framesPerSecond = framesPerSecond
-        self.captureSystemAudio = captureSystemAudio
-        self.captureMicrophone = captureMicrophone
-        self.showClickRipple = showClickRipple
-        self.showKeystrokeHUD = showKeystrokeHUD
-    }
-}
-
-public struct TimelineSegment: Identifiable, Equatable, Sendable {
-    public let id: UUID
-    public var startSeconds: Double
-    public var endSeconds: Double
-    public var isKept: Bool
-
-    public init(id: UUID = UUID(), startSeconds: Double, endSeconds: Double, isKept: Bool = true) {
-        self.id = id
-        self.startSeconds = startSeconds
-        self.endSeconds = endSeconds
-        self.isKept = isKept
-    }
-}
-
-public protocol RecordingManaging: Sendable {
-    func startRecording(options: RecordingOptions) async throws
-    func pauseRecording() async
-    func resumeRecording() async
-    func stopRecording() async throws -> URL?
-    func exportClip(segments: [TimelineSegment], format: RecordingFormat, destinationURL: URL) async throws -> URL
-    func trashExportedFile(at url: URL) async throws
-    func discardCurrentRecording() async
-}
-
-/// Skeleton adapter for Sub-PRD 05 (`RecorderEngine`).
-/// ScreenCaptureKit streaming, VideoToolbox MP4/HEVC, GIF encoding, and multi-segment stitching will be filled in Phase 5 (M4).
+/// High-leverage facade actor for Sub-PRD 05 (`RecorderEngine`).
+/// Ticket 02 fills in live `ScreenCaptureRecorder` capture and Ticket 03 fills in `ClipExporter` / `GIFEncoder`.
 public actor RecorderService: RecordingManaging {
-    public private(set) var isRecording: Bool = false
+    public private(set) var state: RecordingSessionState = .idle
+    private var telemetrySubscribers: [UUID: AsyncStream<RecordingTelemetry>.Continuation] = [:]
 
     public init() {}
 
-    public func startRecording(options: RecordingOptions) async throws {
-        isRecording = true
-        NSLog("[ScreenMind][RecorderEngine] Reserved seam: startRecording(fps=%d)", options.framesPerSecond)
+    public func currentState() async -> RecordingSessionState {
+        state
     }
 
-    public func pauseRecording() async {}
+    public func telemetryStream() async -> AsyncStream<RecordingTelemetry> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            telemetrySubscribers[id] = continuation
+            continuation.onTermination = { [weak self] _ in
+                Task { await self?.removeSubscriber(id) }
+            }
+        }
+    }
 
-    public func resumeRecording() async {}
+    private func removeSubscriber(_ id: UUID) {
+        telemetrySubscribers.removeValue(forKey: id)
+    }
 
-    public func stopRecording() async throws -> URL? {
-        isRecording = false
+    public func startRecording(options: RecordingOptions) async throws {
+        state = .recording
+        AppLogger.recorder.info("RecorderService startRecording(fps=\(options.framesPerSecond))")
+    }
+
+    public func pauseRecording() async {
+        guard state == .recording else { return }
+        state = .paused
+    }
+
+    public func resumeRecording() async {
+        guard state == .paused else { return }
+        state = .recording
+    }
+
+    public func stopRecording() async throws -> RecordedClipInfo? {
+        state = .idle
         return nil
     }
 
     public func exportClip(
-        segments: [TimelineSegment],
-        format: RecordingFormat,
-        destinationURL: URL
-    ) async throws -> URL {
-        destinationURL
+        request: ClipExportRequest,
+        onProgress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> ClipExportResult {
+        onProgress?(1.0)
+        throw ScreenMindError.unsupportedOperation("Exporter pending Ticket 03")
+    }
+
+    public func extractFrame(
+        from sourceURL: URL,
+        atSeconds seconds: Double,
+        beautify: FrameBeautifyOptions? = nil
+    ) async throws -> CGImage {
+        throw ScreenMindError.unsupportedOperation("Frame extractor pending Ticket 03")
     }
 
     public func trashExportedFile(at url: URL) async throws {
@@ -100,6 +71,6 @@ public actor RecorderService: RecordingManaging {
     }
 
     public func discardCurrentRecording() async {
-        isRecording = false
+        state = .idle
     }
 }
