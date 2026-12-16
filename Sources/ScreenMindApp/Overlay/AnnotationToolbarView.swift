@@ -42,7 +42,7 @@ struct AnnotationToolbarView: View {
             toolButton(.highlighter, symbol: "highlighter", help: "荧光记号笔")
             toolButton(.gaussianBlur, symbol: "aqi.medium", help: "高斯模糊隐私打码")
             toolButton(.stepCounter, symbol: "1.circle", help: "步骤序号标 (①②③)")
-            toolButton(.text, symbol: "textformat", help: "原地文字标注")
+            serifTextToolButton
             toolButton(.eraser, symbol: "eraser", help: "橡皮擦（局部擦除 / 整条擦除）")
 
             toolbarDivider
@@ -130,7 +130,7 @@ struct AnnotationToolbarView: View {
         return completeActionPinAndCopy ? "完成：同时贴图置顶 + 复制到剪贴板 (↵)" : "完成：复制到剪贴板 (↵)"
     }
 
-    /// Dual-mode local save button (`⌘S` default mode + `▾` instant choice between default path and `NSSavePanel`).
+    /// Dual-mode local save button (`⌘S` default mode + compact `▾` instant choice, pure borderless matching sibling icons).
     private var dualModeSaveControl: some View {
         HStack(spacing: 0) {
             Button {
@@ -139,30 +139,40 @@ struct AnnotationToolbarView: View {
                 Image(systemName: "square.and.arrow.down")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(width: 26, height: 28)
+                    .frame(width: 24, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .darkTooltip("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)", edge: .top)
 
-            Rectangle()
-                .fill(Color.black.opacity(0.14))
-                .frame(width: 1, height: 14)
-
             Button {
                 presentSaveModeMenu()
             } label: {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(width: 18, height: 28)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.72))
+                    .frame(width: 13, height: 28)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .darkTooltip("切换本次保存方式", edge: .top)
         }
-        .background(Color.black.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private var serifTextToolButton: some View {
+        let isActive = editorState.activeTool == .text
+        return Button {
+            editorState.selectTool(.text)
+        } label: {
+            Text("T")
+                .font(.system(size: 15.5, weight: isActive ? .semibold : .regular, design: .serif))
+                .foregroundStyle(isActive ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex))
+                .frame(width: 28, height: 28)
+                .background(isActive ? Color(hex: palette.accentSoftHex) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .darkTooltip("原地文字标注", edge: .top)
     }
 
     private func presentSaveModeMenu() {
