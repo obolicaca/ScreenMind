@@ -96,17 +96,27 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
             editor.beginInlineText(at: canvasPoint, existingElement: nil)
         }
 
-        let fieldX = canvasOriginInHost.x + origin.x
-        let fieldY = canvasOriginInHost.y + origin.y
-        let maxW = max(120, canvasSize.width - origin.x - 8)
+        let fieldX = canvasOriginInHost.x + origin.x - 4
+        let fieldY = canvasOriginInHost.y + origin.y - 4
+        let maxW = max(120, canvasSize.width - origin.x - 4)
         self.inlineTextMaxWidth = maxW
 
         let field = NSTextField(
-            frame: CGRect(x: fieldX, y: fieldY, width: min(260, maxW), height: max(28, editor.style.fontSize * 1.45 + 10))
+            frame: CGRect(x: fieldX, y: fieldY, width: min(240, maxW), height: max(24, ceil(editor.style.fontSize * 1.25) + 8))
         )
+        let centeredCell = VerticallyCenteredTextFieldCell(textCell: initialText)
+        centeredCell.isEditable = true
+        centeredCell.isSelectable = true
+        centeredCell.isScrollable = true
+        centeredCell.wraps = false
+        centeredCell.usesSingleLineMode = true
+        centeredCell.isBordered = false
+        centeredCell.drawsBackground = true
+        centeredCell.backgroundColor = NSColor.white.withAlphaComponent(0.15)
+        centeredCell.placeholderString = "输入标注文字…"
+        field.cell = centeredCell
         field.allowsEditingTextAttributes = true
         field.stringValue = initialText
-        field.placeholderString = "输入标注文字…"
         field.backgroundColor = NSColor.white.withAlphaComponent(0.15)
         field.drawsBackground = true
         field.isBordered = false
@@ -155,13 +165,18 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
             field.attributedStringValue = NSAttributedString(string: field.stringValue, attributes: attrs)
         }
 
-        // Resize field frame cleanly to fit updated font size & content without clipping
+        // Resize field frame tightly around actual glyph metrics (4pt symmetric vertical & horizontal padding)
         let sample = field.stringValue.isEmpty ? "输入标注文字…" : field.stringValue
         let measured = NSAttributedString(string: sample, attributes: attrs).size()
         var frame = field.frame
-        frame.size.height = max(28, ceil(max(measured.height, style.fontSize * 1.35)) + 10)
-        frame.size.width = min(inlineTextMaxWidth, max(160, ceil(measured.width) + 28))
+        frame.size.height = max(24, ceil(measured.height) + 8)
+        frame.size.width = min(inlineTextMaxWidth, max(120, ceil(measured.width) + 20))
         field.frame = frame
+        if let textView = field.currentEditor() as? NSTextView,
+           let cell = field.cell as? VerticallyCenteredTextFieldCell {
+            let target = cell.drawingRect(forBounds: field.bounds)
+            textView.superview?.frame = target
+        }
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -174,11 +189,16 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
                 includeShadow: false
             )
             textView.typingAttributes = attrs
-            let measured = NSAttributedString(string: field.stringValue.isEmpty ? " " : field.stringValue, attributes: attrs).size()
+            let sample = field.stringValue.isEmpty ? "输入标注文字…" : field.stringValue
+            let measured = NSAttributedString(string: sample, attributes: attrs).size()
             var frame = field.frame
-            frame.size.width = min(inlineTextMaxWidth, max(160, ceil(measured.width) + 28))
-            frame.size.height = max(frame.size.height, ceil(measured.height) + 10)
+            frame.size.width = min(inlineTextMaxWidth, max(120, ceil(measured.width) + 20))
+            frame.size.height = max(24, ceil(measured.height) + 8)
             field.frame = frame
+            if let cell = field.cell as? VerticallyCenteredTextFieldCell {
+                let target = cell.drawingRect(forBounds: field.bounds)
+                textView.superview?.frame = target
+            }
         }
     }
 
@@ -535,5 +555,65 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         }
         ctx.strokeEllipse(in: ring)
         ctx.restoreGState()
+    }
+}
+
+/// Vertically centers single-line text and the active field editor inside inline `NSTextField`
+/// so there is never an asymmetric blank gap below the text.
+private final class VerticallyCenteredTextFieldCell: NSTextFieldCell {
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        let insetRect = NSRect(
+            x: rect.minX + 4,
+            y: rect.minY,
+            width: max(1, rect.width - 8),
+            height: rect.height
+        )
+        let textHeight: CGFloat
+        if !stringValue.isEmpty {
+            textHeight = ceil(attributedStringValue.size().height)
+        } else if let font = self.font {
+            textHeight = ceil(NSAttributedString(string: "中A", attributes: [.font: font]).size().height)
+        } else {
+            textHeight = insetRect.height
+        }
+        let offsetY = max(0, floor((insetRect.height - textHeight) / 2.0))
+        return NSRect(
+            x: insetRect.minX,
+            y: insetRect.minY + offsetY,
+            width: insetRect.width,
+            height: min(insetRect.height, textHeight + 1)
+        )
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        drawingRect(forBounds: rect)
+    }
+
+    override func edit(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        event: NSEvent?
+    ) {
+        super.edit(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect,
+        in controlView: NSView,
+        editor textObj: NSText,
+        delegate: Any?,
+        start selStart: Int,
+        length selLength: Int
+    ) {
+        super.select(
+            withFrame: drawingRect(forBounds: rect),
+            in: controlView,
+            editor: textObj,
+            delegate: delegate,
+            start: selStart,
+            length: selLength
+        )
     }
 }

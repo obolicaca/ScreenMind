@@ -42,6 +42,7 @@ final class AnnotationEditorState: ObservableObject {
 
     func selectTool(_ tool: AnnotationToolKind) {
         commitInlineTextIfNeeded()
+        ToolbarPopupMenuHelper.dismiss()
         colorPopoverVisible = false
         hoverWholeEraseElementID = nil
 
@@ -58,6 +59,7 @@ final class AnnotationEditorState: ObservableObject {
 
     func deactivateTool() {
         commitInlineTextIfNeeded()
+        ToolbarPopupMenuHelper.dismiss()
         activeTool = nil
         isPropertyBarExpanded = false
         colorPopoverVisible = false

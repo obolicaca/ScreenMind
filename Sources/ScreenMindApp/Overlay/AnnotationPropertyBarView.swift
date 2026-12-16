@@ -339,19 +339,20 @@ struct AnnotationPropertyBarView: View {
         let current = editorState.style.textStyle.fontFamily
         let entries = AnnotationFontFamily.allCases.map { family in
             let previewFont = family.resolvedBaseFont(size: 13, preferBold: false)
-            let attrTitle = NSAttributedString(
-                string: family.displayName,
-                attributes: [.font: previewFont]
-            )
             return ToolbarPopupMenuHelper.MenuEntry(
                 title: family.displayName,
-                attributedTitle: attrTitle,
+                previewFont: previewFont,
                 isSelected: family == current
             ) { [editorState] in
                 editorState.updateStyle { $0.textStyle.fontFamily = family }
             }
         }
-        ToolbarPopupMenuHelper.popUp(entries: entries, separatorIndices: [1, 7])
+        ToolbarPopupMenuHelper.popUp(
+            entries: entries,
+            separatorIndices: [1, 7],
+            menuID: "fontFamily",
+            palette: palette
+        )
     }
 
     private static let fontSizePresets: [Int] = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 64]
@@ -431,7 +432,7 @@ struct AnnotationPropertyBarView: View {
                 editorState.updateStyle { $0.fontSize = CGFloat(pt) }
             }
         }
-        ToolbarPopupMenuHelper.popUp(entries: entries)
+        ToolbarPopupMenuHelper.popUp(entries: entries, menuID: "fontSize", palette: palette)
     }
 
     private var textFormattingSegment: some View {
@@ -661,6 +662,8 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
     final class ScrollCatcherNSView: NSView {
         var onScroll: ((CGFloat, Bool, Bool) -> Void)?
 
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         override func scrollWheel(with event: NSEvent) {
             onScroll?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, event.momentumPhase != [])
         }
@@ -687,6 +690,8 @@ private struct ScrollWheelOverlayPassthrough: NSViewRepresentable {
     final class InteractiveSizePillNSView: NSView {
         var onScroll: ((CGFloat, Bool, Bool) -> Void)?
         var onClick: (() -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func scrollWheel(with event: NSEvent) {
             onScroll?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, event.momentumPhase != [])

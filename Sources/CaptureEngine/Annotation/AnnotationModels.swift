@@ -423,8 +423,8 @@ public struct AnnotationElement: Identifiable, Equatable, Sendable {
                 includeShadow: false
             )
             let measured = NSAttributedString(string: content.isEmpty ? " " : content, attributes: attrs).size()
-            let estW = max(fontSize * 1.4, ceil(measured.width) + 6)
-            let estH = max(fontSize * 1.3, ceil(measured.height) + 4)
+            let estW = max(fontSize * 0.8, ceil(measured.width))
+            let estH = max(fontSize * 1.05, ceil(measured.height))
             return CGRect(x: origin.x, y: origin.y, width: estW, height: estH)
         }
     }

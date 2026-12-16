@@ -181,7 +181,7 @@ struct AnnotationToolbarView: View {
             ("一键存至默认路径 (\(defaultSaveDisplayPath))", { onSaveAction(.defaultDirectory) }),
             ("自选路径另存为… (⇧⌘S)", { onSaveAction(.askEveryTime) })
         ]
-        ToolbarPopupMenuHelper.popUp(items: items)
+        ToolbarPopupMenuHelper.popUp(items: items, menuID: "saveMode", palette: palette)
     }
 
     private func toolButton(_ tool: AnnotationToolKind, symbol: String, help: String) -> some View {
@@ -226,67 +226,246 @@ struct AnnotationToolbarView: View {
     }
 }
 
-/// Lightweight AppKit `NSMenu` popup helper so split-button chevrons on non-activating floating panels
-/// render via plain SwiftUI `Button`s at 100% crisp contrast (never dimmed by `NSPopUpButton`).
+/// High-level (`screenSaver + 10`) non-activating floating dropdown menu rendered via a crisp `NSPanel`.
+/// Why not `NSMenu.popUp`? Because `SelectionOverlayPanel` lives at `.screenSaver` (1000) and
+/// `FloatingToolbarPanel` at `.screenSaver + 2` (1002), whereas AppKit's `NSMenu` renders at `.popUpMenu` (101) —
+/// completely invisible behind full-screen screenshot overlays!
 @MainActor
-final class ToolbarPopupMenuHelper: NSObject {
-    struct MenuEntry {
+final class ToolbarPopupMenuHelper {
+    struct MenuEntry: Identifiable {
+        let id: Int
         let title: String
-        let attributedTitle: NSAttributedString?
+        let previewFont: NSFont?
         let isSelected: Bool
         let action: () -> Void
 
         init(
+            id: Int = 0,
             title: String,
-            attributedTitle: NSAttributedString? = nil,
+            previewFont: NSFont? = nil,
             isSelected: Bool = false,
             action: @escaping () -> Void
         ) {
+            self.id = id
             self.title = title
-            self.attributedTitle = attributedTitle
+            self.previewFont = previewFont
             self.isSelected = isSelected
             self.action = action
         }
     }
 
-    private static var activeHelper: ToolbarPopupMenuHelper?
-    private var actions: [Int: () -> Void] = [:]
+    private static var activePanel: NSPanel?
+    private static var activeMenuID: String?
+    private static var lastDismissedMenuID: String?
+    private static var lastDismissedAt: TimeInterval = 0
+    private static var localEventMonitor: Any?
+    private static var globalEventMonitor: Any?
 
-    static func popUp(items: [(title: String, action: () -> Void)], separatorIndices: Set<Int> = []) {
+    static func dismiss() {
+        if let local = localEventMonitor {
+            NSEvent.removeMonitor(local)
+            localEventMonitor = nil
+        }
+        if let global = globalEventMonitor {
+            NSEvent.removeMonitor(global)
+            globalEventMonitor = nil
+        }
+        if let id = activeMenuID {
+            lastDismissedMenuID = id
+            lastDismissedAt = ProcessInfo.processInfo.systemUptime
+        }
+        activePanel?.orderOut(nil)
+        activePanel = nil
+        activeMenuID = nil
+    }
+
+    static func popUp(
+        items: [(title: String, action: () -> Void)],
+        separatorIndices: Set<Int> = [],
+        menuID: String? = nil,
+        palette: ThemePalette = AppTheme.appleMonochrome.palette
+    ) {
         popUp(
-            entries: items.map { MenuEntry(title: $0.title, action: $0.action) },
-            separatorIndices: separatorIndices
+            entries: items.enumerated().map { MenuEntry(id: $0.offset, title: $0.element.title, action: $0.element.action) },
+            separatorIndices: separatorIndices,
+            menuID: menuID,
+            palette: palette
         )
     }
 
-    static func popUp(entries: [MenuEntry], separatorIndices: Set<Int> = []) {
-        let helper = ToolbarPopupMenuHelper()
-        let menu = NSMenu()
-        menu.autoenablesItems = false
+    static func popUp(
+        entries: [MenuEntry],
+        separatorIndices: Set<Int> = [],
+        menuID: String? = nil,
+        palette: ThemePalette = AppTheme.appleMonochrome.palette
+    ) {
+        // Clicking the same trigger while open (or right after mouseDown outside-dismiss) toggles closed cleanly
+        if let menuID {
+            if activePanel != nil, activeMenuID == menuID {
+                dismiss()
+                return
+            }
+            if lastDismissedMenuID == menuID,
+               (ProcessInfo.processInfo.systemUptime - lastDismissedAt) < 0.25 {
+                lastDismissedMenuID = nil
+                return
+            }
+        }
+        dismiss()
 
-        for (index, entry) in entries.enumerated() {
-            if separatorIndices.contains(index) {
-                menu.addItem(.separator())
-            }
-            let item = NSMenuItem(title: entry.title, action: #selector(handleMenuItem(_:)), keyEquivalent: "")
-            if let attr = entry.attributedTitle {
-                item.attributedTitle = attr
-            }
-            item.state = entry.isSelected ? .on : .off
-            item.target = helper
-            item.tag = index
-            item.isEnabled = true
-            helper.actions[index] = entry.action
-            menu.addItem(item)
+        let indexedEntries = entries.enumerated().map { idx, e in
+            MenuEntry(
+                id: idx,
+                title: e.title,
+                previewFont: e.previewFont,
+                isSelected: e.isSelected,
+                action: e.action
+            )
         }
 
-        activeHelper = helper
-        let location = NSEvent.mouseLocation
-        menu.popUp(positioning: nil, at: NSPoint(x: location.x - 16, y: location.y - 14), in: nil)
-        activeHelper = nil
+        let menuView = FloatingPopupMenuContentView(
+            entries: indexedEntries,
+            separatorIndices: separatorIndices,
+            palette: palette
+        ) { entry in
+            dismiss()
+            entry.action()
+        }
+
+        let hosting = NSHostingController(rootView: menuView)
+        hosting.view.wantsLayer = true
+        hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
+        hosting.view.layoutSubtreeIfNeeded()
+        let size = hosting.view.fittingSize
+
+        let mouseLoc = NSEvent.mouseLocation
+        let screenFrame = NSScreen.screens.first(where: { $0.frame.contains(mouseLoc) })?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+        let margin: CGFloat = 10
+        var originX = mouseLoc.x - min(size.width * 0.35, 42)
+        originX = max(screenFrame.minX + margin, min(screenFrame.maxX - size.width - margin, originX))
+
+        var originY = mouseLoc.y - size.height - 14
+        if originY < screenFrame.minY + margin {
+            originY = min(screenFrame.maxY - size.height - margin, mouseLoc.y + 14)
+        }
+
+        let panel = FloatingPopupMenuPanel(
+            contentRect: NSRect(origin: NSPoint(x: originX, y: originY), size: size)
+        )
+        panel.contentViewController = hosting
+        panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: size), display: true)
+        panel.orderFrontRegardless()
+
+        activePanel = panel
+        activeMenuID = menuID
+
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { event in
+            if event.type == .keyDown {
+                if event.keyCode == AppKeyCode.escape {
+                    dismiss()
+                    return nil
+                }
+                return event
+            }
+            if let currentPanel = activePanel, !currentPanel.frame.contains(NSEvent.mouseLocation) {
+                dismiss()
+            }
+            return event
+        }
+
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { _ in
+            Task { @MainActor in
+                if let currentPanel = activePanel, !currentPanel.frame.contains(NSEvent.mouseLocation) {
+                    dismiss()
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private final class FloatingPopupMenuPanel: NSPanel {
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        level = NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 10)
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        hidesOnDeactivate = false
     }
 
-    @objc private func handleMenuItem(_ sender: NSMenuItem) {
-        actions[sender.tag]?()
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private struct FloatingPopupMenuContentView: View {
+    let entries: [ToolbarPopupMenuHelper.MenuEntry]
+    let separatorIndices: Set<Int>
+    let palette: ThemePalette
+    let onSelect: (ToolbarPopupMenuHelper.MenuEntry) -> Void
+
+    @State private var hoveredID: Int?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(entries) { entry in
+                if separatorIndices.contains(entry.id) {
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(height: 1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                }
+
+                let isHovered = hoveredID == entry.id
+                Button {
+                    onSelect(entry)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(isHovered ? .white : Color(hex: palette.accentPrimaryHex))
+                            .opacity(entry.isSelected ? 1 : 0)
+                            .frame(width: 12)
+
+                        Text(entry.title)
+                            .font(entry.previewFont.map { Font($0) } ?? .system(size: 12.5, weight: entry.isSelected ? .semibold : .regular))
+                            .foregroundStyle(isHovered ? .white : Color(hex: palette.textPrimaryHex))
+                            .lineLimit(1)
+
+                        Spacer(minLength: 8)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 24)
+                    .frame(minWidth: 118, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isHovered ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    hoveredID = hovering ? entry.id : (hoveredID == entry.id ? nil : hoveredID)
+                }
+            }
+        }
+        .padding(5)
+        .background(Color(hex: palette.bgWindowHex).opacity(0.99))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.black.opacity(0.16), lineWidth: 1)
+        )
+        .fixedSize()
     }
 }
