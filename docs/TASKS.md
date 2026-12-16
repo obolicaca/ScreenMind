@@ -129,7 +129,7 @@
   - [x] **实机体验反馈迭代（`c039b19`）**：OCR 左栏新增直达超级剪贴板入口图标、截图 OCR 默认展开原图对照抽屉（上图下文）、双栏顶栏右侧新增 `[◫]`（`⌘I`）右栏展开/收起按钮、落地 `zh-Hans`/`en` 本地化资源包与 `LocalizedOCRTextView` 中英双语右键菜单（设置页外观主题新增简体中文/English 实时切换），并修复旧版翻译目标语种（如 `"英文"`→`"English"`）导致下拉框空白的问题
   - [x] **AI 模型选择器微调**：修复双栏 AI 顶栏与设置页模型下拉按钮双箭头问题，升级为共享可搜索弹窗 `ModelSelectorPopoverView`（自动聚焦搜索框、多关键词/首字母模糊排序高亮、前缀分组浏览、Vision/Reasoning 能力微标、键盘 `↑↓`/`↵`/`Esc` 防 IME 劫持导航与自定义模型一键选用）与 `AIModelSearchFilter` 单测
   - [x] **双引擎 AI 语音输入与独立设置页**：在 `AIEngine/Voice/` 落地 Apple 原生实时语音识别（`SFSpeechRecognizer` 端侧离线优先）+ 云端 Whisper `/audio/transcriptions` 双引擎、静音自动停止、麦克风选择与实时试麦电平监听；在双栏 AI 与 `⌥⌘A` 抓窗口悬浮窗发送键旁接入麦克风按钮（`⇧⌘M`）、实时声波计时条与草稿无损追加；新增独立「语音输入」设置页及系统权限页「语音识别」状态联动
-  - [x] 全套 `./scripts/test.sh` **114/114 通过（26 Suites）**，构建并使用 `ScreenMind Local Dev` 稳定证书签名 Release 版 `.output/ScreenMind.app`，完成实机启动冒烟与文档同步
+  - [x] 全套 `./scripts/test.sh` **115/115 通过（26 Suites）**，构建并使用 `ScreenMind Local Dev` 稳定证书签名 Release 版 `.output/ScreenMind.app`，完成实机启动冒烟与文档同步
 
 ---
 

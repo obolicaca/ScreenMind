@@ -1,9 +1,11 @@
 import AIEngine
+import AVFoundation
 import Foundation
 import ScreenMindCore
+import Speech
 import Testing
 
-private final class MockWhisperURLProtocol: URLProtocol, @unchecked Sendable {
+private final class MockWhisperURLProtocol: URLProtocol {
     nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -152,5 +154,79 @@ struct VoiceInputTests {
         #expect(VoiceInputLocaleOption.whisperLanguageCode(for: "en-US") == "en")
         #expect(VoiceInputLocaleOption.whisperLanguageCode(for: "ja-JP") == "ja")
         #expect(VoiceInputLocaleOption.whisperLanguageCode(for: "auto") == nil)
+    }
+
+    @Test("Audio tap and Speech result callbacks run safely on background queues without Swift 6 @MainActor assertion traps")
+    func backgroundQueueCallbacksDoNotTrapMainActorIsolation() async {
+        // Construct callbacks from a @MainActor context, then execute them on a background DispatchQueue
+        // mirroring AVFAudio's RealtimeMessenger.mServiceQueue.
+        let levelBox = LockedValue<Float?>(nil)
+        let speechBox = LockedValue<String?>(nil)
+
+        let holder = await MainActor.run { () -> ObjCCallbackHolder in
+            let tap = VoiceAudioTapFactory.makeLevelTapBlock { lvl in
+                levelBox.set(lvl)
+            }
+            let rawSpeech = VoiceSpeechCallbackFactory.makeResultHandler { _, _, errText in
+                speechBox.set(errText)
+            }
+            return ObjCCallbackHolder(tap: tap, speech: rawSpeech)
+        }
+
+        await withCheckedContinuation { continuation in
+            DispatchQueue(label: "test.realtime.messenger.queue").async {
+                let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+                let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 256)!
+                buffer.frameLength = 256
+                if let channel = buffer.floatChannelData?[0] {
+                    for i in 0..<256 {
+                        channel[i] = 0.25 * sinf(Float(i) * 0.2)
+                    }
+                }
+                let time = AVAudioTime(sampleTime: 0, atRate: 44_100)
+                holder.invoke(buffer: buffer, time: time, error: ScreenMindError.voiceInputFailed("test-bg"))
+                continuation.resume()
+            }
+        }
+
+        let capturedLevel = levelBox.get()
+        #expect(capturedLevel != nil && (capturedLevel ?? 0) > 0.1)
+        #expect(speechBox.get()?.contains("test-bg") == true)
+    }
+}
+
+private final class ObjCCallbackHolder: @unchecked Sendable {
+    private let tap: AVAudioNodeTapBlock
+    private let speech: (SFSpeechRecognitionResult?, (any Error)?) -> Void
+
+    init(tap: @escaping AVAudioNodeTapBlock, speech: @escaping (SFSpeechRecognitionResult?, (any Error)?) -> Void) {
+        self.tap = tap
+        self.speech = speech
+    }
+
+    func invoke(buffer: AVAudioPCMBuffer, time: AVAudioTime, error: any Error) {
+        tap(buffer, time)
+        speech(nil, error)
+    }
+}
+
+private final class LockedValue<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+
+    init(_ initial: T) {
+        self.value = initial
+    }
+
+    func set(_ newValue: T) {
+        lock.lock()
+        value = newValue
+        lock.unlock()
+    }
+
+    func get() -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }

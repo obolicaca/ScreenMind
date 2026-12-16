@@ -102,6 +102,13 @@ private final class AudioTapCaptureBridge: @unchecked Sendable {
         return shouldEmitLevel ? level : nil
     }
 
+    func makeTapBlock(onLevel: @escaping @Sendable (Float) -> Void) -> AVAudioNodeTapBlock {
+        return { [self] buffer, _ in
+            guard let level = self.process(buffer: buffer) else { return }
+            onLevel(level)
+        }
+    }
+
     func finish() {
         lock.lock()
         let request = speechRequest
@@ -111,6 +118,38 @@ private final class AudioTapCaptureBridge: @unchecked Sendable {
         targetFormat = nil
         lock.unlock()
         request?.endAudio()
+    }
+}
+
+/// Nonisolated Speech callback helpers ensuring Swift 6 never injects `@MainActor` isolation checks
+/// onto closures invoked by Apple Speech framework background queues.
+public enum VoiceSpeechCallbackFactory {
+    public static func makeResultHandler(
+        onEvent: @escaping @Sendable (_ transcript: String?, _ isFinal: Bool, _ errorText: String?) -> Void
+    ) -> (SFSpeechRecognitionResult?, (any Error)?) -> Void {
+        return { result, error in
+            let transcript = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal ?? false
+            let errorText = error?.localizedDescription
+            onEvent(transcript, isFinal, errorText)
+        }
+    }
+
+    public static func requestAuthorization() async -> Bool {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { status in
+                    continuation.resume(returning: status == .authorized)
+                }
+            }
+        case .denied, .restricted:
+            return false
+        @unknown default:
+            return false
+        }
     }
 }
 
@@ -360,12 +399,12 @@ public final class VoiceInputSession: ObservableObject {
         bridge.configureForAppleSpeech(request)
         self.tapBridge = bridge
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            guard let level = bridge.process(buffer: buffer) else { return }
+        let tapBlock = bridge.makeTapBlock { [weak self] level in
             Task { @MainActor [weak self] in
                 self?.handleAudioLevelSample(level, runGen: runGen)
             }
         }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat, block: tapBlock)
 
         do {
             engine.prepare()
@@ -379,10 +418,7 @@ public final class VoiceInputSession: ObservableObject {
         self.audioEngine = engine
         beginListeningTimer(runGen: runGen)
 
-        self.recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            let transcript = result?.bestTranscription.formattedString
-            let isFinal = result?.isFinal ?? false
-            let errorText = error?.localizedDescription
+        let resultHandler = VoiceSpeechCallbackFactory.makeResultHandler { [weak self] transcript, isFinal, errorText in
             Task { @MainActor [weak self] in
                 guard let self, self.generation == runGen else { return }
 
@@ -413,6 +449,7 @@ public final class VoiceInputSession: ObservableObject {
                 }
             }
         }
+        self.recognitionTask = recognizer.recognitionTask(with: request, resultHandler: resultHandler)
     }
 
     // MARK: - Whisper WAV Recording Pipeline
@@ -442,12 +479,12 @@ public final class VoiceInputSession: ObservableObject {
         self.tapBridge = bridge
         self.tempWAVURL = wavURL
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            guard let level = bridge.process(buffer: buffer) else { return }
+        let tapBlock = bridge.makeTapBlock { [weak self] level in
             Task { @MainActor [weak self] in
                 self?.handleAudioLevelSample(level, runGen: runGen)
             }
         }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat, block: tapBlock)
 
         do {
             engine.prepare()
@@ -558,19 +595,6 @@ public final class VoiceInputSession: ObservableObject {
     }
 
     private func requestSpeechAuthorization() async -> Bool {
-        switch SFSpeechRecognizer.authorizationStatus() {
-        case .authorized:
-            return true
-        case .notDetermined:
-            return await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { status in
-                    continuation.resume(returning: status == .authorized)
-                }
-            }
-        case .denied, .restricted:
-            return false
-        @unknown default:
-            return false
-        }
+        await VoiceSpeechCallbackFactory.requestAuthorization()
     }
 }

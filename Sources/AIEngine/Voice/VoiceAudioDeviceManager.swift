@@ -152,6 +152,21 @@ public enum VoiceAudioDeviceManager {
     }
 }
 
+/// Nonisolated factories for ObjC background-queue callbacks (`AVAudioNode.installTap`,
+/// `SFSpeechRecognizer.recognitionTask`, `SFSpeechRecognizer.requestAuthorization`) so Swift 6
+/// never attaches `@MainActor` runtime isolation checks (`_dispatch_assert_queue_fail`) to
+/// closures invoked on `AVFAudio`'s `RealtimeMessenger.mServiceQueue` or Speech queues.
+public enum VoiceAudioTapFactory {
+    public static func makeLevelTapBlock(
+        onLevel: @escaping @Sendable (Float) -> Void
+    ) -> AVAudioNodeTapBlock {
+        return { buffer, _ in
+            let sampleLevel = VoiceAudioDeviceManager.normalizedAudioLevel(from: buffer)
+            onLevel(sampleLevel)
+        }
+    }
+}
+
 /// Lightweight live microphone level monitor used in Preferences → Voice Input for testing mic pickup.
 @MainActor
 public final class MicrophoneLevelMonitor: ObservableObject {
@@ -191,13 +206,13 @@ public final class MicrophoneLevelMonitor: ObservableObject {
             return
         }
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            let sampleLevel = VoiceAudioDeviceManager.normalizedAudioLevel(from: buffer)
+        let tapBlock = VoiceAudioTapFactory.makeLevelTapBlock { [weak self] sampleLevel in
             Task { @MainActor [weak self] in
                 guard let self, self.isMonitoring else { return }
                 self.level = self.level * 0.45 + sampleLevel * 0.55
             }
         }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format, block: tapBlock)
 
         do {
             engine.prepare()
