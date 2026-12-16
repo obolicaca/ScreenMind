@@ -470,6 +470,64 @@ struct AnnotationEngineTests {
         )
         #expect(rendered != nil)
     }
+
+    @Test("AnnotationRenderer blur cache checks image identity across same-sized images and supports multi-blur + clearCache")
+    func blurCacheIdentityIsolationAndMultiBlur() {
+        let redBase = makeSyntheticTestImage(width: 80, height: 80) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [1, 0, 0, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+        }
+        let blueBase = makeSyntheticTestImage(width: 80, height: 80) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [0, 0, 1, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+        }
+
+        var doc = AnnotationDocument()
+        doc.addElement(
+            AnnotationElement(
+                payload: .blur(rect: CGRect(x: 8, y: 8, width: 28, height: 28), radius: 10, blurStyle: .frostedGaussian)
+            )
+        )
+        doc.addElement(
+            AnnotationElement(
+                payload: .blur(rect: CGRect(x: 44, y: 44, width: 28, height: 28), radius: 14, blurStyle: .pixelMosaic)
+            )
+        )
+
+        let renderer = AnnotationRenderer()
+        let renderedRed = renderer.renderComposite(
+            baseImage: redBase,
+            logicalSize: CGSize(width: 80, height: 80),
+            document: doc
+        )!
+        let renderedBlue = renderer.renderComposite(
+            baseImage: blueBase,
+            logicalSize: CGSize(width: 80, height: 80),
+            document: doc
+        )!
+
+        // Red blur must remain red-dominant and NEVER bleed into the identically sized blue base image
+        let redSample1 = PixelColorSampler.sampleColor(in: renderedRed, atPixel: CGPoint(x: 20, y: 20))!
+        let redSample2 = PixelColorSampler.sampleColor(in: renderedRed, atPixel: CGPoint(x: 56, y: 56))!
+        let blueSample1 = PixelColorSampler.sampleColor(in: renderedBlue, atPixel: CGPoint(x: 20, y: 20))!
+        let blueSample2 = PixelColorSampler.sampleColor(in: renderedBlue, atPixel: CGPoint(x: 56, y: 56))!
+
+        #expect(redSample1.red > 200 && redSample1.blue < 40)
+        #expect(redSample2.red > 200 && redSample2.blue < 40)
+        #expect(blueSample1.blue > 200 && blueSample1.red < 40)
+        #expect(blueSample2.blue > 200 && blueSample2.red < 40)
+
+        renderer.clearCache()
+        let afterClear = renderer.renderComposite(
+            baseImage: blueBase,
+            logicalSize: CGSize(width: 80, height: 80),
+            document: doc
+        )!
+        let blueAfterClear = PixelColorSampler.sampleColor(in: afterClear, atPixel: CGPoint(x: 20, y: 20))!
+        #expect(blueAfterClear.blue > 200 && blueAfterClear.red < 40)
+    }
 }
 
 // MARK: - T6: Pin Image Transforms (Rotation, Flip, Grayscale & Thumbnail Sizing)

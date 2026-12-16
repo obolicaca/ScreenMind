@@ -465,6 +465,59 @@ struct ScreenMindCoreTests {
         }
     }
 
+    @Test("SplitPaneLayoutMath.normalizedTranslationSource normalizes legacy, empty, and localized source strings")
+    func translationSourceNormalization() {
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("   ") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("Auto Detect") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("自动识别") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("自动检测") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("英文") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("English") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("Japanese") == "日本語")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("韩语") == "한국어")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("Traditional Chinese") == "繁體中文")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("中文") == "简体中文")
+    }
+
+    @Test("All 5 themes enforce dark tooltip AAA contrast, danger token, accent polarity, and obsidian smoked gray read surface")
+    func fiveThemesSemanticTokensAndPolarityInvariants() {
+        let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
+            ($0.rawValue, $0.palette(readingMode: .pureGlass))
+        } + [("liquid_crystal_ivory", AppTheme.liquidCrystal.palette(readingMode: .ivoryCard))]
+
+        for (label, palette) in palettes {
+            #expect(palette.dangerButtonFillHex == 0xDC2626, "Unexpected danger fill for \(label)")
+
+            let tooltipContrast = Self.contrastRatio(palette.tooltipForegroundHex, palette.tooltipBackgroundHex)
+            #expect(tooltipContrast >= 7.0, "Tooltip contrast too low for \(label): \(tooltipContrast)")
+            #expect(Self.relativeLuminance(palette.tooltipBackgroundHex) < 0.12, "Tooltip bg must stay dark for \(label)")
+
+            let fgLuminance = Self.relativeLuminance(palette.accentForegroundHex)
+            #expect(palette.isAccentForegroundDark == (fgLuminance < 0.35), "Accent foreground polarity mismatch for \(label)")
+        }
+
+        // Liquid Crystal uses dark ink on icy mint accent; classic/mist/obsidian use light ink on accent
+        #expect(AppTheme.liquidCrystal.palette.isAccentForegroundDark == true)
+        #expect(AppTheme.appleMonochrome.palette.isAccentForegroundDark == false)
+        #expect(AppTheme.citrusFrost.palette.isAccentForegroundDark == false)
+
+        // Obsidian Smoked uses dark gray smoked frosted read surface (never pure pitch black)
+        let obsidian = AppTheme.obsidianSmoked.palette
+        #expect(obsidian.isDarkSurface == true)
+        #expect(obsidian.isReadSurfaceDark == true)
+        #expect(obsidian.surfaceReadHex != 0x000000)
+    }
+
+    @Test("HotKeyManager.teardown() is idempotent and safely clears registrations on MainActor")
+    @MainActor
+    func hotKeyManagerTeardownIdempotency() {
+        let manager = HotKeyManager()
+        manager.teardown()
+        manager.unregisterAll()
+        manager.teardown()
+    }
+
     private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
         let a = min(max(alpha, 0), 1)
         func blend(_ fg: UInt32, _ bg: UInt32) -> UInt32 {

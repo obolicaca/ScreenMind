@@ -361,4 +361,61 @@ struct ClipboardEngineIntegrationTests {
         #expect(fetchedStale?.ocrText == nil)
         #expect(fetchedFresh?.ocrText == "FRESH_ACTIVE_TEXT")
     }
+
+    @Test("BackgroundImageOCRQueue.cancel(itemIDs:) drops both in-flight and queued deleted items without disrupting surviving jobs")
+    func backgroundOCRQueueSelectiveCancelByItemIDs() async throws {
+        actor TaggedSlowOCR: OCRRecognizing {
+            func recognizeLocal(imageData: Data) async throws -> OCRResult {
+                let tag = String(decoding: imageData, as: UTF8.self)
+                if tag == "ITEM_1" {
+                    try? await Task.sleep(nanoseconds: 70_000_000)
+                } else {
+                    try? await Task.sleep(nanoseconds: 10_000_000)
+                }
+                return OCRResult(text: "OCR_\(tag)", durationMilliseconds: 10)
+            }
+
+            func recognizeLocal(cgImage: CGImage) async throws -> OCRResult {
+                OCRResult(text: "", durationMilliseconds: 0)
+            }
+        }
+
+        actor CallbackCollector {
+            private(set) var completedIDs: [UUID] = []
+            func append(_ id: UUID) { completedIDs.append(id) }
+        }
+
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let rec1 = ClipboardRecord(contentType: "image", contentHash: "h-sel-1", sourceAppName: "Test")
+        let rec2 = ClipboardRecord(contentType: "image", contentHash: "h-sel-2", sourceAppName: "Test")
+        let rec3 = ClipboardRecord(contentType: "image", contentHash: "h-sel-3", sourceAppName: "Test")
+        for rec in [rec1, rec2, rec3] {
+            try await store.upsertClipboard(rec)
+        }
+
+        let collector = CallbackCollector()
+        let queue = BackgroundImageOCRQueue(
+            ocr: TaggedSlowOCR(),
+            storage: store,
+            onOCRCompleted: { id, _ in
+                await collector.append(id)
+            }
+        )
+
+        await queue.enqueue(itemID: rec1.id, pngData: Data("ITEM_1".utf8))
+        await queue.enqueue(itemID: rec2.id, pngData: Data("ITEM_2".utf8))
+        await queue.enqueue(itemID: rec3.id, pngData: Data("ITEM_3".utf8))
+        // Let ITEM_1 become active, then cancel both in-flight ITEM_1 and queued ITEM_2
+        try? await Task.sleep(nanoseconds: 15_000_000)
+        await queue.cancel(itemIDs: [rec1.id, rec2.id])
+        await queue.waitUntilIdle()
+
+        #expect(try await store.fetchClipboardItem(id: rec1.id)?.ocrText == nil)
+        #expect(try await store.fetchClipboardItem(id: rec2.id)?.ocrText == nil)
+        #expect(try await store.fetchClipboardItem(id: rec3.id)?.ocrText == "OCR_ITEM_3")
+        #expect(await collector.completedIDs == [rec3.id])
+    }
 }

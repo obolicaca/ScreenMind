@@ -785,6 +785,141 @@ struct StreamableHTTPAndManagerTests {
         await manager.shutdownAll()
         #expect(await manager.connectionState(for: "docs") == .disconnected)
     }
+
+    @Test("MCPClientManager connectionGeneration guards against connect/disconnect actor reentrancy and tears down orphaned transport")
+    func connectDisconnectReentrancyDisconnectsOrphanTransport() async throws {
+        actor SuspendingMockTransport: MCPTransport {
+            private var connectContinuation: CheckedContinuation<Void, Error>?
+            private var enteredConnectContinuation: CheckedContinuation<Void, Never>?
+            private var didEnterConnect = false
+            private(set) var disconnectCount = 0
+
+            func waitUntilConnectStarts() async {
+                if didEnterConnect { return }
+                await withCheckedContinuation { continuation in
+                    enteredConnectContinuation = continuation
+                }
+            }
+
+            func resumeConnect() {
+                connectContinuation?.resume()
+                connectContinuation = nil
+            }
+
+            func connect() async throws {
+                didEnterConnect = true
+                enteredConnectContinuation?.resume()
+                enteredConnectContinuation = nil
+                try await withCheckedThrowingContinuation { continuation in
+                    connectContinuation = continuation
+                }
+            }
+
+            func listTools() async throws -> [MCPToolDefinition] { [] }
+
+            func callTool(name: String, argumentsJSON: String) async throws -> MCPToolCallResult {
+                MCPToolCallResult(content: "", isError: false)
+            }
+
+            func disconnect() async {
+                disconnectCount += 1
+            }
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screenmind-mcp-reentrancy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockTransport = SuspendingMockTransport()
+        let manager = MCPClientManager(
+            configStore: MCPConfigStore(fileURL: tempDir.appendingPathComponent("mcp-servers.json")),
+            keychain: KeychainStore(service: "com.screenmind.test.\(UUID().uuidString)"),
+            transportFactory: { _, _, _ in mockTransport }
+        )
+
+        let config = MCPServerConfig(
+            name: "slow-stdio",
+            transport: .stdio,
+            commandOrURL: "/usr/bin/env"
+        )
+        try await manager.upsertServer(config)
+
+        let connectTask = Task {
+            try await manager.connect(serverName: "slow-stdio")
+        }
+
+        // Wait until transport.connect() is suspended inside the actor, then race disconnect()
+        await mockTransport.waitUntilConnectStarts()
+        await manager.disconnect(serverName: "slow-stdio")
+        await mockTransport.resumeConnect()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await connectTask.value
+        }
+        #expect(await mockTransport.disconnectCount >= 1)
+        #expect(await manager.connectionState(for: "slow-stdio") == .disconnected)
+    }
+
+    @Test("MCPClientManager.renameServer migrates Keychain env/header secrets and removes old Keychain entries")
+    func renameServerMigratesKeychainSecrets() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screenmind-mcp-rename-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let configURL = tempDir.appendingPathComponent("mcp-servers.json")
+        let keychain = KeychainStore(service: "com.screenmind.test.\(UUID().uuidString)")
+        defer {
+            try? keychain.delete(for: .mcpEnvSecret(serverName: "old-github", keyName: "GITHUB_TOKEN"))
+            try? keychain.delete(for: .mcpEnvSecret(serverName: "old-github", keyName: "Authorization"))
+            try? keychain.delete(for: .mcpEnvSecret(serverName: "renamed-github", keyName: "GITHUB_TOKEN"))
+            try? keychain.delete(for: .mcpEnvSecret(serverName: "renamed-github", keyName: "Authorization"))
+        }
+
+        let store = MCPConfigStore(fileURL: configURL)
+        let manager = MCPClientManager(configStore: store, keychain: keychain)
+
+        let original = MCPServerConfig(
+            name: "old-github",
+            transport: .stdio,
+            commandOrURL: "npx",
+            args: ["-y", "mcp-github"],
+            nonSecretEnv: ["NODE_ENV": "production"],
+            secretEnvKeys: ["GITHUB_TOKEN"],
+            headers: ["X-Org": "screenmind"],
+            secretHeaderKeys: ["Authorization"]
+        )
+        try await manager.upsertServer(
+            original,
+            secretEnvValues: ["GITHUB_TOKEN": "ghp_secret_migrate_1"],
+            secretHeaderValues: ["Authorization": "Bearer header_migrate_2"]
+        )
+
+        var renamed = original
+        renamed.name = "renamed-github"
+        try await manager.renameServer(from: "old-github", to: renamed)
+
+        let configs = try await manager.loadConfigs()
+        #expect(configs.map(\.name) == ["renamed-github"])
+
+        // Old Keychain keys must be removed; new keys must carry the migrated secrets
+        #expect(try keychain.read(for: .mcpEnvSecret(serverName: "old-github", keyName: "GITHUB_TOKEN")) == nil)
+        #expect(try keychain.read(for: .mcpEnvSecret(serverName: "old-github", keyName: "Authorization")) == nil)
+        #expect(try keychain.read(for: .mcpEnvSecret(serverName: "renamed-github", keyName: "GITHUB_TOKEN")) == "ghp_secret_migrate_1")
+        #expect(try keychain.read(for: .mcpEnvSecret(serverName: "renamed-github", keyName: "Authorization")) == "Bearer header_migrate_2")
+
+        // Disk config must never store plaintext secret values and runtime resolution must succeed
+        let rawDisk = try String(contentsOf: configURL, encoding: .utf8)
+        #expect(!rawDisk.contains("ghp_secret_migrate_1"))
+        #expect(!rawDisk.contains("header_migrate_2"))
+
+        let resolvedEnv = store.resolveRuntimeEnv(for: renamed, keychain: keychain)
+        #expect(resolvedEnv["GITHUB_TOKEN"] == "ghp_secret_migrate_1")
+        #expect(resolvedEnv["NODE_ENV"] == "production")
+        let resolvedHeaders = store.resolveRuntimeHeaders(for: renamed, keychain: keychain)
+        #expect(resolvedHeaders["Authorization"] == "Bearer header_migrate_2")
+    }
 }
 
 // MARK: - Slice 5: AgentLoop, TranslationService, VLMOCRService & AIEngineService Facade
