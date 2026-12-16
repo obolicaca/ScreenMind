@@ -170,6 +170,16 @@ extension ThemePalette {
     var readSubtleBorderColor: Color {
         isReadSurfaceDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
     }
+
+    /// High-contrast solid danger button fill paired with pure white foreground across all 5 themes.
+    var dangerButtonFillColor: Color {
+        Color(hex: dangerButtonFillHex)
+    }
+
+    /// Spinner / control color scheme guaranteed to stay crisp when placed directly on `accentPrimaryColor`.
+    var accentControlColorScheme: ColorScheme {
+        isAccentForegroundDark ? .light : .dark
+    }
 }
 
 // MARK: - Native macOS 14+ NSVisualEffectView Bridge
@@ -373,6 +383,42 @@ extension View {
             self
         }
     }
+
+    /// Applies unified 5-theme popover backdrop, color scheme, and accent tint so SwiftUI popovers
+    /// never suffer mismatched light/dark contrast or stray system-blue highlights.
+    func themedPopoverChrome(palette: ThemePalette) -> some View {
+        background(palette.isGlass ? palette.chromeTintColor : Color(hex: palette.bgWindowHex))
+            .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
+            .tint(palette.accentPrimaryColor)
+    }
+
+    /// Safely pushes/pops `NSCursor.resizeLeftRight` on hover AND guarantees cleanup on view disappearance.
+    func hoverResizeLeftRightCursor() -> some View {
+        modifier(HoverResizeLeftRightCursorModifier())
+    }
+}
+
+private struct HoverResizeLeftRightCursorModifier: ViewModifier {
+    @State private var isPushed: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                if hovering && !isPushed {
+                    NSCursor.resizeLeftRight.push()
+                    isPushed = true
+                } else if !hovering && isPushed {
+                    NSCursor.pop()
+                    isPushed = false
+                }
+            }
+            .onDisappear {
+                if isPushed {
+                    NSCursor.pop()
+                    isPushed = false
+                }
+            }
+    }
 }
 
 // MARK: - Dynamic Window & Popover Styler
@@ -387,10 +433,11 @@ enum ThemeWindowStyler {
 
     static func apply(
         theme: AppTheme,
+        palette: ThemePalette? = nil,
         to window: NSWindow,
         customTitlebar: Bool = false
     ) {
-        let palette = theme.palette
+        let resolved = palette ?? theme.palette
         window.appearance = theme.nsAppearance
         if theme.isGlass {
             window.isOpaque = false
@@ -398,10 +445,10 @@ enum ThemeWindowStyler {
             window.titlebarAppearsTransparent = true
         } else {
             window.isOpaque = true
-            window.backgroundColor = NSColor(hex: customTitlebar ? palette.bgWindowHex : palette.bgPaneAltHex)
+            window.backgroundColor = NSColor(hex: customTitlebar ? resolved.bgWindowHex : resolved.bgPaneAltHex)
             window.titlebarAppearsTransparent = customTitlebar
         }
-        SlimScrollbarStyler.apply(to: window, palette: palette)
+        SlimScrollbarStyler.apply(to: window, palette: resolved)
         window.invalidateShadow()
     }
 

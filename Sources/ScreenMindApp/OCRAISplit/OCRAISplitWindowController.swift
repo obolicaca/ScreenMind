@@ -80,6 +80,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     func showWindow() {
         let win = ensureWindow()
+        installLocalKeyboardShortcuts(for: win)
         win.level = viewModel.isWindowPinned ? .floating : .normal
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -110,11 +111,11 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: rootView)
 
         let created = NSWindow(contentViewController: hosting)
-        created.title = "识别结果"
+        created.title = L10n.text("识别结果", "OCR & AI Workbench", language: settings.language)
         created.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         created.titleVisibility = .hidden
         created.isMovableByWindowBackground = false
-        ThemeWindowStyler.apply(theme: settings.theme, to: created, customTitlebar: true)
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.setContentSize(NSSize(width: width, height: height))
         created.minSize = NSSize(width: 920, height: 560)
         created.center()
@@ -126,9 +127,9 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         return created
     }
 
-    func applyThemeAppearance(_ theme: AppTheme) {
+    func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
         if let window {
-            ThemeWindowStyler.apply(theme: theme, to: window, customTitlebar: true)
+            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: window, customTitlebar: true)
         }
     }
 
@@ -136,6 +137,9 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         guard keyEventMonitor == nil else { return }
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak targetWindow] event in
             guard let self, let targetWindow, NSApp.keyWindow === targetWindow else { return event }
+            if let textView = targetWindow.firstResponder as? NSTextView, textView.hasMarkedText() {
+                return event
+            }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
@@ -194,41 +198,40 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     private func animateWindowWidth(forInlineSettings showingSettings: Bool) {
         guard let window else { return }
+        let visibleScreen = window.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let margin = SplitPaneLayoutMath.screenEdgeMargin
         var frame = window.frame
         if showingSettings {
             if viewModel.isRightPaneVisible {
                 savedSplitFrameSize = frame.size
             }
-            let targetWidth: CGFloat = 790
-            let targetHeight: CGFloat = max(560, min(frame.height, 600))
+            let targetWidth = min(790, max(720, visibleScreen.width - margin * 2))
+            let targetHeight = min(max(560, min(frame.height, 600)), max(520, visibleScreen.height - margin * 2))
             window.minSize = NSSize(width: 720, height: 520)
-            let deltaX = (frame.width - targetWidth) / 2.0
-            let deltaY = (frame.height - targetHeight) / 2.0
-            frame = NSRect(
-                x: frame.origin.x + deltaX,
-                y: frame.origin.y + deltaY,
-                width: targetWidth,
-                height: targetHeight
-            )
+            let proposedX = frame.origin.x + (frame.width - targetWidth) / 2.0
+            let proposedY = frame.origin.y + (frame.height - targetHeight) / 2.0
+            let clampedX = min(max(proposedX, visibleScreen.minX + margin), max(visibleScreen.minX + margin, visibleScreen.maxX - margin - targetWidth))
+            let clampedY = min(max(proposedY, visibleScreen.minY + margin), max(visibleScreen.minY + margin, visibleScreen.maxY - margin - targetHeight))
+            frame = NSRect(x: clampedX.rounded(), y: clampedY.rounded(), width: targetWidth.rounded(), height: targetHeight.rounded())
             window.setFrame(frame, display: true, animate: true)
         } else {
             let expanded = viewModel.isRightPaneVisible
-            let targetWidth: CGFloat = expanded
+            let desiredWidth: CGFloat = expanded
                 ? max(SplitPaneLayoutMath.expandedMinWidth, savedSplitFrameSize.width)
                 : max(SplitPaneLayoutMath.collapsedLeftMinWidth, SplitPaneLayoutMath.leftPaneWidth(totalWidth: max(920, savedSplitFrameSize.width), ratio: viewModel.splitRatio))
-            let targetHeight = max(560, savedSplitFrameSize.height)
+            let targetWidth = min(desiredWidth, max(expanded ? SplitPaneLayoutMath.expandedMinWidth : SplitPaneLayoutMath.collapsedLeftMinWidth, visibleScreen.width - margin * 2))
+            let targetHeight = min(max(560, savedSplitFrameSize.height), max(560, visibleScreen.height - margin * 2))
             window.minSize = NSSize(
                 width: expanded ? SplitPaneLayoutMath.expandedMinWidth : SplitPaneLayoutMath.collapsedLeftMinWidth,
                 height: 560
             )
-            let deltaX = (frame.width - targetWidth) / 2.0
-            let deltaY = (frame.height - targetHeight) / 2.0
-            frame = NSRect(
-                x: frame.origin.x + deltaX,
-                y: frame.origin.y + deltaY,
-                width: targetWidth,
-                height: targetHeight
-            )
+            let proposedX = frame.origin.x + (frame.width - targetWidth) / 2.0
+            let proposedY = frame.origin.y + (frame.height - targetHeight) / 2.0
+            let clampedX = min(max(proposedX, visibleScreen.minX + margin), max(visibleScreen.minX + margin, visibleScreen.maxX - margin - targetWidth))
+            let clampedY = min(max(proposedY, visibleScreen.minY + margin), max(visibleScreen.minY + margin, visibleScreen.maxY - margin - targetHeight))
+            frame = NSRect(x: clampedX.rounded(), y: clampedY.rounded(), width: targetWidth.rounded(), height: targetHeight.rounded())
             window.setFrame(frame, display: true, animate: true)
         }
     }
@@ -247,6 +250,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        removeKeyEventMonitor()
         viewModel.stopAllTasks()
     }
 }
@@ -489,13 +493,7 @@ struct OCRAISplitRootView: View {
                 }
                 .frame(width: SplitPaneLayoutMath.dividerWidth)
                 .contentShape(Rectangle())
-                .onHover { hovering in
-                    if hovering {
-                        NSCursor.resizeLeftRight.push()
-                    } else {
-                        NSCursor.pop()
-                    }
-                }
+                .hoverResizeLeftRightCursor()
                 .gesture(
                     DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { value in

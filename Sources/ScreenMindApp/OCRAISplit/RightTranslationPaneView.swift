@@ -133,11 +133,11 @@ struct RightTranslationPaneView: View {
                             .font(.system(size: 10.5, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 26, height: 26)
-                            .background(Color(hex: palette.statusDangerHex))
+                            .background(palette.dangerButtonFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip("停止翻译", edge: .bottom)
+                    .darkTooltip(L10n.text("停止翻译", "Stop Translation", language: settingsStore.settings.language), edge: .bottom)
                 } else {
                     Button {
                         viewModel.triggerTranslation()
@@ -150,7 +150,7 @@ struct RightTranslationPaneView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip("立即同步翻译左侧原文", edge: .bottom)
+                    .darkTooltip(L10n.text("立即同步翻译左侧原文", "Translate Left Text Now", language: settingsStore.settings.language), edge: .bottom)
                 }
             }
         }

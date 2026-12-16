@@ -203,6 +203,10 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        // IME safety: never commit/cancel inline annotation while Pinyin/Kana/Hangul composition is active
+        if textView.hasMarkedText() {
+            return false
+        }
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             commitInlineTextIfNeeded(restoringResponder: hostView)
             return true

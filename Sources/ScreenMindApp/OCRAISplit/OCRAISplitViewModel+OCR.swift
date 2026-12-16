@@ -25,19 +25,31 @@ extension OCRAISplitViewModel {
         isRunningLocalOCR = false
     }
 
-    func runLocalOCRForCurrentImage() async {
+    func runLocalOCRForCurrentImage(generation expectedGen: UInt64? = nil) async {
+        let runGen = expectedGen ?? {
+            localOCRGeneration &+= 1
+            return localOCRGeneration
+        }()
         guard let pngData = capturedPNGData else {
-            isRunningLocalOCR = false
+            if localOCRGeneration == runGen {
+                isRunningLocalOCR = false
+            }
             return
         }
         do {
             let result = try await coordinator.ocrService.recognizeLocal(imageData: pngData)
+            guard !Task.isCancelled, localOCRGeneration == runGen else { return }
             applyOCRResult(result)
             if settings.autoCopyAfterOCR && !result.text.isEmpty {
                 copyTextToSystemPasteboard(ocrText, showToast: false)
                 await coordinator.clipboardService.ingestCapturedText(ocrText, sourceAppName: AppConstants.appName)
             }
+        } catch is CancellationError {
+            if localOCRGeneration == runGen {
+                isRunningLocalOCR = false
+            }
         } catch {
+            guard localOCRGeneration == runGen else { return }
             isRunningLocalOCR = false
             ocrErrorBanner = error.localizedDescription
         }
@@ -191,10 +203,17 @@ extension OCRAISplitViewModel {
     // MARK: - VLM Visual Enhancement
 
     func runVLMVisualEnhance() {
+        let lang = settings.language
         guard let pngData = capturedPNGData else {
-            ToastHUD.shared.show("当前无原始截图可供 VLM 精校", systemImage: "photo", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("当前无原始截图可供 VLM 精校", "No source screenshot available for VLM enhancement", language: lang),
+                systemImage: "photo",
+                palette: palette
+            )
             return
         }
+        vlmGeneration &+= 1
+        let runGen = vlmGeneration
         vlmTask?.cancel()
         ocrErrorBanner = nil
         isRunningVLMOCR = true
@@ -211,10 +230,15 @@ extension OCRAISplitViewModel {
         let config = currentProviderConfig(overrideModel: vlmModel)
         guard !config.modelName.isEmpty else {
             isRunningVLMOCR = false
-            ocrErrorBanner = "请先在「偏好设置 → 大模型」配置支持视觉的多模态模型后再使用 AI 增强识别。"
+            ocrErrorBanner = L10n.text(
+                "请先在「偏好设置 → 大模型」配置支持视觉的多模态模型后再使用 AI 增强识别。",
+                "Configure a vision-capable model in Settings → AI Models before using AI visual enhancement.",
+                language: lang
+            )
             return
         }
 
+        let shouldStream = settings.enableAIStreaming
         vlmTask = Task { [weak self] in
             guard let self else { return }
             var accumulated = ""
@@ -222,10 +246,17 @@ extension OCRAISplitViewModel {
                 let stream = coordinator.aiService.streamVLMOCR(imagePNGData: pngData, config: config)
                 for try await event in stream {
                     try Task.checkCancellation()
+                    guard self.vlmGeneration == runGen else { return }
                     if case let .textDelta(delta) = event {
                         accumulated += delta
-                        self.ocrText = accumulated
+                        if shouldStream {
+                            self.ocrText = accumulated
+                        }
                     }
+                }
+                guard self.vlmGeneration == runGen else { return }
+                if !shouldStream {
+                    self.ocrText = accumulated
                 }
                 let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
                 self.ocrEngineLabel = "VLM · \(vlmModel)"
@@ -236,10 +267,17 @@ extension OCRAISplitViewModel {
                     self.copyTextToSystemPasteboard(accumulated, showToast: false)
                     await self.coordinator.clipboardService.ingestCapturedText(accumulated, sourceAppName: AppConstants.appName)
                 }
-                ToastHUD.shared.show("VLM 视觉增强识别完成", systemImage: "sparkles", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("VLM 视觉增强识别完成", "VLM visual enhancement finished", language: lang),
+                    systemImage: "sparkles",
+                    palette: self.palette
+                )
             } catch is CancellationError {
-                self.isRunningVLMOCR = false
+                if self.vlmGeneration == runGen {
+                    self.isRunningVLMOCR = false
+                }
             } catch {
+                guard self.vlmGeneration == runGen else { return }
                 self.isRunningVLMOCR = false
                 self.ocrErrorBanner = error.localizedDescription
             }

@@ -17,8 +17,19 @@ final class FloatingDarkTooltipPresenter {
     private var activeAlignment: FloatingTooltipAlignment = .center
     private var showTask: DispatchWorkItem?
     private var dismissMonitor: Any?
+    private var resignActiveObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.hideImmediately()
+            }
+        }
+    }
 
     func scheduleShow(
         text: String,

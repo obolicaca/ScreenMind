@@ -31,7 +31,7 @@ extension AppCoordinator {
             ToastHUD.shared.show(
                 L10n.text("已将录屏当前帧贴图置顶到桌面", "Pinned current frame to desktop", language: self.settingsStore.settings.language),
                 systemImage: "pin.fill",
-                palette: self.settingsStore.settings.theme.palette
+                palette: self.settingsStore.settings.resolvedPalette
             )
         }
         controller.viewModel.onRequestOCRFrame = { [weak self] asset in
@@ -106,12 +106,13 @@ extension AppCoordinator {
     }
 
     func beginRecordingFlow(options: RecordingOptions) {
+        recordingLaunchTask?.cancel()
         let captureRect = resolveCaptureAppKitRect(for: options.region)
-        let palette = settingsStore.settings.theme.palette
+        let palette = settingsStore.settings.resolvedPalette
 
         wireActiveHUDCallbacks()
 
-        Task { @MainActor [weak self] in
+        recordingLaunchTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
             if options.countdownSeconds > 0 {
@@ -121,7 +122,7 @@ extension AppCoordinator {
                     palette: palette,
                     language: self.settingsStore.settings.language
                 )
-                guard shouldProceed else { return }
+                guard shouldProceed, !Task.isCancelled else { return }
             }
 
             // Present excluded border & HUD first so we know their exact windowNumbers for SCContentFilter exclusion
@@ -134,17 +135,30 @@ extension AppCoordinator {
             // Allow one WindowServer compositing cycle so countdown is completely cleared and
             // border/HUD windowNumbers are registered in SCShareableContent before frame 0.
             try? await Task.sleep(nanoseconds: 60_000_000)
+            guard !Task.isCancelled else {
+                self.recordingHUDController.dismissAll()
+                return
+            }
 
             var finalOptions = options
             finalOptions.excludedWindowNumbers = self.recordingHUDController.excludedWindowNumbers
 
             do {
                 try await self.recorderService.startRecording(options: finalOptions)
+                guard !Task.isCancelled else {
+                    await self.recorderService.discardCurrentRecording()
+                    self.recordingHUDController.dismissAll()
+                    return
+                }
                 self.markScreenRecordingGrantedForRecorder()
                 self.isRecordingActive = true
                 self.isRecordingPaused = false
                 self.recordingElapsedText = "00:00"
                 self.startRecordingTelemetryListener()
+                self.startRecordingErrorListener()
+            } catch is CancellationError {
+                self.recordingHUDController.dismissAll()
+                self.resetRecordingBannerState()
             } catch let error as ScreenMindError {
                 self.recordingHUDController.dismissAll()
                 self.resetRecordingBannerState()
@@ -199,8 +213,12 @@ extension AppCoordinator {
     }
 
     func discardActiveRecordingAndRestartSetup() {
+        recordingLaunchTask?.cancel()
+        recordingLaunchTask = nil
         recordingTelemetryTask?.cancel()
         recordingTelemetryTask = nil
+        recordingErrorTask?.cancel()
+        recordingErrorTask = nil
         recordingHUDController.dismissAll()
         resetRecordingBannerState()
 
@@ -213,11 +231,15 @@ extension AppCoordinator {
 
     func stopActiveRecordingAndOpenStudio() {
         guard isRecordingActive else { return }
-        let palette = settingsStore.settings.theme.palette
+        let palette = settingsStore.settings.resolvedPalette
         let lang = settingsStore.settings.language
 
+        recordingLaunchTask?.cancel()
+        recordingLaunchTask = nil
         recordingTelemetryTask?.cancel()
         recordingTelemetryTask = nil
+        recordingErrorTask?.cancel()
+        recordingErrorTask = nil
         recordingHUDController.dismissAll()
         resetRecordingBannerState()
 
@@ -250,8 +272,12 @@ extension AppCoordinator {
     }
 
     func shutdownRecorderComponents() {
+        recordingLaunchTask?.cancel()
+        recordingLaunchTask = nil
         recordingTelemetryTask?.cancel()
         recordingTelemetryTask = nil
+        recordingErrorTask?.cancel()
+        recordingErrorTask = nil
         recordingSetupController.dismiss()
         recordingHUDController.dismissAll()
         recordingStudioControllerStorage?.shutdown()
@@ -283,6 +309,28 @@ extension AppCoordinator {
                 self.isRecordingPaused = telemetry.isPaused
                 let secs = max(0, Int(telemetry.elapsedSeconds.rounded(.down)))
                 self.recordingElapsedText = String(format: "%02d:%02d", secs / 60, secs % 60)
+            }
+        }
+    }
+
+    private func startRecordingErrorListener() {
+        recordingErrorTask?.cancel()
+        recordingErrorTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let stream = await self.recorderService.streamErrorStream()
+            for await message in stream {
+                if Task.isCancelled { break }
+                self.recordingTelemetryTask?.cancel()
+                self.recordingTelemetryTask = nil
+                self.recordingHUDController.dismissAll()
+                self.resetRecordingBannerState()
+                let lang = self.settingsStore.settings.language
+                ToastHUD.shared.show(
+                    L10n.text("录屏意外中断：\(message)", "Recording interrupted: \(message)", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.settingsStore.settings.resolvedPalette,
+                    duration: 3.0
+                )
             }
         }
     }

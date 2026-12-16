@@ -50,7 +50,7 @@ struct RightAIChatPaneView: View {
             item: $viewModel.pendingApproval,
             onDismiss: { viewModel.cancelPendingApproval() }
         ) { approval in
-            MCPWriteApprovalSheet(approval: approval, palette: palette)
+            MCPWriteApprovalSheet(approval: approval, palette: palette, language: language)
         }
     }
 
@@ -101,7 +101,7 @@ struct RightAIChatPaneView: View {
                         showPromptManagerPopover.toggle()
                     }
                     .popover(isPresented: $showPromptManagerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                        RightAIChatPromptManagerPopover(viewModel: viewModel, palette: palette)
+                        RightAIChatPromptManagerPopover(viewModel: viewModel, palette: palette, language: language)
                     }
                 }
                 .padding(.vertical, 2)
@@ -112,13 +112,13 @@ struct RightAIChatPaneView: View {
             HStack(spacing: 2) {
                 toolbarIconButton(
                     symbol: "clock.arrow.circlepath",
-                    tooltip: "历史 AI 会话（SQLite 本地持久化）",
+                    tooltip: L10n.text("历史 AI 会话（SQLite 本地持久化）", "Conversation History", language: language),
                     active: showHistoryPopover
                 ) {
                     showHistoryPopover.toggle()
                 }
                 .popover(isPresented: $showHistoryPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    RightAIChatHistoryPopover(viewModel: viewModel, palette: palette) {
+                    RightAIChatHistoryPopover(viewModel: viewModel, palette: palette, language: language) {
                         showHistoryPopover = false
                     }
                 }
@@ -177,9 +177,16 @@ struct RightAIChatPaneView: View {
             }
         }
         .buttonStyle(.plain)
-        .darkTooltip("MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）", edge: .bottom)
+        .darkTooltip(
+            L10n.text(
+                "MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）",
+                "MCP Tools (\(viewModel.mcpEnabledServers.count) enabled)",
+                language: language
+            ),
+            edge: .bottom
+        )
         .popover(isPresented: $showMCPPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-            RightAIChatMCPPopover(viewModel: viewModel, palette: palette) {
+            RightAIChatMCPPopover(viewModel: viewModel, palette: palette, language: language) {
                 showMCPPopover = false
             }
         }
@@ -311,6 +318,7 @@ struct RightAIChatPaneView: View {
                             ChatBubbleView(
                                 message: msg,
                                 palette: palette,
+                                language: language,
                                 onOpenModelSettings: { viewModel.openInlineSettings(tab: .models) }
                             )
                             .id(msg.id)
@@ -471,7 +479,7 @@ struct RightAIChatPaneView: View {
                     .buttonStyle(.plain)
                     .darkTooltip(L10n.text("引用剪贴板历史（点击插入行内标签）", "Insert clipboard reference inline", language: language), edge: .top)
                     .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                        RightAIChatClipboardPopover(viewModel: viewModel, palette: palette) {
+                        RightAIChatClipboardPopover(viewModel: viewModel, palette: palette, language: language) {
                             showClipboardPopover = false
                         }
                     }

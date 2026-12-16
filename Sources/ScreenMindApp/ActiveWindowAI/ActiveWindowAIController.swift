@@ -69,9 +69,10 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        created.title = "抓窗口问 AI"
+        let settings = coordinator.settingsStore.settings
+        created.title = L10n.text("抓窗口问 AI", "Active Window AI", language: settings.language)
         created.titleVisibility = .hidden
-        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: created, customTitlebar: true)
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.level = .floating
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         created.isMovableByWindowBackground = true
@@ -84,9 +85,9 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         return created
     }
 
-    func applyThemeAppearance(_ theme: AppTheme) {
+    func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
         if let panel {
-            ThemeWindowStyler.apply(theme: theme, to: panel, customTitlebar: true)
+            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: panel, customTitlebar: true)
         }
     }
 
@@ -94,14 +95,15 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         guard let panel else { return }
         let clamped = min(max(370, desiredHeight), 560)
         var frame = panel.frame
-        guard abs(frame.height - clamped) >= 18 else { return }
+        let threshold: CGFloat = viewModel.isStreaming ? 36 : 18
+        guard abs(frame.height - clamped) >= threshold else { return }
         let delta = clamped - frame.height
         frame.origin.y -= delta
         frame.size.height = clamped
         if let visible = panel.screen?.visibleFrame {
             frame.origin.y = max(visible.minY + 12, frame.origin.y)
         }
-        panel.setFrame(frame, display: true, animate: animate)
+        panel.setFrame(frame, display: true, animate: animate && !viewModel.isStreaming)
     }
 
     private func positionNearMouseOrCenter(_ panel: NSPanel) {
@@ -297,9 +299,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(latest.content, forType: .string)
         ToastHUD.shared.show(
-            "已复制 AI 回答",
+            L10n.text("已复制 AI 回答", "Copied AI response", language: coordinator.settingsStore.settings.language),
             systemImage: "doc.on.doc",
-            palette: coordinator.settingsStore.settings.theme.palette
+            palette: coordinator.settingsStore.settings.resolvedPalette
         )
     }
 
@@ -356,8 +358,12 @@ final class ActiveWindowAIViewModel: ObservableObject {
             confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool
         )
 
+        let shouldStream = settings.enableAIStreaming
+        let lang = settings.language
         isStreaming = true
-        statusHint = isSteering ? "已切入引导指令，正在响应…" : "正在分析「\(sourceAppName)」画面…"
+        statusHint = isSteering
+            ? L10n.text("已切入引导指令，正在响应…", "Steering applied, generating…", language: lang)
+            : L10n.text("正在分析「\(sourceAppName)」画面…", "Analyzing “\(sourceAppName)”…", language: lang)
 
         streamTask = Task { [weak self] in
             guard let self else { return }
@@ -379,6 +385,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
                 return await self.requestUserToolApproval(req)
             }
 
+            var accumulatedText = ""
+            var accumulatedReasoning = ""
+
             do {
                 let stream = self.coordinator.aiService.runAgentChat(
                     config: config,
@@ -391,18 +400,26 @@ final class ActiveWindowAIViewModel: ObservableObject {
                     guard self.turnGeneration == runGen else { return }
                     switch event {
                     case let .webSearchStart(_, backend):
-                        self.statusHint = "正在通过 \(backend.displayName) 检索…"
+                        self.statusHint = L10n.text("正在通过 \(backend.displayName) 检索…", "Searching via \(backend.displayName)…", language: lang)
                     case let .webSearchCompleted(citations):
                         self.mutateAssistant(id: assistantID) { $0.citations = citations }
                     case let .reasoningDelta(delta):
-                        self.statusHint = "模型深度思考中…"
-                        self.mutateAssistant(id: assistantID) { $0.reasoningContent += delta }
+                        accumulatedReasoning += delta
+                        self.statusHint = L10n.text("模型深度思考中…", "Reasoning…", language: lang)
+                        if shouldStream {
+                            self.mutateAssistant(id: assistantID) { $0.reasoningContent += delta }
+                        }
                     case let .textDelta(delta):
-                        self.statusHint = nil
-                        self.mutateAssistant(id: assistantID) { $0.content += delta }
-                        self.updateAdaptiveHeight()
+                        accumulatedText += delta
+                        if shouldStream {
+                            self.statusHint = nil
+                            self.mutateAssistant(id: assistantID) { $0.content += delta }
+                            self.updateAdaptiveHeight()
+                        } else {
+                            self.statusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
+                        }
                     case let .toolCallRequested(serverName, call, isMutating):
-                        self.statusHint = "调用 MCP 工具：\(serverName)/\(call.name)…"
+                        self.statusHint = L10n.text("调用 MCP 工具：\(serverName)/\(call.name)…", "Calling MCP tool: \(serverName)/\(call.name)…", language: lang)
                         self.mutateAssistant(id: assistantID) { msg in
                             msg.toolCalls.append(
                                 ChatDisplayToolCall(
@@ -415,7 +432,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
                             )
                         }
                     case .toolApprovalRequired:
-                        self.statusHint = "等待用户确认写入类 MCP 工具…"
+                        self.statusHint = L10n.text("等待用户确认写入类 MCP 工具…", "Awaiting approval for mutating MCP tool…", language: lang)
                     case let .toolExecutionFinished(_, callID, _, result):
                         self.mutateAssistant(id: assistantID) { msg in
                             if let idx = msg.toolCalls.firstIndex(where: { $0.id == callID }) {
@@ -427,9 +444,14 @@ final class ActiveWindowAIViewModel: ObservableObject {
                                 msg.toolCalls[idx].resultSummary = String(result.content.prefix(160))
                             }
                         }
-                    case let .agentEnd(finalText, _, citations):
+                    case let .agentEnd(finalText, reasoningText, citations):
                         self.mutateAssistant(id: assistantID) { msg in
-                            if msg.content.isEmpty && !finalText.isEmpty { msg.content = finalText }
+                            if !shouldStream {
+                                msg.content = finalText.isEmpty ? accumulatedText : finalText
+                                msg.reasoningContent = reasoningText.isEmpty ? accumulatedReasoning : reasoningText
+                            } else if msg.content.isEmpty && !finalText.isEmpty {
+                                msg.content = finalText
+                            }
                             if !citations.isEmpty { msg.citations = citations }
                         }
                     default:
@@ -437,7 +459,15 @@ final class ActiveWindowAIViewModel: ObservableObject {
                     }
                 }
                 guard self.turnGeneration == runGen else { return }
-                self.mutateAssistant(id: assistantID) { $0.isStreaming = false }
+                self.mutateAssistant(id: assistantID) { msg in
+                    msg.isStreaming = false
+                    if !shouldStream && msg.content.isEmpty && !accumulatedText.isEmpty {
+                        msg.content = accumulatedText
+                    }
+                    if !shouldStream && msg.reasoningContent.isEmpty && !accumulatedReasoning.isEmpty {
+                        msg.reasoningContent = accumulatedReasoning
+                    }
+                }
                 self.activeAssistantID = nil
                 self.updateAdaptiveHeight()
                 if let next = self.taskQueue.dequeueNext() {
@@ -474,7 +504,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
     }
 
     private func requestUserToolApproval(_ req: MCPToolApprovalRequest) async -> Bool {
-        await withCheckedContinuation { cont in
+        if Task.isCancelled { return false }
+        cancelPendingApproval()
+        return await withCheckedContinuation { cont in
             self.pendingApproval = PendingMCPApproval(request: req) { [weak self] ok in
                 self?.pendingApproval = nil
                 cont.resume(returning: ok)
@@ -509,7 +541,7 @@ private struct ActiveWindowAIPanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Spacer().frame(width: 56)
+                Spacer().frame(width: 70)
 
                 HStack(spacing: 5) {
                     Image(systemName: "macwindow")
@@ -527,7 +559,7 @@ private struct ActiveWindowAIPanelView: View {
                     viewModel.expandToSplitWindow()
                 } label: {
                     HStack(spacing: 3) {
-                        Text("展开至双栏问答")
+                        Text(L10n.text("展开至双栏问答", "Open in Split Workbench", language: language))
                             .font(.system(size: 11.2, weight: .medium))
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -543,7 +575,14 @@ private struct ActiveWindowAIPanelView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .darkTooltip("无损携带当前窗口截图、OCR 与全部历史消息进入双栏工作台", edge: .bottom)
+                .darkTooltip(
+                    L10n.text(
+                        "无损携带当前窗口截图、OCR 与全部历史消息进入双栏工作台",
+                        "Carry screenshot, OCR text, and conversation into the Split Workbench",
+                        language: language
+                    ),
+                    edge: .bottom
+                )
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
@@ -566,11 +605,19 @@ private struct ActiveWindowAIPanelView: View {
                             )
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("已静默捕获当前活动窗口（\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px）")
+                            Text(L10n.text(
+                                "已静默捕获当前活动窗口（\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px）",
+                                "Captured active window (\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px)",
+                                language: language
+                            ))
                                 .font(.system(size: 11.2, weight: .medium))
                                 .foregroundStyle(palette.textPrimaryColor)
                             let ocrLen = viewModel.ocrResult?.text.count ?? 0
-                            Text(ocrLen > 0 ? "离线 Vision OCR 已同步提取 \(ocrLen) 字符辅助理解" : "将直接以多模态图像发送给模型分析")
+                            Text(
+                                ocrLen > 0
+                                    ? L10n.text("离线 Vision OCR 已同步提取 \(ocrLen) 字符辅助理解", "Offline Vision OCR extracted \(ocrLen) chars for context", language: language)
+                                    : L10n.text("将直接以多模态图像发送给模型分析", "Sending image directly for multimodal analysis", language: language)
+                            )
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(palette.textSecondaryColor)
                         }
@@ -615,7 +662,11 @@ private struct ActiveWindowAIPanelView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         if viewModel.messages.isEmpty {
-                            Text("点击上方快捷指令或在下方直接提问关于「\(viewModel.sourceAppName)」的任何问题。")
+                            Text(L10n.text(
+                                "点击上方快捷指令或在下方直接提问关于「\(viewModel.sourceAppName)」的任何问题。",
+                                "Pick a quick prompt above or ask anything about “\(viewModel.sourceAppName)” below.",
+                                language: language
+                            ))
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.textSecondaryColor)
                                 .padding(.top, 16)
@@ -625,6 +676,7 @@ private struct ActiveWindowAIPanelView: View {
                                     message: msg,
                                     palette: palette,
                                     fontSize: 12.4,
+                                    language: language,
                                     onOpenModelSettings: { coordinator.openSettings(tab: .models) }
                                 )
                                 .id(msg.id)
@@ -755,7 +807,7 @@ private struct ActiveWindowAIPanelView: View {
             item: $viewModel.pendingApproval,
             onDismiss: { viewModel.cancelPendingApproval() }
         ) { approval in
-            MCPWriteApprovalSheet(approval: approval, palette: palette)
+            MCPWriteApprovalSheet(approval: approval, palette: palette, language: language)
         }
     }
 }

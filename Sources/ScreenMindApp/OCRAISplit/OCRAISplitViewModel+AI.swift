@@ -32,14 +32,22 @@ extension OCRAISplitViewModel {
     }
 
     func refreshAvailableModelsSilently() async {
-        let baseURL = settings.resolvedBaseURL(for: activeProviderKind.rawValue)
-        guard !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || activeProviderKind != .openAICompatible else {
+        let targetProvider = activeProviderKind
+        let baseURL = settings.resolvedBaseURL(for: targetProvider.rawValue)
+        guard !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || targetProvider != .openAICompatible else {
             return
         }
+        modelRefreshGeneration &+= 1
+        let runGen = modelRefreshGeneration
         isFetchingModels = true
-        defer { isFetchingModels = false }
+        defer {
+            if modelRefreshGeneration == runGen {
+                isFetchingModels = false
+            }
+        }
         do {
-            let infos = try await coordinator.aiService.fetchModelInfos(provider: activeProviderKind, baseURL: baseURL)
+            let infos = try await coordinator.aiService.fetchModelInfos(provider: targetProvider, baseURL: baseURL)
+            guard modelRefreshGeneration == runGen, activeProviderKind == targetProvider else { return }
             if !infos.isEmpty {
                 availableModelInfos = infos
                 if activeModelName.isEmpty {
@@ -281,10 +289,14 @@ extension OCRAISplitViewModel {
             confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool
         )
 
+        let shouldStream = settings.enableAIStreaming
+        let lang = settings.language
         isStreamingChat = true
         activeStatusHint = isSteering
-            ? "已切入引导指令，正在响应…"
-            : (webSearchEnabled ? "正在联网检索…" : "正在思考…")
+            ? L10n.text("已切入引导指令，正在响应…", "Steering applied, generating…", language: lang)
+            : (webSearchEnabled
+                ? L10n.text("正在联网检索…", "Searching the web…", language: lang)
+                : L10n.text("正在思考…", "Thinking…", language: lang))
 
         chatTask = Task { [weak self] in
             guard let self else { return }
@@ -328,6 +340,7 @@ extension OCRAISplitViewModel {
                         event,
                         assistantID: assistantID,
                         confirmWrite: contextInput.confirmBeforeWriteMCPTool,
+                        streamIncrementally: shouldStream,
                         finalText: &finalText,
                         finalReasoning: &finalReasoning,
                         finalCitations: &finalCitations
@@ -337,7 +350,12 @@ extension OCRAISplitViewModel {
                 guard self.chatTurnGeneration == runGen else { return }
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
-                    if msg.content.isEmpty && !finalText.isEmpty { msg.content = finalText }
+                    if !shouldStream {
+                        msg.content = finalText
+                        msg.reasoningContent = finalReasoning
+                    } else if msg.content.isEmpty && !finalText.isEmpty {
+                        msg.content = finalText
+                    }
                     msg.citations = finalCitations
                 }
                 self.activeStreamingAssistantID = nil
@@ -385,29 +403,41 @@ extension OCRAISplitViewModel {
         _ event: AgentEvent,
         assistantID: UUID,
         confirmWrite: Bool,
+        streamIncrementally: Bool,
         finalText: inout String,
         finalReasoning: inout String,
         finalCitations: inout [SearchCitation]
     ) {
+        let lang = settings.language
         switch event {
         case .agentStart, .turnEnd:
             break
         case let .turnStart(turn):
-            if turn > 1 { activeStatusHint = "正在汇总工具结果（第 \(turn) 轮）…" }
+            if turn > 1 {
+                activeStatusHint = L10n.text("正在汇总工具结果（第 \(turn) 轮）…", "Synthesizing tool results (turn \(turn))…", language: lang)
+            }
         case let .webSearchStart(_, backend):
-            activeStatusHint = "正在通过 \(backend.displayName) 检索…"
+            activeStatusHint = L10n.text("正在通过 \(backend.displayName) 检索…", "Searching via \(backend.displayName)…", language: lang)
         case let .webSearchCompleted(citations):
             finalCitations = citations
             updateAssistantMessage(id: assistantID) { $0.citations = citations }
-            activeStatusHint = citations.isEmpty ? "正在生成回答…" : "已检索 \(citations.count) 条参考来源…"
+            activeStatusHint = citations.isEmpty
+                ? L10n.text("正在生成回答…", "Generating response…", language: lang)
+                : L10n.text("已检索 \(citations.count) 条参考来源…", "Found \(citations.count) sources…", language: lang)
         case let .reasoningDelta(delta):
             finalReasoning += delta
-            activeStatusHint = "模型深度思考中…"
-            updateAssistantMessage(id: assistantID) { $0.reasoningContent += delta }
+            activeStatusHint = L10n.text("模型深度思考中…", "Reasoning…", language: lang)
+            if streamIncrementally {
+                updateAssistantMessage(id: assistantID) { $0.reasoningContent += delta }
+            }
         case let .textDelta(delta):
             finalText += delta
-            activeStatusHint = nil
-            updateAssistantMessage(id: assistantID) { $0.content += delta }
+            if streamIncrementally {
+                activeStatusHint = nil
+                updateAssistantMessage(id: assistantID) { $0.content += delta }
+            } else {
+                activeStatusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
+            }
         case let .toolCallRequested(serverName, toolCall, isMutating):
             activeStatusHint = "调用 MCP 工具：\(serverName)/\(toolCall.name)…"
             updateAssistantMessage(id: assistantID) { msg in
@@ -480,9 +510,14 @@ extension OCRAISplitViewModel {
         stopStreamingChat()
         clearQueuedTasks()
         currentConversationID = conversation.id
-        Task {
+        conversationLoadGeneration &+= 1
+        let loadGen = conversationLoadGeneration
+        let targetID = conversation.id
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                let stored = try await coordinator.storage.fetchMessages(conversationID: conversation.id)
+                let stored = try await self.coordinator.storage.fetchMessages(conversationID: targetID)
+                guard self.conversationLoadGeneration == loadGen, self.currentConversationID == targetID else { return }
                 self.messages = stored.map { rec in
                     let role = AIMessageRole(rawValue: rec.role) ?? .assistant
                     let citations = rec.citations.map {
@@ -499,8 +534,13 @@ extension OCRAISplitViewModel {
                     )
                 }
             } catch {
+                guard self.conversationLoadGeneration == loadGen else { return }
                 AppLogger.storage.error("Failed loading conversation messages: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("读取历史会话失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("读取历史会话失败：\(error.localizedDescription)", "Failed to load conversation: \(error.localizedDescription)", language: self.settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
             }
         }
     }
@@ -556,11 +596,14 @@ extension OCRAISplitViewModel {
     }
 
     func triggerTranslation() {
+        let lang = settings.language
         let source = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else {
-            translationError = "左侧暂无可翻译原文。"
+            translationError = L10n.text("左侧暂无可翻译原文。", "No source text available to translate.", language: lang)
             return
         }
+        translationGeneration &+= 1
+        let runGen = translationGeneration
         translationTask?.cancel()
         translationError = nil
         translatedText = ""
@@ -569,16 +612,22 @@ extension OCRAISplitViewModel {
         let config = currentProviderConfig()
         guard !config.modelName.isEmpty else {
             isTranslating = false
-            translationError = "请先在「偏好设置 → 大模型」配置默认模型与 Base URL。"
+            translationError = L10n.text(
+                "请先在「偏好设置 → 大模型」配置默认模型与 Base URL。",
+                "Configure a default model and Base URL in Settings → AI Models.",
+                language: lang
+            )
             return
         }
 
         let effectiveStyle: TranslationStyle = (translationEngine == .fastLite) ? .technical : translationStyle
         let srcLang = translationSourceLanguage
         let dstLang = translationTargetLanguage
+        let shouldStream = settings.enableAIStreaming
 
         translationTask = Task { [weak self] in
             guard let self else { return }
+            var accumulated = ""
             do {
                 let stream = self.coordinator.aiService.streamTranslate(
                     text: source,
@@ -589,14 +638,25 @@ extension OCRAISplitViewModel {
                 )
                 for try await event in stream {
                     try Task.checkCancellation()
+                    guard self.translationGeneration == runGen else { return }
                     if case let .textDelta(delta) = event {
-                        self.translatedText += delta
+                        accumulated += delta
+                        if shouldStream {
+                            self.translatedText = accumulated
+                        }
                     }
+                }
+                guard self.translationGeneration == runGen else { return }
+                if !shouldStream {
+                    self.translatedText = accumulated
                 }
                 self.isTranslating = false
             } catch is CancellationError {
-                self.isTranslating = false
+                if self.translationGeneration == runGen {
+                    self.isTranslating = false
+                }
             } catch {
+                guard self.translationGeneration == runGen else { return }
                 self.isTranslating = false
                 self.translationError = error.localizedDescription
             }
@@ -604,6 +664,7 @@ extension OCRAISplitViewModel {
     }
 
     func stopTranslation() {
+        translationGeneration &+= 1
         translationTask?.cancel()
         translationTask = nil
         isTranslating = false
@@ -617,7 +678,9 @@ extension OCRAISplitViewModel {
     // MARK: - Persistence & Approval Helpers
 
     private func requestUserToolApproval(_ request: MCPToolApprovalRequest) async -> Bool {
-        await withCheckedContinuation { continuation in
+        if Task.isCancelled { return false }
+        cancelPendingApproval()
+        return await withCheckedContinuation { continuation in
             self.pendingApproval = PendingMCPApproval(request: request) { [weak self] allowed in
                 self?.pendingApproval = nil
                 continuation.resume(returning: allowed)

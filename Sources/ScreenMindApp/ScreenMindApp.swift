@@ -71,24 +71,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    private struct PopoverChromeState: Equatable {
+        let theme: AppTheme
+        let language: AppLanguage
+    }
+
     private func observeThemeForPopover() {
         themeCancellable = coordinator.settingsStore.$settings
-            .map(\.theme)
+            .map { PopoverChromeState(theme: $0.theme, language: $0.language) }
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] theme in
+            .sink { [weak self] state in
                 guard let self else { return }
-                ThemeWindowStyler.applyGlobalAppearance(for: theme)
-                ThemeWindowStyler.apply(theme: theme, to: self.popover)
+                ThemeWindowStyler.applyGlobalAppearance(for: state.theme)
+                ThemeWindowStyler.apply(theme: state.theme, to: self.popover)
+                self.updateStatusItemAppearance(
+                    isRecording: self.coordinator.isRecordingActive,
+                    isPaused: self.coordinator.isRecordingPaused,
+                    elapsed: self.coordinator.recordingElapsedText
+                )
             }
     }
 
     private func setupStatusBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
+            let lang = coordinator.settingsStore.settings.language
             button.image = BrandIcons.menuBarTemplateImage()
             button.imagePosition = .imageOnly
-            button.toolTip = "\(AppConstants.appName) — \(AppConstants.tagline)"
+            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: lang))"
             button.target = self
             button.action = #selector(togglePopover(_:))
         }
@@ -131,9 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.length = NSStatusItem.squareLength
             button.attributedTitle = NSAttributedString(string: "")
             button.title = ""
+            let lang = coordinator.settingsStore.settings.language
             button.image = BrandIcons.menuBarTemplateImage()
             button.imagePosition = .imageOnly
-            button.toolTip = "\(AppConstants.appName) — \(AppConstants.tagline)"
+            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: lang))"
         }
     }
 
@@ -152,8 +164,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if showStartupToast {
+            let lang = coordinator.settingsStore.settings.language
             ToastHUD.shared.show(
-                "ScreenMind 已启动（顶部菜单栏）· 按 ⇧⌘A 截图",
+                L10n.text(
+                    "ScreenMind 已启动（顶部菜单栏）· 按 ⇧⌘A 截图",
+                    "ScreenMind is running in the menu bar · Press ⇧⌘A to capture",
+                    language: lang
+                ),
                 systemImage: "crop",
                 palette: coordinator.settingsStore.settings.resolvedPalette,
                 duration: 2.4

@@ -34,7 +34,7 @@ struct VoiceMicButton: View {
                     ProgressView()
                         .controlSize(.mini)
                         .scaleEffect(0.62)
-                        .colorScheme(.dark)
+                        .colorScheme(palette.accentControlColorScheme)
                 } else {
                     Image(systemName: "mic")
                         .font(.system(size: 13, weight: .regular))

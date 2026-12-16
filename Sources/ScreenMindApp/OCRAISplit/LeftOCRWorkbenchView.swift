@@ -206,6 +206,7 @@ struct LeftOCRWorkbenchView: View {
                         ProgressView()
                             .controlSize(.small)
                             .scaleEffect(0.72)
+                            .colorScheme(palette.accentControlColorScheme)
                     } else {
                         Image(systemName: "sparkles")
                             .font(.system(size: 12.5, weight: .semibold))
@@ -218,7 +219,14 @@ struct LeftOCRWorkbenchView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil)
-            .darkTooltip("AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）", edge: .bottom)
+            .darkTooltip(
+                L10n.text(
+                    "AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）",
+                    "AI Visual OCR (VLM restores formulas, tables & code as Markdown)",
+                    language: lang
+                ),
+                edge: .bottom
+            )
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
@@ -273,7 +281,7 @@ struct LeftOCRWorkbenchView: View {
             }
             .padding(.horizontal, 6)
 
-            Divider()
+            SettingsCardDivider(palette: palette)
 
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(BuiltInSearchEngine.allCases) { engine in
@@ -298,7 +306,7 @@ struct LeftOCRWorkbenchView: View {
                 }
 
                 if !settingsStore.settings.customSearchEngines.isEmpty {
-                    Divider().padding(.vertical, 4)
+                    Rectangle().fill(palette.subtleBorderColor).frame(height: 1).padding(.vertical, 4)
                     ForEach(settingsStore.settings.customSearchEngines) { custom in
                         Button {
                             showSearchPopover = false
@@ -307,11 +315,11 @@ struct LeftOCRWorkbenchView: View {
                             HStack {
                                 Text(custom.name)
                                     .font(.system(size: 12.5))
-                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                    .foregroundStyle(palette.textPrimaryColor)
                                 Spacer()
                                 Image(systemName: "arrow.up.right")
                                     .font(.system(size: 10))
-                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                    .foregroundStyle(palette.textSecondaryColor)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
@@ -324,44 +332,62 @@ struct LeftOCRWorkbenchView: View {
         }
         .padding(10)
         .frame(width: 224)
+        .themedPopoverChrome(palette: palette)
     }
 
     private var exportOptionsPopover: some View {
         let defaultPath = settingsStore.settings.displayPath(for: .ocrText)
         return VStack(alignment: .leading, spacing: 6) {
-            Text("导出 OCR 文本")
+            Text(L10n.text("导出 OCR 文本", "Export OCR Text", language: lang))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
                 .padding(.horizontal, 6)
-            Text("默认目录：\(defaultPath)")
+            Text(L10n.text("默认目录：\(defaultPath)", "Default: \(defaultPath)", language: lang))
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .padding(.horizontal, 6)
 
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
-            exportMenuRow(title: "一键保存为 Markdown (.md)", subtitle: "按全局导出方式保存", icon: "doc.richtext") {
+            exportMenuRow(
+                title: L10n.text("一键保存为 Markdown (.md)", "Quick Save as Markdown (.md)", language: lang),
+                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
+                icon: "doc.richtext"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "md", overrideMode: nil)
             }
-            exportMenuRow(title: "一键保存为纯文本 (.txt)", subtitle: "按全局导出方式保存", icon: "doc.plaintext") {
+            exportMenuRow(
+                title: L10n.text("一键保存为纯文本 (.txt)", "Quick Save as Plain Text (.txt)", language: lang),
+                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
+                icon: "doc.plaintext"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "txt", overrideMode: nil)
             }
-            Divider()
-            exportMenuRow(title: "另存为 .md（弹出路径窗口）…", subtitle: "自由选择本机目录", icon: "folder") {
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
+            exportMenuRow(
+                title: L10n.text("另存为 .md（弹出路径窗口）…", "Save As .md…", language: lang),
+                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
+                icon: "folder"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "md", overrideMode: .askEveryTime)
             }
-            exportMenuRow(title: "另存为 .txt（弹出路径窗口）…", subtitle: "自由选择本机目录", icon: "folder") {
+            exportMenuRow(
+                title: L10n.text("另存为 .txt（弹出路径窗口）…", "Save As .txt…", language: lang),
+                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
+                icon: "folder"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "txt", overrideMode: .askEveryTime)
             }
         }
         .padding(10)
         .frame(width: 256)
+        .themedPopoverChrome(palette: palette)
     }
 
     private func exportMenuRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {

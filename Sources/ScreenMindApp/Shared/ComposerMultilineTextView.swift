@@ -134,24 +134,30 @@ private enum InlineChipMetrics {
     static let iconTextGap: CGFloat = 4.5
     static let outerGap: CGFloat = 2
 
-    static func bgNormal() -> NSColor {
-        NSColor(calibratedRed: 0xEB / 255.0, green: 0xF6 / 255.0, blue: 0xF1 / 255.0, alpha: 1.0)
+    static func bgNormal(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(calibratedRed: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0, alpha: 0.20)
+            : NSColor(calibratedRed: 0xEB / 255.0, green: 0xF6 / 255.0, blue: 0xF1 / 255.0, alpha: 1.0)
     }
 
-    static func bgHover() -> NSColor {
-        NSColor(calibratedRed: 0xDD / 255.0, green: 0xF0 / 255.0, blue: 0xE7 / 255.0, alpha: 1.0)
+    static func bgHover(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(calibratedRed: 0x34 / 255.0, green: 0xD3 / 255.0, blue: 0x99 / 255.0, alpha: 0.30)
+            : NSColor(calibratedRed: 0xDD / 255.0, green: 0xF0 / 255.0, blue: 0xE7 / 255.0, alpha: 1.0)
     }
 
-    static func fgMint() -> NSColor {
-        NSColor(calibratedRed: 0x11 / 255.0, green: 0x7A / 255.0, blue: 0x54 / 255.0, alpha: 1.0)
+    static func fgMint(isDark: Bool) -> NSColor {
+        isDark
+            ? NSColor(calibratedRed: 0x6E / 255.0, green: 0xE7 / 255.0, blue: 0xB7 / 255.0, alpha: 1.0)
+            : NSColor(calibratedRed: 0x11 / 255.0, green: 0x7A / 255.0, blue: 0x54 / 255.0, alpha: 1.0)
     }
 
-    static func titleAttributes() -> [NSAttributedString.Key: Any] {
+    static func titleAttributes(isDark: Bool = false) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         return [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: fgMint(),
+            .foregroundColor: fgMint(isDark: isDark),
             .paragraphStyle: style
         ]
     }
@@ -160,10 +166,12 @@ private enum InlineChipMetrics {
 private final class InlineReferenceAttachment: NSTextAttachment, @unchecked Sendable {
     let reference: ComposerInlineReference
     var isHovered: Bool = false
+    var isDarkSurface: Bool = false
 
     @MainActor
-    init(reference: ComposerInlineReference) {
+    init(reference: ComposerInlineReference, isDarkSurface: Bool = false) {
         self.reference = reference
+        self.isDarkSurface = isDarkSurface
         super.init(data: nil, ofType: nil)
         self.attachmentCell = InlineReferenceAttachmentCell(attachment: self)
     }
@@ -207,10 +215,11 @@ private final class InlineReferenceAttachmentCell: NSTextAttachmentCell {
 
     nonisolated override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
         guard let ownerAttachment else { return }
+        let isDark = ownerAttachment.isDarkSurface
 
         let pillRect = cellFrame.insetBy(dx: InlineChipMetrics.outerGap, dy: 0.5)
         let path = NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6)
-        (ownerAttachment.isHovered ? InlineChipMetrics.bgHover() : InlineChipMetrics.bgNormal()).setFill()
+        (ownerAttachment.isHovered ? InlineChipMetrics.bgHover(isDark: isDark) : InlineChipMetrics.bgNormal(isDark: isDark)).setFill()
         path.fill()
 
         // Leading icon: document icon normally, switches in-place to `×` when hovered
@@ -219,7 +228,7 @@ private final class InlineReferenceAttachmentCell: NSTextAttachmentCell {
         let pointSize: CGFloat = ownerAttachment.isHovered ? 10.5 : 11.5
         if let baseSymbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
             let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-                .applying(.init(paletteColors: [InlineChipMetrics.fgMint()]))
+                .applying(.init(paletteColors: [InlineChipMetrics.fgMint(isDark: isDark)]))
             let configured = baseSymbol.withSymbolConfiguration(config) ?? baseSymbol
             let imgSize = configured.size
             let iconRect = NSRect(
@@ -235,7 +244,7 @@ private final class InlineReferenceAttachmentCell: NSTextAttachmentCell {
         let textX = pillRect.minX + InlineChipMetrics.horizontalPaddingLeft + InlineChipMetrics.iconSize + InlineChipMetrics.iconTextGap
         let textW = max(12, pillRect.maxX - InlineChipMetrics.horizontalPaddingRight - textX)
         let title = ownerAttachment.reference.title as NSString
-        let attrs = InlineChipMetrics.titleAttributes()
+        let attrs = InlineChipMetrics.titleAttributes(isDark: isDark)
         let textHeight = title.size(withAttributes: attrs).height
         let textRect = NSRect(
             x: textX,
@@ -325,15 +334,31 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         SlimScrollbarStyler.apply(to: scrollView, palette: palette)
 
         let nextTextColor = NSColor(hex: palette.textPrimaryHex)
+        let appearanceChanged =
+            context.coordinator.lastTextPrimaryHex != palette.textPrimaryHex ||
+            context.coordinator.lastIsDarkSurface != palette.isDarkSurface ||
+            context.coordinator.lastFontSize != fontSize
         textView.baseFont = NSFont.systemFont(ofSize: fontSize)
         textView.baseTextColor = nextTextColor
         textView.insertionPointColor = NSColor(hex: palette.accentPrimaryHex)
         textView.typingAttributes = textView.defaultTypingAttributes()
-        if let storage = textView.textStorage, storage.length > 0 {
+        // Never mutate textStorage while CJK IME has marked text, and only re-style when theme/font actually changed.
+        if appearanceChanged, !textView.hasMarkedText(), let storage = textView.textStorage, storage.length > 0 {
             let fullRange = NSRange(location: 0, length: storage.length)
             storage.beginEditing()
             storage.addAttribute(.foregroundColor, value: nextTextColor, range: fullRange)
+            storage.enumerateAttribute(.attachment, in: fullRange, options: []) { value, _, _ in
+                if let att = value as? InlineReferenceAttachment {
+                    att.isDarkSurface = palette.isDarkSurface
+                }
+            }
             storage.endEditing()
+            textView.needsDisplay = true
+        }
+        if appearanceChanged && !textView.hasMarkedText() {
+            context.coordinator.lastTextPrimaryHex = palette.textPrimaryHex
+            context.coordinator.lastIsDarkSurface = palette.isDarkSurface
+            context.coordinator.lastFontSize = fontSize
         }
         textView.onSubmitAction = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onSubmit()
@@ -374,9 +399,15 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         var isUpdatingFromSwiftUI = false
         var lastFocusTrigger = 0
         var lastConsumedInsertionToken: UUID?
+        var lastTextPrimaryHex: UInt32
+        var lastIsDarkSurface: Bool
+        var lastFontSize: CGFloat
 
         init(_ parent: ComposerNSTextViewRepresentable) {
             self.parent = parent
+            self.lastTextPrimaryHex = parent.palette.textPrimaryHex
+            self.lastIsDarkSurface = parent.palette.isDarkSurface
+            self.lastFontSize = parent.fontSize
         }
 
         func textDidChange(_ notification: Notification) {
@@ -415,7 +446,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
                 }
             }
 
-            let attachment = InlineReferenceAttachment(reference: reference)
+            let attachment = InlineReferenceAttachment(reference: reference, isDarkSurface: parent.palette.isDarkSurface)
             let chipAttr = NSMutableAttributedString(attachment: attachment)
             chipAttr.addAttributes(attrs, range: NSRange(location: 0, length: chipAttr.length))
             insertion.append(chipAttr)
@@ -480,7 +511,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
             let built = NSMutableAttributedString()
 
             for ref in references {
-                let attachment = InlineReferenceAttachment(reference: ref)
+                let attachment = InlineReferenceAttachment(reference: ref, isDarkSurface: parent.palette.isDarkSurface)
                 let chip = NSMutableAttributedString(attachment: attachment)
                 chip.addAttributes(attrs, range: NSRange(location: 0, length: chip.length))
                 built.append(chip)

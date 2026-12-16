@@ -69,13 +69,22 @@ extension AppCoordinator {
     }
 
     func pinClipboardImage(record: ClipboardRecord, pngData: Data) {
-        let palette = settingsStore.settings.theme.palette
+        let palette = settingsStore.settings.resolvedPalette
+        let lang = settingsStore.settings.language
         guard let asset = makeCapturedAsset(from: pngData, sourceTitle: record.sourceAppName) else {
-            ToastHUD.shared.show("历史图片解码失败，无法贴图", systemImage: "exclamationmark.triangle", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("历史图片解码失败，无法贴图", "Failed to decode clipboard image", language: lang),
+                systemImage: "exclamationmark.triangle",
+                palette: palette
+            )
             return
         }
         pinWindowManager.pin(asset: asset, initialOrigin: nil)
-        ToastHUD.shared.show("已将历史截图贴图置顶到桌面", systemImage: "pin.fill", palette: palette)
+        ToastHUD.shared.show(
+            L10n.text("已将历史截图贴图置顶到桌面", "Pinned clipboard image to desktop", language: lang),
+            systemImage: "pin.fill",
+            palette: palette
+        )
     }
 
     func routeClipboardRecordToOCRorTranslate(record: ClipboardRecord, pngData: Data?) {
