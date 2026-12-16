@@ -81,6 +81,10 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func applyLanguage(_ language: AppLanguage) {
+        window?.title = L10n.text("录屏回放与导出", "Recording Studio", language: language)
+    }
+
     private func installLocalKeyboardShortcuts(for targetWindow: NSWindow) {
         guard keyEventMonitor == nil else { return }
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak targetWindow] event in
@@ -182,6 +186,7 @@ private struct RecordingStudioRootView: View {
             }
             .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
             .preferredColorScheme(theme.swiftUIColorScheme)
+            .tint(palette.accentPrimaryColor)
             .themedWindowSlimScrollbars(palette: palette)
             .ignoresSafeArea(.container, edges: .top)
 

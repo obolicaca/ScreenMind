@@ -133,7 +133,7 @@ struct SettingsModelsPaneView: View {
                                     .foregroundStyle(
                                         showModelPopover
                                             ? Color(hex: palette.accentPrimaryHex)
-                                            : Color(hex: palette.textSecondaryHex)
+                                            : palette.textSecondaryColor
                                     )
                                     .rotationEffect(.degrees(showModelPopover ? 180 : 0))
                                     .animation(.easeInOut(duration: 0.16), value: showModelPopover)

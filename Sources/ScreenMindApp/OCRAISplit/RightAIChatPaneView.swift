@@ -25,6 +25,10 @@ struct RightAIChatPaneView: View {
         settingsStore.settings.language
     }
 
+    private func t(_ zh: String, _ en: String) -> String {
+        L10n.text(zh, en, language: language)
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             rightToolbar
@@ -67,8 +71,8 @@ struct RightAIChatPaneView: View {
                     toolbarIconButton(
                         symbol: "globe",
                         tooltip: viewModel.webSearchEnabled
-                            ? "AI 联网融合搜索：已开启（\(viewModel.webSearchBackend.displayName)）"
-                            : "AI 联网融合搜索（点击配置与开关）",
+                            ? t("AI 联网融合搜索：已开启（\(viewModel.webSearchBackend.localizedDisplayName(for: language))）", "AI Web Search: On (\(viewModel.webSearchBackend.localizedDisplayName(for: language)))")
+                            : t("AI 联网融合搜索（点击配置与开关）", "AI Web Search (Click to Toggle & Configure)"),
                         active: viewModel.webSearchEnabled
                     ) {
                         showWebSearchPopover.toggle()
@@ -85,8 +89,8 @@ struct RightAIChatPaneView: View {
                         toolbarIconButton(
                             symbol: prompt.icon,
                             tooltip: viewModel.isStreamingChat
-                                ? "快捷指令：\(prompt.name)（点击加入排队）"
-                                : "快捷指令：\(prompt.name)",
+                                ? t("快捷指令：\(prompt.name)（点击加入排队）", "Quick Prompt: \(prompt.name) (Queue)")
+                                : t("快捷指令：\(prompt.name)", "Quick Prompt: \(prompt.name)"),
                             active: false
                         ) {
                             viewModel.sendQuickPrompt(prompt)
@@ -95,7 +99,7 @@ struct RightAIChatPaneView: View {
 
                     toolbarIconButton(
                         symbol: "plus.circle",
-                        tooltip: "管理自定义快捷指令",
+                        tooltip: t("管理自定义快捷指令", "Manage Quick Prompts"),
                         active: showPromptManagerPopover
                     ) {
                         showPromptManagerPopover.toggle()
@@ -123,16 +127,16 @@ struct RightAIChatPaneView: View {
                     }
                 }
 
-                toolbarIconButton(symbol: "doc.on.doc", tooltip: "复制最新回答", active: false) {
+                toolbarIconButton(symbol: "doc.on.doc", tooltip: t("复制最新回答", "Copy Latest Reply"), active: false) {
                     viewModel.copyLatestAssistantReply()
                 }
 
-                toolbarIconButton(symbol: "arrow.clockwise", tooltip: "重新生成最新回答", active: false) {
+                toolbarIconButton(symbol: "arrow.clockwise", tooltip: t("重新生成最新回答", "Regenerate Latest Reply"), active: false) {
                     viewModel.regenerateLastReply()
                 }
                 .disabled(viewModel.isStreamingChat || viewModel.messages.isEmpty)
 
-                toolbarIconButton(symbol: "trash", tooltip: "清空当前对话", active: false) {
+                toolbarIconButton(symbol: "trash", tooltip: t("清空当前对话", "Clear Conversation"), active: false) {
                     viewModel.clearConversation()
                 }
                 .disabled(viewModel.messages.isEmpty)
@@ -221,8 +225,8 @@ struct RightAIChatPaneView: View {
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(
                             showModelPopover
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
+                                ? palette.accentPrimaryColor
+                                : palette.textSecondaryColor
                         )
                         .rotationEffect(.degrees(showModelPopover ? 180 : 0))
                         .animation(.easeInOut(duration: 0.16), value: showModelPopover)
@@ -291,17 +295,14 @@ struct RightAIChatPaneView: View {
         active: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.2, weight: active ? .semibold : .regular))
-                .foregroundStyle(
-                    active ? palette.accentPrimaryColor : palette.textPrimaryColor.opacity(0.86)
-                )
-                .frame(width: 24, height: 24)
-                .background(active ? palette.accentSoftColor : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        ThemedToolbarIconButton(
+            symbol: symbol,
+            palette: palette,
+            isActive: active,
+            size: 24,
+            iconFontSize: 12.2,
+            action: action
+        )
         .darkTooltip(tooltip, edge: .bottom)
     }
 
@@ -330,7 +331,7 @@ struct RightAIChatPaneView: View {
                             ProgressView().controlSize(.small).scaleEffect(0.7)
                             Text(statusHint)
                                 .font(.system(size: 11.2))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                         }
                         .padding(.horizontal, 4)
                     }
@@ -367,10 +368,13 @@ struct RightAIChatPaneView: View {
                     .background(palette.accentSoftColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("所捕获即所问答")
+                    Text(t("所捕获即所问答", "Ask Anything You Capture"))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)
-                    Text("提问将自动携带左侧最新 OCR 原文与多模态截图（若模型支持视觉），支持流式思考、联网引用与 MCP 工具。")
+                    Text(t(
+                        "提问将自动携带左侧最新 OCR 原文与多模态截图（若模型支持视觉），支持流式思考、联网引用与 MCP 工具。",
+                        "Questions automatically include your OCR text and screenshot (for vision models), with streaming reasoning, web citations, and MCP tools."
+                    ))
                         .font(.system(size: 11.2))
                         .foregroundStyle(palette.textSecondaryColor)
                 }

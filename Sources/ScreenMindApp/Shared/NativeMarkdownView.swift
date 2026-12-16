@@ -9,6 +9,7 @@ struct NativeMarkdownView: View {
     let markdown: String
     let palette: ThemePalette
     var baseFontSize: CGFloat = 13.5
+    var language: AppLanguage = .zhHans
 
     var body: some View {
         let blocks = MarkdownBlockParser.parse(markdown)
@@ -36,18 +37,19 @@ struct NativeMarkdownView: View {
                 .lineSpacing(4)
                 .foregroundStyle(palette.readTextPrimaryColor)
 
-        case let .codeBlock(language, code):
+        case let .codeBlock(codeLang, code):
             MarkdownCodeBlockView(
-                language: language,
+                language: codeLang,
                 code: code,
                 palette: palette,
-                fontSize: max(11.5, baseFontSize - 1.2)
+                fontSize: max(11.5, baseFontSize - 1.2),
+                uiLanguage: language
             )
 
         case let .blockquote(text):
             HStack(alignment: .top, spacing: 9) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(palette.accentPrimaryColor.opacity(0.55))
+                    .fill(palette.readAccentColor.opacity(0.65))
                     .frame(width: 3)
                 inlineText(text)
                     .font(.system(size: baseFontSize - 0.5))
@@ -125,6 +127,7 @@ private struct MarkdownCodeBlockView: View {
     let code: String
     let palette: ThemePalette
     let fontSize: CGFloat
+    var uiLanguage: AppLanguage = .zhHans
     @State private var copied = false
 
     var body: some View {
@@ -145,10 +148,14 @@ private struct MarkdownCodeBlockView: View {
                     HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 10.5, weight: .medium))
-                        Text(copied ? "已复制" : "复制代码")
+                        Text(
+                            copied
+                                ? L10n.text("已复制", "Copied", language: uiLanguage)
+                                : L10n.text("复制代码", "Copy", language: uiLanguage)
+                        )
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(copied ? palette.statusSuccessColor : palette.readTextSecondaryColor)
+                    .foregroundStyle(copied ? palette.readStatusSuccessColor : palette.readTextSecondaryColor)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
                     .background(palette.surfaceReadColor)

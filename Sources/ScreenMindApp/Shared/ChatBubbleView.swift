@@ -70,10 +70,10 @@ struct ChatBubbleView: View {
                                 if call.isMutating {
                                     Text(L10n.text("写入", "Write", language: language))
                                         .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(palette.statusDangerColor)
+                                        .foregroundStyle(palette.readStatusDangerColor)
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 1)
-                                        .background(palette.statusDangerColor.opacity(0.12))
+                                        .background(palette.readStatusDangerColor.opacity(0.12))
                                         .clipShape(RoundedRectangle(cornerRadius: 4))
                                 }
                                 Spacer()
@@ -90,7 +90,7 @@ struct ChatBubbleView: View {
                 }
 
                 if !message.content.isEmpty {
-                    NativeMarkdownView(markdown: message.content, palette: palette, baseFontSize: fontSize)
+                    NativeMarkdownView(markdown: message.content, palette: palette, baseFontSize: fontSize, language: language)
                 } else if message.isStreaming && message.errorMessage == nil {
                     HStack(spacing: 6) {
                         ProgressView()
@@ -106,7 +106,7 @@ struct ChatBubbleView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(palette.statusDangerColor)
+                                .foregroundStyle(palette.readStatusDangerColor)
                             Text(err)
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.readTextPrimaryColor)
@@ -123,13 +123,13 @@ struct ChatBubbleView: View {
                                         .font(.system(size: 11.5, weight: .medium))
                                         .underline()
                                 }
-                                .foregroundStyle(palette.accentPrimaryColor)
+                                .foregroundStyle(palette.readAccentColor)
                             }
                             .buttonStyle(.plain)
                         }
                     }
                     .padding(9)
-                    .background(palette.statusDangerColor.opacity(0.10))
+                    .background(palette.readStatusDangerColor.opacity(0.10))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
@@ -148,7 +148,7 @@ struct ChatBubbleView: View {
                                 HStack(spacing: 5) {
                                     Text("[\(citation.index)]")
                                         .font(.system(size: 10.8, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(palette.accentPrimaryColor)
+                                        .foregroundStyle(palette.readAccentColor)
                                     Text(citation.title)
                                         .font(.system(size: 11.2))
                                         .foregroundStyle(palette.readTextSecondaryColor)
@@ -187,13 +187,13 @@ struct ChatBubbleView: View {
         case .running:
             ProgressView().controlSize(.small).scaleEffect(0.6)
         case .awaitingApproval:
-            Image(systemName: "hand.raised.fill").font(.system(size: 11)).foregroundStyle(Color(hex: palette.statusWarningHex))
+            Image(systemName: "hand.raised.fill").font(.system(size: 11)).foregroundStyle(palette.readStatusWarningColor)
         case .completed:
-            Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(Color(hex: palette.statusSuccessHex))
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(palette.readStatusSuccessColor)
         case .denied:
-            Image(systemName: "xmark.shield.fill").font(.system(size: 11)).foregroundStyle(Color(hex: palette.statusWarningHex))
+            Image(systemName: "xmark.shield.fill").font(.system(size: 11)).foregroundStyle(palette.readStatusWarningColor)
         case .failed:
-            Image(systemName: "exclamationmark.circle.fill").font(.system(size: 11)).foregroundStyle(Color(hex: palette.statusDangerHex))
+            Image(systemName: "exclamationmark.circle.fill").font(.system(size: 11)).foregroundStyle(palette.readStatusDangerColor)
         }
     }
 

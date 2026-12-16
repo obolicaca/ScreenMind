@@ -40,8 +40,8 @@ struct VoiceMicButton: View {
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(
                             isHovered
-                                ? Color(hex: palette.textPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
+                                ? palette.textPrimaryColor
+                                : palette.textSecondaryColor
                         )
                 }
             }
@@ -60,7 +60,7 @@ struct VoiceMicButton: View {
 
     private var buttonBackground: Color {
         if isListening {
-            return Color(hex: 0xDC2626)
+            return palette.dangerButtonFillColor
         }
         if isBusyNonListening {
             return palette.accentPrimaryColor.opacity(0.85)
@@ -179,7 +179,7 @@ struct VoiceErrorNoticeView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)

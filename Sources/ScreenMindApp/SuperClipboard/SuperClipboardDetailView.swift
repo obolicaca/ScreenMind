@@ -15,6 +15,28 @@ struct SuperClipboardDetailView: View {
         settingsStore.settings.resolvedPalette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
+    private func localizedKindLabel(_ kind: ClipboardContentType) -> String {
+        switch kind {
+        case .text: L10n.text("文本", "Text", language: lang)
+        case .rtf: L10n.text("富文本", "Rich Text", language: lang)
+        case .image: L10n.text("图片", "Image", language: lang)
+        case .code: L10n.text("代码", "Code", language: lang)
+        case .link: L10n.text("链接", "Link", language: lang)
+        case .file: L10n.text("文件", "File", language: lang)
+        }
+    }
+
+    private func localizedImageTabTitle(_ tab: SuperClipboardImageTab) -> String {
+        switch tab {
+        case .original: L10n.text("原图", "Image", language: lang)
+        case .ocrText: L10n.text("图内 OCR 文字", "Image OCR", language: lang)
+        }
+    }
+
     var body: some View {
         Group {
             if let record = viewModel.selectedRecord {
@@ -58,12 +80,12 @@ struct SuperClipboardDetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
 
-            Text(record.sourceAppName.isEmpty ? "系统" : record.sourceAppName)
+            Text(record.sourceAppName.isEmpty ? L10n.text("系统", "System", language: lang) : record.sourceAppName)
                 .font(.system(size: 12.2, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
                 .lineLimit(1)
 
-            Text(record.contentKind.displayLabel)
+            Text(localizedKindLabel(record.contentKind))
                 .font(.system(size: 10.2, weight: .medium))
                 .foregroundStyle(palette.textSecondaryColor)
                 .padding(.horizontal, 6)
@@ -80,7 +102,7 @@ struct SuperClipboardDetailView: View {
                         Button {
                             viewModel.imageDetailTab = tab
                         } label: {
-                            Text(tab.title)
+                            Text(localizedImageTabTitle(tab))
                                 .font(.system(size: 10.8, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(
                                     selected ? palette.textPrimaryColor : palette.textSecondaryColor
@@ -111,7 +133,12 @@ struct SuperClipboardDetailView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
-            .darkTooltip(record.isPinned ? "取消置顶收藏" : "置顶收藏此条", edge: .bottom)
+            .darkTooltip(
+                record.isPinned
+                    ? L10n.text("取消置顶收藏", "Unpin Item", language: lang)
+                    : L10n.text("置顶收藏此条", "Pin Item", language: lang),
+                edge: .bottom
+            )
 
             Button {
                 viewModel.deleteItems([record.id])
@@ -122,7 +149,7 @@ struct SuperClipboardDetailView: View {
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .darkTooltip("删除此条历史记录", edge: .bottom)
+            .darkTooltip(L10n.text("删除此条历史记录", "Delete History Item", language: lang), edge: .bottom)
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
@@ -171,7 +198,7 @@ struct SuperClipboardDetailView: View {
                     } else {
                         VStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("正在加载原图…")
+                            Text(L10n.text("正在加载原图…", "Loading image…", language: lang))
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(palette.readTextSecondaryColor)
                         }
@@ -185,7 +212,7 @@ struct SuperClipboardDetailView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.accentPrimaryColor)
+                        .foregroundStyle(palette.readAccentColor)
 
                     if let ocr = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
                         Text(ocr.replacingOccurrences(of: "\n", with: " "))
@@ -193,11 +220,11 @@ struct SuperClipboardDetailView: View {
                             .foregroundStyle(palette.readTextSecondaryColor)
                             .lineLimit(2)
                         Spacer()
-                        Button(L10n.text("查看完整 OCR", "Full OCR", language: settingsStore.settings.language)) {
+                        Button(L10n.text("查看完整 OCR", "Full OCR", language: lang)) {
                             viewModel.imageDetailTab = .ocrText
                         }
                         .font(.system(size: 10.8, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimaryColor)
+                        .foregroundStyle(palette.readAccentColor)
                         .buttonStyle(.plain)
                     } else {
                         Text(
@@ -302,8 +329,7 @@ struct SuperClipboardDetailView: View {
 
     private func linkPreviewBody(_ record: ClipboardRecord) -> some View {
         let raw = (record.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let lang = settingsStore.settings.language
-        let linkAccent = palette.accentPrimaryColor
+        let linkAccent = palette.readAccentColor
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "link.circle.fill")
@@ -391,7 +417,7 @@ struct SuperClipboardDetailView: View {
 
     private func maccyMetadataCard(_ record: ClipboardRecord) -> some View {
         VStack(spacing: 0) {
-            metadataRow(label: "应用") {
+            metadataRow(label: L10n.text("应用", "Source App", language: lang)) {
                 HStack(spacing: 5) {
                     if let icon = viewModel.sourceAppIcon(for: record) {
                         Image(nsImage: icon)
@@ -399,18 +425,17 @@ struct SuperClipboardDetailView: View {
                             .frame(width: 14, height: 14)
                             .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                     }
-                    Text(record.sourceAppName.isEmpty ? "系统" : record.sourceAppName)
+                    Text(record.sourceAppName.isEmpty ? L10n.text("系统", "System", language: lang) : record.sourceAppName)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                     if !record.metaSummary.isEmpty {
                         Text("· \(record.metaSummary)")
                             .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .lineLimit(1)
                     }
                 }
             }
-            let lang = settingsStore.settings.language
             SettingsCardDivider(palette: palette)
             metadataRow(label: L10n.text("首次复制时间", "First Copied", language: lang)) {
                 Text(SuperClipboardViewModel.formatMaccyTimestamp(record.firstCopiedAt, language: lang))
@@ -463,8 +488,8 @@ struct SuperClipboardDetailView: View {
             if isImage {
                 compactActionButton(
                     symbol: "pin",
-                    title: "贴图 Pin",
-                    tooltip: "将此历史截图作为无边框贴图置顶到桌面"
+                    title: L10n.text("贴图 Pin", "Pin", language: lang),
+                    tooltip: L10n.text("将此历史截图作为无边框贴图置顶到桌面", "Pin this screenshot floating above windows", language: lang)
                 ) {
                     viewModel.sendSelectedToPin()
                 }
@@ -472,26 +497,28 @@ struct SuperClipboardDetailView: View {
 
             compactActionButton(
                 symbol: "character.book.closed",
-                title: isImage ? "OCR / 翻译" : "翻译",
-                tooltip: isImage ? "送入双栏工作台执行 OCR 与翻译对照" : "送入双栏翻译对照"
+                title: isImage ? L10n.text("OCR / 翻译", "OCR / Translate", language: lang) : L10n.text("翻译", "Translate", language: lang),
+                tooltip: isImage
+                    ? L10n.text("送入双栏工作台执行 OCR 与翻译对照", "Open in Split Workbench for OCR & Translation", language: lang)
+                    : L10n.text("送入双栏翻译对照", "Open in Split Translation Workbench", language: lang)
             ) {
                 viewModel.sendSelectedToOCRorTranslate()
             }
 
             compactActionButton(
                 symbol: "textformat",
-                title: "纯文本",
-                tooltip: "去格式纯文本粘贴 (⇧↵)"
+                title: L10n.text("纯文本", "Plain Text", language: lang),
+                tooltip: L10n.text("去格式纯文本粘贴 (⇧↵)", "Paste as Plain Text (⇧↵)", language: lang)
             ) {
                 viewModel.pasteItem(record, plainTextOnly: true)
             }
 
             compactActionButton(
                 symbol: "sparkles",
-                title: multiCount > 1 ? "送入 AI (\(multiCount))" : "送入 AI",
+                title: multiCount > 1 ? L10n.text("送入 AI (\(multiCount))", "Ask AI (\(multiCount))", language: lang) : L10n.text("送入 AI", "Ask AI", language: lang),
                 tooltip: multiCount > 1
-                    ? "将勾选的 \(multiCount) 条记录合并为上下文送入双栏 AI 问答"
-                    : "携带此条内容直接进入双栏 AI 问答"
+                    ? L10n.text("将勾选的 \(multiCount) 条记录合并为上下文送入双栏 AI 问答", "Send \(multiCount) selected items as context to Split AI", language: lang)
+                    : L10n.text("携带此条内容直接进入双栏 AI 问答", "Send this item as context to Split AI", language: lang)
             ) {
                 viewModel.sendSelectionToAI()
             }
@@ -504,7 +531,7 @@ struct SuperClipboardDetailView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "return")
                         .font(.system(size: 10.5, weight: .bold))
-                    Text("直接粘贴")
+                    Text(L10n.text("直接粘贴", "Paste", language: lang))
                         .font(.system(size: 11.5, weight: .semibold))
                 }
                 .foregroundStyle(palette.accentForegroundColor)
@@ -514,7 +541,7 @@ struct SuperClipboardDetailView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
-            .darkTooltip("立即粘贴至前一个活跃应用 (↵)", edge: .top)
+            .darkTooltip(L10n.text("立即粘贴至前一个活跃应用 (↵)", "Paste into previous active app (↵)", language: lang), edge: .top)
         }
         .padding(.horizontal, 12)
         .frame(height: 42)
@@ -554,7 +581,7 @@ struct SuperClipboardDetailView: View {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 24))
                 .foregroundStyle(palette.textSecondaryColor.opacity(0.45))
-            Text("选择左侧任意一条剪贴板记录以预览详情")
+            Text(L10n.text("选择左侧任意一条剪贴板记录以预览详情", "Select any clipboard item on the left to preview", language: lang))
                 .font(.system(size: 12.2))
                 .foregroundStyle(palette.textSecondaryColor)
         }

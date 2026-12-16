@@ -9,10 +9,12 @@ import SwiftUI
 struct SettingsWindowView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
+    var isEmbedded: Bool = false
 
-    init(coordinator: AppCoordinator) {
+    init(coordinator: AppCoordinator, isEmbedded: Bool = false) {
         self.coordinator = coordinator
         self.settingsStore = coordinator.settingsStore
+        self.isEmbedded = isEmbedded
     }
 
     private var theme: AppTheme {
@@ -37,8 +39,14 @@ struct SettingsWindowView: View {
         }
         .frame(minWidth: 720, idealWidth: 760, minHeight: 500, idealHeight: 540)
         .background(
-            ThemeWindowBackdrop(theme: theme, palette: palette, usePaneAltForSolid: true)
-                .ignoresSafeArea()
+            Group {
+                if !isEmbedded {
+                    ThemeWindowBackdrop(theme: theme, palette: palette, usePaneAltForSolid: true)
+                        .ignoresSafeArea()
+                } else if !palette.isGlass {
+                    Color(hex: palette.bgPaneAltHex)
+                }
+            }
         )
         .preferredColorScheme(theme.swiftUIColorScheme)
         .tint(palette.accentPrimaryColor)

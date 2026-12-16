@@ -11,6 +11,8 @@ struct AnnotationPropertyBarView: View {
     @State private var didRecordOpacityUndo: Bool = false
 
     private var palette: ThemePalette { editorState.palette }
+    private var lang: AppLanguage { editorState.language }
+    private func t(_ zh: String, _ en: String) -> String { L10n.text(zh, en, language: lang) }
 
     var body: some View {
         if let tool = editorState.activeTool, editorState.isPropertyBarExpanded {
@@ -22,7 +24,7 @@ struct AnnotationPropertyBarView: View {
                         minVal: 1,
                         maxVal: 18,
                         color: editorState.style.color,
-                        tooltip: "滚轮调节线宽：\(Int(editorState.style.lineWidth))px"
+                        tooltip: t("滚轮调节线宽：\(Int(editorState.style.lineWidth))px", "Scroll to resize stroke: \(Int(editorState.style.lineWidth))px")
                     )
                     barDivider
                     shapeGeometrySegment
@@ -39,7 +41,7 @@ struct AnnotationPropertyBarView: View {
                         minVal: 1,
                         maxVal: 18,
                         color: editorState.style.color,
-                        tooltip: "滚轮调节线宽：\(Int(editorState.style.lineWidth))px"
+                        tooltip: t("滚轮调节线宽：\(Int(editorState.style.lineWidth))px", "Scroll to resize stroke: \(Int(editorState.style.lineWidth))px")
                     )
                     barDivider
                     lineStyleSegment
@@ -54,7 +56,7 @@ struct AnnotationPropertyBarView: View {
                         minVal: 1,
                         maxVal: 18,
                         color: editorState.style.color,
-                        tooltip: "滚轮调节笔触：\(Int(editorState.style.lineWidth))px"
+                        tooltip: t("滚轮调节笔触：\(Int(editorState.style.lineWidth))px", "Scroll to resize brush: \(Int(editorState.style.lineWidth))px")
                     )
                     barDivider
                     slenderOpacitySlider
@@ -71,7 +73,7 @@ struct AnnotationPropertyBarView: View {
                         minVal: 4,
                         maxVal: 42,
                         color: AnnotationRGBA(hex: palette.textPrimaryHex),
-                        tooltip: "滚轮微调模糊强度：\(Int(editorState.style.blurRadius))"
+                        tooltip: t("滚轮微调模糊强度：\(Int(editorState.style.blurRadius))", "Scroll to adjust blur: \(Int(editorState.style.blurRadius))")
                     )
 
                 case .stepCounter:
@@ -99,9 +101,9 @@ struct AnnotationPropertyBarView: View {
                         value: editorState.style.eraserDiameter,
                         minVal: 3,
                         maxVal: 48,
-                        color: AnnotationPalette.eraserInk,
+                        color: palette.isDarkSurface ? AnnotationRGBA(hex: palette.textPrimaryHex) : AnnotationPalette.eraserInk,
                         isDashedRing: editorState.style.eraserMode == .wholeObject,
-                        tooltip: "滚轮调节橡皮范围：\(Int(editorState.style.eraserDiameter))px"
+                        tooltip: t("滚轮调节橡皮范围：\(Int(editorState.style.eraserDiameter))px", "Scroll to resize eraser: \(Int(editorState.style.eraserDiameter))px")
                     )
                 }
             }
@@ -183,10 +185,10 @@ struct AnnotationPropertyBarView: View {
 
     private var shapeGeometrySegment: some View {
         HStack(spacing: 3) {
-            iconChoiceButton(symbol: "square", active: editorState.style.shapeGeometry == .rectangle, help: "矩形") {
+            iconChoiceButton(symbol: "square", active: editorState.style.shapeGeometry == .rectangle, help: t("矩形", "Rectangle")) {
                 editorState.updateStyle { $0.shapeGeometry = .rectangle }
             }
-            iconChoiceButton(symbol: "circle", active: editorState.style.shapeGeometry == .ellipse, help: "圆形 / 椭圆") {
+            iconChoiceButton(symbol: "circle", active: editorState.style.shapeGeometry == .ellipse, help: t("圆形 / 椭圆", "Circle / Ellipse")) {
                 editorState.updateStyle { $0.shapeGeometry = .ellipse }
             }
         }
@@ -194,13 +196,13 @@ struct AnnotationPropertyBarView: View {
 
     private var shapeFillModeSegment: some View {
         HStack(spacing: 3) {
-            iconChoiceButton(symbol: "square", active: editorState.style.shapeFillMode == .solidStroke, help: "实线描边") {
+            iconChoiceButton(symbol: "square", active: editorState.style.shapeFillMode == .solidStroke, help: t("实线描边", "Solid Stroke")) {
                 editorState.updateStyle { $0.shapeFillMode = .solidStroke }
             }
-            iconChoiceButton(symbol: "square.dashed", active: editorState.style.shapeFillMode == .dashedStroke, help: "虚线描边") {
+            iconChoiceButton(symbol: "square.dashed", active: editorState.style.shapeFillMode == .dashedStroke, help: t("虚线描边", "Dashed Stroke")) {
                 editorState.updateStyle { $0.shapeFillMode = .dashedStroke }
             }
-            iconChoiceButton(symbol: "square.fill", active: editorState.style.shapeFillMode == .filled, help: "纯色填充") {
+            iconChoiceButton(symbol: "square.fill", active: editorState.style.shapeFillMode == .filled, help: t("纯色填充", "Solid Fill")) {
                 editorState.updateStyle { $0.shapeFillMode = .filled }
             }
         }
@@ -210,15 +212,15 @@ struct AnnotationPropertyBarView: View {
 
     private var lineStyleSegment: some View {
         HStack(spacing: 3) {
-            lineChoice(.solidArrow, symbol: "arrow.up.right", help: "实线箭头")
-            customLineChoice(.dashedArrow, help: "虚线箭头") { isActive in
+            lineChoice(.solidArrow, symbol: "arrow.up.right", help: t("实线箭头", "Solid Arrow"))
+            customLineChoice(.dashedArrow, help: t("虚线箭头", "Dashed Arrow")) { isActive in
                 DashedArrowIconView(color: isActive ? palette.accentForegroundColor : palette.textPrimaryColor)
             }
-            lineChoice(.solidLine, symbol: "line.diagonal", help: "纯实线")
-            customLineChoice(.dashedLine, help: "纯虚线") { isActive in
+            lineChoice(.solidLine, symbol: "line.diagonal", help: t("纯实线", "Solid Line"))
+            customLineChoice(.dashedLine, help: t("纯虚线", "Dashed Line")) { isActive in
                 DashedDiagonalLineIconView(color: isActive ? palette.accentForegroundColor : palette.textPrimaryColor)
             }
-            lineChoice(.doubleArrow, symbol: "arrow.up.left.and.arrow.down.right", help: "双向箭头")
+            lineChoice(.doubleArrow, symbol: "arrow.up.left.and.arrow.down.right", help: t("双向箭头", "Double Arrow"))
         }
     }
 
@@ -253,12 +255,20 @@ struct AnnotationPropertyBarView: View {
 
     private var blurGeometrySegment: some View {
         HStack(spacing: 3) {
-            iconChoiceButton(symbol: "square", active: editorState.style.blurGeometry == .rectangle, help: "矩形 / 正方形模糊") {
+            iconChoiceButton(symbol: "square", active: editorState.style.blurGeometry == .rectangle, help: t("矩形 / 正方形模糊", "Rectangle Blur")) {
                 editorState.updateStyle { $0.blurGeometry = .rectangle }
             }
-            iconChoiceButton(symbol: "circle", active: editorState.style.blurGeometry == .ellipse, help: "圆形 / 椭圆模糊") {
+            iconChoiceButton(symbol: "circle", active: editorState.style.blurGeometry == .ellipse, help: t("圆形 / 椭圆模糊", "Circle / Ellipse Blur")) {
                 editorState.updateStyle { $0.blurGeometry = .ellipse }
             }
+        }
+    }
+
+    private func localizedBlurPresetName(_ preset: BlurIntensityPreset) -> String {
+        switch preset {
+        case .light: t("轻度", "Light")
+        case .standard: t("标准", "Standard")
+        case .strong: t("强模糊", "Strong")
         }
     }
 
@@ -269,7 +279,7 @@ struct AnnotationPropertyBarView: View {
                 Button {
                     editorState.updateStyle { $0.blurRadius = preset.radius }
                 } label: {
-                    Text(preset.displayName)
+                    Text(localizedBlurPresetName(preset))
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? palette.accentForegroundColor : palette.textPrimaryColor)
                         .padding(.horizontal, 7)
@@ -316,7 +326,7 @@ struct AnnotationPropertyBarView: View {
 
     private var stepSizeControls: some View {
         HStack(spacing: 3) {
-            ForEach([(label: "小", pt: 14), (label: "中", pt: 18), (label: "大", pt: 23)], id: \.pt) { item in
+            ForEach([(label: t("小", "S"), pt: 14), (label: t("中", "M"), pt: 18), (label: t("大", "L"), pt: 23)], id: \.pt) { item in
                 let isSelected = abs(editorState.style.fontSize - CGFloat(item.pt)) <= 2
                 Button {
                     editorState.updateStyle { $0.fontSize = CGFloat(item.pt) }
@@ -357,7 +367,7 @@ struct AnnotationPropertyBarView: View {
             )
         }
         .buttonStyle(.plain)
-        .darkTooltip("切换字体：\(editorState.style.textStyle.fontFamily.displayName)", edge: .bottom)
+        .darkTooltip(t("切换字体：\(editorState.style.textStyle.fontFamily.displayName)", "Font: \(editorState.style.textStyle.fontFamily.displayName)"), edge: .bottom)
     }
 
     private func presentFontFamilyMenu() {
@@ -396,7 +406,7 @@ struct AnnotationPropertyBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(currentPt <= 10)
-            .darkTooltip("减小字号", edge: .bottom)
+            .darkTooltip(t("减小字号", "Decrease Font Size"), edge: .bottom)
 
             Rectangle()
                 .fill(palette.subtleBorderColor)
@@ -420,7 +430,7 @@ struct AnnotationPropertyBarView: View {
                     presentFontSizeMenu()
                 }
             )
-            .darkTooltip("字号：\(currentPt)pt（点击选择或滚轮微调）", edge: .bottom)
+            .darkTooltip(t("字号：\(currentPt)pt（点击选择或滚轮微调）", "Font Size: \(currentPt)pt (Click or Scroll)"), edge: .bottom)
 
             Rectangle()
                 .fill(palette.subtleBorderColor)
@@ -437,7 +447,7 @@ struct AnnotationPropertyBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(currentPt >= 72)
-            .darkTooltip("增大字号", edge: .bottom)
+            .darkTooltip(t("增大字号", "Increase Font Size"), edge: .bottom)
         }
         .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -466,7 +476,7 @@ struct AnnotationPropertyBarView: View {
             textStyleToggleButton(
                 label: Text("B").font(.system(size: 12.5, weight: .bold, design: .serif)),
                 active: textStyle.isBold,
-                help: "加粗"
+                help: t("加粗", "Bold")
             ) {
                 editorState.updateStyle { $0.textStyle.isBold.toggle() }
             }
@@ -474,7 +484,7 @@ struct AnnotationPropertyBarView: View {
             textStyleToggleButton(
                 label: Text("I").font(.system(size: 12.5, weight: .medium, design: .serif)).italic(),
                 active: textStyle.isItalic,
-                help: "倾斜"
+                help: t("倾斜", "Italic")
             ) {
                 editorState.updateStyle { $0.textStyle.isItalic.toggle() }
             }
@@ -482,7 +492,7 @@ struct AnnotationPropertyBarView: View {
             textStyleToggleButton(
                 label: Text("U").font(.system(size: 12.5, weight: .medium, design: .serif)).underline(),
                 active: textStyle.isUnderline,
-                help: "下划线"
+                help: t("下划线", "Underline")
             ) {
                 editorState.updateStyle { $0.textStyle.isUnderline.toggle() }
             }
@@ -513,6 +523,13 @@ struct AnnotationPropertyBarView: View {
 
     // MARK: - Eraser Dual-Mode Controls
 
+    private func localizedEraserModeName(_ mode: EraserMode) -> String {
+        switch mode {
+        case .partial: t("局部擦除", "Partial")
+        case .wholeObject: t("整条擦除", "Whole")
+        }
+    }
+
     private var eraserModeSegment: some View {
         HStack(spacing: 4) {
             ForEach(EraserMode.allCases, id: \.self) { mode in
@@ -523,7 +540,7 @@ struct AnnotationPropertyBarView: View {
                     HStack(spacing: 4) {
                         Image(systemName: mode == .partial ? "circle" : "circle.dashed")
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text(mode.displayName)
+                        Text(localizedEraserModeName(mode))
                             .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                     }
                     .foregroundStyle(
@@ -592,13 +609,14 @@ struct AnnotationPropertyBarView: View {
             }
             .frame(width: 58, height: 22)
         }
-        .darkTooltip("不透明度：\(Int((editorState.style.opacity * 100).rounded()))%", edge: .bottom)
+        .darkTooltip(t("不透明度：\(Int((editorState.style.opacity * 100).rounded()))%", "Opacity: \(Int((editorState.style.opacity * 100).rounded()))%"), edge: .bottom)
     }
 
     // MARK: - 5 High-Frequency Colors + Curated Palette Trigger
 
     private var colorPresetsGroup: some View {
-        HStack(spacing: 5) {
+        let unselectedSwatchStroke = palette.isDarkSurface ? Color.white.opacity(0.28) : Color.black.opacity(0.16)
+        return HStack(spacing: 5) {
             ForEach(AnnotationPalette.quickPresets, id: \.self) { color in
                 let isSelected = color.hexString == editorState.style.color.hexString
                 Button {
@@ -609,13 +627,13 @@ struct AnnotationPropertyBarView: View {
                         .frame(width: 15, height: 15)
                         .overlay(
                             Circle().stroke(
-                                isSelected ? Color(hex: palette.accentPrimaryHex) : Color.black.opacity(0.16),
+                                isSelected ? palette.accentPrimaryColor : unselectedSwatchStroke,
                                 lineWidth: isSelected ? 2 : 1
                             )
                         )
                 }
                 .buttonStyle(.plain)
-                .darkTooltip("颜色 \(color.hexString)", edge: .bottom)
+                .darkTooltip(t("颜色 \(color.hexString)", "Color \(color.hexString)"), edge: .bottom)
             }
 
             Button {
@@ -635,11 +653,11 @@ struct AnnotationPropertyBarView: View {
                         .frame(width: 6, height: 6)
                 }
                 .overlay(
-                    Circle().stroke(Color.black.opacity(0.18), lineWidth: 1)
+                    Circle().stroke(unselectedSwatchStroke, lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)
-            .darkTooltip("更多颜色、系统取色器与 HEX 输入", edge: .bottom)
+            .darkTooltip(t("更多颜色、系统取色器与 HEX 输入", "More Colors, System Picker & HEX"), edge: .bottom)
             .popover(isPresented: $editorState.colorPopoverVisible, arrowEdge: .bottom) {
                 ColorPalettePopoverView(
                     selectedColor: editorState.style.color,

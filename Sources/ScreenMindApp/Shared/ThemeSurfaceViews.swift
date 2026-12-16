@@ -176,6 +176,23 @@ extension ThemePalette {
         Color(hex: dangerButtonFillHex)
     }
 
+    /// Accent and semantic status colors calibrated for reading sheets (`surfaceReadColor` / `bubbleAIColor` / `codeBlockColor`).
+    var readAccentColor: Color {
+        Color(hex: readAccentHex)
+    }
+
+    var readStatusSuccessColor: Color {
+        Color(hex: readStatusSuccessHex)
+    }
+
+    var readStatusWarningColor: Color {
+        Color(hex: readStatusWarningHex)
+    }
+
+    var readStatusDangerColor: Color {
+        Color(hex: readStatusDangerHex)
+    }
+
     /// Spinner / control color scheme guaranteed to stay crisp when placed directly on `accentPrimaryColor`.
     var accentControlColorScheme: ColorScheme {
         isAccentForegroundDark ? .light : .dark
@@ -392,9 +409,48 @@ extension View {
             .tint(palette.accentPrimaryColor)
     }
 
-    /// Safely pushes/pops `NSCursor.resizeLeftRight` on hover AND guarantees cleanup on view disappearance.
+        /// Safely pushes/pops `NSCursor.resizeLeftRight` on hover AND guarantees cleanup on view disappearance.
     func hoverResizeLeftRightCursor() -> some View {
         modifier(HoverResizeLeftRightCursorModifier())
+    }
+}
+
+/// Reusable icon button with crisp, restrained 5-theme hover feedback for window toolbars & titlebars.
+struct ThemedToolbarIconButton: View {
+    let symbol: String
+    let palette: ThemePalette
+    var isActive: Bool = false
+    var size: CGFloat = 24
+    var iconFontSize: CGFloat = 12.4
+    var cornerRadius: CGFloat = 6.5
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: iconFontSize, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(
+                    isActive
+                        ? palette.accentPrimaryColor
+                        : (isHovered ? palette.textPrimaryColor : palette.textPrimaryColor.opacity(0.84))
+                )
+                .frame(width: size, height: size)
+                .background(
+                    isActive
+                        ? palette.accentSoftColor
+                        : (isHovered ? palette.cardHoverColor : Color.clear)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.10)) {
+                isHovered = hovering
+            }
+        }
     }
 }
 

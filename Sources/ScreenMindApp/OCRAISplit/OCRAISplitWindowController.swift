@@ -133,6 +133,10 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func applyLanguage(_ language: AppLanguage) {
+        window?.title = L10n.text("识别结果", "OCR & AI Workbench", language: language)
+    }
+
     private func installLocalKeyboardShortcuts(for targetWindow: NSWindow) {
         guard keyEventMonitor == nil else { return }
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak targetWindow] event in
@@ -284,7 +288,7 @@ struct OCRAISplitRootView: View {
                     .frame(height: 1)
 
                 if viewModel.isShowingInlineSettings {
-                    SettingsWindowView(coordinator: coordinator)
+                    SettingsWindowView(coordinator: coordinator, isEmbedded: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     splitWorkspace(totalWidth: geo.size.width)
@@ -293,6 +297,7 @@ struct OCRAISplitRootView: View {
         }
         .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(
             palette: palette,
             trigger: viewModel.rightMode.hashValue ^ viewModel.textViewMode.hashValue ^ (viewModel.isShowingInlineSettings ? 1024 : 0)

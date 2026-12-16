@@ -288,7 +288,7 @@ struct RecordingPlayerPaneView: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text("选择回放倍速", "Playback Speed", language: lang))
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
 
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(RecordingStudioViewModel.availablePlaybackRates, id: \.self) { rate in

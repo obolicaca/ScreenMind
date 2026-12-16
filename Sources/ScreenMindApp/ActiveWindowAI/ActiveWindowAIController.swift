@@ -91,6 +91,10 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         }
     }
 
+    func applyLanguage(_ language: AppLanguage) {
+        panel?.title = L10n.text("抓窗口问 AI", "Active Window AI", language: language)
+    }
+
     private func adaptPanelHeight(to desiredHeight: CGFloat, animate: Bool = true) {
         guard let panel else { return }
         let clamped = min(max(370, desiredHeight), 560)
@@ -322,7 +326,11 @@ final class ActiveWindowAIViewModel: ObservableObject {
                 ChatDisplayMessage(
                     role: .assistant,
                     content: "",
-                    errorMessage: "请先在「偏好设置 → 大模型」配置默认模型、Base URL 与 Keychain API Key。"
+                    errorMessage: L10n.text(
+                        "请先在「偏好设置 → 大模型」配置默认模型、Base URL 与 Keychain API Key。",
+                        "Please configure a default model, Base URL, and Keychain API key in Settings → AI Models.",
+                        language: settings.language
+                    )
                 )
             )
             isStreaming = false
@@ -748,17 +756,17 @@ private struct ActiveWindowAIPanelView: View {
                     HStack(spacing: 6) {
                         Spacer(minLength: 4)
 
-                        Button {
+                        ThemedToolbarIconButton(
+                            symbol: "doc.on.doc",
+                            palette: palette,
+                            isActive: false,
+                            size: 26,
+                            iconFontSize: 12.5,
+                            cornerRadius: 6
+                        ) {
                             viewModel.copyLatestAnswer()
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(palette.textSecondaryColor)
-                                .frame(width: 26, height: 26)
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-                        .darkTooltip("复制最新回答", edge: .top)
+                        .darkTooltip(L10n.text("复制最新回答", "Copy Latest Reply", language: language), edge: .top)
                         .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
 
                         VoiceMicButton(
@@ -801,6 +809,7 @@ private struct ActiveWindowAIPanelView: View {
         }
         .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(palette: palette)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(

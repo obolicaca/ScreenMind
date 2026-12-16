@@ -84,7 +84,7 @@ private struct CodexQueuedRowView: View {
         HStack(spacing: 7) {
             Image(systemName: "arrow.turn.down.right")
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.68))
+                .foregroundStyle(palette.textSecondaryColor.opacity(0.68))
 
             Text(task.singleLinePreview)
                 .font(.system(size: 12, weight: .regular))

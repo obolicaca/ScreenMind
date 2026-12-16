@@ -68,8 +68,7 @@ struct ModelSelectorPopoverView: View {
             footerBar
         }
         .frame(width: 356)
-        .background(palette.isGlass ? palette.windowTintColor : Color(hex: palette.bgWindowHex))
-        .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
+        .themedPopoverChrome(palette: palette)
         .themedWindowSlimScrollbars(palette: palette, trigger: filteredResults.count)
         .onAppear {
             highlightedModelID = activeModelID.isEmpty ? filteredResults.first?.id : activeModelID
@@ -122,7 +121,7 @@ struct ModelSelectorPopoverView: View {
                 .foregroundStyle(
                     isSearchFocused
                         ? Color(hex: palette.accentPrimaryHex)
-                        : Color(hex: palette.textSecondaryHex)
+                        : palette.textSecondaryColor
                 )
 
             TextField(
@@ -140,7 +139,7 @@ struct ModelSelectorPopoverView: View {
             if isSearching {
                 Text("\(filteredResults.count)/\(totalModelCount)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(palette.controlFillColor)
@@ -214,7 +213,7 @@ struct ModelSelectorPopoverView: View {
                             .truncationMode(.tail)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -235,7 +234,7 @@ struct ModelSelectorPopoverView: View {
                         .foregroundStyle(Color(hex: palette.accentPrimaryHex))
                     Text(activeProviderKind.displayName)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .lineLimit(1)
                 }
             }
@@ -254,7 +253,7 @@ struct ModelSelectorPopoverView: View {
                         } else {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                         }
                     }
                     .frame(width: 24, height: 24)
@@ -330,11 +329,11 @@ struct ModelSelectorPopoverView: View {
         HStack(spacing: 6) {
             Text(name)
                 .font(.system(size: 10.2, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
             Spacer()
             Text("\(count)")
                 .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.72))
+                .foregroundStyle(palette.textTertiaryColor)
         }
         .padding(.horizontal, 9)
         .padding(.top, 2)
@@ -416,12 +415,12 @@ struct ModelSelectorPopoverView: View {
                 if capabilities.supportsVision {
                     Image(systemName: "eye")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.72))
+                        .foregroundStyle(palette.textSecondaryColor.opacity(0.72))
                 }
                 if capabilities.supportsReasoning {
                     Image(systemName: "sparkles")
                         .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.72))
+                        .foregroundStyle(palette.textSecondaryColor.opacity(0.72))
                 }
             }
         }
@@ -462,12 +461,12 @@ struct ModelSelectorPopoverView: View {
         VStack(spacing: 10) {
             Image(systemName: isSearching ? "magnifyingglass" : "cube.transparent")
                 .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.6))
+                .foregroundStyle(palette.textSecondaryColor.opacity(0.6))
 
             if isSearching {
                 Text(L10n.text("未找到匹配「\(trimmedQuery)」的模型", "No models matching \"\(trimmedQuery)\"", language: language))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .multilineTextAlignment(.center)
 
                 HStack(spacing: 8) {

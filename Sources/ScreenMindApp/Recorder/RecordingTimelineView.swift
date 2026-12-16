@@ -31,7 +31,7 @@ struct RecordingTimelineView: View {
 
                 Text("· \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.stitchedDuration))")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
 
                 Spacer()
 
@@ -62,7 +62,7 @@ struct RecordingTimelineView: View {
                         } label: {
                             Text(L10n.text("重置", "Reset", language: lang))
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                                 .padding(.horizontal, 7)
                                 .frame(height: 22)
                                 .background(palette.controlFillColor)
@@ -192,7 +192,7 @@ struct RecordingTimelineView: View {
                     language: lang
                 ))
                 .font(.system(size: 10.2))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 Spacer()
                 Text(L10n.text(
                     "原始 \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.totalDuration))",
@@ -200,7 +200,7 @@ struct RecordingTimelineView: View {
                     language: lang
                 ))
                 .font(.system(size: 10.2, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
             }
         }
         .padding(.horizontal, 12)
@@ -252,12 +252,12 @@ struct RecordingTimelineView: View {
                         .foregroundStyle(
                             segment.isKept
                                 ? Color(hex: palette.textPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex).opacity(0.65)
+                                : palette.textSecondaryColor.opacity(0.65)
                         )
                     if width >= 54 {
                         Text(String(format: "%.1fs", segment.duration))
                             .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(segment.isKept ? 0.9 : 0.5))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(segment.isKept ? 0.9 : 0.5))
                     }
                 }
             }
@@ -312,7 +312,7 @@ struct RecordingTimelineView: View {
                     .font(.system(size: 11, weight: .medium))
                 Text(shortcut)
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
             .foregroundStyle(Color(hex: palette.textPrimaryHex))
             .padding(.horizontal, 7)

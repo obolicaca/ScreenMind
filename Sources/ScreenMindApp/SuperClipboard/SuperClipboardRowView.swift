@@ -44,7 +44,7 @@ struct SuperClipboardRowView: View {
                     Image(systemName: isChecked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 12.5))
                         .foregroundStyle(
-                            isChecked ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex)
+                            isChecked ? Color(hex: palette.accentPrimaryHex) : palette.textSecondaryColor
                         )
                         .frame(width: 18, height: 18)
                 }
@@ -83,16 +83,16 @@ struct SuperClipboardRowView: View {
                     HStack(spacing: 5) {
                         Text(record.sourceAppName.isEmpty ? L10n.text("系统", "System", language: language) : record.sourceAppName)
                             .font(.system(size: 10.4, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                         if !record.metaSummary.isEmpty {
                             Text("· \(record.metaSummary)")
                                 .font(.system(size: 10.2, design: .monospaced))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.85))
+                                .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
                                 .lineLimit(1)
                         }
                         Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt, language: language))")
                             .font(.system(size: 10.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
                             .lineLimit(1)
                         if record.copyCount > 1 {
                             Text("×\(record.copyCount)")
@@ -134,7 +134,7 @@ struct SuperClipboardRowView: View {
                                 .foregroundStyle(
                                     record.isPinned
                                         ? Color(hex: palette.accentPrimaryHex)
-                                        : Color(hex: palette.textSecondaryHex).opacity(0.75)
+                                        : palette.textSecondaryColor.opacity(0.75)
                                 )
                                 .frame(width: 20, height: 20)
                         }
@@ -255,12 +255,12 @@ struct SuperClipboardRowView: View {
                 if let ocr = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
                     return ocr.replacingOccurrences(of: "\n", with: " ")
                 }
-                return "图片截图 · \(record.metaSummary)"
+                return L10n.text("图片截图 · \(record.metaSummary)", "Screenshot · \(record.metaSummary)", language: language)
             }
             let raw = (record.textContent ?? record.ocrText ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\n", with: " ")
-            return raw.isEmpty ? "（空内容）" : raw
+            return raw.isEmpty ? L10n.text("（空内容）", "(Empty)", language: language) : raw
         }()
 
         let font: Font = record.contentKind == .code

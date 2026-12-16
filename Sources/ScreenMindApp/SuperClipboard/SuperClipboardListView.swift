@@ -18,6 +18,14 @@ struct SuperClipboardListView: View {
         settingsStore.settings.resolvedPalette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
+    private func t(_ zh: String, _ en: String) -> String {
+        L10n.text(zh, en, language: lang)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             compactHeader
@@ -37,13 +45,13 @@ struct SuperClipboardListView: View {
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
 
                 ZStack(alignment: .leading) {
                     if viewModel.searchQuery.isEmpty {
-                        Text("搜索剪贴板历史或图内 OCR 文字…")
+                        Text(t("搜索剪贴板历史或图内 OCR 文字…", "Search clipboard history or image OCR…"))
                             .font(.system(size: 12.6))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.72))
+                            .foregroundStyle(palette.textTertiaryColor)
                             .allowsHitTesting(false)
                     }
                     TextField("", text: $viewModel.searchQuery)
@@ -58,10 +66,10 @@ struct SuperClipboardListView: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12.5))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(0.8))
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip("清空搜索词 (Esc)", edge: .bottom)
+                    .darkTooltip(t("清空搜索词 (Esc)", "Clear Search (Esc)"), edge: .bottom)
                 }
             }
             .padding(.horizontal, 10)
@@ -74,11 +82,11 @@ struct SuperClipboardListView: View {
             )
 
             HStack(spacing: 4) {
-                filterIconButton(.all, symbol: "tray.full", tooltip: "全部历史")
-                filterIconButton(.image, symbol: "photo", tooltip: "图片与截图")
-                filterIconButton(.text, symbol: "doc.plaintext", tooltip: "纯文本")
-                filterIconButton(.codeAndLink, symbol: "chevron.left.forwardslash.chevron.right", tooltip: "代码与链接")
-                filterIconButton(.pinned, symbol: "pin", tooltip: "已置顶收藏")
+                filterIconButton(.all, symbol: "tray.full", tooltip: t("全部历史", "All History"))
+                filterIconButton(.image, symbol: "photo", tooltip: t("图片与截图", "Images & Screenshots"))
+                filterIconButton(.text, symbol: "doc.plaintext", tooltip: t("纯文本", "Plain Text"))
+                filterIconButton(.codeAndLink, symbol: "chevron.left.forwardslash.chevron.right", tooltip: t("代码与链接", "Code & Links"))
+                filterIconButton(.pinned, symbol: "pin", tooltip: t("已置顶收藏", "Pinned"))
 
                 Spacer()
 
@@ -89,7 +97,7 @@ struct SuperClipboardListView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark.square")
                             .font(.system(size: 11, weight: .medium))
-                        Text(hasMultiSelected ? "多选清空 (\(viewModel.multiSelectedIDs.count))" : "多选清空")
+                        Text(hasMultiSelected ? t("多选清空 (\(viewModel.multiSelectedIDs.count))", "Delete (\(viewModel.multiSelectedIDs.count))") : t("多选清空", "Select"))
                             .font(.system(size: 11.2, weight: .medium))
                     }
                     .foregroundStyle(
@@ -125,8 +133,10 @@ struct SuperClipboardListView: View {
                 .disabled(viewModel.items.isEmpty)
                 .darkTooltip(
                     hasMultiSelected
-                        ? "删除已勾选的 \(viewModel.multiSelectedIDs.count) 条记录"
-                        : (viewModel.isMultiSelectMode ? "点击退出多选模式（先勾选条目可批量删除）" : "进入多选模式勾选并批量清理"),
+                        ? t("删除已勾选的 \(viewModel.multiSelectedIDs.count) 条记录", "Delete \(viewModel.multiSelectedIDs.count) selected items")
+                        : (viewModel.isMultiSelectMode
+                            ? t("点击退出多选模式（先勾选条目可批量删除）", "Exit multi-select mode")
+                            : t("进入多选模式勾选并批量清理", "Enter multi-select mode to batch delete")),
                     edge: .bottom
                 )
 
@@ -136,7 +146,7 @@ struct SuperClipboardListView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "trash")
                             .font(.system(size: 11, weight: .medium))
-                        Text("一键清空")
+                        Text(t("一键清空", "Clear"))
                             .font(.system(size: 11.2, weight: .medium))
                     }
                     .foregroundStyle(palette.statusDangerColor)
@@ -151,7 +161,7 @@ struct SuperClipboardListView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.items.isEmpty)
-                .darkTooltip("一键清空历史（可选保留置顶收藏或彻底清空）", edge: .bottom, alignment: .trailing)
+                .darkTooltip(t("一键清空历史（可选保留置顶收藏或彻底清空）", "Clear history (keep pinned or erase all)"), edge: .bottom, alignment: .trailing)
                 .popover(isPresented: $showClearAllPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                     clearAllConfirmationPopover
                 }
@@ -188,12 +198,12 @@ struct SuperClipboardListView: View {
 
     private var clearAllConfirmationPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("选择清空范围")
+            Text(t("选择清空范围", "Choose Clear Scope"))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
-            Text("置顶收藏记录默认免受普通清理影响，同步清理磁盘截图缓存。")
+                .foregroundStyle(palette.textPrimaryColor)
+            Text(t("置顶收藏记录默认免受普通清理影响，同步清理磁盘截图缓存。", "Pinned items are protected by default. Cached screenshot files are pruned too."))
                 .font(.system(size: 10.8))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
 
             SettingsCardDivider(palette: palette)
 
@@ -204,14 +214,14 @@ struct SuperClipboardListView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "pin.slash")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("清空全部非置顶记录（保留收藏）")
+                        Text(t("清空全部非置顶记录（保留收藏）", "Clear Unpinned Items (Keep Pinned)"))
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text("推荐 · 保留你固定置顶的常用片段")
+                            .foregroundStyle(palette.textPrimaryColor)
+                        Text(t("推荐 · 保留你固定置顶的常用片段", "Recommended · Keeps your pinned favorites"))
                             .font(.system(size: 10.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     Spacer()
                 }
@@ -229,20 +239,20 @@ struct SuperClipboardListView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "trash.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color(hex: palette.statusDangerHex))
+                        .foregroundStyle(palette.statusDangerColor)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("彻底清空全部历史（含置顶）")
+                        Text(t("彻底清空全部历史（含置顶）", "Erase All History (Including Pinned)"))
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.statusDangerHex))
-                        Text("不可撤销 · 删除全部历史记录与缓存图")
+                            .foregroundStyle(palette.statusDangerColor)
+                        Text(t("不可撤销 · 删除全部历史记录与缓存图", "Cannot be undone · Removes all items & caches"))
                             .font(.system(size: 10.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     Spacer()
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                .background(Color(hex: palette.statusDangerHex).opacity(0.08))
+                .background(palette.statusDangerColor.opacity(0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -265,7 +275,7 @@ struct SuperClipboardListView: View {
                         let regular = viewModel.regularItems
 
                         if !pinned.isEmpty {
-                            sectionTitle("置顶收藏", count: pinned.count)
+                            sectionTitle(t("置顶收藏", "Pinned"), count: pinned.count)
                             ForEach(Array(pinned.enumerated()), id: \.element.id) { idx, item in
                                 rowView(for: item, shortcutLabel: idx == 0 ? "⌥P" : nil)
                                     .id(item.id)
@@ -282,7 +292,7 @@ struct SuperClipboardListView: View {
 
                         if !regular.isEmpty {
                             if !pinned.isEmpty {
-                                sectionTitle("最近历史", count: regular.count)
+                                sectionTitle(t("最近历史", "Recent"), count: regular.count)
                             }
                             ForEach(Array(regular.enumerated()), id: \.element.id) { idx, item in
                                 rowView(for: item, shortcutLabel: idx < 9 ? "⌥\(idx + 1)" : nil)
@@ -363,10 +373,10 @@ struct SuperClipboardListView: View {
         HStack(spacing: 5) {
             Text(title)
                 .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
             Text("\(count)")
                 .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                .foregroundStyle(palette.textTertiaryColor)
             Spacer()
         }
         .padding(.horizontal, 6)
@@ -378,17 +388,21 @@ struct SuperClipboardListView: View {
         VStack(spacing: 8) {
             Image(systemName: viewModel.searchQuery.isEmpty ? "clipboard" : "magnifyingglass")
                 .font(.system(size: 24))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.5))
-            Text(viewModel.searchQuery.isEmpty ? "暂无剪贴板历史记录" : "未找到包含「\(viewModel.searchQuery)」的记录")
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textSecondaryColor.opacity(0.5))
             Text(
                 viewModel.searchQuery.isEmpty
-                    ? "在任意软件中按 ⌘C 复制文字、代码、链接或截图后将自动收录，密码管理器已受隐私保护。"
-                    : "可切换上方类型筛选，或等待新复制的截图完成后台离线 OCR 索引。"
+                    ? t("暂无剪贴板历史记录", "No Clipboard History Yet")
+                    : t("未找到包含「\(viewModel.searchQuery)」的记录", "No matches for \"\(viewModel.searchQuery)\"")
+            )
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(palette.textPrimaryColor)
+            Text(
+                viewModel.searchQuery.isEmpty
+                    ? t("在任意软件中按 ⌘C 复制文字、代码、链接或截图后将自动收录，密码管理器已受隐私保护。", "Copy text, code, links, or images with ⌘C in any app to record automatically. Password managers are protected.")
+                    : t("可切换上方类型筛选，或等待新复制的截图完成后台离线 OCR 索引。", "Try switching filter tabs above or wait for background offline OCR indexing.")
             )
             .font(.system(size: 11.2))
-            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            .foregroundStyle(palette.textSecondaryColor)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 28)
         }
@@ -408,25 +422,25 @@ struct SuperClipboardListView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(
                             viewModel.allVisibleSelected
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
+                                ? palette.accentPrimaryColor
+                                : palette.textSecondaryColor
                         )
-                    Text(viewModel.allVisibleSelected ? "取消全选" : "全选")
+                    Text(viewModel.allVisibleSelected ? t("取消全选", "Deselect") : t("全选", "Select All"))
                         .font(.system(size: 11.2, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                 }
             }
             .buttonStyle(.plain)
             .disabled(viewModel.items.isEmpty)
-            .darkTooltip("全选或取消全选当前列表条目", edge: .top)
+            .darkTooltip(t("全选或取消全选当前列表条目", "Select or deselect all visible items"), edge: .top)
 
             Text(
                 viewModel.multiSelectedIDs.isEmpty
-                    ? "共 \(viewModel.items.count) 条"
-                    : "已勾选 \(viewModel.multiSelectedIDs.count) / \(viewModel.items.count) 条"
+                    ? t("共 \(viewModel.items.count) 条", "\(viewModel.items.count) items")
+                    : t("已勾选 \(viewModel.multiSelectedIDs.count) / \(viewModel.items.count) 条", "\(viewModel.multiSelectedIDs.count) / \(viewModel.items.count) selected")
             )
             .font(.system(size: 10.8, design: .monospaced))
-            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            .foregroundStyle(palette.textSecondaryColor)
 
             Spacer()
 
@@ -437,7 +451,7 @@ struct SuperClipboardListView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 10.5, weight: .semibold))
-                        Text("多选送入 AI (\(viewModel.multiSelectedIDs.count))")
+                        Text(t("多选送入 AI (\(viewModel.multiSelectedIDs.count))", "Ask AI (\(viewModel.multiSelectedIDs.count))"))
                             .font(.system(size: 11.2, weight: .semibold))
                     }
                     .foregroundStyle(palette.accentForegroundColor)
@@ -447,9 +461,20 @@ struct SuperClipboardListView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .darkTooltip("将勾选的 \(viewModel.multiSelectedIDs.count) 条记录合并为结构化上下文送入双栏 AI 问答", edge: .top, alignment: .trailing)
+                .darkTooltip(
+                    t(
+                        "将勾选的 \(viewModel.multiSelectedIDs.count) 条记录合并为结构化上下文送入双栏 AI 问答",
+                        "Send \(viewModel.multiSelectedIDs.count) selected items as structured context to Split AI"
+                    ),
+                    edge: .top,
+                    alignment: .trailing
+                )
             } else {
-                Text("单击复制 · 双击\(viewModel.isDetailExpanded ? "粘贴" : "详情") · ⌘I 展开")
+                Text(
+                    viewModel.isDetailExpanded
+                        ? t("单击复制 · 双击粘贴 · ⌘I 展开", "Click Copy · Double-Click Paste · ⌘I")
+                        : t("单击复制 · 双击详情 · ⌘I 展开", "Click Copy · Double-Click Preview · ⌘I")
+                )
                     .font(.system(size: 10.5))
                     .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
             }
