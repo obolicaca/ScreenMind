@@ -166,9 +166,9 @@ struct AnnotationToolbarView: View {
         } label: {
             Text("T")
                 .font(.system(size: 15.5, weight: isActive ? .semibold : .regular, design: .serif))
-                .foregroundStyle(isActive ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(isActive ? .white : Color(hex: palette.textPrimaryHex))
                 .frame(width: 28, height: 28)
-                .background(isActive ? Color(hex: palette.accentSoftHex) : Color.clear)
+                .background(isActive ? Color(hex: palette.accentPrimaryHex) : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -230,19 +230,49 @@ struct AnnotationToolbarView: View {
 /// render via plain SwiftUI `Button`s at 100% crisp contrast (never dimmed by `NSPopUpButton`).
 @MainActor
 final class ToolbarPopupMenuHelper: NSObject {
+    struct MenuEntry {
+        let title: String
+        let attributedTitle: NSAttributedString?
+        let isSelected: Bool
+        let action: () -> Void
+
+        init(
+            title: String,
+            attributedTitle: NSAttributedString? = nil,
+            isSelected: Bool = false,
+            action: @escaping () -> Void
+        ) {
+            self.title = title
+            self.attributedTitle = attributedTitle
+            self.isSelected = isSelected
+            self.action = action
+        }
+    }
+
     private static var activeHelper: ToolbarPopupMenuHelper?
     private var actions: [Int: () -> Void] = [:]
 
     static func popUp(items: [(title: String, action: () -> Void)], separatorIndices: Set<Int> = []) {
+        popUp(
+            entries: items.map { MenuEntry(title: $0.title, action: $0.action) },
+            separatorIndices: separatorIndices
+        )
+    }
+
+    static func popUp(entries: [MenuEntry], separatorIndices: Set<Int> = []) {
         let helper = ToolbarPopupMenuHelper()
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        for (index, entry) in items.enumerated() {
+        for (index, entry) in entries.enumerated() {
             if separatorIndices.contains(index) {
                 menu.addItem(.separator())
             }
             let item = NSMenuItem(title: entry.title, action: #selector(handleMenuItem(_:)), keyEquivalent: "")
+            if let attr = entry.attributedTitle {
+                item.attributedTitle = attr
+            }
+            item.state = entry.isSelected ? .on : .off
             item.target = helper
             item.tag = index
             item.isEnabled = true

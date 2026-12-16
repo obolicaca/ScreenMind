@@ -62,6 +62,8 @@ struct AnnotationPropertyBarView: View {
                     colorPresetsGroup
 
                 case .gaussianBlur:
+                    blurGeometrySegment
+                    barDivider
                     blurIntensitySegment
                     barDivider
                     singleDotIndicator(
@@ -80,7 +82,11 @@ struct AnnotationPropertyBarView: View {
                     colorPresetsGroup
 
                 case .text:
+                    fontFamilyPickerButton
+                    barDivider
                     fontSizeControls
+                    barDivider
+                    textFormattingSegment
                     barDivider
                     slenderOpacitySlider
                     barDivider
@@ -224,6 +230,17 @@ struct AnnotationPropertyBarView: View {
 
     // MARK: - Blur Controls
 
+    private var blurGeometrySegment: some View {
+        HStack(spacing: 3) {
+            iconChoiceButton(symbol: "square", active: editorState.style.blurGeometry == .rectangle, help: "矩形 / 正方形模糊") {
+                editorState.updateStyle { $0.blurGeometry = .rectangle }
+            }
+            iconChoiceButton(symbol: "circle", active: editorState.style.blurGeometry == .ellipse, help: "圆形 / 椭圆模糊") {
+                editorState.updateStyle { $0.blurGeometry = .ellipse }
+            }
+        }
+    }
+
     private var blurIntensitySegment: some View {
         HStack(spacing: 4) {
             ForEach(BlurIntensityPreset.allCases, id: \.self) { preset in
@@ -291,23 +308,176 @@ struct AnnotationPropertyBarView: View {
         }
     }
 
-    private var fontSizeControls: some View {
-        HStack(spacing: 4) {
-            ForEach([13, 16, 20, 26], id: \.self) { pt in
-                let isSelected = Int(editorState.style.fontSize.rounded()) == pt
-                Button {
-                    editorState.updateStyle { $0.fontSize = CGFloat(pt) }
-                } label: {
-                    Text("\(pt)")
-                        .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .monospaced))
-                        .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
-                        .frame(width: 26, height: 22)
-                        .background(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                .buttonStyle(.plain)
+    private var fontFamilyPickerButton: some View {
+        Button {
+            presentFontFamilyMenu()
+        } label: {
+            HStack(spacing: 4) {
+                Text(editorState.style.textStyle.fontFamily.displayName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            }
+            .padding(.horizontal, 7)
+            .frame(width: 82, height: 24)
+            .background(Color(hex: palette.bgCanvasHex))
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .darkTooltip("切换字体：\(editorState.style.textStyle.fontFamily.displayName)", edge: .bottom)
+    }
+
+    private func presentFontFamilyMenu() {
+        let current = editorState.style.textStyle.fontFamily
+        let entries = AnnotationFontFamily.allCases.map { family in
+            let previewFont = family.resolvedBaseFont(size: 13, preferBold: false)
+            let attrTitle = NSAttributedString(
+                string: family.displayName,
+                attributes: [.font: previewFont]
+            )
+            return ToolbarPopupMenuHelper.MenuEntry(
+                title: family.displayName,
+                attributedTitle: attrTitle,
+                isSelected: family == current
+            ) { [editorState] in
+                editorState.updateStyle { $0.textStyle.fontFamily = family }
             }
         }
+        ToolbarPopupMenuHelper.popUp(entries: entries, separatorIndices: [1, 7])
+    }
+
+    private static let fontSizePresets: [Int] = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 64]
+
+    private var fontSizeControls: some View {
+        let currentPt = Int(editorState.style.fontSize.rounded())
+        return HStack(spacing: 0) {
+            Button {
+                editorState.updateStyle { $0.fontSize = max(10, $0.fontSize - 2) }
+            } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(currentPt <= 10 ? 0.3 : 0.85))
+                    .frame(width: 20, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(currentPt <= 10)
+            .darkTooltip("减小字号", edge: .bottom)
+
+            Rectangle()
+                .fill(Color.black.opacity(0.08))
+                .frame(width: 1, height: 14)
+
+            HStack(spacing: 2) {
+                Text("\(currentPt)")
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .monospacedDigit()
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            }
+            .frame(width: 40, height: 24)
+            .contentShape(Rectangle())
+            .overlay(
+                ScrollWheelOverlayPassthrough { deltaY, isPrecise, isMomentum in
+                    editorState.handleScrollWheel(deltaY: deltaY, isPrecise: isPrecise, isMomentum: isMomentum)
+                } onClick: {
+                    presentFontSizeMenu()
+                }
+            )
+            .darkTooltip("字号：\(currentPt)pt（点击选择或滚轮微调）", edge: .bottom)
+
+            Rectangle()
+                .fill(Color.black.opacity(0.08))
+                .frame(width: 1, height: 14)
+
+            Button {
+                editorState.updateStyle { $0.fontSize = min(72, $0.fontSize + 2) }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(currentPt >= 72 ? 0.3 : 0.85))
+                    .frame(width: 20, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(currentPt >= 72)
+            .darkTooltip("增大字号", edge: .bottom)
+        }
+        .background(Color(hex: palette.bgCanvasHex))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func presentFontSizeMenu() {
+        let currentPt = Int(editorState.style.fontSize.rounded())
+        let entries = Self.fontSizePresets.map { pt in
+            ToolbarPopupMenuHelper.MenuEntry(
+                title: "\(pt) pt",
+                isSelected: currentPt == pt
+            ) { [editorState] in
+                editorState.updateStyle { $0.fontSize = CGFloat(pt) }
+            }
+        }
+        ToolbarPopupMenuHelper.popUp(entries: entries)
+    }
+
+    private var textFormattingSegment: some View {
+        let textStyle = editorState.style.textStyle
+        return HStack(spacing: 3) {
+            textStyleToggleButton(
+                label: Text("B").font(.system(size: 12.5, weight: .bold, design: .serif)),
+                active: textStyle.isBold,
+                help: "加粗"
+            ) {
+                editorState.updateStyle { $0.textStyle.isBold.toggle() }
+            }
+
+            textStyleToggleButton(
+                label: Text("I").font(.system(size: 12.5, weight: .medium, design: .serif)).italic(),
+                active: textStyle.isItalic,
+                help: "倾斜"
+            ) {
+                editorState.updateStyle { $0.textStyle.isItalic.toggle() }
+            }
+
+            textStyleToggleButton(
+                label: Text("U").font(.system(size: 12.5, weight: .medium, design: .serif)).underline(),
+                active: textStyle.isUnderline,
+                help: "下划线"
+            ) {
+                editorState.updateStyle { $0.textStyle.isUnderline.toggle() }
+            }
+        }
+    }
+
+    private func textStyleToggleButton<Label: View>(
+        label: Label,
+        active: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            label
+                .foregroundStyle(active ? .white : Color(hex: palette.textPrimaryHex))
+                .frame(width: 24, height: 24)
+                .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .darkTooltip(help, edge: .bottom)
     }
 
     // MARK: - Eraser Dual-Mode Controls (Unified Obsidian Ink #1D1D1F)
@@ -493,6 +663,37 @@ private struct ScrollWheelCatcherView: NSViewRepresentable {
 
         override func scrollWheel(with event: NSEvent) {
             onScroll?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, event.momentumPhase != [])
+        }
+    }
+}
+
+/// AppKit bridge handling both direct click (popup menu) and mouse-wheel scroll on the compact font-size pill.
+private struct ScrollWheelOverlayPassthrough: NSViewRepresentable {
+    let onScroll: (CGFloat, Bool, Bool) -> Void
+    let onClick: () -> Void
+
+    func makeNSView(context: Context) -> InteractiveSizePillNSView {
+        let view = InteractiveSizePillNSView()
+        view.onScroll = onScroll
+        view.onClick = onClick
+        return view
+    }
+
+    func updateNSView(_ nsView: InteractiveSizePillNSView, context: Context) {
+        nsView.onScroll = onScroll
+        nsView.onClick = onClick
+    }
+
+    final class InteractiveSizePillNSView: NSView {
+        var onScroll: ((CGFloat, Bool, Bool) -> Void)?
+        var onClick: (() -> Void)?
+
+        override func scrollWheel(with event: NSEvent) {
+            onScroll?(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, event.momentumPhase != [])
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            onClick?()
         }
     }
 }

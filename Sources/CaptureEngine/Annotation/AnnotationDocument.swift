@@ -133,10 +133,10 @@ public struct AnnotationDocument: Equatable, Sendable {
             item.payload = .shape(geometry: style.shapeGeometry, fillMode: style.shapeFillMode, rect: rect)
         case let .lineArrow(_, start, end):
             item.payload = .lineArrow(style: style.lineArrowStyle, start: start, end: end)
-        case let .blur(rect, _, _):
-            item.payload = .blur(rect: rect, radius: style.blurRadius, blurStyle: style.blurStyle)
-        case let .text(content, origin, _):
-            item.payload = .text(content: content, origin: origin, fontSize: style.fontSize)
+        case let .blur(rect, _, _, _):
+            item.payload = .blur(rect: rect, radius: style.blurRadius, blurStyle: style.blurStyle, geometry: style.blurGeometry)
+        case let .text(content, origin, _, _):
+            item.payload = .text(content: content, origin: origin, fontSize: style.fontSize, textStyle: style.textStyle)
         case let .stepCounter(number, center, _):
             item.payload = .stepCounter(number: number, center: center, radius: max(12.0, min(20.0, style.fontSize * 0.85)))
         case .pen, .highlighter, .partialEraser:
@@ -163,13 +163,13 @@ public struct AnnotationDocument: Equatable, Sendable {
             elements[idx] = item
             return true
 
-        case let .blur(rawRect, radius, blurStyle):
+        case let .blur(rawRect, radius, blurStyle, geometry):
             if recordUndo { pushUndoSnapshot() }
             let r = rawRect.standardized
             let newW = max(12, r.width * factor)
             let newH = max(12, r.height * factor)
             let scaled = CGRect(x: r.midX - newW / 2, y: r.midY - newH / 2, width: newW, height: newH)
-            item.payload = .blur(rect: scaled, radius: radius, blurStyle: blurStyle)
+            item.payload = .blur(rect: scaled, radius: radius, blurStyle: blurStyle, geometry: geometry)
             elements[idx] = item
             return true
 
