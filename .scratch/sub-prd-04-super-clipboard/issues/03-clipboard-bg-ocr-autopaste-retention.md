@@ -1,6 +1,9 @@
 # Ticket 03: 后台串行图片 Vision OCR、自动粘贴权限降级、定时清理与纯逻辑算法
 
-Status: ready-for-agent
+Status: resolved
+
+## Answer
+Implemented `BackgroundImageOCRQueue` (`.utility`, serial concurrency 1), `AutoPastePerformer` (internal marker + `AXIsProcessTrusted` + graceful fallback), `ClipboardRetentionScheduler` (+10s startup & 6h periodic), `SuperClipboardLayoutMath`, `ClipboardAIContextBuilder`, and complete `ClipboardService` with multi-subscriber `AsyncStream<ClipboardChangeEvent>`. All 8 `ClipboardEngineTests` pass including real offline Vision OCR of Chinese/English PNG into FTS5 search.
 Spec: .scratch/sub-prd-04-super-clipboard/spec.md
 Blocked by: 02
 
