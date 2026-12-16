@@ -31,6 +31,8 @@ final class RecordingStudioViewModel: ObservableObject {
     @Published var isLoopEnabled: Bool = true
     @Published var isMuted: Bool = false
     @Published var showBeautifyPreview: Bool = true
+    @Published var showClickRippleOverlay: Bool = true
+    @Published var showKeystrokeOverlay: Bool = true
 
     // Multi-segment timeline
     @Published var timeline = TimelineDocument(totalDuration: 1.0)
@@ -97,6 +99,8 @@ final class RecordingStudioViewModel: ObservableObject {
         self.isShowingFullscreenCinema = false
         self.isShowingDeletePopover = false
         self.videoOptions.includeAudio = clip.hasAudioTrack
+        self.showClickRippleOverlay = clip.showClickRippleHint
+        self.showKeystrokeOverlay = clip.showKeystrokeHUDHint
 
         let item = AVPlayerItem(url: clip.fileURL)
         player.replaceCurrentItem(with: item)

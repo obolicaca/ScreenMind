@@ -2,11 +2,11 @@ import RecorderEngine
 import ScreenMindCore
 import SwiftUI
 
-/// Right 50% pane of the Recording Studio (`FR-03.3` & `FR-03.4`):
-/// - Single-row top quick toolbar with two-stage `🗑️` Trash confirmation popover & `✨ 发给 AI 分析`
-/// - Encoding parameters card (switches with GIF / Video segmented control)
-/// - Frame beautification & effects card
-/// - Pinned bottom export card with live size estimator, copy, split dual-mode export button, and path bar
+/// Right 50% pane of the Recording Studio (`FR-03.3` & `FR-03.4`), pixel-aligned to prototype Images 1 & 2:
+/// - Evenly distributed icon-only top quick toolbar + dark/accent square `✦` AI icon button
+/// - Clean Apple-style encoding card (bordered dropdown + light white-active segmented controls + macOS Toggle Switch)
+/// - Beautification card (4 compact right-aligned backdrop swatches + padding slider + `[波纹 开]` / `[按键 开]` pills)
+/// - Pinned bottom export card (soft-grey live estimate box + Copy & Split Export buttons + underlined path links)
 struct RecordingExportPaneView: View {
     @ObservedObject var viewModel: RecordingStudioViewModel
     @ObservedObject var coordinator: AppCoordinator
@@ -17,7 +17,7 @@ struct RecordingExportPaneView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            // 1. Single-Row Top Quick Toolbar (`FR-03.3`)
+            // 1. Evenly Spaced Icon-Only Top Quick Toolbar (Prototype Image 1)
             topQuickToolbar
 
             if let error = viewModel.errorBanner {
@@ -42,43 +42,44 @@ struct RecordingExportPaneView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(Color(hex: palette.statusDangerHex).opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            // 2. Scrollable Encoding & Beautification Cards
+            // 2. Scrollable Encoding & Beautification Cards (Prototype Image 2)
             ScrollView {
                 VStack(spacing: 10) {
                     encodingCard
                     beautificationCard
                 }
-                .padding(.bottom, 4)
+                .padding(.bottom, 2)
             }
 
-            // 3. Pinned Bottom Export Card (`FR-03.4`)
+            // 3. Pinned Bottom Export Card (Prototype Image 1)
             pinnedExportCard
         }
         .padding(12)
         .background(Color(hex: palette.bgCanvasHex))
     }
 
-    // MARK: - 1. Single-Row Top Quick Toolbar
+    // MARK: - 1. Evenly Spaced Icon-Only Top Quick Toolbar
 
     private var topQuickToolbar: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 0) {
+            // Group 1: Re-record / Grab Frame / Pin Frame
             toolbarIconButton(
-                icon: "record.circle",
+                icon: "arrow.uturn.backward",
                 tooltip: L10n.text("重新录制 (⇧⌘R)", "Record Again (⇧⌘R)", language: lang)
             ) {
                 viewModel.onRequestRestartRecording?()
             }
-
+            Spacer(minLength: 4)
             toolbarIconButton(
-                icon: "camera.viewfinder",
-                tooltip: L10n.text("截取当前帧并复制到剪贴板", "Copy Current Frame PNG", language: lang)
+                icon: "camera",
+                tooltip: L10n.text("截取当前帧存为 PNG / 复制", "Copy Current Frame PNG", language: lang)
             ) {
                 viewModel.captureCurrentFramePNG()
             }
-
+            Spacer(minLength: 4)
             toolbarIconButton(
                 icon: "pin",
                 tooltip: L10n.text("当前帧置顶贴图 (Pin)", "Pin Current Frame to Desktop", language: lang)
@@ -86,38 +87,41 @@ struct RecordingExportPaneView: View {
                 viewModel.pinCurrentFrame()
             }
 
+            Spacer(minLength: 4)
             toolbarDivider
+            Spacer(minLength: 4)
 
+            // Group 2: OCR Frame / Split / Open Folder / Trash Popover
             toolbarIconButton(
                 icon: "text.viewfinder",
-                tooltip: L10n.text("提取当前帧 OCR 文字（跳转双栏工作台）", "OCR Current Frame", language: lang)
+                tooltip: L10n.text("提取当前帧 OCR（跳转第 1 页）", "OCR Current Frame", language: lang)
             ) {
                 viewModel.ocrCurrentFrame()
             }
-
+            Spacer(minLength: 4)
             toolbarIconButton(
                 icon: "scissors",
                 tooltip: L10n.text("在红线处分割片段 (S)", "Split at Playhead (S)", language: lang)
             ) {
                 viewModel.splitAtPlayhead()
             }
-
+            Spacer(minLength: 4)
             toolbarIconButton(
                 icon: "folder",
-                tooltip: L10n.text("在 Finder 中打开录屏保存目录", "Reveal Recording Folder in Finder", language: lang)
+                tooltip: L10n.text("在 Finder 中打开当前录屏保存目录", "Reveal Recording Folder in Finder", language: lang)
             ) {
                 viewModel.openRecordingDirectoryInFinder()
             }
+            Spacer(minLength: 4)
 
-            // Two-stage Trash confirmation popover (`FR-03.3`)
             Button {
                 viewModel.isShowingDeletePopover.toggle()
             } label: {
                 Image(systemName: "trash")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color(hex: palette.statusDangerHex))
-                    .frame(width: 28, height: 28)
-                    .background(viewModel.isShowingDeletePopover ? Color(hex: palette.statusDangerHex).opacity(0.12) : Color.clear)
+                    .frame(width: 30, height: 28)
+                    .background(viewModel.isShowingDeletePopover ? Color(hex: palette.statusDangerHex).opacity(0.10) : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -127,36 +131,33 @@ struct RecordingExportPaneView: View {
             }
 
             Spacer(minLength: 4)
+            toolbarDivider
+            Spacer(minLength: 4)
 
-            // Primary AI Handoff Button (right-aligned tooltip)
+            // Group 3: Primary Square `✦` AI Icon Button (Prototype Image 1)
             Button {
                 viewModel.askAIWithCurrentFrame()
             } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text(L10n.text("发给 AI 分析", "Ask AI", language: lang))
-                        .font(.system(size: 11.8, weight: .semibold))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Color(hex: palette.accentPrimaryHex))
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Image(systemName: "sparkle")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Color(hex: palette.accentPrimaryHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
             .darkTooltip(
-                L10n.text("提取当前画面关键帧发送给双栏 AI 多模态分析", "Send Current Frame to AI Analysis", language: lang),
+                L10n.text("发给 AI 分析这段录屏", "Send Current Frame to AI Analysis", language: lang),
                 edge: .bottom,
                 alignment: .trailing
             )
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.black.opacity(0.08), lineWidth: 1)
         )
     }
@@ -167,7 +168,6 @@ struct RecordingExportPaneView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
 
-            // Option 1: Trash last exported GIF/Video file
             Button {
                 viewModel.trashLastExportedFile()
             } label: {
@@ -196,7 +196,6 @@ struct RecordingExportPaneView: View {
             .buttonStyle(.plain)
             .disabled(!viewModel.hasTrashableExportedFile)
 
-            // Option 2: Trash entire current recording and return to setup
             Button {
                 viewModel.trashEntireCurrentRecordingAndRestart()
             } label: {
@@ -224,22 +223,26 @@ struct RecordingExportPaneView: View {
         .frame(width: 268)
     }
 
-    // MARK: - 2. Encoding Parameters Card
+    // MARK: - 2. Encoding Parameters Card (Prototype Image 2)
 
     private var encodingCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
                 Text(
                     viewModel.studioMode == .gif
                         ? L10n.text("GIF 动图编码参数", "GIF Encoding Settings", language: lang)
-                        : L10n.text("硬件视频编码参数", "Hardware Video Encoding", language: lang)
+                        : L10n.text("视频封装与编码参数", "Video Container & Encoding", language: lang)
                 )
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12.8, weight: .semibold))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 Spacer()
-                Text("\(Int(viewModel.currentOutputPixelSize.width)) × \(Int(viewModel.currentOutputPixelSize.height)) px")
-                    .font(.system(size: 10.8, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                Text(
+                    viewModel.studioMode == .gif
+                        ? L10n.text("ImageIO 原生编码", "Native ImageIO", language: lang)
+                        : L10n.text("VideoToolbox 硬编", "VideoToolbox HW", language: lang)
+                )
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
             }
 
             if viewModel.studioMode == .gif {
@@ -248,41 +251,42 @@ struct RecordingExportPaneView: View {
                 videoParametersBody
             }
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
         .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.black.opacity(0.08), lineWidth: 1)
         )
     }
 
     private var gifParametersBody: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            parameterRow(label: L10n.text("输出帧率", "Frame Rate", language: lang)) {
-                HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 10) {
+            prototypeRow(label: L10n.text("输出帧率", "Frame Rate", language: lang)) {
+                lightSegmentedTrack {
                     ForEach(GIFExportOptions.availableFPS, id: \.self) { fps in
-                        optionChip(title: "\(fps) fps", selected: viewModel.gifOptions.framesPerSecond == fps) {
+                        lightSegmentButton(title: "\(fps) fps", selected: viewModel.gifOptions.framesPerSecond == fps) {
                             viewModel.gifOptions.framesPerSecond = fps
                         }
                     }
                 }
             }
 
-            parameterRow(label: L10n.text("画面缩放", "Scale", language: lang)) {
-                HStack(spacing: 4) {
+            prototypeRow(label: L10n.text("画面尺寸缩放", "Scale", language: lang)) {
+                lightSegmentedTrack {
                     ForEach(GIFExportOptions.availableScalePercents, id: \.self) { pct in
-                        optionChip(title: "\(pct)%", selected: viewModel.gifOptions.scalePercent == pct) {
+                        lightSegmentButton(title: "\(pct)%", selected: viewModel.gifOptions.scalePercent == pct) {
                             viewModel.gifOptions.scalePercent = pct
                         }
                     }
                 }
             }
 
-            parameterRow(label: L10n.text("色彩档位", "Palette", language: lang)) {
-                HStack(spacing: 4) {
+            prototypeRow(label: L10n.text("色彩压缩", "Palette", language: lang)) {
+                lightSegmentedTrack {
                     ForEach(GIFExportOptions.availableColorCounts, id: \.self) { count in
-                        optionChip(
+                        lightSegmentButton(
                             title: L10n.text("\(count)色", "\(count)", language: lang),
                             selected: viewModel.gifOptions.maxColors == count
                         ) {
@@ -292,195 +296,305 @@ struct RecordingExportPaneView: View {
                 }
             }
 
-            parameterRow(label: L10n.text("循环方式", "Loop", language: lang)) {
-                HStack(spacing: 4) {
+            prototypeRow(label: L10n.text("循环方式", "Loop", language: lang)) {
+                lightSegmentedTrack {
                     ForEach(GIFLoopMode.allCases) { loop in
-                        optionChip(title: loop.localizedTitle(for: lang), selected: viewModel.gifOptions.loopMode == loop) {
+                        lightSegmentButton(title: loop.localizedTitle(for: lang), selected: viewModel.gifOptions.loopMode == loop) {
                             viewModel.gifOptions.loopMode = loop
                         }
                     }
                 }
             }
 
-            Toggle(isOn: $viewModel.gifOptions.deduplicateStaticFrames) {
-                Text(L10n.text("静止帧自动去重（合并静止画面以显著缩小体积）", "Deduplicate static frames to shrink GIF size", language: lang))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+            prototypeRow(label: L10n.text("去重静止帧以缩小体积", "Deduplicate Static Frames", language: lang)) {
+                Toggle("", isOn: $viewModel.gifOptions.deduplicateStaticFrames)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(Color(hex: palette.accentPrimaryHex))
             }
-            .toggleStyle(.checkbox)
         }
     }
 
     private var videoParametersBody: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            parameterRow(label: L10n.text("容器编码", "Format", language: lang)) {
-                HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 10) {
+            // Row 1: Native-style single-chevron dropdown for 容器与编码
+            prototypeRow(label: L10n.text("容器与编码", "Format", language: lang)) {
+                Menu {
                     ForEach(RecordingFormat.videoFormats) { fmt in
-                        optionChip(title: fmt.shortLabel(language: lang), selected: viewModel.videoOptions.format == fmt) {
+                        Button {
                             viewModel.videoOptions.format = fmt
+                        } label: {
+                            if viewModel.videoOptions.format == fmt {
+                                Label(fmt.displayTitle(language: lang), systemImage: "checkmark")
+                            } else {
+                                Text(fmt.displayTitle(language: lang))
+                            }
                         }
                     }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(viewModel.videoOptions.format.displayTitle(language: lang))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(width: 220, height: 28)
+                    .background(Color(hex: palette.bgCanvasHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(Color.black.opacity(0.12), lineWidth: 1)
+                    )
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
             }
 
-            parameterRow(label: L10n.text("画质档位", "Quality", language: lang)) {
-                HStack(spacing: 4) {
+            // Row 2: Light segmented control `[ 原画 | 标准 | 轻量 ]`
+            prototypeRow(label: L10n.text("画质档位", "Quality", language: lang)) {
+                lightSegmentedTrack {
                     ForEach(VideoQualityTier.allCases) { tier in
-                        optionChip(title: tier.localizedTitle(for: lang), selected: viewModel.videoOptions.quality == tier) {
+                        lightSegmentButton(title: tier.localizedTitle(for: lang), selected: viewModel.videoOptions.quality == tier) {
                             viewModel.videoOptions.quality = tier
                         }
                     }
                 }
             }
 
-            parameterRow(label: L10n.text("目标帧率", "Frame Rate", language: lang)) {
-                HStack(spacing: 4) {
+            // Row 3: Light segmented control `[ 60 fps | 30 fps ]`
+            prototypeRow(label: L10n.text("输出帧率", "Frame Rate", language: lang)) {
+                lightSegmentedTrack {
                     ForEach(VideoExportOptions.availableFPS, id: \.self) { fps in
-                        optionChip(title: "\(fps) fps", selected: viewModel.videoOptions.framesPerSecond == fps) {
+                        lightSegmentButton(title: "\(fps) fps", selected: viewModel.videoOptions.framesPerSecond == fps) {
                             viewModel.videoOptions.framesPerSecond = fps
                         }
                     }
                 }
             }
 
+            // Row 4: macOS Toggle Switch for 保留录制音轨
             let hasAudio = viewModel.clip?.hasAudioTrack ?? false
-            Toggle(isOn: $viewModel.videoOptions.includeAudio) {
-                Text(
-                    hasAudio
-                        ? L10n.text("保留录制的系统音 / 麦克风音轨", "Include recorded system / mic audio track", language: lang)
-                        : L10n.text("保留音轨（本次录屏未包含音频）", "Include audio track (silent clip)", language: lang)
-                )
-                .font(.system(size: 11.5))
-                .foregroundStyle(hasAudio ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+            prototypeRow(
+                label: hasAudio
+                    ? L10n.text("保留录制音轨（系统音 / 麦克风）", "Include Audio Track (System / Mic)", language: lang)
+                    : L10n.text("保留录制音轨（本次录屏无音频）", "Include Audio Track (Silent)", language: lang)
+            ) {
+                Toggle("", isOn: $viewModel.videoOptions.includeAudio)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .tint(Color(hex: palette.accentPrimaryHex))
+                    .disabled(!hasAudio)
             }
-            .toggleStyle(.checkbox)
-            .disabled(!hasAudio)
         }
     }
 
-    // MARK: - 3. Frame Beautification Card
+    // MARK: - 3. Frame Beautification & Effects Card (Prototype Image 2)
 
     private var beautificationCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack {
-                Text(L10n.text("画面美化与底框", "Frame Beautification", language: lang))
-                    .font(.system(size: 12, weight: .semibold))
+                Text(L10n.text("画面美化与特效叠加", "Beautification & Effects", language: lang))
+                    .font(.system(size: 12.8, weight: .semibold))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 Spacer()
-                Text(L10n.text("实时同步左栏预览与导出", "Live in preview & export", language: lang))
-                    .font(.system(size: 10.5))
+                Text(L10n.text("实时预览", "Live Preview", language: lang))
+                    .font(.system(size: 11))
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
             }
 
-            // 4 Backdrop Swatches
-            HStack(spacing: 6) {
-                ForEach(FrameBeautifyBackdrop.allCases) { backdrop in
-                    let selected = viewModel.beautifyOptions.backdrop == backdrop
-                    let (startHex, endHex) = backdrop.gradientHexPair
-                    Button {
-                        viewModel.beautifyOptions.backdrop = backdrop
-                    } label: {
-                        HStack(spacing: 6) {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(
-                                    backdrop == .none
-                                        ? AnyShapeStyle(Color(hex: palette.bgCanvasHex))
-                                        : AnyShapeStyle(
-                                            LinearGradient(
-                                                colors: [Color(hexString: startHex), Color(hexString: endHex)],
-                                                startPoint: .topLeading,
-                                                endPoint: .bottomTrailing
-                                            )
-                                        )
-                                )
-                                .frame(width: 16, height: 16)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                        .stroke(Color.black.opacity(0.16), lineWidth: 0.8)
-                                )
-                            Text(backdrop.localizedTitle(for: lang))
-                                .font(.system(size: 11.2, weight: selected ? .semibold : .medium))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 28)
-                        .background(selected ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgCanvasHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(selected ? Color(hex: palette.accentPrimaryHex) : Color.black.opacity(0.08), lineWidth: 1)
-                        )
+            // Row 1: 4 compact rounded backdrop swatches right-aligned (Prototype Image 2)
+            prototypeRow(label: L10n.text("背景底框", "Backdrop", language: lang)) {
+                HStack(spacing: 6) {
+                    ForEach(FrameBeautifyBackdrop.allCases) { backdrop in
+                        backdropSwatch(backdrop)
                     }
-                    .buttonStyle(.plain)
                 }
             }
 
-            // Padding slider (`0–48px`)
-            HStack(spacing: 8) {
-                Text(L10n.text("留白边距", "Padding", language: lang))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .frame(width: 58, alignment: .leading)
+            // Row 2: Compact slider + `0px` readout right-aligned
+            prototypeRow(label: L10n.text("画框留白边距", "Frame Padding", language: lang)) {
+                HStack(spacing: 8) {
+                    Slider(
+                        value: Binding(
+                            get: { Double(viewModel.beautifyOptions.padding) },
+                            set: { viewModel.beautifyOptions.padding = CGFloat($0.rounded()) }
+                        ),
+                        in: 0 ... 48,
+                        step: 2
+                    )
+                    .frame(width: 112)
+                    .disabled(viewModel.beautifyOptions.backdrop == .none)
+                    .tint(Color(hex: palette.accentPrimaryHex))
 
-                Slider(
-                    value: Binding(
-                        get: { Double(viewModel.beautifyOptions.padding) },
-                        set: { viewModel.beautifyOptions.padding = CGFloat($0.rounded()) }
-                    ),
-                    in: 0 ... 48,
-                    step: 2
-                )
-                .disabled(viewModel.beautifyOptions.backdrop == .none)
-                .tint(Color(hex: palette.accentPrimaryHex))
+                    Text("\(Int(viewModel.beautifyOptions.effectivePadding))px")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .frame(width: 34, alignment: .trailing)
+                }
+            }
 
-                Text("\(Int(viewModel.beautifyOptions.effectivePadding)) px")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(width: 40, alignment: .trailing)
+            // Row 3: `[波纹 开]` `[按键 开]` status pills (Prototype Image 2)
+            prototypeRow(label: L10n.text("鼠标点击波纹 / 快捷键气泡", "Click Ripple / Keystroke HUD", language: lang)) {
+                HStack(spacing: 6) {
+                    effectTogglePill(
+                        title: viewModel.showClickRippleOverlay
+                            ? L10n.text("波纹 开", "Ripple On", language: lang)
+                            : L10n.text("波纹 关", "Ripple Off", language: lang),
+                        isOn: viewModel.showClickRippleOverlay
+                    ) {
+                        viewModel.showClickRippleOverlay.toggle()
+                    }
+
+                    effectTogglePill(
+                        title: viewModel.showKeystrokeOverlay
+                            ? L10n.text("按键 开", "Keys On", language: lang)
+                            : L10n.text("按键 关", "Keys Off", language: lang),
+                        isOn: viewModel.showKeystrokeOverlay
+                    ) {
+                        viewModel.showKeystrokeOverlay.toggle()
+                    }
+                }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 13)
         .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.black.opacity(0.08), lineWidth: 1)
         )
     }
 
-    // MARK: - 4. Pinned Bottom Export Card (Live Estimator + Dual-Mode Save + Path Bar)
+    private func backdropSwatch(_ backdrop: FrameBeautifyBackdrop) -> some View {
+        let selected = viewModel.beautifyOptions.backdrop == backdrop
+        let (startHex, endHex) = backdrop.gradientHexPair
+
+        return Button {
+            viewModel.beautifyOptions.backdrop = backdrop
+            if backdrop != .none && viewModel.beautifyOptions.padding == 0 {
+                viewModel.beautifyOptions.padding = 24
+            }
+        } label: {
+            ZStack {
+                if backdrop == .none {
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(Color.white)
+                        .overlay(
+                            Path { p in
+                                p.move(to: CGPoint(x: 4, y: 18))
+                                p.addLine(to: CGPoint(x: 24, y: 4))
+                            }
+                            .stroke(Color.black.opacity(0.16), lineWidth: 1)
+                        )
+                } else {
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(hexString: startHex), Color(hexString: endHex)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                }
+            }
+            .frame(width: 28, height: 22)
+            .overlay(
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                    .stroke(Color.black.opacity(0.14), lineWidth: 0.8)
+            )
+            .padding(2)
+            .overlay(
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .stroke(selected ? Color(hex: palette.accentPrimaryHex) : Color.clear, lineWidth: 1.6)
+            )
+        }
+        .buttonStyle(.plain)
+        .darkTooltip(backdrop.localizedTitle(for: lang), edge: .top)
+    }
+
+    private func effectTogglePill(title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
+                .foregroundStyle(isOn ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(isOn ? Color(hex: palette.bgWindowHex) : Color(hex: palette.bgCanvasHex))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(isOn ? Color.black.opacity(0.16) : Color.black.opacity(0.08), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 4. Pinned Bottom Export Card (Prototype Image 1)
 
     private var pinnedExportCard: some View {
         let estimate = viewModel.currentEstimatedSize
         let exportShort = viewModel.activeFormat.shortLabel(language: lang)
+        let outSize = viewModel.currentOutputPixelSize
+        let durationStr = String(format: "%.1fs", viewModel.timeline.stitchedDuration)
+        let specsLine: String = {
+            if viewModel.studioMode == .gif {
+                return "GIF · \(Int(outSize.width))×\(Int(outSize.height)) · \(viewModel.gifOptions.framesPerSecond)fps · \(viewModel.gifOptions.maxColors)色 · \(durationStr)"
+            } else {
+                let audioTag = (viewModel.clip?.hasAudioTrack == true && viewModel.videoOptions.includeAudio)
+                    ? L10n.text("含音轨", "Audio", language: lang)
+                    : L10n.text("无音轨", "Muted", language: lang)
+                return "\(viewModel.videoOptions.format.fileExtension.uppercased()) · \(Int(outSize.width))×\(Int(outSize.height)) · \(viewModel.videoOptions.framesPerSecond)fps · \(audioTag) · \(durationStr)"
+            }
+        }()
 
-        return VStack(alignment: .leading, spacing: 9) {
-            // Live size estimate header
-            HStack(alignment: .firstTextBaseline) {
-                HStack(spacing: 5) {
-                    Text(L10n.text("预估输出体积：", "Estimated Size:", language: lang))
-                        .font(.system(size: 11.5))
+        return VStack(alignment: .leading, spacing: 10) {
+            // Soft-grey inner estimate box (Prototype Image 1)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(L10n.text("实时预估输出体积", "Estimated Output Size", language: lang))
+                        .font(.system(size: 11.8, weight: .medium))
                         .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    Text("~\(estimate.formattedString)")
-                        .font(.system(size: 13.5, weight: .bold, design: .monospaced))
+                    Spacer()
+                    Text(estimate.formattedString)
+                        .font(.system(size: 16.5, weight: .bold, design: .monospaced))
                         .foregroundStyle(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.textPrimaryHex))
                 }
 
-                Spacer()
+                Text(specsLine)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .lineLimit(1)
 
-                if let summary = viewModel.lastExportSummary {
-                    Text(L10n.text("已导出：\(summary)", "Exported: \(summary)", language: lang))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.statusSuccessHex))
-                        .lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.statusSuccessHex))
+                        .frame(width: 6.5, height: 6.5)
+                    if let summary = viewModel.lastExportSummary {
+                        Text(L10n.text("已导出：\(summary)", "Exported: \(summary)", language: lang))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                            .lineLimit(1)
+                    } else if let hint = lang == .zhHans ? estimate.hintZh : estimate.hintEn {
+                        Text(hint)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.statusSuccessHex))
+                            .lineLimit(1)
+                    }
                 }
             }
-
-            if let hint = lang == .zhHans ? estimate.hintZh : estimate.hintEn {
-                Text(hint)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.textSecondaryHex))
-            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(hex: palette.bgCanvasHex))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             if viewModel.isExporting {
                 ProgressView(value: viewModel.exportProgress)
@@ -488,7 +602,7 @@ struct RecordingExportPaneView: View {
                     .tint(Color(hex: palette.accentPrimaryHex))
             }
 
-            // Dual Primary Actions: Copy + Split Export Button `[⬇ 导出 | ▾]`
+            // Dual Primary Action Buttons (`复制 MP4` + `[⬇ 导出 MP4 文件 | ⌄]`)
             HStack(spacing: 8) {
                 Button {
                     viewModel.copyExportedToClipboard()
@@ -498,21 +612,20 @@ struct RecordingExportPaneView: View {
                             .font(.system(size: 11.5, weight: .medium))
                         Text(L10n.text("复制 \(exportShort)", "Copy \(exportShort)", language: lang))
                             .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
                     }
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 34)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .frame(width: 158, height: 36)
+                    .background(Color(hex: palette.bgWindowHex))
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.black.opacity(0.12), lineWidth: 1)
+                            .stroke(Color.black.opacity(0.14), lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
 
-                // Split Export Primary Button
                 HStack(spacing: 0) {
                     Button {
                         viewModel.exportToDisk(overrideMode: nil)
@@ -522,22 +635,23 @@ struct RecordingExportPaneView: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                             Text(
                                 viewModel.isExporting
-                                    ? L10n.text("正在导出 \(Int(viewModel.exportProgress * 100))%", "Exporting \(Int(viewModel.exportProgress * 100))%", language: lang)
+                                    ? L10n.text("导出中 \(Int(viewModel.exportProgress * 100))%", "Exporting \(Int(viewModel.exportProgress * 100))%", language: lang)
                                     : L10n.text("导出 \(exportShort) 文件", "Export \(exportShort)", language: lang)
                             )
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12.2, weight: .semibold))
+                            .lineLimit(1)
                         }
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 34)
+                        .frame(height: 36)
                         .background(Color(hex: palette.accentPrimaryHex))
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isExporting)
 
                     Rectangle()
-                        .fill(Color.white.opacity(0.24))
-                        .frame(width: 1, height: 34)
+                        .fill(Color.white.opacity(0.22))
+                        .frame(width: 1, height: 36)
 
                     Menu {
                         Button(L10n.text("一键存至默认路径", "Save to Default Folder", language: lang)) {
@@ -557,7 +671,7 @@ struct RecordingExportPaneView: View {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 28, height: 34)
+                            .frame(width: 30, height: 36)
                             .background(Color(hex: palette.accentPrimaryHex))
                     }
                     .menuStyle(.borderlessButton)
@@ -565,41 +679,37 @@ struct RecordingExportPaneView: View {
                     .fixedSize()
                     .disabled(viewModel.isExporting)
                 }
+                .frame(maxWidth: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
-            // Bottom Default Path Status Line (`更改` / `另存到其他位置…`)
+            // Bottom path status line with subtle underlines (Prototype Image 1)
             HStack(spacing: 6) {
-                Image(systemName: "folder")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
                 Text(L10n.text("保存路径：", "Path: ", language: lang) + settingsStore.settings.displayPath(for: .recording))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 10.8, design: .monospaced))
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
                     .lineLimit(1)
                     .truncationMode(.middle)
-
-                Spacer()
 
                 Button {
                     coordinator.pickCustomDirectory(for: .recording)
                 } label: {
                     Text(L10n.text("更改", "Change", language: lang))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        .font(.system(size: 10.8, weight: .medium))
+                        .underline()
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
                 }
                 .buttonStyle(.plain)
 
-                Text("·")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                Spacer()
 
                 Button {
                     viewModel.exportToDisk(overrideMode: .askEveryTime)
                 } label: {
                     Text(L10n.text("另存到其他位置…", "Save As…", language: lang))
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        .font(.system(size: 10.8, weight: .medium))
+                        .underline()
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
@@ -607,60 +717,70 @@ struct RecordingExportPaneView: View {
         }
         .padding(12)
         .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(Color.black.opacity(0.08), lineWidth: 1)
         )
     }
 
-    // MARK: - Helpers
+    // MARK: - Prototype Shared Controls
 
     private var toolbarDivider: some View {
         Rectangle()
             .fill(Color.black.opacity(0.10))
             .frame(width: 1, height: 15)
-            .padding(.horizontal, 1)
     }
 
     private func toolbarIconButton(
         icon: String,
         tooltip: String,
-        alignment: FloatingTooltipAlignment = .center,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.86))
-                .frame(width: 28, height: 28)
-                .background(Color.clear)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
+                .frame(width: 30, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
-        .darkTooltip(tooltip, edge: .bottom, alignment: alignment)
+        .darkTooltip(tooltip, edge: .bottom)
     }
 
-    private func parameterRow<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 8) {
+    private func prototypeRow<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
             Text(label)
-                .font(.system(size: 11.5))
+                .font(.system(size: 12))
                 .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                .frame(width: 58, alignment: .leading)
+                .lineLimit(1)
+            Spacer(minLength: 8)
             content()
-            Spacer(minLength: 0)
         }
     }
 
-    private func optionChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func lightSegmentedTrack<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 2) {
+            content()
+        }
+        .padding(2)
+        .background(Color(hex: palette.bgCanvasHex))
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private func lightSegmentButton(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? .white : Color(hex: palette.textPrimaryHex))
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(selected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                .padding(.horizontal, 10)
+                .frame(height: 23)
+                .background(selected ? Color(hex: palette.bgWindowHex) : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                        .stroke(selected ? Color.black.opacity(0.08) : Color.clear, lineWidth: 0.7)
+                )
         }
         .buttonStyle(.plain)
     }

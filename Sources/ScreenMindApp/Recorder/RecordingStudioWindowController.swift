@@ -204,13 +204,9 @@ private struct RecordingStudioRootView: View {
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
 
                 if let clip = viewModel.clip {
-                    Text("\(Int(clip.pixelSize.width))×\(Int(clip.pixelSize.height)) · \(clip.framesPerSecond)fps")
-                        .font(.system(size: 10.5, design: .monospaced))
+                    Text("\(Int(clip.pixelSize.width)) × \(Int(clip.pixelSize.height)) · \(clip.framesPerSecond)fps")
+                        .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                        .padding(.horizontal, 6)
-                        .frame(height: 20)
-                        .background(Color(hex: palette.bgCanvasHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
 
                 Spacer()
@@ -271,20 +267,28 @@ private struct RecordingStudioRootView: View {
                         viewModel.studioMode = mode
                     }
                 } label: {
-                    Text(mode.localizedTitle(for: lang))
-                        .font(.system(size: 11.8, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(
-                            selected
-                                ? Color(hex: palette.textPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(
-                            selected
-                                ? Color(hex: palette.bgWindowHex)
-                                : Color.clear
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    HStack(spacing: 5) {
+                        Image(systemName: mode == .gif ? "photo.on.rectangle" : "video")
+                            .font(.system(size: 11, weight: .medium))
+                        Text(mode.localizedTitle(for: lang))
+                            .font(.system(size: 11.8, weight: selected ? .semibold : .medium))
+                    }
+                    .foregroundStyle(
+                        selected
+                            ? Color(hex: palette.textPrimaryHex)
+                            : Color(hex: palette.textSecondaryHex)
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        selected
+                            ? Color(hex: palette.bgWindowHex)
+                            : Color.clear
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(selected ? Color.black.opacity(0.08) : Color.clear, lineWidth: 0.8)
+                    )
                 }
                 .buttonStyle(.plain)
                 .padding(2)
