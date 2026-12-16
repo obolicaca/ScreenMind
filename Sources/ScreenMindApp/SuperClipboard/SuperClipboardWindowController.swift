@@ -30,6 +30,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             self?.coordinator.openSettings(tab: .clipboard)
         }
         viewModel.onHideWindowForPaste = { [weak self] in
+            self?.viewModel.isPanelVisible = false
             self?.panel?.orderOut(nil)
             FloatingDarkTooltipPresenter.shared.hideImmediately()
         }
@@ -57,7 +58,8 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             previousFrontmostApp = front
         }
 
-        viewModel.prepareForPresentation()
+        let wasVisible = panel?.isVisible == true
+        viewModel.prepareForPresentation(resetInitialLayout: !wasVisible)
         let win = ensurePanel()
 
         let targetWidth = viewModel.isDetailExpanded
@@ -85,6 +87,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func closeWindow() {
+        viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         panel?.orderOut(nil)
     }
@@ -158,6 +161,10 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         guard keyEventMonitor == nil else { return }
         keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak targetWindow] event in
             guard let self, let targetWindow, NSApp.keyWindow === targetWindow else { return event }
+            // Never hijack IME composition keys (Pinyin / Japanese / Korean) inside the search field
+            if let fieldEditor = targetWindow.firstResponder as? NSTextView, fieldEditor.hasMarkedText() {
+                return event
+            }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
@@ -224,6 +231,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
     }
 }
@@ -247,7 +255,6 @@ private struct SuperClipboardRootView: View {
                 SuperClipboardListView(viewModel: viewModel, settingsStore: settingsStore)
 
                 if viewModel.isDetailExpanded {
-                    Divider()
                     SuperClipboardDetailView(viewModel: viewModel, settingsStore: settingsStore)
                 }
             }
@@ -321,7 +328,8 @@ private struct SuperClipboardRootView: View {
                 .buttonStyle(.plain)
                 .darkTooltip(
                     viewModel.isDetailExpanded ? "收起右侧详情区至 480pt 单栏 (⌘I)" : "展开 1:1 等宽双栏详情预览 (⌘I)",
-                    edge: .bottom
+                    edge: .bottom,
+                    alignment: .trailing
                 )
 
                 Rectangle()
@@ -338,7 +346,7 @@ private struct SuperClipboardRootView: View {
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
-                .darkTooltip("偏好设置 · 剪贴板与隐私 (⌘,)", edge: .bottom)
+                .darkTooltip("偏好设置 · 剪贴板与隐私 (⌘,)", edge: .bottom, alignment: .trailing)
 
                 Button {
                     viewModel.toggleWindowPinned()
@@ -355,7 +363,7 @@ private struct SuperClipboardRootView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .darkTooltip(viewModel.isWindowPinned ? "取消窗口置顶" : "置顶悬浮于所有软件之上", edge: .bottom)
+                .darkTooltip(viewModel.isWindowPinned ? "取消窗口置顶" : "置顶悬浮于所有软件之上", edge: .bottom, alignment: .trailing)
             }
             .padding(.trailing, 10)
         }

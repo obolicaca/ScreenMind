@@ -22,12 +22,16 @@ public actor ClipboardRetentionScheduler {
     }
 
     @discardableResult
-    public func runNow(retentionDays: Int, maxItems: Int) async throws -> ClipboardRetentionReport {
+    public func runNow(
+        retentionDays: Int,
+        maxItems: Int,
+        minimumOrphanAgeSeconds: TimeInterval = 30
+    ) async throws -> ClipboardRetentionReport {
         let pruned = try await storage.pruneExpiredClipboard(
             retentionDays: max(1, retentionDays),
             maxItems: max(1, maxItems)
         )
-        let swept = try await storage.sweepOrphanedClipboardMedia()
+        let swept = try await storage.sweepOrphanedClipboardMedia(minimumAgeSeconds: minimumOrphanAgeSeconds)
         return ClipboardRetentionReport(prunedRecords: pruned, sweptOrphanFiles: swept)
     }
 
@@ -39,15 +43,15 @@ public actor ClipboardRetentionScheduler {
     ) {
         stop()
         scheduledTask = Task(priority: .background) { [weak self] in
-            guard let self else { return }
             let initialNanos = UInt64(max(0.1, initialDelaySeconds) * 1_000_000_000)
             let intervalNanos = UInt64(max(60, intervalSeconds) * 1_000_000_000)
 
             try? await Task.sleep(nanoseconds: initialNanos)
             while !Task.isCancelled {
+                guard let scheduler = self else { break }
                 let policy = policyProvider()
                 do {
-                    let report = try await self.runNow(
+                    let report = try await scheduler.runNow(
                         retentionDays: policy.retentionDays,
                         maxItems: policy.maxItems
                     )

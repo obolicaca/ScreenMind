@@ -1,6 +1,9 @@
 # Ticket 06: AppCoordinator 全链路闭环接线、双轴 Code Review 与 .output Release 交付
 
-Status: ready-for-agent
+Status: resolved
+
+## Answer
+Completed `AppCoordinator+Clipboard.swift` full cross-module wiring (`⇧⌘V`, capture/OCR/VLM privacy-safe ingest, recent-5 clipboard sync, Pin/OCR·Translate/single & multi-select merged AI handoffs, non-lazy shutdown), ran parallel dual-axis `code-review` (Standards + Spec) and fixed all findings (privacy leak in AI popover, VLM auto-copy ingest, row tap/double-click/context-menu bugs, Pin shortcut commit, exact 960pt width, IME guard, tooltip click/scroll dismiss & trailing alignment, infinite task retain cycles, `BackgroundImageOCRQueue` generation guard, 30s orphan-sweep grace window, file splitting), verified 101/101 tests green, exported signed Release `.output/ScreenMind.app`, and updated `docs/TASKS.md`, `docs/PROJECT_STRUCTURE.md`, and `CHANGELOG.md`.
 Spec: .scratch/sub-prd-04-super-clipboard/spec.md
 Blocked by: 05
 

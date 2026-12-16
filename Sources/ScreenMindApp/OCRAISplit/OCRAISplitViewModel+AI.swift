@@ -81,7 +81,8 @@ extension OCRAISplitViewModel {
     func refreshRecentClipboardItems() async {
         var snippets: [ClipboardReferenceSnippet] = []
         do {
-            let stored = try await coordinator.storage.recentClipboard(limit: 5)
+            // Read exclusively from privacy-filtered ClipboardService storage so concealed/blacklisted secrets never leak
+            let stored = try await coordinator.clipboardService.recentItems(limit: 5)
             for record in stored {
                 let full = record.textContent ?? record.ocrText ?? record.metaSummary
                 guard !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
@@ -99,25 +100,6 @@ extension OCRAISplitViewModel {
             }
         } catch {
             AppLogger.storage.error("Failed querying recent clipboard items: \(error.localizedDescription, privacy: .public)")
-        }
-
-        if let liveString = NSPasteboard.general.string(forType: .string)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !liveString.isEmpty,
-           !snippets.contains(where: { $0.fullText.trimmingCharacters(in: .whitespacesAndNewlines) == liveString }) {
-            let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-            snippets.insert(
-                ClipboardReferenceSnippet(
-                    id: UUID(),
-                    sourceAppBundleID: frontBundleID,
-                    sourceAppName: "当前剪贴板",
-                    contentType: "text",
-                    previewText: String(liveString.replacingOccurrences(of: "\n", with: " ").prefix(84)),
-                    fullText: liveString,
-                    metaSummary: "\(liveString.count) 字符"
-                ),
-                at: 0
-            )
         }
 
         recentClipboardItems = Array(snippets.prefix(5))

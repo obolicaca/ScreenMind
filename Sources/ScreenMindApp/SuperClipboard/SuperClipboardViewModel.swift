@@ -49,6 +49,16 @@ final class SuperClipboardViewModel: ObservableObject {
     @Published var selectedFullImageData: Data?
     @Published var isLoading: Bool = false
 
+    var isPanelVisible: Bool = false {
+        didSet {
+            if isPanelVisible && needsReloadOnAppear {
+                needsReloadOnAppear = false
+                reloadNow()
+            }
+        }
+    }
+    private var needsReloadOnAppear: Bool = false
+
     private var thumbnailCache: [String: NSImage] = [:]
     private var appIconCache: [String: NSImage] = [:]
     private var reloadTask: Task<Void, Never>?
@@ -79,25 +89,11 @@ final class SuperClipboardViewModel: ObservableObject {
         loadFullImageTask?.cancel()
     }
 
-    var settings: AppSettings {
-        coordinator.settingsStore.settings
-    }
-
-    var palette: ThemePalette {
-        settings.theme.palette
-    }
-
-    var pinnedItems: [ClipboardRecord] {
-        items.filter(\.isPinned)
-    }
-
-    var regularItems: [ClipboardRecord] {
-        items.filter { !$0.isPinned }
-    }
-
-    var orderedItems: [ClipboardRecord] {
-        pinnedItems + regularItems
-    }
+    var settings: AppSettings { coordinator.settingsStore.settings }
+    var palette: ThemePalette { settings.theme.palette }
+    var pinnedItems: [ClipboardRecord] { items.filter(\.isPinned) }
+    var regularItems: [ClipboardRecord] { items.filter { !$0.isPinned } }
+    var orderedItems: [ClipboardRecord] { pinnedItems + regularItems }
 
     var selectedRecord: ClipboardRecord? {
         guard let selectedID else { return orderedItems.first }
@@ -110,11 +106,15 @@ final class SuperClipboardViewModel: ObservableObject {
 
     // MARK: - Lifecycle & Live Sync
 
-    func prepareForPresentation() {
-        let shouldExpand = settings.clipboardInitialLayout == .splitPreview
-        if isDetailExpanded != shouldExpand {
-            isDetailExpanded = shouldExpand
+    func prepareForPresentation(resetInitialLayout: Bool) {
+        if resetInitialLayout {
+            let shouldExpand = settings.clipboardInitialLayout == .splitPreview
+            if isDetailExpanded != shouldExpand {
+                isDetailExpanded = shouldExpand
+            }
         }
+        isPanelVisible = true
+        needsReloadOnAppear = false
         reloadNow()
     }
 
@@ -155,13 +155,34 @@ final class SuperClipboardViewModel: ObservableObject {
 
     private func startObservingClipboardChanges() {
         streamTask?.cancel()
+        let service = coordinator.clipboardService
         streamTask = Task { [weak self] in
-            guard let self else { return }
-            let stream = await self.coordinator.clipboardService.changesStream()
-            for await _ in stream {
+            let stream = await service.changesStream()
+            for await event in stream {
                 if Task.isCancelled { break }
-                self.reloadNow()
+                guard let self else { break }
+                await self.handleClipboardEvent(event)
             }
+        }
+    }
+
+    private func handleClipboardEvent(_ event: ClipboardChangeEvent) async {
+        guard isPanelVisible else {
+            needsReloadOnAppear = true
+            return
+        }
+        switch event {
+        case let .copyUsed(id):
+            // Refresh copyCount & lastCopiedAt IN-PLACE without teleporting the row under the user's cursor!
+            do {
+                if let updated = try await coordinator.clipboardService.fetchItem(id: id) {
+                    replaceRecordInPlace(updated)
+                }
+            } catch {
+                AppLogger.clipboard.error("Failed refreshing copy-used item: \(error.localizedDescription, privacy: .public)")
+            }
+        case .upserted, .ocrUpdated, .updated, .deleted, .cleared, .pruned:
+            reloadNow()
         }
     }
 
@@ -240,7 +261,6 @@ final class SuperClipboardViewModel: ObservableObject {
         }
         let now = Date()
         if let prev = lastSingleClickStamp, prev.id == item.id, now.timeIntervalSince(prev.at) < 0.35 {
-            // Second click of a double-click gesture: avoid duplicate copyCount increment
             lastSingleClickStamp = nil
             return
         }
@@ -252,6 +272,7 @@ final class SuperClipboardViewModel: ObservableObject {
     }
 
     func handleRowDoubleClick(_ item: ClipboardRecord) {
+        lastSingleClickStamp = nil
         selectItem(item)
         if !isDetailExpanded {
             setDetailExpanded(true)
@@ -299,9 +320,7 @@ final class SuperClipboardViewModel: ObservableObject {
         guard let text = item.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
         Task { [weak self] in
             guard let self else { return }
-            let writer = SystemPasteboardWriter()
-            let count = await writer.writeText(text, includeInternalMarker: true)
-            await self.coordinator.clipboardService.markExternalSelfWrite(changeCount: count)
+            await self.coordinator.clipboardService.copyTextMarkedInternal(text)
             ToastHUD.shared.show("已复制图内 OCR 全文", systemImage: "doc.on.doc", palette: self.palette)
         }
     }
@@ -410,16 +429,20 @@ final class SuperClipboardViewModel: ObservableObject {
     // MARK: - Cross-Module Handoffs
 
     func sendSelectedToPin() {
-        guard let item = selectedRecord,
-              item.contentType == ClipboardContentType.image.rawValue else { return }
+        guard let item = selectedRecord, item.isImageRecord else { return }
         Task { [weak self] in
             guard let self else { return }
-            guard let path = item.mediaRelativePath,
-                  let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path) else {
+            guard let path = item.mediaRelativePath else {
                 ToastHUD.shared.show("无法读取原图文件，无法贴图", systemImage: "exclamationmark.triangle", palette: self.palette)
                 return
             }
-            self.onRequestPinImage?(item, data)
+            do {
+                let data = try await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+                self.onRequestPinImage?(item, data)
+            } catch {
+                AppLogger.clipboard.error("Failed loading image for Pin: \(error.localizedDescription, privacy: .public)")
+                ToastHUD.shared.show("无法读取原图文件，无法贴图", systemImage: "exclamationmark.triangle", palette: self.palette)
+            }
         }
     }
 
@@ -428,8 +451,12 @@ final class SuperClipboardViewModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             var data: Data?
-            if item.contentType == ClipboardContentType.image.rawValue, let path = item.mediaRelativePath {
-                data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+            if item.isImageRecord, let path = item.mediaRelativePath {
+                do {
+                    data = try await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+                } catch {
+                    AppLogger.clipboard.error("Failed loading image for OCR/Translate: \(error.localizedDescription, privacy: .public)")
+                }
             }
             self.onRequestOCRorTranslate?(item, data)
         }
@@ -450,7 +477,11 @@ final class SuperClipboardViewModel: ObservableObject {
             guard let self else { return }
             var imageData: Data?
             if let imgRec = context.primaryImageRecord, let path = imgRec.mediaRelativePath {
-                imageData = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+                do {
+                    imageData = try await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+                } catch {
+                    AppLogger.clipboard.error("Failed loading image for AI context: \(error.localizedDescription, privacy: .public)")
+                }
             }
             self.onRequestSendToAI?(context, imageData)
         }
@@ -495,7 +526,7 @@ final class SuperClipboardViewModel: ObservableObject {
 
     private func preloadThumbnails(for records: [ClipboardRecord]) {
         let missingPaths: [String] = records.compactMap { rec in
-            guard rec.contentType == ClipboardContentType.image.rawValue else { return nil }
+            guard rec.isImageRecord else { return nil }
             let path = rec.thumbRelativePath ?? rec.mediaRelativePath
             guard let path, thumbnailCache[path] == nil else { return nil }
             return path
@@ -506,16 +537,19 @@ final class SuperClipboardViewModel: ObservableObject {
             guard let self else { return }
             var loaded: [String: NSImage] = [:]
             for path in missingPaths.prefix(40) {
-                if let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: path),
-                   let image = NSImage(data: data) {
-                    loaded[path] = image
+                do {
+                    let data = try await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+                    if let image = NSImage(data: data) {
+                        loaded[path] = image
+                    }
+                } catch {
+                    AppLogger.clipboard.debug("Thumbnail preload skipped for \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
             }
             guard !loaded.isEmpty else { return }
             for (k, v) in loaded {
                 self.thumbnailCache[k] = v
             }
-            // Bound thumbnail cache cleanly
             if self.thumbnailCache.count > 120 {
                 let keepKeys = Set(self.items.prefix(60).compactMap { $0.thumbRelativePath ?? $0.mediaRelativePath })
                 self.thumbnailCache = self.thumbnailCache.filter { keepKeys.contains($0.key) }
@@ -527,7 +561,7 @@ final class SuperClipboardViewModel: ObservableObject {
     func loadSelectedFullImageIfNeeded() {
         loadFullImageTask?.cancel()
         guard let record = selectedRecord,
-              record.contentType == ClipboardContentType.image.rawValue,
+              record.isImageRecord,
               let path = record.mediaRelativePath else {
             selectedFullImage = nil
             selectedFullImageData = nil
@@ -543,6 +577,7 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.selectedFullImageData = data
                 self.selectedFullImage = NSImage(data: data)
             } catch {
+                AppLogger.clipboard.error("Full image load failed for \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 self.selectedFullImage = nil
                 self.selectedFullImageData = nil
             }

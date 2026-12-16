@@ -83,6 +83,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     }
 
     func closeWindow() {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         viewModel.stopAllTasks()
         removeKeyEventMonitor()
         window?.close()
@@ -202,6 +203,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         viewModel.stopAllTasks()
     }
 }
@@ -299,7 +301,7 @@ struct OCRAISplitRootView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip("偏好设置 (⌘,)", edge: .bottom)
+                    .darkTooltip("偏好设置 (⌘,)", edge: .bottom, alignment: .trailing)
 
                     Button {
                         viewModel.toggleWindowPinned()
@@ -316,7 +318,7 @@ struct OCRAISplitRootView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip(viewModel.isWindowPinned ? "取消窗口置顶" : "窗口置顶悬浮", edge: .bottom)
+                    .darkTooltip(viewModel.isWindowPinned ? "取消窗口置顶" : "窗口置顶悬浮", edge: .bottom, alignment: .trailing)
                 }
                 .padding(.trailing, 12)
             }

@@ -327,8 +327,12 @@ struct ScreenMindStorageTests {
         #expect(try await store.loadMediaData(relativePath: savedPinned.thumbRelativePath!) == thumb)
         #expect((try? await store.loadMediaData(relativePath: savedExpired.mediaRelativePath)) == nil)
 
-        // Orphaned files (never referenced by any DB row) are swept while referenced files remain intact
-        let sweptCount = try await store.sweepOrphanedClipboardMedia()
+        // Fresh orphan files are spared by the 30s TOCTOU grace window, while 0s sweep cleans them immediately
+        let skippedFresh = try await store.sweepOrphanedClipboardMedia(minimumAgeSeconds: 30)
+        #expect(skippedFresh == 0)
+        #expect(try await store.loadMediaData(relativePath: orphanMedia.mediaRelativePath) == png)
+
+        let sweptCount = try await store.sweepOrphanedClipboardMedia(minimumAgeSeconds: 0)
         #expect(sweptCount == 2)
         #expect((try? await store.loadMediaData(relativePath: orphanMedia.mediaRelativePath)) == nil)
         #expect((try? await store.loadMediaData(relativePath: orphanMedia.thumbRelativePath!)) == nil)

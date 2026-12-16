@@ -47,6 +47,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         viewModel.stopStreaming()
         panel?.orderOut(nil)
     }
@@ -112,6 +113,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         viewModel.stopStreaming()
     }
 }

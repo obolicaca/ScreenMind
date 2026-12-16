@@ -34,13 +34,14 @@ ScreenMind/
 │   │   ├── OCRAISplit/              # 1:1 等宽双栏 OCR / AI 问答 / 翻译对照工作台（⇧⌘O）
 │   │   ├── Overlay/                 # 全屏多屏选区覆盖层、放大镜、双层悬浮工具条与调色板
 │   │   ├── Pin/                     # 无边框桌面贴图（Pin）、Space 原地标注与 5 组右键菜单
-│   │   ├── Settings/                # 分模块设置子页（大模型 / MCP 扩展 / 搜索与联网）
-│   │   └── Shared/                  # 跨页面共享 UI（NativeMarkdownView、ChatBubbleView、ToastHUD、AnnotationCanvasInteractor）
-│   ├── ScreenMindCore/              # 跨模块共享：领域模型、分栏几何数学、日志、错误、权限、Keychain、全局热键、导出
-│   ├── ScreenMindStorage/           # 本地存储：SQLite3 WAL + FTS5、Migrations/ 线性迁移器与媒体文件托管
+│   │   ├── Settings/                # 分模块设置子页（大模型 / MCP 扩展 / 搜索与联网 / 剪贴板与隐私）
+│   │   ├── Shared/                  # 跨页面共享 UI（NativeMarkdownView、ChatBubbleView、FloatingDarkTooltip、ToastHUD、AnnotationCanvasInteractor）
+│   │   └── SuperClipboard/          # 超级剪贴板 480pt↔960pt 浮窗、Maccy 来源卡与多选 AI 联动（⇧⌘V）
+│   ├── ScreenMindCore/              # 跨模块共享：领域模型、主题 Token、几何数学与 UI 契约、日志、错误、权限、Keychain、全局热键、导出
+│   ├── ScreenMindStorage/           # 本地存储：SQLite3 WAL + FTS5（含剪贴板筛选与孤立媒体清扫）、Migrations/ 与媒体文件托管
 │   ├── CaptureEngine/               # 截图与贴图引擎（Capture/ 快照与变换 + Annotation/ 矢量标注与渲染）
 │   ├── OCREngine/                   # 100% 离线 Apple Vision 本地 OCR 与纯函数文本清洗/划词搜索管线
-│   ├── ClipboardEngine/             # 剪贴板监听、隐私过滤、去重、后台 OCR 队列、模拟粘贴
+│   ├── ClipboardEngine/             # 0.35s 轮询、隐私过滤、内容分类与缩略图、后台串行图片 OCR、自动粘贴降级与定时清理
 │   ├── AIEngine/                    # Pi 风格纯 Swift 6 AI Harness（Models/ + Providers/ + Search/ + MCP/ + Agent/）
 │   └── RecorderEngine/              # ScreenCaptureKit 录屏、音频采集、MP4/GIF 编码
 │
@@ -50,10 +51,11 @@ ScreenMind/
 │   └── Assets/                      # 应用图标资源（AppIcon.icns）
 │
 ├── Tests/                           # 正式自动化测试（SwiftPM Test Target，基于 Swift Testing）
-│   ├── ScreenMindCoreTests/         # ScreenMindCore 单元测试
-│   ├── ScreenMindStorageTests/      # ScreenMindStorage 单元测试与 SQLite/FTS5 集成测试
+│   ├── ScreenMindCoreTests/         # ScreenMindCore 单元测试（含 Tooltip 定位与 UI 契约回归）
+│   ├── ScreenMindStorageTests/      # ScreenMindStorage 单元测试与 SQLite/FTS5/孤立媒体清扫集成测试
 │   ├── CaptureEngineTests/          # CaptureEngine 坐标/吸附/取色/矢量渲染/Pin 变换单元测试
 │   ├── OCREngineTests/              # OCREngine 单元测试
+│   ├── ClipboardEngineTests/        # ClipboardEngine 隐私过滤/分类/真实离线 Vision OCR 入库/自动粘贴/布局测试
 │   ├── AIEngineTests/               # AIEngine 单元测试与流式解析测试
 │   └── Fixtures/                    # （规划中，按需创建）测试图片、样例文本、Mock 响应
 │

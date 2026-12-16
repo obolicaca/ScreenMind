@@ -445,13 +445,8 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     }
 
     func copyTextToSystemPasteboard(_ text: String, showToast: Bool) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        pb.setData(Data([1]), forType: NSPasteboard.PasteboardType(ClipboardPrivacyFilter.internalSelfWritePasteboardType))
-        let count = pb.changeCount
         Task { [clipboardService = coordinator.clipboardService] in
-            await clipboardService.markExternalSelfWrite(changeCount: count)
+            await clipboardService.copyTextMarkedInternal(text)
         }
         if showToast {
             ToastHUD.shared.show("已复制到剪贴板", systemImage: "doc.on.doc", palette: palette)

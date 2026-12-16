@@ -80,7 +80,7 @@ public enum ClipboardAIContextBuilder {
             return MergedClipboardAIContext(combinedText: "", primaryImageRecord: nil, itemCount: 0)
         }
 
-        let primaryImage = records.first(where: { $0.contentType == ClipboardContentType.image.rawValue })
+        let primaryImage = records.first(where: \.isImageRecord)
 
         if records.count == 1, let single = records.first {
             let body = bestReadableText(for: single)
@@ -93,7 +93,7 @@ public enum ClipboardAIContextBuilder {
 
         var sections: [String] = []
         for (idx, record) in records.enumerated() {
-            let typeTag = displayTypeLabel(for: record.contentType)
+            let typeTag = record.contentKind.displayLabel
             let appName = record.sourceAppName.isEmpty ? "系统" : record.sourceAppName
             let body = bestReadableText(for: record)
             let header = "[\(idx + 1)] 来源：\(appName) · \(typeTag)" + (record.metaSummary.isEmpty ? "" : "（\(record.metaSummary)）")
@@ -119,16 +119,5 @@ public enum ClipboardAIContextBuilder {
             return ocr
         }
         return ""
-    }
-
-    private static func displayTypeLabel(for contentType: String) -> String {
-        switch contentType {
-        case ClipboardContentType.image.rawValue: "图片截图"
-        case ClipboardContentType.code.rawValue: "代码片段"
-        case ClipboardContentType.link.rawValue: "网页链接"
-        case ClipboardContentType.file.rawValue: "文件路径"
-        case ClipboardContentType.rtf.rawValue: "富文本"
-        default: "文本"
-        }
     }
 }

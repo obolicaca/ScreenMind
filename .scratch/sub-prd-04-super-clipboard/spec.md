@@ -1,6 +1,6 @@
 # Spec: 子 PRD 04（超级剪贴板与 SQLite FTS5 隐私记忆库）及三项核心界面体验缺陷修复
 
-Status: ready-for-agent
+Status: resolved
 Spec-ID: sub-prd-04-super-clipboard
 Related-PRD: docs/features/prd-super-clipboard.md, docs/features/prd-capture-and-pin.md, docs/features/prd-ocr-and-ai-split.md
 Related-ADRs: ADR-0001, ADR-0002, ADR-0003

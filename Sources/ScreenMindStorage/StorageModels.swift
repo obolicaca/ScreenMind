@@ -224,7 +224,7 @@ public protocol StorageManaging: Sendable {
     func deleteClipboard(ids: [UUID]) async throws
     func clearClipboard(includePinned: Bool) async throws
     func pruneExpiredClipboard(retentionDays: Int, maxItems: Int) async throws -> Int
-    func sweepOrphanedClipboardMedia() async throws -> Int
+    func sweepOrphanedClipboardMedia(minimumAgeSeconds: TimeInterval) async throws -> Int
 
     // AI Conversations & Messages
     func createConversation(_ conversation: AIConversationRecord) async throws

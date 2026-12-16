@@ -7,22 +7,27 @@ import UniformTypeIdentifiers
 @MainActor
 extension PinnedImagePanel {
     @objc func menuCopyImage() {
+        if isInlineEditing { exitInlineEditing(commit: true, showSavedToast: false) }
         pinDelegate?.pinPanel(self, didRequestCopy: makeCurrentExportAsset())
     }
 
     @objc func menuSaveDefault() {
+        if isInlineEditing { exitInlineEditing(commit: true, showSavedToast: false) }
         pinDelegate?.pinPanel(self, didRequestSave: makeCurrentExportAsset(), overrideMode: .defaultDirectory)
     }
 
     @objc func menuSaveAskPath() {
+        if isInlineEditing { exitInlineEditing(commit: true, showSavedToast: false) }
         pinDelegate?.pinPanel(self, didRequestSave: makeCurrentExportAsset(), overrideMode: .askEveryTime)
     }
 
     @objc func menuSendToOCR() {
+        if isInlineEditing { exitInlineEditing(commit: true, showSavedToast: false) }
         pinDelegate?.pinPanel(self, didRequestOCR: makeCurrentExportAsset())
     }
 
     @objc func menuSendToAI() {
+        if isInlineEditing { exitInlineEditing(commit: true, showSavedToast: false) }
         pinDelegate?.pinPanel(self, didRequestAI: makeCurrentExportAsset())
     }
 

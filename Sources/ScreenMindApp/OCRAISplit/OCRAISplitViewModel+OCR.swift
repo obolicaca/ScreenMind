@@ -228,6 +228,7 @@ extension OCRAISplitViewModel {
                 self.isRunningVLMOCR = false
                 if self.settings.autoCopyAfterOCR && !accumulated.isEmpty {
                     self.copyTextToSystemPasteboard(accumulated, showToast: false)
+                    await self.coordinator.clipboardService.ingestCapturedText(accumulated, sourceAppName: AppConstants.appName)
                 }
                 ToastHUD.shared.show("VLM 视觉增强识别完成", systemImage: "sparkles", palette: self.palette)
             } catch is CancellationError {

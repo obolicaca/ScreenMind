@@ -52,7 +52,9 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         textView.string = text
         applyStyling(to: textView)
         applyFindHighlights(to: textView)
-        textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+        if let container = textView.textContainer {
+            textView.layoutManager?.ensureLayout(for: container)
+        }
         return scrollView
     }
 

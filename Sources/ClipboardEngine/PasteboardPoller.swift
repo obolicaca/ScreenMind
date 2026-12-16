@@ -112,13 +112,13 @@ public actor PasteboardPoller {
         stop()
         let sleepNanos = UInt64(max(0.05, intervalSeconds) * 1_000_000_000)
         pollingTask = Task(priority: .utility) { [weak self] in
-            guard let self else { return }
-            await self.primeInitialChangeCount()
+            guard let initial = self else { return }
+            await initial.primeInitialChangeCount()
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: sleepNanos)
-                if Task.isCancelled { break }
+                guard !Task.isCancelled, let poller = self else { break }
                 let ignored = ignoredBundleIDsProvider()
-                if let snapshot = await self.pollOnce(ignoredBundleIDs: ignored) {
+                if let snapshot = await poller.pollOnce(ignoredBundleIDs: ignored) {
                     await onSnapshot(snapshot)
                 }
             }

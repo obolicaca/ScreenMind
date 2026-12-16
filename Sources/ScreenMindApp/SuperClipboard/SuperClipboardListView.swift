@@ -6,8 +6,7 @@ import SwiftUI
 
 /// Fixed `480pt` left pane of the Super Clipboard window (`FR-01.3` & `FR-02.5`–`FR-02.6`):
 /// Pure full-width FTS5 search bar, 5-icon filter strip + batch clear controls,
-/// pinned / regular history list with real source app icons, inline image thumbnails & OCR badges,
-/// single-click instant copy feedback, and multi-select footer.
+/// pinned / regular history list, and multi-select footer.
 struct SuperClipboardListView: View {
     @ObservedObject var viewModel: SuperClipboardViewModel
     @ObservedObject var settingsStore: SettingsStore
@@ -35,7 +34,6 @@ struct SuperClipboardListView: View {
 
     private var compactHeader: some View {
         VStack(spacing: 8) {
-            // Row 1: Full-width pure FTS5 search input
             HStack(spacing: 7) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
@@ -67,7 +65,6 @@ struct SuperClipboardListView: View {
                     .stroke(Color.black.opacity(0.10), lineWidth: 1)
             )
 
-            // Row 2: 5 icon filters + multi-select clear + red clear-all popover
             HStack(spacing: 4) {
                 filterIconButton(.all, symbol: "tray.full", tooltip: "全部历史")
                 filterIconButton(.image, symbol: "photo", tooltip: "图片与截图")
@@ -118,7 +115,7 @@ struct SuperClipboardListView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.items.isEmpty)
-                .darkTooltip("一键清空历史（可选保留置顶收藏或彻底清空）", edge: .bottom)
+                .darkTooltip("一键清空历史（可选保留置顶收藏或彻底清空）", edge: .bottom, alignment: .trailing)
                 .popover(isPresented: $showClearAllPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                     clearAllConfirmationPopover
                 }
@@ -233,53 +230,8 @@ struct SuperClipboardListView: View {
                         if !pinned.isEmpty {
                             sectionTitle("置顶收藏", count: pinned.count)
                             ForEach(Array(pinned.enumerated()), id: \.element.id) { idx, item in
-                                SuperClipboardRowView(
-                                    record: item,
-                                    isSelected: viewModel.selectedID == item.id,
-                                    isChecked: viewModel.multiSelectedIDs.contains(item.id),
-                                    hasAnyMultiSelection: !viewModel.multiSelectedIDs.isEmpty,
-                                    isCopiedFlash: viewModel.copiedFlashItemID == item.id,
-                                    shortcutLabel: idx == 0 ? "⌥P" : nil,
-                                    searchQuery: viewModel.searchQuery,
-                                    didMatchOCR: viewModel.didSearchMatchOCR(for: item),
-                                    sourceAppIcon: viewModel.sourceAppIcon(for: item),
-                                    thumbnail: viewModel.thumbnailImage(for: item),
-                                    palette: palette,
-                                    onSingleClick: { cmdHeld in
-                                        viewModel.handleRowSingleClick(item, commandHeld: cmdHeld)
-                                    },
-                                    onDoubleClick: {
-                                        viewModel.handleRowDoubleClick(item)
-                                    },
-                                    onToggleCheck: {
-                                        viewModel.toggleMultiSelect(item.id)
-                                    },
-                                    onTogglePin: {
-                                        viewModel.togglePin(item)
-                                    },
-                                    onCopyPlainText: {
-                                        viewModel.copyItem(item, plainTextOnly: true)
-                                    },
-                                    onPaste: {
-                                        viewModel.pasteItem(item, plainTextOnly: false)
-                                    },
-                                    onPinImage: {
-                                        viewModel.selectItem(item)
-                                        viewModel.sendSelectedToPin()
-                                    },
-                                    onOCRorTranslate: {
-                                        viewModel.selectItem(item)
-                                        viewModel.sendSelectedToOCRorTranslate()
-                                    },
-                                    onSendToAI: {
-                                        viewModel.selectItem(item)
-                                        viewModel.sendSelectionToAI()
-                                    },
-                                    onDelete: {
-                                        viewModel.deleteItems([item.id])
-                                    }
-                                )
-                                .id(item.id)
+                                rowView(for: item, shortcutLabel: idx == 0 ? "⌥P" : nil)
+                                    .id(item.id)
                             }
                         }
 
@@ -296,53 +248,8 @@ struct SuperClipboardListView: View {
                                 sectionTitle("最近历史", count: regular.count)
                             }
                             ForEach(Array(regular.enumerated()), id: \.element.id) { idx, item in
-                                SuperClipboardRowView(
-                                    record: item,
-                                    isSelected: viewModel.selectedID == item.id,
-                                    isChecked: viewModel.multiSelectedIDs.contains(item.id),
-                                    hasAnyMultiSelection: !viewModel.multiSelectedIDs.isEmpty,
-                                    isCopiedFlash: viewModel.copiedFlashItemID == item.id,
-                                    shortcutLabel: idx < 9 ? "⌥\(idx + 1)" : nil,
-                                    searchQuery: viewModel.searchQuery,
-                                    didMatchOCR: viewModel.didSearchMatchOCR(for: item),
-                                    sourceAppIcon: viewModel.sourceAppIcon(for: item),
-                                    thumbnail: viewModel.thumbnailImage(for: item),
-                                    palette: palette,
-                                    onSingleClick: { cmdHeld in
-                                        viewModel.handleRowSingleClick(item, commandHeld: cmdHeld)
-                                    },
-                                    onDoubleClick: {
-                                        viewModel.handleRowDoubleClick(item)
-                                    },
-                                    onToggleCheck: {
-                                        viewModel.toggleMultiSelect(item.id)
-                                    },
-                                    onTogglePin: {
-                                        viewModel.togglePin(item)
-                                    },
-                                    onCopyPlainText: {
-                                        viewModel.copyItem(item, plainTextOnly: true)
-                                    },
-                                    onPaste: {
-                                        viewModel.pasteItem(item, plainTextOnly: false)
-                                    },
-                                    onPinImage: {
-                                        viewModel.selectItem(item)
-                                        viewModel.sendSelectedToPin()
-                                    },
-                                    onOCRorTranslate: {
-                                        viewModel.selectItem(item)
-                                        viewModel.sendSelectedToOCRorTranslate()
-                                    },
-                                    onSendToAI: {
-                                        viewModel.selectItem(item)
-                                        viewModel.sendSelectionToAI()
-                                    },
-                                    onDelete: {
-                                        viewModel.deleteItems([item.id])
-                                    }
-                                )
-                                .id(item.id)
+                                rowView(for: item, shortcutLabel: idx < 9 ? "⌥\(idx + 1)" : nil)
+                                    .id(item.id)
                             }
                         }
                     }
@@ -359,6 +266,59 @@ struct SuperClipboardListView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func rowView(for item: ClipboardRecord, shortcutLabel: String?) -> some View {
+        SuperClipboardRowView(
+            record: item,
+            isSelected: viewModel.selectedID == item.id,
+            isChecked: viewModel.multiSelectedIDs.contains(item.id),
+            hasAnyMultiSelection: !viewModel.multiSelectedIDs.isEmpty,
+            isCopiedFlash: viewModel.copiedFlashItemID == item.id,
+            shortcutLabel: shortcutLabel,
+            searchQuery: viewModel.searchQuery,
+            didMatchOCR: viewModel.didSearchMatchOCR(for: item),
+            sourceAppIcon: viewModel.sourceAppIcon(for: item),
+            thumbnail: viewModel.thumbnailImage(for: item),
+            palette: palette,
+            onSingleClick: { cmdHeld in
+                viewModel.handleRowSingleClick(item, commandHeld: cmdHeld)
+            },
+            onDoubleClick: {
+                viewModel.handleRowDoubleClick(item)
+            },
+            onCopy: {
+                viewModel.selectItem(item)
+                viewModel.copyItem(item, plainTextOnly: false)
+            },
+            onToggleCheck: {
+                viewModel.toggleMultiSelect(item.id)
+            },
+            onTogglePin: {
+                viewModel.togglePin(item)
+            },
+            onCopyPlainText: {
+                viewModel.copyItem(item, plainTextOnly: true)
+            },
+            onPaste: {
+                viewModel.pasteItem(item, plainTextOnly: false)
+            },
+            onPinImage: {
+                viewModel.selectItem(item)
+                viewModel.sendSelectedToPin()
+            },
+            onOCRorTranslate: {
+                viewModel.selectItem(item)
+                viewModel.sendSelectedToOCRorTranslate()
+            },
+            onSendToAI: {
+                viewModel.selectItem(item)
+                viewModel.sendSelectionToAI()
+            },
+            onDelete: {
+                viewModel.deleteItems([item.id])
+            }
+        )
     }
 
     private func sectionTitle(_ title: String, count: Int) -> some View {
@@ -449,7 +409,7 @@ struct SuperClipboardListView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .darkTooltip("将勾选的 \(viewModel.multiSelectedIDs.count) 条记录合并为结构化上下文送入双栏 AI 问答", edge: .top)
+                .darkTooltip("将勾选的 \(viewModel.multiSelectedIDs.count) 条记录合并为结构化上下文送入双栏 AI 问答", edge: .top, alignment: .trailing)
             } else {
                 Text("单击复制 · 双击\(viewModel.isDetailExpanded ? "粘贴" : "详情") · ⌘I 展开")
                     .font(.system(size: 10.5))
@@ -459,277 +419,5 @@ struct SuperClipboardListView: View {
         .padding(.horizontal, 12)
         .frame(height: 36)
         .background(Color(hex: palette.bgWindowHex))
-    }
-}
-
-// MARK: - Single History Row
-
-private struct SuperClipboardRowView: View {
-    let record: ClipboardRecord
-    let isSelected: Bool
-    let isChecked: Bool
-    let hasAnyMultiSelection: Bool
-    let isCopiedFlash: Bool
-    let shortcutLabel: String?
-    let searchQuery: String
-    let didMatchOCR: Bool
-    let sourceAppIcon: NSImage?
-    let thumbnail: NSImage?
-    let palette: ThemePalette
-
-    let onSingleClick: (Bool) -> Void
-    let onDoubleClick: () -> Void
-    let onToggleCheck: () -> Void
-    let onTogglePin: () -> Void
-    let onCopyPlainText: () -> Void
-    let onPaste: () -> Void
-    let onPinImage: () -> Void
-    let onOCRorTranslate: () -> Void
-    let onSendToAI: () -> Void
-    let onDelete: () -> Void
-
-    @State private var isHovered = false
-
-    private var isImage: Bool {
-        record.contentType == ClipboardContentType.image.rawValue
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            // Optional multi-select checkbox
-            if isHovered || isChecked || hasAnyMultiSelection {
-                Button(action: onToggleCheck) {
-                    Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(
-                            isChecked ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex)
-                        )
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(.plain)
-            }
-
-            // Real source app icon on leading column for EVERY entry (FR-02.5)
-            sourceAppIconView
-
-            // Inline image thumbnail strip for image clips
-            if isImage {
-                inlineThumbnailView
-            }
-
-            // Primary title / snippet + source metadata subline
-            VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 5) {
-                    contentTitleView
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-
-                    if isImage {
-                        if didMatchOCR {
-                            ocrBadge(text: "OCR 命中", highlighted: true)
-                        } else if !(record.ocrText?.isEmpty ?? true) {
-                            ocrBadge(text: "OCR", highlighted: false)
-                        }
-                    }
-                }
-
-                HStack(spacing: 5) {
-                    Text(record.sourceAppName.isEmpty ? "系统" : record.sourceAppName)
-                        .font(.system(size: 10.4, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    if !record.metaSummary.isEmpty {
-                        Text("· \(record.metaSummary)")
-                            .font(.system(size: 10.2, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.85))
-                            .lineLimit(1)
-                    }
-                    Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt))")
-                        .font(.system(size: 10.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
-                        .lineLimit(1)
-                    if record.copyCount > 1 {
-                        Text("×\(record.copyCount)")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.accentPrimaryHex))
-                    }
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            // Trailing instant green copied feedback OR hover pin / shortcut hint
-            if isCopiedFlash {
-                HStack(spacing: 3) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9.5, weight: .bold))
-                    Text("已复制")
-                        .font(.system(size: 10.5, weight: .semibold))
-                }
-                .foregroundStyle(Color(hex: palette.statusSuccessHex))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Color(hex: palette.statusSuccessHex).opacity(0.12))
-                .clipShape(Capsule())
-            } else {
-                HStack(spacing: 4) {
-                    if isHovered || record.isPinned {
-                        Button(action: onTogglePin) {
-                            Image(systemName: record.isPinned ? "pin.fill" : "pin")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(
-                                    record.isPinned
-                                        ? Color(hex: palette.accentPrimaryHex)
-                                        : Color(hex: palette.textSecondaryHex).opacity(0.75)
-                                )
-                                .frame(width: 20, height: 20)
-                        }
-                        .buttonStyle(.plain)
-                        .darkTooltip(record.isPinned ? "取消置顶收藏" : "置顶收藏（免受自动清理）", edge: .top)
-                    }
-
-                    if let shortcutLabel {
-                        Text(shortcutLabel)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.8))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color(hex: palette.bgCanvasHex))
-                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 7)
-        .background(rowBackgroundColor)
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(
-                    isSelected ? Color(hex: palette.accentPrimaryHex).opacity(0.55) : Color.black.opacity(isHovered ? 0.08 : 0.04),
-                    lineWidth: isSelected ? 1.2 : 0.8
-                )
-        )
-        .contentShape(Rectangle())
-        .onHover { hovering in
-            isHovered = hovering
-        }
-        .onTapGesture(count: 2) {
-            onDoubleClick()
-        }
-        .simultaneousGesture(
-            TapGesture(count: 1).onEnded {
-                let cmdHeld = NSEvent.modifierFlags.contains(.command)
-                onSingleClick(cmdHeld)
-            }
-        )
-        .contextMenu {
-            Button("复制到剪贴板") { onSingleClick(false) }
-            Button("复制纯文本") { onCopyPlainText() }
-            Button("直接粘贴至前一个应用 (↵)") { onPaste() }
-            Divider()
-            Button(record.isPinned ? "取消置顶收藏" : "置顶收藏") { onTogglePin() }
-            if isImage {
-                Button("贴图置顶到桌面 (Pin)") { onPinImage() }
-            }
-            Button("送入双栏 OCR / 翻译") { onOCRorTranslate() }
-            Button("送入双栏 AI 问答") { onSendToAI() }
-            Divider()
-            Button("删除此条记录", role: .destructive) { onDelete() }
-        }
-    }
-
-    private var rowBackgroundColor: Color {
-        if isSelected {
-            return Color(hex: palette.accentSoftHex).opacity(0.75)
-        }
-        return isHovered ? Color(hex: palette.bgWindowHex) : Color(hex: palette.bgWindowHex).opacity(0.72)
-    }
-
-    private var sourceAppIconView: some View {
-        Group {
-            if let sourceAppIcon {
-                Image(nsImage: sourceAppIcon)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 20, height: 20)
-                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-            } else {
-                Image(systemName: fallbackTypeSymbol)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .frame(width: 20, height: 20)
-                    .background(Color(hex: palette.bgCanvasHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-            }
-        }
-    }
-
-    private var inlineThumbnailView: some View {
-        Group {
-            if let thumbnail {
-                Image(nsImage: thumbnail)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 44, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(Color.black.opacity(0.10), lineWidth: 0.7)
-                    )
-            } else {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color(hex: palette.bgCanvasHex))
-                    .frame(width: 44, height: 28)
-                    .overlay(
-                        Image(systemName: "photo")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.6))
-                    )
-            }
-        }
-    }
-
-    private var contentTitleView: some View {
-        let rawLine: String = {
-            if isImage {
-                if let ocr = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
-                    return ocr.replacingOccurrences(of: "\n", with: " ")
-                }
-                return "图片截图 · \(record.metaSummary)"
-            }
-            let raw = (record.textContent ?? record.ocrText ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "\n", with: " ")
-            return raw.isEmpty ? "（空内容）" : raw
-        }()
-
-        let font: Font = record.contentType == ClipboardContentType.code.rawValue
-            ? .system(size: 11.8, weight: .medium, design: .monospaced)
-            : .system(size: 12.2, weight: .medium)
-
-        return Text(SuperClipboardViewModel.highlightedAttributedString(rawLine, query: searchQuery, palette: palette))
-            .font(font)
-            .foregroundStyle(Color(hex: palette.textPrimaryHex))
-    }
-
-    private func ocrBadge(text: String, highlighted: Bool) -> some View {
-        Text(text)
-            .font(.system(size: 9.2, weight: .semibold))
-            .foregroundStyle(highlighted ? .white : Color(hex: palette.accentPrimaryHex))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1.5)
-            .background(highlighted ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.accentSoftHex))
-            .clipShape(Capsule())
-    }
-
-    private var fallbackTypeSymbol: String {
-        switch record.contentType {
-        case ClipboardContentType.image.rawValue: "photo"
-        case ClipboardContentType.code.rawValue: "chevron.left.forwardslash.chevron.right"
-        case ClipboardContentType.link.rawValue: "link"
-        case ClipboardContentType.file.rawValue: "doc"
-        default: "doc.plaintext"
-        }
     }
 }

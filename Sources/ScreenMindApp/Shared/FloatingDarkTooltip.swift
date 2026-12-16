@@ -14,6 +14,7 @@ final class FloatingDarkTooltipPresenter {
     private var activeToken: UUID?
     private weak var activeAnchorView: NSView?
     private var activeEdge: FloatingTooltipEdge = .bottom
+    private var activeAlignment: FloatingTooltipAlignment = .center
     private var showTask: DispatchWorkItem?
     private var dismissMonitor: Any?
 
@@ -23,6 +24,7 @@ final class FloatingDarkTooltipPresenter {
         text: String,
         anchorView: NSView,
         preferredEdge: FloatingTooltipEdge,
+        alignment: FloatingTooltipAlignment = .center,
         token: UUID
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,11 +35,19 @@ final class FloatingDarkTooltipPresenter {
         activeToken = token
         activeAnchorView = anchorView
         activeEdge = preferredEdge
+        activeAlignment = alignment
+        // Install click/scroll dismiss monitor immediately so clicks or scrolls during the 120ms delay cancel cleanly
+        installDismissMonitorIfNeeded()
 
         let delay: TimeInterval = wasVisible ? 0.035 : 0.12
         let work = DispatchWorkItem { [weak self, weak anchorView] in
             guard let self, let anchorView, self.activeToken == token else { return }
-            self.present(text: trimmed, anchorView: anchorView, preferredEdge: preferredEdge)
+            self.present(
+                text: trimmed,
+                anchorView: anchorView,
+                preferredEdge: preferredEdge,
+                alignment: alignment
+            )
         }
         showTask = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
@@ -52,7 +62,7 @@ final class FloatingDarkTooltipPresenter {
             hideImmediately()
             return
         }
-        present(text: trimmed, anchorView: anchorView, preferredEdge: activeEdge)
+        present(text: trimmed, anchorView: anchorView, preferredEdge: activeEdge, alignment: activeAlignment)
     }
 
     func hide(token: UUID) {
@@ -69,7 +79,12 @@ final class FloatingDarkTooltipPresenter {
         removeDismissMonitor()
     }
 
-    private func present(text: String, anchorView: NSView, preferredEdge: FloatingTooltipEdge) {
+    private func present(
+        text: String,
+        anchorView: NSView,
+        preferredEdge: FloatingTooltipEdge,
+        alignment: FloatingTooltipAlignment
+    ) {
         guard let hostWindow = anchorView.window, hostWindow.isVisible else {
             hideImmediately()
             return
@@ -79,7 +94,8 @@ final class FloatingDarkTooltipPresenter {
         let anchorScreenRect = hostWindow.convertToScreen(rectInWindow)
         guard anchorScreenRect.width > 0, anchorScreenRect.height > 0 else { return }
 
-        let pillView = DarkTooltipPillView(text: text)
+        let palette = AppTheme.appleMonochrome.palette
+        let pillView = DarkTooltipPillView(text: text, palette: palette)
         let targetPanel: NSPanel
         let hosting: NSHostingController<DarkTooltipPillView>
 
@@ -126,6 +142,7 @@ final class FloatingDarkTooltipPresenter {
             anchorScreenRect: anchorScreenRect,
             tooltipSize: size,
             preferredEdge: preferredEdge,
+            alignment: alignment,
             visibleScreenFrame: visibleScreen
         )
         targetPanel.setFrame(placement.frame, display: true)
@@ -136,7 +153,7 @@ final class FloatingDarkTooltipPresenter {
     private func installDismissMonitorIfNeeded() {
         guard dismissMonitor == nil else { return }
         dismissMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]
         ) { [weak self] event in
             self?.hideImmediately()
             return event
@@ -153,20 +170,21 @@ final class FloatingDarkTooltipPresenter {
 
 private struct DarkTooltipPillView: View {
     let text: String
+    let palette: ThemePalette
 
     var body: some View {
         Text(text)
             .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(Color.white.opacity(0.96))
+            .foregroundStyle(Color(hex: palette.tooltipForegroundHex).opacity(0.96))
             .lineLimit(2)
             .fixedSize(horizontal: true, vertical: true)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
-            .background(Color(red: 0.10, green: 0.10, blue: 0.12, opacity: 0.94))
+            .background(Color(hex: palette.tooltipBackgroundHex).opacity(0.94))
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.white.opacity(0.14), lineWidth: 0.5)
+                    .stroke(Color(hex: palette.tooltipForegroundHex).opacity(0.14), lineWidth: 0.5)
             )
     }
 }
@@ -174,17 +192,20 @@ private struct DarkTooltipPillView: View {
 private struct DarkTooltipTrackingRepresentable: NSViewRepresentable {
     let text: String
     let edge: FloatingTooltipEdge
+    let alignment: FloatingTooltipAlignment
 
     func makeNSView(context: Context) -> DarkTooltipTrackingNSView {
         let view = DarkTooltipTrackingNSView()
         view.tooltipText = text
         view.preferredEdge = edge
+        view.preferredAlignment = alignment
         return view
     }
 
     func updateNSView(_ nsView: DarkTooltipTrackingNSView, context: Context) {
         nsView.tooltipText = text
         nsView.preferredEdge = edge
+        nsView.preferredAlignment = alignment
         nsView.refreshActiveTooltipIfNeeded()
     }
 
@@ -199,6 +220,7 @@ private final class DarkTooltipTrackingNSView: NSView {
     private var trackingArea: NSTrackingArea?
     var tooltipText: String = ""
     var preferredEdge: FloatingTooltipEdge = .bottom
+    var preferredAlignment: FloatingTooltipAlignment = .center
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -210,7 +232,6 @@ private final class DarkTooltipTrackingNSView: NSView {
         nil
     }
 
-    // Transparent to all pointer interaction so clicks, menus, drags, and scroll wheels pass straight through.
     override func hitTest(_ point: NSPoint) -> NSView? {
         nil
     }
@@ -235,6 +256,7 @@ private final class DarkTooltipTrackingNSView: NSView {
             text: tooltipText,
             anchorView: self,
             preferredEdge: preferredEdge,
+            alignment: preferredAlignment,
             token: token
         )
     }
@@ -261,8 +283,12 @@ private final class DarkTooltipTrackingNSView: NSView {
 
 extension View {
     /// Attaches a crisp charcoal-black floating tooltip pill that never clips inside `ScrollView`s or `NSPanel`s.
-    func darkTooltip(_ text: String, edge: FloatingTooltipEdge = .bottom) -> some View {
-        overlay(DarkTooltipTrackingRepresentable(text: text, edge: edge))
+    func darkTooltip(
+        _ text: String,
+        edge: FloatingTooltipEdge = .bottom,
+        alignment: FloatingTooltipAlignment = .center
+    ) -> some View {
+        overlay(DarkTooltipTrackingRepresentable(text: text, edge: edge, alignment: alignment))
             .accessibilityLabel(text)
     }
 }

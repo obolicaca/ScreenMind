@@ -38,12 +38,17 @@ struct SuperClipboardDetailView: View {
         }
         .frame(width: SuperClipboardLayoutMath.collapsedWidth)
         .background(Color(hex: palette.bgPaneAltHex))
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(Color.black.opacity(0.09))
+                .frame(width: 1)
+        }
     }
 
     // MARK: - Detail Header
 
     private func detailHeader(_ record: ClipboardRecord) -> some View {
-        let isImage = record.contentType == ClipboardContentType.image.rawValue
+        let isImage = record.isImageRecord
         return HStack(spacing: 8) {
             if let icon = viewModel.sourceAppIcon(for: record) {
                 Image(nsImage: icon)
@@ -58,7 +63,7 @@ struct SuperClipboardDetailView: View {
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 .lineLimit(1)
 
-            Text(typeDisplayLabel(for: record.contentType))
+            Text(record.contentKind.displayLabel)
                 .font(.system(size: 10.2, weight: .medium))
                 .foregroundStyle(Color(hex: palette.textSecondaryHex))
                 .padding(.horizontal, 6)
@@ -128,16 +133,16 @@ struct SuperClipboardDetailView: View {
 
     private func previewCard(_ record: ClipboardRecord) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            switch record.contentType {
-            case ClipboardContentType.image.rawValue:
+            switch record.contentKind {
+            case .image:
                 imagePreviewBody(record)
-            case ClipboardContentType.link.rawValue:
+            case .link:
                 linkPreviewBody(record)
-            case ClipboardContentType.file.rawValue:
+            case .file:
                 filePreviewBody(record)
-            case ClipboardContentType.code.rawValue:
+            case .code:
                 textPreviewBody(record, isMonospace: true)
-            default:
+            case .text, .rtf:
                 textPreviewBody(record, isMonospace: false)
             }
         }
@@ -425,7 +430,7 @@ struct SuperClipboardDetailView: View {
     // MARK: - Bottom 1-Second Action Bar (FR-02.10)
 
     private func bottomActionBar(_ record: ClipboardRecord) -> some View {
-        let isImage = record.contentType == ClipboardContentType.image.rawValue
+        let isImage = record.isImageRecord
         let multiCount = viewModel.multiSelectedIDs.count
 
         return HStack(spacing: 6) {
@@ -528,16 +533,5 @@ struct SuperClipboardDetailView: View {
                 .foregroundStyle(Color(hex: palette.textSecondaryHex))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func typeDisplayLabel(for contentType: String) -> String {
-        switch contentType {
-        case ClipboardContentType.image.rawValue: "图片截图"
-        case ClipboardContentType.code.rawValue: "代码片段"
-        case ClipboardContentType.link.rawValue: "网页链接"
-        case ClipboardContentType.file.rawValue: "文件"
-        case ClipboardContentType.rtf.rawValue: "富文本"
-        default: "纯文本"
-        }
     }
 }

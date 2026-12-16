@@ -143,15 +143,17 @@ struct ScreenMindCoreTests {
         #expect(abs(below.frame.midX - topAnchor.midX) <= 1.0)
         #expect(below.frame.maxY <= topAnchor.minY)
 
-        // Right-edge button clamps inside right screen margin
-        let rightEdgeAnchor = CGRect(x: 1404, y: 830, width: 28, height: 28)
-        let clampedRight = FloatingTooltipLayoutMath.placement(
+        // Right-edge button with .trailing alignment aligns right edges flush and stays inside screen margin
+        let rightEdgeAnchor = CGRect(x: 1380, y: 830, width: 28, height: 28)
+        let trailingAligned = FloatingTooltipLayoutMath.placement(
             anchorScreenRect: rightEdgeAnchor,
             tooltipSize: tipSize,
             preferredEdge: .bottom,
+            alignment: .trailing,
             visibleScreenFrame: screen
         )
-        #expect(clampedRight.frame.maxX <= screen.maxX - FloatingTooltipLayoutMath.screenMargin)
+        #expect(abs(trailingAligned.frame.maxX - rightEdgeAnchor.maxX) <= 1.0)
+        #expect(trailingAligned.frame.maxX <= screen.maxX - FloatingTooltipLayoutMath.screenMargin)
 
         // Bottom-edge button preferring .bottom must flip up to .top
         let bottomAnchor = CGRect(x: 500, y: 12, width: 28, height: 28)

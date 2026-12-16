@@ -277,4 +277,53 @@ struct ClipboardEngineIntegrationTests {
         #expect(merged.combinedText.contains("Chrome"))
         #expect(merged.combinedText.contains("HTTP 502 Bad Gateway"))
     }
+
+    @Test("BackgroundImageOCRQueue generation guard prevents cancelled in-flight OCR from clobbering new jobs")
+    func backgroundOCRQueueCancelGenerationSafety() async throws {
+        actor SlowFakeOCR: OCRRecognizing {
+            private var callIndex = 0
+
+            func recognizeLocal(imageData: Data) async throws -> OCRResult {
+                callIndex += 1
+                let current = callIndex
+                if current == 1 {
+                    // Simulate slow in-flight work that ignores cooperative cancellation
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    return OCRResult(text: "STALE_CANCELLED_TEXT", durationMilliseconds: 80)
+                }
+                return OCRResult(text: "FRESH_ACTIVE_TEXT", durationMilliseconds: 5)
+            }
+
+            func recognizeLocal(cgImage: CGImage) async throws -> OCRResult {
+                OCRResult(text: "", durationMilliseconds: 0)
+            }
+        }
+
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let staleRec = ClipboardRecord(contentType: "image", contentHash: "h-stale", sourceAppName: "Test")
+        let freshRec = ClipboardRecord(contentType: "image", contentHash: "h-fresh", sourceAppName: "Test")
+        try await store.upsertClipboard(staleRec)
+        try await store.upsertClipboard(freshRec)
+
+        let queue = BackgroundImageOCRQueue(
+            ocr: SlowFakeOCR(),
+            storage: store,
+            onOCRCompleted: { _, _ in }
+        )
+
+        await queue.enqueue(itemID: staleRec.id, pngData: Data([1, 2, 3]))
+        try? await Task.sleep(nanoseconds: 15_000_000)
+        await queue.cancelAll()
+        await queue.enqueue(itemID: freshRec.id, pngData: Data([4, 5, 6]))
+        await queue.waitUntilIdle()
+        try? await Task.sleep(nanoseconds: 90_000_000)
+
+        let fetchedStale = try await store.fetchClipboardItem(id: staleRec.id)
+        let fetchedFresh = try await store.fetchClipboardItem(id: freshRec.id)
+        #expect(fetchedStale?.ocrText == nil)
+        #expect(fetchedFresh?.ocrText == "FRESH_ACTIVE_TEXT")
+    }
 }

@@ -11,6 +11,37 @@ public enum ClipboardContentType: String, Codable, Sendable {
     case image
     case file
     case rtf
+
+    public var displayLabel: String {
+        switch self {
+        case .image: "图片截图"
+        case .code: "代码片段"
+        case .link: "网页链接"
+        case .file: "文件"
+        case .rtf: "富文本"
+        case .text: "纯文本"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .image: "photo"
+        case .code: "chevron.left.forwardslash.chevron.right"
+        case .link: "link"
+        case .file: "doc"
+        case .rtf, .text: "doc.plaintext"
+        }
+    }
+}
+
+public extension ClipboardRecord {
+    var contentKind: ClipboardContentType {
+        ClipboardContentType(rawValue: contentType) ?? .text
+    }
+
+    var isImageRecord: Bool {
+        contentKind == .image
+    }
 }
 
 public enum ClipboardFilter: String, CaseIterable, Sendable {
@@ -53,6 +84,7 @@ public struct ClipboardServiceConfiguration: Equatable, Sendable {
 public enum ClipboardChangeEvent: Equatable, Sendable {
     case upserted(UUID)
     case ocrUpdated(UUID)
+    case copyUsed(UUID)
     case updated(UUID)
     case deleted([UUID])
     case cleared
@@ -174,6 +206,22 @@ public actor ClipboardService: ClipboardManaging {
         await poller.markSelfWrite(changeCount: changeCount)
     }
 
+    /// Writes plain text to the system pasteboard stamped with ScreenMind's internal marker so the poller skips re-ingesting it.
+    public func copyTextMarkedInternal(_ text: String) async {
+        let count = await autoPaste.writer.writeText(text, includeInternalMarker: true)
+        await poller.markSelfWrite(changeCount: count)
+    }
+
+    /// Writes an image PNG to the system pasteboard stamped with ScreenMind's internal marker so the poller skips re-ingesting it.
+    public func copyImageMarkedInternal(pngData: Data, fallbackText: String? = nil) async {
+        let count = await autoPaste.writer.writeImage(
+            pngData: pngData,
+            fallbackText: fallbackText,
+            includeInternalMarker: true
+        )
+        await poller.markSelfWrite(changeCount: count)
+    }
+
     // MARK: - Ingestion
 
     @discardableResult
@@ -279,7 +327,7 @@ public actor ClipboardService: ClipboardManaging {
         let changeCount = await autoPaste.writeItemToPasteboard(record, mediaData: mediaData, plainTextOnly: plainTextOnly)
         await poller.markSelfWrite(changeCount: changeCount)
         let updated = try await storage.recordClipboardCopyUsage(id: itemID, at: Date())
-        broadcast(.updated(itemID))
+        broadcast(.copyUsed(itemID))
         return updated
     }
 
@@ -305,7 +353,7 @@ public actor ClipboardService: ClipboardManaging {
         )
         await poller.markSelfWrite(changeCount: outcome.changeCount)
         let updated = try await storage.recordClipboardCopyUsage(id: itemID, at: Date())
-        broadcast(.updated(itemID))
+        broadcast(.copyUsed(itemID))
         return (outcome.result, updated)
     }
 
@@ -402,11 +450,16 @@ public actor ClipboardService: ClipboardManaging {
 
     private func loadOptionalMedia(for record: ClipboardRecord, skipIfPlainText: Bool) async -> Data? {
         guard !skipIfPlainText,
-              record.contentType == ClipboardContentType.image.rawValue,
+              record.isImageRecord,
               let path = record.mediaRelativePath else {
             return nil
         }
-        return try? await storage.loadMediaData(relativePath: path)
+        do {
+            return try await storage.loadMediaData(relativePath: path)
+        } catch {
+            AppLogger.clipboard.error("Failed loading clipboard media \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
     }
 
     private func ensureOCRQueue() {

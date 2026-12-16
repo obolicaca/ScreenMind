@@ -88,6 +88,8 @@ public struct ThemePalette: Equatable, Sendable {
     public let statusWarningHex: UInt32
     public let highlightMatchHex: UInt32
     public let highlightActiveMatchHex: UInt32
+    public let tooltipBackgroundHex: UInt32
+    public let tooltipForegroundHex: UInt32
 
     public init(
         bgCanvasHex: UInt32,
@@ -102,7 +104,9 @@ public struct ThemePalette: Equatable, Sendable {
         statusSuccessHex: UInt32,
         statusWarningHex: UInt32 = 0xD97706,
         highlightMatchHex: UInt32 = 0xFDE047,
-        highlightActiveMatchHex: UInt32 = 0xFB923C
+        highlightActiveMatchHex: UInt32 = 0xFB923C,
+        tooltipBackgroundHex: UInt32 = 0x1A1A1E,
+        tooltipForegroundHex: UInt32 = 0xFFFFFF
     ) {
         self.bgCanvasHex = bgCanvasHex
         self.bgWindowHex = bgWindowHex
@@ -117,6 +121,8 @@ public struct ThemePalette: Equatable, Sendable {
         self.statusWarningHex = statusWarningHex
         self.highlightMatchHex = highlightMatchHex
         self.highlightActiveMatchHex = highlightActiveMatchHex
+        self.tooltipBackgroundHex = tooltipBackgroundHex
+        self.tooltipForegroundHex = tooltipForegroundHex
     }
 }
 

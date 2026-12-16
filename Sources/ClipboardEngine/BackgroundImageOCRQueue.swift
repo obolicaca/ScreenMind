@@ -4,6 +4,7 @@ import ScreenMindCore
 import ScreenMindStorage
 
 /// Low-priority (`.utility`) strictly serial single-concurrency Vision OCR queue for newly ingested clipboard images (`FR-02.4`).
+/// Uses a monotonic `generation` token so `cancelAll()` + immediate re-enqueue can never race or clobber a new worker.
 public actor BackgroundImageOCRQueue {
     private struct Job {
         let itemID: UUID
@@ -17,6 +18,7 @@ public actor BackgroundImageOCRQueue {
     private var pendingJobs: [Job] = []
     private var queuedIDs: Set<UUID> = []
     private var workerTask: Task<Void, Never>?
+    private var generation: UInt64 = 0
     private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init(
@@ -37,6 +39,7 @@ public actor BackgroundImageOCRQueue {
     }
 
     public func cancelAll() {
+        generation &+= 1
         workerTask?.cancel()
         workerTask = nil
         pendingJobs.removeAll()
@@ -56,36 +59,45 @@ public actor BackgroundImageOCRQueue {
 
     private func startWorkerIfNeeded() {
         guard workerTask == nil else { return }
+        let runGeneration = generation
         workerTask = Task(priority: .utility) { [weak self] in
-            guard let self else { return }
-            await self.drainLoop()
+            await self?.drainLoop(generation: runGeneration)
         }
     }
 
-    private func drainLoop() async {
-        while !Task.isCancelled {
+    private func drainLoop(generation runGeneration: UInt64) async {
+        while !Task.isCancelled && self.generation == runGeneration {
             guard !pendingJobs.isEmpty else { break }
             let job = pendingJobs.removeFirst()
 
             do {
                 let result = try await ocr.recognizeLocal(imageData: job.pngData)
+                guard !Task.isCancelled, self.generation == runGeneration else {
+                    return
+                }
                 let trimmed = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
                     try await storage.updateClipboardOCRText(id: job.itemID, ocrText: trimmed)
+                    guard !Task.isCancelled, self.generation == runGeneration else {
+                        return
+                    }
                     await onOCRCompleted(job.itemID, trimmed)
                 }
             } catch is CancellationError {
-                queuedIDs.remove(job.itemID)
-                break
+                return
             } catch {
                 AppLogger.clipboard.error(
                     "Background image OCR failed for \(job.itemID.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)"
                 )
             }
 
-            queuedIDs.remove(job.itemID)
+            if self.generation == runGeneration {
+                queuedIDs.remove(job.itemID)
+            }
         }
 
+        // Only the active generation may clear `workerTask` and signal idle waiters.
+        guard self.generation == runGeneration else { return }
         workerTask = nil
         if pendingJobs.isEmpty {
             resumeIdleWaiters()

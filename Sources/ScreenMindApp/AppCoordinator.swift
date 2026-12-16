@@ -32,8 +32,13 @@ final class AppCoordinator: ObservableObject {
     let selectionOverlayController: SelectionOverlayController
     let pinWindowManager: PinWindowManager
 
-    // Sub-PRD 03 UI controllers
-    lazy var splitWindowController: OCRAISplitWindowController = {
+    // Sub-PRD 03 & 04 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
+    private var splitWindowControllerStorage: OCRAISplitWindowController?
+    private var activeWindowAIControllerStorage: ActiveWindowAIController?
+    var superClipboardControllerStorage: SuperClipboardWindowController?
+
+    var splitWindowController: OCRAISplitWindowController {
+        if let existing = splitWindowControllerStorage { return existing }
         let controller = OCRAISplitWindowController(coordinator: self)
         controller.viewModel.onRequestRecaptureOCR = { [weak self] in
             self?.trigger(.ocrArea)
@@ -41,27 +46,20 @@ final class AppCoordinator: ObservableObject {
         controller.viewModel.onRequestOpenSuperClipboard = { [weak self] in
             self?.trigger(.clipboardHistory)
         }
+        splitWindowControllerStorage = controller
         return controller
-    }()
+    }
 
-    lazy var activeWindowAIController: ActiveWindowAIController = {
-        ActiveWindowAIController(coordinator: self)
-    }()
-
-    // Sub-PRD 04 UI controller
-    lazy var superClipboardController: SuperClipboardWindowController = {
-        let controller = SuperClipboardWindowController(coordinator: self)
-        controller.viewModel.onRequestPinImage = { [weak self] record, pngData in
-            self?.pinClipboardImage(record: record, pngData: pngData)
-        }
-        controller.viewModel.onRequestOCRorTranslate = { [weak self] record, pngData in
-            self?.routeClipboardRecordToOCRorTranslate(record: record, pngData: pngData)
-        }
-        controller.viewModel.onRequestSendToAI = { [weak self] mergedContext, primaryImageData in
-            self?.routeClipboardContextToAI(mergedContext, primaryImageData: primaryImageData)
-        }
+    var activeWindowAIController: ActiveWindowAIController {
+        if let existing = activeWindowAIControllerStorage { return existing }
+        let controller = ActiveWindowAIController(coordinator: self)
+        activeWindowAIControllerStorage = controller
         return controller
-    }()
+    }
+
+    var superClipboardController: SuperClipboardWindowController {
+        getOrCreateSuperClipboardController()
+    }
 
     private let clipboardConfigBridge: ClipboardConfigBridge
     private var settingsCancellable: AnyCancellable?
@@ -133,9 +131,9 @@ final class AppCoordinator: ObservableObject {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         selectionOverlayController.dismiss()
         pinWindowManager.closeAllPins()
-        splitWindowController.closeWindow()
-        activeWindowAIController.close()
-        superClipboardController.shutdown()
+        splitWindowControllerStorage?.closeWindow()
+        activeWindowAIControllerStorage?.close()
+        superClipboardControllerStorage?.shutdown()
         hotKeyManager.unregisterAll()
         // Synchronous STDIO MCP child teardown guarantees zero orphan subprocesses before applicationWillTerminate returns.
         aiService.terminateAllSubprocessesSynchronously()
@@ -351,31 +349,6 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func copyAssetToPasteboardAndIngest(_ asset: CapturedImageAsset) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        let pngData = asset.pngData()
-        if let pngData {
-            pasteboard.setData(pngData, forType: .png)
-        }
-        if let tiffData = asset.makeNSImage().tiffRepresentation {
-            pasteboard.setData(tiffData, forType: .tiff)
-        }
-        pasteboard.setData(Data([1]), forType: NSPasteboard.PasteboardType(ClipboardPrivacyFilter.internalSelfWritePasteboardType))
-        let changeCount = pasteboard.changeCount
-        if let pngData {
-            let pixelSize = asset.pixelSize
-            Task { [clipboardService] in
-                await clipboardService.markExternalSelfWrite(changeCount: changeCount)
-                await clipboardService.ingestCapturedImage(
-                    pngData: pngData,
-                    pixelSize: pixelSize,
-                    sourceAppName: AppConstants.appName
-                )
-            }
-        }
-    }
-
     private func saveAssetToDisk(
         _ asset: CapturedImageAsset,
         overrideMode: ExportSaveMode?,
@@ -408,7 +381,7 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func routeAssetToOCR(
+    func routeAssetToOCR(
         _ asset: CapturedImageAsset,
         initialRightMode: SplitRightPaneMode = .aiChat,
         autoTriggerTranslation: Bool = false
@@ -427,12 +400,7 @@ final class AppCoordinator: ObservableObject {
                     let finalText = self.settingsStore.settings.mergeOCRLineBreaksByDefault
                         ? OCRTextProcessor.mergeParagraphLineBreaks(result.text)
                         : result.text
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(finalText, forType: .string)
-                    pasteboard.setData(Data([1]), forType: NSPasteboard.PasteboardType(ClipboardPrivacyFilter.internalSelfWritePasteboardType))
-                    let count = pasteboard.changeCount
-                    await self.clipboardService.markExternalSelfWrite(changeCount: count)
+                    await self.clipboardService.copyTextMarkedInternal(finalText)
                     await self.clipboardService.ingestCapturedText(finalText, sourceAppName: AppConstants.appName)
                 }
                 self.lastStatusBanner = "Vision OCR 完成（\(result.durationMilliseconds)ms · \(result.text.count) 字符）"
@@ -452,86 +420,6 @@ final class AppCoordinator: ObservableObject {
                 self.splitWindowController.viewModel.ocrErrorBanner = error.localizedDescription
             }
         }
-    }
-
-    // MARK: - Sub-PRD 04 Super Clipboard Cross-Module Handoffs
-
-    private func makeCapturedAsset(from pngData: Data, sourceTitle: String) -> CapturedImageAsset? {
-        guard let nsImage = NSImage(data: pngData),
-              let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-            return nil
-        }
-        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-        let logical = CGSize(width: CGFloat(cgImage.width) / scale, height: CGFloat(cgImage.height) / scale)
-        return CapturedImageAsset(
-            cgImage: cgImage,
-            logicalSize: logical,
-            backingScaleFactor: scale,
-            sourceTitle: sourceTitle
-        )
-    }
-
-    private func pinClipboardImage(record: ClipboardRecord, pngData: Data) {
-        let palette = settingsStore.settings.theme.palette
-        guard let asset = makeCapturedAsset(from: pngData, sourceTitle: record.sourceAppName) else {
-            ToastHUD.shared.show("历史图片解码失败，无法贴图", systemImage: "exclamationmark.triangle", palette: palette)
-            return
-        }
-        pinWindowManager.pin(asset: asset, initialOrigin: nil)
-        ToastHUD.shared.show("已将历史截图贴图置顶到桌面", systemImage: "pin.fill", palette: palette)
-    }
-
-    private func routeClipboardRecordToOCRorTranslate(record: ClipboardRecord, pngData: Data?) {
-        if record.contentType == ClipboardContentType.image.rawValue,
-           let pngData,
-           let asset = makeCapturedAsset(from: pngData, sourceTitle: record.sourceAppName) {
-            if let existingOCR = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !existingOCR.isEmpty {
-                splitWindowController.present(
-                    asset: asset,
-                    ocrResult: OCRResult(text: existingOCR, durationMilliseconds: 0),
-                    initialRightMode: .translation,
-                    autoTriggerTranslation: true
-                )
-            } else {
-                routeAssetToOCR(asset, initialRightMode: .translation, autoTriggerTranslation: true)
-            }
-            return
-        }
-
-        let text = record.textContent ?? record.ocrText ?? ""
-        splitWindowController.presentTextContext(
-            text: text,
-            sourceLabel: "剪贴板 · \(record.sourceAppName)",
-            initialRightMode: .translation,
-            autoTriggerTranslation: true
-        )
-    }
-
-    private func routeClipboardContextToAI(_ context: MergedClipboardAIContext, primaryImageData: Data?) {
-        let sourceLabel = context.itemCount > 1
-            ? "剪贴板合并（\(context.itemCount) 条）"
-            : "超级剪贴板"
-
-        if let primaryImageData,
-           let asset = makeCapturedAsset(from: primaryImageData, sourceTitle: sourceLabel) {
-            let prefilledOCR = context.combinedText.isEmpty
-                ? nil
-                : OCRResult(text: context.combinedText, durationMilliseconds: 0)
-            splitWindowController.present(
-                asset: asset,
-                ocrResult: prefilledOCR,
-                initialRightMode: .aiChat,
-                focusComposer: true
-            )
-            return
-        }
-
-        splitWindowController.presentTextContext(
-            text: context.combinedText,
-            sourceLabel: sourceLabel,
-            initialRightMode: .aiChat,
-            focusComposer: true
-        )
     }
 
     private func routeAssetToAI(_ asset: CapturedImageAsset) {
@@ -776,33 +664,5 @@ final class AppCoordinator: ObservableObject {
         panel.center()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-    }
-}
-
-/// Thread-safe live snapshot bridge keeping `ClipboardService` synchronized with `SettingsStore` updates.
-private final class ClipboardConfigBridge: @unchecked Sendable {
-    private let lock = NSLock()
-    private var config: ClipboardServiceConfiguration
-
-    init(settings: AppSettings) {
-        self.config = Self.makeConfig(from: settings)
-    }
-
-    var current: ClipboardServiceConfiguration {
-        lock.withLock { config }
-    }
-
-    func update(from settings: AppSettings) {
-        let next = Self.makeConfig(from: settings)
-        lock.withLock { config = next }
-    }
-
-    private static func makeConfig(from settings: AppSettings) -> ClipboardServiceConfiguration {
-        ClipboardServiceConfiguration(
-            ignoredBundleIDs: settings.ignoredBundleIDs,
-            backgroundImageOCR: settings.clipboardBackgroundImageOCR,
-            retentionDays: settings.clipboardRetentionDays,
-            maxItems: settings.clipboardMaxItems
-        )
     }
 }

@@ -304,7 +304,7 @@ extension SQLiteStore {
         return ClipboardMediaPaths(mediaRelativePath: mediaPath, thumbRelativePath: thumbPath)
     }
 
-    public func sweepOrphanedClipboardMedia() async throws -> Int {
+    public func sweepOrphanedClipboardMedia(minimumAgeSeconds: TimeInterval = 30) async throws -> Int {
         let handle = try ensureReady()
         let clipboardDir = baseDirectoryURL.appendingPathComponent("media/clipboard", isDirectory: true)
         let fm = FileManager.default
@@ -318,17 +318,26 @@ extension SQLiteStore {
             )
         )
 
-        let files = try fm.contentsOfDirectory(at: clipboardDir, includingPropertiesForKeys: [.isRegularFileKey])
+        let files = try fm.contentsOfDirectory(
+            at: clipboardDir,
+            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey]
+        )
+        let now = Date()
         var removedCount = 0
         for fileURL in files {
             let relPath = "media/clipboard/\(fileURL.lastPathComponent)"
-            if !referencedPaths.contains(relPath) {
-                do {
-                    try fm.removeItem(at: fileURL)
-                    removedCount += 1
-                } catch {
-                    AppLogger.storage.error("Failed to sweep orphaned media \(relPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                }
+            guard !referencedPaths.contains(relPath) else { continue }
+            if minimumAgeSeconds > 0,
+               let modDate = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+               now.timeIntervalSince(modDate) < minimumAgeSeconds {
+                // Skip freshly written media to eliminate TOCTOU races with concurrent in-flight upserts
+                continue
+            }
+            do {
+                try fm.removeItem(at: fileURL)
+                removedCount += 1
+            } catch {
+                AppLogger.storage.error("Failed to sweep orphaned media \(relPath, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
         return removedCount
