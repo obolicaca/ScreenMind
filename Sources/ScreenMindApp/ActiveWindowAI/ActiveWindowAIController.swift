@@ -71,7 +71,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         )
         created.title = "抓窗口问 AI"
         created.titleVisibility = .hidden
-        created.titlebarAppearsTransparent = true
+        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: created, customTitlebar: true)
         created.level = .floating
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         created.isMovableByWindowBackground = true
@@ -82,6 +82,12 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         created.delegate = self
         self.panel = created
         return created
+    }
+
+    func applyThemeAppearance(_ theme: AppTheme) {
+        if let panel {
+            ThemeWindowStyler.apply(theme: theme, to: panel, customTitlebar: true)
+        }
     }
 
     private func adaptPanelHeight(to desiredHeight: CGFloat, animate: Bool = true) {
@@ -488,8 +494,12 @@ private struct ActiveWindowAIPanelView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
+    private var theme: AppTheme {
+        settingsStore.settings.theme
+    }
+
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var language: AppLanguage {
@@ -504,10 +514,10 @@ private struct ActiveWindowAIPanelView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "macwindow")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        .foregroundStyle(palette.accentPrimaryColor)
                     Text(viewModel.sourceAppName)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                         .lineLimit(1)
                 }
 
@@ -522,14 +532,14 @@ private struct ActiveWindowAIPanelView: View {
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 9.5, weight: .semibold))
                     }
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                            .stroke(palette.cardBorderColor, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -537,9 +547,9 @@ private struct ActiveWindowAIPanelView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 40)
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
 
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
             VStack(alignment: .leading, spacing: 8) {
                 if let asset = viewModel.asset {
@@ -548,21 +558,21 @@ private struct ActiveWindowAIPanelView: View {
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 78, height: 48)
-                            .background(Color(hex: palette.bgCanvasHex))
+                            .background(palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke(Color.black.opacity(0.10), lineWidth: 1)
+                                    .stroke(palette.cardBorderColor, lineWidth: 1)
                             )
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text("已静默捕获当前活动窗口（\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px）")
                                 .font(.system(size: 11.2, weight: .medium))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .foregroundStyle(palette.textPrimaryColor)
                             let ocrLen = viewModel.ocrResult?.text.count ?? 0
                             Text(ocrLen > 0 ? "离线 Vision OCR 已同步提取 \(ocrLen) 字符辅助理解" : "将直接以多模态图像发送给模型分析")
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                         }
                         Spacer()
                     }
@@ -579,14 +589,14 @@ private struct ActiveWindowAIPanelView: View {
                                         Image(systemName: prompt.icon).font(.system(size: 10.5))
                                         Text(prompt.name).font(.system(size: 11.2, weight: .medium))
                                     }
-                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                    .foregroundStyle(palette.textPrimaryColor)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 5)
-                                    .background(Color(hex: palette.bgWindowHex))
+                                    .background(palette.cardSurfaceColor)
                                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                            .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                                            .stroke(palette.cardBorderColor, lineWidth: 1)
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -597,9 +607,9 @@ private struct ActiveWindowAIPanelView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(Color(hex: palette.bgPaneAltHex))
+            .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
 
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
             ScrollViewReader { proxy in
                 ScrollView {
@@ -607,7 +617,7 @@ private struct ActiveWindowAIPanelView: View {
                         if viewModel.messages.isEmpty {
                             Text("点击上方快捷指令或在下方直接提问关于「\(viewModel.sourceAppName)」的任何问题。")
                                 .font(.system(size: 12))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                                 .padding(.top, 16)
                         } else {
                             ForEach(viewModel.messages) { msg in
@@ -625,7 +635,7 @@ private struct ActiveWindowAIPanelView: View {
                                 ProgressView().controlSize(.small).scaleEffect(0.68)
                                 Text(statusHint)
                                     .font(.system(size: 11))
-                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                    .foregroundStyle(palette.textSecondaryColor)
                             }
                         }
                         Color.clear.frame(height: 1).id("active-win-bottom")
@@ -637,9 +647,9 @@ private struct ActiveWindowAIPanelView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.isGlass ? Color.clear : Color(hex: palette.bgWindowHex))
 
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
             let hasInput = !viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
@@ -691,7 +701,7 @@ private struct ActiveWindowAIPanelView: View {
                         } label: {
                             Image(systemName: "doc.on.doc")
                                 .font(.system(size: 12.5, weight: .regular))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                                 .frame(width: 26, height: 26)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
@@ -728,7 +738,7 @@ private struct ActiveWindowAIPanelView: View {
                     .padding(.bottom, 8)
                 }
             }
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
             .onKeyPress(.escape) {
                 if viewModel.voiceSession.state.isBusy {
                     viewModel.voiceSession.cancel()
@@ -737,6 +747,8 @@ private struct ActiveWindowAIPanelView: View {
                 return .ignored
             }
         }
+        .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
+        .preferredColorScheme(theme.swiftUIColorScheme)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(
             item: $viewModel.pendingApproval,

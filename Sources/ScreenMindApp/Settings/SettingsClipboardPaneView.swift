@@ -15,7 +15,7 @@ struct SettingsClipboardPaneView: View {
     @State private var isCleaningUp: Bool = false
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -70,7 +70,7 @@ struct SettingsClipboardPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("折叠态 480pt 轻盈秒走，展开态严格 1:1 等宽双栏预览", "Compact 480pt list for speed or 960pt 1:1 split detail preview", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -153,7 +153,7 @@ struct SettingsClipboardPaneView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text(L10n.text("点击右侧按钮可立即按上方策略清理并回收磁盘空间", "Run retention cleanup right now to reclaim disk space", language: lang))
                             .font(.system(size: 10.8))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -184,7 +184,7 @@ struct SettingsClipboardPaneView: View {
                         )
                     )
                     .font(.system(size: 11))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
 
@@ -276,7 +276,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 Text(bundleID)
                     .font(.system(size: 10.8, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
 
             Spacer(minLength: 8)
@@ -293,8 +293,12 @@ struct SettingsClipboardPaneView: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(palette.subtleBorderColor, lineWidth: 1)
+        )
     }
 
     private func addManualBundleID() {

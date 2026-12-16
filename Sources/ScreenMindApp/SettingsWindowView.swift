@@ -3,9 +3,9 @@ import AppKit
 import ScreenMindCore
 import SwiftUI
 
-/// Compact native macOS Preferences window (790pt default: 206pt grouped sidebar + resizable content).
-/// Strictly implements all 11 tabs with unified theme chrome (`Apple Monochrome` & `Citrus Frost`)
-/// and 100% live bilingual (`简体中文` / `English`) switching.
+/// Compact native macOS Preferences window (760pt default: 192pt grouped sidebar + resizable content).
+/// Supports all 5 built-in themes (2 Classic Solid + 3 Liquid Glass & Frosted Series)
+/// with compact 2x3 theme mini-cards and 100% live bilingual (`简体中文` / `English`) switching.
 struct SettingsWindowView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
@@ -15,8 +15,12 @@ struct SettingsWindowView: View {
         self.settingsStore = coordinator.settingsStore
     }
 
+    private var theme: AppTheme {
+        settingsStore.settings.theme
+    }
+
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -26,15 +30,20 @@ struct SettingsWindowView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Divider()
+            Rectangle()
+                .fill(palette.subtleBorderColor)
+                .frame(width: 1)
             contentArea
         }
-        .frame(minWidth: 720, idealWidth: 790, minHeight: 520, idealHeight: 560)
-        .background(Color(hex: palette.bgPaneAltHex))
-        .preferredColorScheme(.light)
+        .frame(minWidth: 720, idealWidth: 760, minHeight: 500, idealHeight: 540)
+        .background(
+            ThemeWindowBackdrop(theme: theme, palette: palette, usePaneAltForSolid: true)
+                .ignoresSafeArea()
+        )
+        .preferredColorScheme(theme.swiftUIColorScheme)
     }
 
-    // MARK: - Left Sidebar (206pt)
+    // MARK: - Left Sidebar (192pt)
 
     private var sidebar: some View {
         ScrollView {
@@ -43,7 +52,7 @@ struct SettingsWindowView: View {
                     if let header = tab.localizedSectionHeader(for: lang) {
                         Text(header)
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.78))
+                            .foregroundStyle(palette.textTertiaryColor)
                             .padding(.horizontal, 10)
                             .padding(.top, tab == .appearance ? 2 : 10)
                             .padding(.bottom, 2)
@@ -60,20 +69,24 @@ struct SettingsWindowView: View {
                             Image(systemName: tab.symbolName)
                                 .font(.system(size: 12.5, weight: .medium))
                                 .frame(width: 16)
-                                .foregroundStyle(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(isSelected ? palette.accentPrimaryColor : palette.textSecondaryColor)
                             Text(tab.localizedTitle(for: lang))
-                                .font(.system(size: 12.8, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                                .font(.system(size: 12.6, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? palette.textPrimaryColor : palette.textSecondaryColor)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 10)
-                        .padding(.vertical, 6.5)
-                        .background(isSelected ? Color(hex: palette.bgWindowHex) : Color.clear)
+                        .padding(.vertical, 6)
+                        .background(
+                            isSelected
+                                ? (palette.isGlass ? palette.cardHoverColor : palette.cardSurfaceColor)
+                                : Color.clear
+                        )
                         .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                .stroke(isSelected ? Color.black.opacity(0.10) : Color.clear, lineWidth: 1)
+                                .stroke(isSelected ? palette.cardBorderColor : Color.clear, lineWidth: 1)
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                     }
@@ -83,11 +96,11 @@ struct SettingsWindowView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
         }
-        .frame(width: 206)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .frame(width: 192)
+        .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgPaneAltHex))
     }
 
-    // MARK: - Right Content Pane (cards max 560pt)
+    // MARK: - Right Content Pane (cards max 540pt)
 
     private var contentArea: some View {
         ScrollView {
@@ -106,76 +119,74 @@ struct SettingsWindowView: View {
                 case .permissions: permissionsPane
                 }
             }
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+            .frame(maxWidth: 540, alignment: .leading)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(Color.clear)
     }
 
     // MARK: - 1. 外观与主题
 
     private var appearancePane: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 9), count: 3)
+        return VStack(alignment: .leading, spacing: 13) {
             SettingsPaneHeader(
                 icon: "sun.max",
                 title: L10n.text("外观、主题与界面语言", "Appearance & Language", language: lang),
                 subtitle: L10n.text(
-                    "精选两套克制的 macOS 原生亮色主题，并支持简体中文与 English 实时切换。",
-                    "Choose between two crisp native macOS light themes and switch UI language live between Chinese & English.",
+                    "点击下方小卡片即时切换 5 套内置主题（2 套经典纯色 + 3 套毛玻璃折射），并支持中英文实时切换。",
+                    "Click any compact card to switch across 5 built-in themes (2 solid + 3 liquid glass) and live language.",
                     language: lang
                 ),
                 palette: palette
             )
 
-            HStack(spacing: 12) {
-                ForEach(AppTheme.allCases) { theme in
-                    let active = settingsStore.settings.theme == theme
-                    Button {
-                        coordinator.setTheme(theme)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 9) {
-                                Image(nsImage: BrandIcons.appIconImage(for: theme, size: 64))
-                                    .resizable()
-                                    .frame(width: 30, height: 30)
-                                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(theme.localizedDisplayName(for: lang))
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                                    Text(
-                                        L10n.text(
-                                            "配套图标：\(theme.localizedIconDisplayName(for: lang))",
-                                            "Icon: \(theme.localizedIconDisplayName(for: lang))",
-                                            language: lang
-                                        )
-                                    )
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                                    .lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                            Text(theme.localizedSummary(for: lang))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            // Compact 2 rows x 3 columns mini theme card grid (Row 1: 3 cards, Row 2: 2 cards + clean empty 6th cell)
+            LazyVGrid(columns: gridColumns, spacing: 9) {
+                ForEach(AppTheme.allCases) { candidate in
+                    ThemeMiniCard(
+                        candidate: candidate,
+                        isSelected: settingsStore.settings.theme == candidate,
+                        readingMode: settingsStore.settings.liquidCrystalReadingMode,
+                        activePalette: palette,
+                        language: lang
+                    ) {
+                        coordinator.setTheme(candidate)
+                    }
+                }
+            }
+
+            if settingsStore.settings.theme == .liquidCrystal {
+                SettingsSectionLabel(
+                    text: L10n.text("液态冰晶正文阅读托底", "Liquid Crystal Reading Surface", language: lang),
+                    palette: palette
+                )
+                SettingsGroupedCard(palette: palette) {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("OCR 与 AI 长文阅读底板", "OCR & AI Reading Surface", language: lang))
+                                .font(.system(size: 12.8))
+                                .foregroundStyle(palette.textPrimaryColor)
+                            Text(settingsStore.settings.liquidCrystalReadingMode.localizedDescription(for: lang))
+                                .font(.system(size: 11.2))
+                                .foregroundStyle(palette.textSecondaryColor)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(13)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .background(Color(hex: palette.bgWindowHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .stroke(
-                                    active ? Color(hex: palette.accentPrimaryHex) : Color.black.opacity(0.10),
-                                    lineWidth: active ? 1.8 : 1
-                                )
+                        Spacer(minLength: 8)
+                        SettingsSegmentedControl(
+                            options: GlassReadingSurfaceMode.allCases.map {
+                                .init(value: $0, title: $0.localizedTitle(for: lang))
+                            },
+                            selection: Binding(
+                                get: { settingsStore.settings.liquidCrystalReadingMode },
+                                set: { coordinator.setLiquidCrystalReadingMode($0) }
+                            ),
+                            palette: palette
                         )
                     }
-                    .buttonStyle(.plain)
+                    .padding(.vertical, 6)
                 }
             }
 
@@ -188,10 +199,10 @@ struct SettingsWindowView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("界面与右键菜单显示语言", "Display & Context Menu Language", language: lang))
                             .font(.system(size: 12.8))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.textPrimaryColor)
                         Text(L10n.text("立即生效于菜单栏、窗口顶栏、右键菜单与提示文案", "Applies immediately to menu bar, titlebars, menus, and tooltips", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -397,7 +408,7 @@ struct SettingsWindowView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("支持一键存至默认路径，或每次弹出 macOS 原生路径窗口自选", "Save directly to default folders or prompt with a native save dialog each time", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -427,7 +438,7 @@ struct SettingsWindowView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                             Text(settingsStore.settings.displayPath(for: category))
                                 .font(.system(size: 11.2, design: .monospaced))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -473,7 +484,7 @@ struct SettingsWindowView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("标注工具栏模糊打码的默认渲染算法", "Default effect used by the blur / mosaic annotation tool", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     Spacer(minLength: 8)
                     SettingsSegmentedControl(
@@ -498,7 +509,7 @@ struct SettingsWindowView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("录前选区将默认采用此帧率采集画面", "Initial frame rate used in the pre-recording setup bar", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     Spacer(minLength: 8)
                     SettingsSegmentedControl(
@@ -519,7 +530,7 @@ struct SettingsWindowView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("剪辑工作台默认采用的硬件编码视频或 GIF 封装格式", "Initial codec and container selected in the Recording Export Studio", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -587,18 +598,18 @@ struct SettingsWindowView: View {
         HStack(spacing: 12) {
             Text(action.localizedTitle(for: lang))
                 .font(.system(size: 12.8))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
             Spacer(minLength: 8)
             Text(action.defaultShortcutDescription)
                 .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                        .stroke(palette.cardBorderColor, lineWidth: 1)
                 )
         }
         .padding(.vertical, 6)
@@ -617,18 +628,18 @@ struct SettingsWindowView: View {
                     HStack(spacing: 8) {
                         Text(AppConstants.appName)
                             .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.textPrimaryColor)
                         Text("v\(AppConstants.version)")
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Color(hex: palette.bgCanvasHex))
+                            .background(palette.controlFillColor)
                             .clipShape(Capsule())
                     }
                     Text(AppConstants.localizedTagline(for: lang))
                         .font(.system(size: 12.8, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                     Text(
                         L10n.text(
                             "macOS 14+ 原生菜单栏效率工具 · Swift 6 / SwiftUI / AppKit",
@@ -637,14 +648,14 @@ struct SettingsWindowView: View {
                         )
                     )
                     .font(.system(size: 11.2))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                 }
                 Spacer(minLength: 0)
             }
             .padding(16)
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
 
             HStack(spacing: 8) {
                 featurePill(
@@ -667,17 +678,17 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
             Text(desc)
                 .font(.system(size: 10.8))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
     }
 
     // MARK: - 11. 系统权限
@@ -746,11 +757,11 @@ struct SettingsWindowView: View {
                         )
                     )
                     .font(.system(size: 11))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
                     Text(Bundle.main.bundlePath)
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .textSelection(.enabled)
                         .lineLimit(2)
                     HStack(spacing: 8) {
@@ -786,14 +797,14 @@ struct SettingsWindowView: View {
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 Text(subtitle)
                     .font(.system(size: 11.2))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             if granted {
                 Text(L10n.text("● 已授权", "● Granted", language: lang))
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                    .foregroundStyle(palette.statusSuccessColor)
             } else {
                 SettingsSecondaryButton(palette: palette, action: {
                     coordinator.permissionChecker.openSystemSettings(for: kind)
@@ -803,5 +814,221 @@ struct SettingsWindowView: View {
             }
         }
         .padding(.vertical, 6)
+    }
+}
+
+// MARK: - Compact 2x3 Theme Mini Card
+
+private struct ThemeMiniCard: View {
+    let candidate: AppTheme
+    let isSelected: Bool
+    let readingMode: GlassReadingSurfaceMode
+    let activePalette: ThemePalette
+    let language: AppLanguage
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 11.5, style: .continuous)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                miniPreview
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 4) {
+                        Text(candidate.localizedDisplayName(for: language))
+                            .font(.system(size: 11.8, weight: .semibold))
+                            .foregroundStyle(activePalette.textPrimaryColor)
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(activePalette.accentForegroundColor)
+                                .frame(width: 15, height: 15)
+                                .background(activePalette.accentPrimaryColor)
+                                .clipShape(Circle())
+                        }
+                    }
+                    Text(candidate.localizedCardSubtitle(for: language))
+                        .font(.system(size: 9.8))
+                        .foregroundStyle(activePalette.textTertiaryColor)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 2)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isHovered ? activePalette.cardHoverColor : activePalette.cardSurfaceColor)
+            .clipShape(shape)
+            .overlay(
+                shape.stroke(
+                    isSelected ? activePalette.accentPrimaryColor : activePalette.cardBorderColor,
+                    lineWidth: isSelected ? 1.8 : 1
+                )
+            )
+            .overlay(
+                shape.stroke(
+                    isSelected ? activePalette.accentSoftColor : Color.clear,
+                    lineWidth: isSelected ? 3.5 : 0
+                )
+            )
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+
+    private var miniPreview: some View {
+        let previewShape = RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 3) {
+                    Circle().fill(Color(hex: 0xFF5F57)).frame(width: 5, height: 5)
+                    Circle().fill(Color(hex: 0xFEBC2E)).frame(width: 5, height: 5)
+                    Circle().fill(Color(hex: 0x28C840)).frame(width: 5, height: 5)
+                }
+                Spacer(minLength: 4)
+                Text(candidate.localizedKindTag(for: language))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(kindTagForeground)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(kindTagBackground)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule().stroke(kindTagBorder, lineWidth: 0.6)
+                    )
+            }
+            Spacer(minLength: 6)
+            previewBottomBlocks
+        }
+        .padding(6)
+        .frame(height: 52)
+        .frame(maxWidth: .infinity)
+        .background(previewBackground)
+        .clipShape(previewShape)
+        .overlay(
+            previewShape.strokeBorder(previewBorderColor, lineWidth: candidate == .liquidCrystal ? 1.2 : 0.85)
+        )
+    }
+
+    @ViewBuilder
+    private var previewBackground: some View {
+        switch candidate {
+        case .appleMonochrome:
+            Color(hex: 0xF5F5F7)
+        case .citrusFrost:
+            Color(hex: 0xFAF5F0)
+        case .liquidCrystal:
+            LinearGradient(
+                colors: [Color(hex: 0xB7C6BC), Color(hex: 0x7C9389), Color(hex: 0x5C736B)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .mistFrosted:
+            LinearGradient(
+                colors: [Color(hex: 0xEDF4F2), Color(hex: 0xDCE8EE)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .obsidianSmoked:
+            LinearGradient(
+                colors: [Color(hex: 0x1B2838), Color(hex: 0x111827)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
+
+    private var previewBorderColor: Color {
+        switch candidate {
+        case .appleMonochrome: Color.black.opacity(0.08)
+        case .citrusFrost: Color(hex: 0xEA580C, opacity: 0.18)
+        case .liquidCrystal: Color.white.opacity(0.84)
+        case .mistFrosted: Color.white.opacity(0.90)
+        case .obsidianSmoked: Color.white.opacity(0.26)
+        }
+    }
+
+    private var kindTagForeground: Color {
+        switch candidate {
+        case .appleMonochrome: Color(hex: 0x1D1D1F)
+        case .citrusFrost: Color(hex: 0xEA580C)
+        case .liquidCrystal: Color.white
+        case .mistFrosted: Color(hex: 0x0A84FF)
+        case .obsidianSmoked: Color(hex: 0x38BDF8)
+        }
+    }
+
+    private var kindTagBackground: Color {
+        switch candidate {
+        case .appleMonochrome: Color(hex: 0x1D1D1F, opacity: 0.09)
+        case .citrusFrost: Color(hex: 0xFDECE2)
+        case .liquidCrystal: Color.white.opacity(0.24)
+        case .mistFrosted: Color(hex: 0x0A84FF, opacity: 0.14)
+        case .obsidianSmoked: Color(hex: 0x38BDF8, opacity: 0.22)
+        }
+    }
+
+    private var kindTagBorder: Color {
+        candidate == .liquidCrystal ? Color.white.opacity(0.65) : Color.clear
+    }
+
+    @ViewBuilder
+    private var previewBottomBlocks: some View {
+        switch candidate {
+        case .appleMonochrome:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color.white)
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 0.8))
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color(hex: 0x1D1D1F))
+                    .frame(width: 18)
+            }
+            .frame(height: 18)
+        case .citrusFrost:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color.white)
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color(hex: 0xEA580C, opacity: 0.18), lineWidth: 0.8))
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color(hex: 0xEA580C))
+                    .frame(width: 18)
+            }
+            .frame(height: 18)
+        case .liquidCrystal:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color.white.opacity(0.14))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color(hex: 0x4CC2FF, opacity: 0.88), lineWidth: 0.9))
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(readingMode == .pureGlass ? Color(hex: 0x222C29, opacity: 0.48) : Color(hex: 0xF6FBF3, opacity: 0.92))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(readingMode == .pureGlass ? 0.36 : 0.88), lineWidth: 0.8))
+            }
+            .frame(height: 18)
+        case .mistFrosted:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color.white.opacity(0.88))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color(hex: 0x0F172A, opacity: 0.08), lineWidth: 0.8))
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color(hex: 0x0A84FF))
+                    .frame(width: 18)
+            }
+            .frame(height: 18)
+        case .obsidianSmoked:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color.white.opacity(0.10))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.8))
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color(hex: 0x38BDF8))
+                    .frame(width: 18)
+            }
+            .frame(height: 18)
+        }
     }
 }

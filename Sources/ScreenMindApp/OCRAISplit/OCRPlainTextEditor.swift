@@ -97,14 +97,14 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         let font: NSFont = isMonospace
             ? .monospacedSystemFont(ofSize: max(11.5, fontSize - 0.8), weight: .regular)
             : .systemFont(ofSize: fontSize, weight: .regular)
-        let color = NSColor(Color(hex: palette.textPrimaryHex))
+        let color = NSColor(hex: palette.readTextPrimaryHex)
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = isMonospace ? 3.5 : 5.0
 
         textView.font = font
         textView.textColor = color
-        textView.insertionPointColor = NSColor(Color(hex: palette.accentPrimaryHex))
+        textView.insertionPointColor = NSColor(hex: palette.isReadSurfaceDark ? palette.accentPrimaryHex : palette.readTextPrimaryHex)
         textView.defaultParagraphStyle = paragraph
         textView.typingAttributes = [
             .font: font,

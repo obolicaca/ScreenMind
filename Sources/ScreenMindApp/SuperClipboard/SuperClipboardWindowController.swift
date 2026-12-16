@@ -121,8 +121,8 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         )
         created.title = "超级剪贴板"
         created.titleVisibility = .hidden
-        created.titlebarAppearsTransparent = true
         created.isMovableByWindowBackground = false
+        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: created, customTitlebar: true)
         created.level = viewModel.isWindowPinned ? .floating : .normal
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         created.hidesOnDeactivate = false
@@ -134,6 +134,12 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
 
         installLocalKeyboardShortcuts(for: created)
         return created
+    }
+
+    func applyThemeAppearance(_ theme: AppTheme) {
+        if let panel {
+            ThemeWindowStyler.apply(theme: theme, to: panel, customTitlebar: true)
+        }
     }
 
     private func applyWindowWidthConstraints(for width: CGFloat, on window: NSWindow) {
@@ -242,8 +248,12 @@ private struct SuperClipboardRootView: View {
     @ObservedObject var viewModel: SuperClipboardViewModel
     @ObservedObject var settingsStore: SettingsStore
 
+    private var theme: AppTheme {
+        settingsStore.settings.theme
+    }
+
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -253,7 +263,9 @@ private struct SuperClipboardRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             unifiedTitlebar
-            Divider()
+            Rectangle()
+                .fill(palette.subtleBorderColor)
+                .frame(height: 1)
 
             HStack(spacing: 0) {
                 SuperClipboardListView(viewModel: viewModel, settingsStore: settingsStore)
@@ -264,7 +276,8 @@ private struct SuperClipboardRootView: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .background(Color(hex: palette.bgWindowHex))
+        .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
+        .preferredColorScheme(theme.swiftUIColorScheme)
         .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -275,7 +288,8 @@ private struct SuperClipboardRootView: View {
 
             Text(L10n.text("超级剪贴板", "Super Clipboard", language: lang))
                 .font(.system(size: 13.2, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
+                .glassTextShadow(palette)
 
             // Green Privacy Protection Pill -> jumps directly to Settings -> Clipboard Blacklist (FR-01.2)
             Button {
@@ -283,15 +297,15 @@ private struct SuperClipboardRootView: View {
             } label: {
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(Color(hex: palette.statusSuccessHex))
+                        .fill(palette.statusSuccessColor)
                         .frame(width: 6, height: 6)
                     Text(L10n.text("隐私保护", "Privacy Guard", language: lang))
                         .font(.system(size: 10.6, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                        .foregroundStyle(palette.statusSuccessColor)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Color(hex: palette.statusSuccessHex).opacity(0.11))
+                .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.18 : 0.11))
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -304,10 +318,10 @@ private struct SuperClipboardRootView: View {
                     Text("已置顶")
                         .font(.system(size: 10.2, weight: .medium))
                 }
-                .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                .foregroundStyle(palette.accentPrimaryColor)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
-                .background(Color(hex: palette.accentSoftHex))
+                .background(palette.accentSoftColor)
                 .clipShape(Capsule())
             }
 
@@ -322,11 +336,11 @@ private struct SuperClipboardRootView: View {
                         .font(.system(size: 13, weight: viewModel.isDetailExpanded ? .semibold : .regular))
                         .foregroundStyle(
                             viewModel.isDetailExpanded
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textPrimaryHex).opacity(0.82)
+                                ? palette.accentPrimaryColor
+                                : palette.textPrimaryColor.opacity(0.84)
                         )
                         .frame(width: 26, height: 26)
-                        .background(viewModel.isDetailExpanded ? Color(hex: palette.accentSoftHex) : Color.clear)
+                        .background(viewModel.isDetailExpanded ? palette.accentSoftColor : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -337,7 +351,7 @@ private struct SuperClipboardRootView: View {
                 )
 
                 Rectangle()
-                    .fill(Color.black.opacity(0.10))
+                    .fill(palette.subtleBorderColor)
                     .frame(width: 1, height: 15)
                     .padding(.horizontal, 1)
 
@@ -346,7 +360,7 @@ private struct SuperClipboardRootView: View {
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 12.6, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.82))
+                        .foregroundStyle(palette.textPrimaryColor.opacity(0.84))
                         .frame(width: 26, height: 26)
                 }
                 .buttonStyle(.plain)
@@ -359,11 +373,11 @@ private struct SuperClipboardRootView: View {
                         .font(.system(size: 12.2, weight: .medium))
                         .foregroundStyle(
                             viewModel.isWindowPinned
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textPrimaryHex).opacity(0.82)
+                                ? palette.accentPrimaryColor
+                                : palette.textPrimaryColor.opacity(0.84)
                         )
                         .frame(width: 26, height: 26)
-                        .background(viewModel.isWindowPinned ? Color(hex: palette.accentSoftHex) : Color.clear)
+                        .background(viewModel.isWindowPinned ? palette.accentSoftColor : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -372,6 +386,6 @@ private struct SuperClipboardRootView: View {
             .padding(.trailing, 10)
         }
         .frame(height: 40)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
     }
 }

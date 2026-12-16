@@ -16,7 +16,7 @@ struct SettingsSearchPaneView: View {
     @State private var templateValidationHint: String?
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -138,7 +138,7 @@ struct SettingsSearchPaneView: View {
                                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                                 Text(engine.urlTemplate)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                    .foregroundStyle(palette.textSecondaryColor)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }

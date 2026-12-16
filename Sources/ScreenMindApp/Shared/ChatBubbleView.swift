@@ -21,12 +21,16 @@ struct ChatBubbleView: View {
                 Text(message.content)
                     .font(.system(size: fontSize - 0.2))
                     .lineSpacing(3.5)
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.bubbleUserTextColor)
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8.5)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.bubbleUserColor)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(palette.isGlass ? palette.accentPrimaryColor.opacity(0.32) : Color.clear, lineWidth: 1)
+                    )
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
@@ -35,7 +39,7 @@ struct ChatBubbleView: View {
                         Text(message.reasoningContent)
                             .font(.system(size: max(11, fontSize - 1.4)))
                             .lineSpacing(3)
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 4)
@@ -46,11 +50,11 @@ struct ChatBubbleView: View {
                             Text("思考过程（\(message.reasoningContent.count) 字）")
                                 .font(.system(size: 11.2, weight: .medium))
                         }
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.readTextSecondaryColor)
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
-                    .background(Color(hex: palette.bgPaneAltHex))
+                    .background(palette.codeBlockColor)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
@@ -61,24 +65,24 @@ struct ChatBubbleView: View {
                                 toolStatusIcon(call.status)
                                 Text("\(call.serverName) / \(call.toolName)")
                                     .font(.system(size: 11.2, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                    .foregroundStyle(palette.readTextPrimaryColor)
                                 if call.isMutating {
                                     Text("写入")
                                         .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(Color(hex: palette.statusDangerHex))
+                                        .foregroundStyle(palette.statusDangerColor)
                                         .padding(.horizontal, 4)
                                         .padding(.vertical, 1)
-                                        .background(Color(hex: palette.statusDangerHex).opacity(0.10))
+                                        .background(palette.statusDangerColor.opacity(0.12))
                                         .clipShape(RoundedRectangle(cornerRadius: 4))
                                 }
                                 Spacer()
                                 Text(toolStatusText(call.status))
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                    .foregroundStyle(palette.readTextSecondaryColor)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
-                            .background(Color(hex: palette.bgPaneAltHex))
+                            .background(palette.codeBlockColor)
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
                     }
@@ -93,7 +97,7 @@ struct ChatBubbleView: View {
                             .scaleEffect(0.72)
                         Text("正在生成回答…")
                             .font(.system(size: 12))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                     }
                 }
 
@@ -101,10 +105,10 @@ struct ChatBubbleView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Color(hex: palette.statusDangerHex))
+                                .foregroundStyle(palette.statusDangerColor)
                             Text(err)
                                 .font(.system(size: 12))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .foregroundStyle(palette.readTextPrimaryColor)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         if let onOpenModelSettings {
@@ -116,12 +120,14 @@ struct ChatBubbleView: View {
                         }
                     }
                     .padding(9)
-                    .background(Color(hex: palette.statusDangerHex).opacity(0.08))
+                    .background(palette.statusDangerColor.opacity(0.10))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
                 if !message.citations.isEmpty {
-                    Divider()
+                    Rectangle()
+                        .fill(palette.readSubtleBorderColor)
+                        .frame(height: 1)
                         .padding(.top, 2)
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(message.citations) { citation in
@@ -133,19 +139,19 @@ struct ChatBubbleView: View {
                                 HStack(spacing: 5) {
                                     Text("[\(citation.index)]")
                                         .font(.system(size: 10.8, weight: .semibold, design: .monospaced))
-                                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                                        .foregroundStyle(palette.isReadSurfaceDark ? palette.accentPrimaryColor : Color(hex: 0x0284C7))
                                     Text(citation.title)
                                         .font(.system(size: 11.2))
-                                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                        .foregroundStyle(palette.readTextSecondaryColor)
                                         .lineLimit(1)
                                         .truncationMode(.tail)
                                     Image(systemName: "arrow.up.right")
                                         .font(.system(size: 9))
-                                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                        .foregroundStyle(palette.readTextSecondaryColor)
                                 }
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 3.5)
-                                .background(Color(hex: palette.bgCanvasHex))
+                                .background(palette.codeBlockColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
                             .buttonStyle(.plain)
@@ -156,12 +162,13 @@ struct ChatBubbleView: View {
             }
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(hex: palette.bgPaneAltHex).opacity(0.65))
+            .background(palette.bubbleAIColor)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.black.opacity(0.07), lineWidth: 1)
+                    .stroke(palette.surfaceReadBorderColor, lineWidth: 1)
             )
+            .environment(\.colorScheme, palette.isReadSurfaceDark ? .dark : .light)
         }
     }
 
@@ -228,8 +235,9 @@ struct MCPWriteApprovalSheet: View {
                 }
             }
             .padding(10)
-            .background(Color(hex: palette.bgPaneAltHex))
+            .background(palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.cardBorderColor, lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("调用参数（JSON）")
@@ -243,28 +251,28 @@ struct MCPWriteApprovalSheet: View {
                         .padding(8)
                 }
                 .frame(height: 120)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
             HStack {
                 Spacer()
-                Button("拒绝执行") {
+                SettingsSecondaryButton(palette: palette, action: {
                     approval.resolveOnce(false)
+                }) {
+                    Text("拒绝执行")
                 }
-                .buttonStyle(.bordered)
                 .keyboardShortcut(.cancelAction)
 
-                Button("允许执行") {
+                SettingsPrimaryButton(title: "允许执行", palette: palette) {
                     approval.resolveOnce(true)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Color(hex: palette.accentPrimaryHex))
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(18)
         .frame(width: 460)
+        .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
         .interactiveDismissDisabled(true)
     }
 }

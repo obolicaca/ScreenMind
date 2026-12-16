@@ -18,7 +18,7 @@ struct RightAIChatPaneView: View {
     @State private var showClipboardPopover = false
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var language: AppLanguage {
@@ -35,7 +35,7 @@ struct RightAIChatPaneView: View {
         .padding(.bottom, 12)
         .padding(.leading, 8)
         .padding(.trailing, 12)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
         .onDisappear {
             viewModel.voiceSession.cancel()
         }
@@ -140,11 +140,11 @@ struct RightAIChatPaneView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -158,19 +158,19 @@ struct RightAIChatPaneView: View {
                     .font(.system(size: 12.2, weight: !viewModel.mcpEnabledServers.isEmpty ? .semibold : .regular))
                     .foregroundStyle(
                         !viewModel.mcpEnabledServers.isEmpty
-                            ? Color(hex: palette.accentPrimaryHex)
-                            : Color(hex: palette.textPrimaryHex).opacity(0.84)
+                            ? palette.accentPrimaryColor
+                            : palette.textPrimaryColor.opacity(0.86)
                     )
                     .frame(width: 24, height: 24)
-                    .background(!viewModel.mcpEnabledServers.isEmpty ? Color(hex: palette.accentSoftHex) : Color.clear)
+                    .background(!viewModel.mcpEnabledServers.isEmpty ? palette.accentSoftColor : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
 
                 if !viewModel.mcpEnabledServers.isEmpty {
                     Text("\(viewModel.mcpEnabledServers.count)")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.accentForegroundColor)
                         .padding(.horizontal, 3)
-                        .background(Color(hex: palette.accentPrimaryHex))
+                        .background(palette.accentPrimaryColor)
                         .clipShape(Capsule())
                         .offset(x: 3, y: -2)
                 }
@@ -226,16 +226,16 @@ struct RightAIChatPaneView: View {
             .frame(maxWidth: 162, alignment: .leading)
             .background(
                 showModelPopover
-                    ? Color(hex: palette.accentSoftHex).opacity(0.68)
-                    : Color(hex: palette.bgCanvasHex)
+                    ? palette.accentSoftColor
+                    : palette.controlFillColor
             )
             .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                     .stroke(
                         showModelPopover
-                            ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
-                            : Color.black.opacity(0.09),
+                            ? palette.accentPrimaryColor.opacity(0.55)
+                            : palette.cardBorderColor,
                         lineWidth: 1
                     )
             )
@@ -273,7 +273,7 @@ struct RightAIChatPaneView: View {
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.08))
+            .fill(palette.subtleBorderColor)
             .frame(width: 1, height: 16)
             .padding(.horizontal, 1)
     }
@@ -288,10 +288,10 @@ struct RightAIChatPaneView: View {
             Image(systemName: symbol)
                 .font(.system(size: 12.2, weight: active ? .semibold : .regular))
                 .foregroundStyle(
-                    active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex).opacity(0.84)
+                    active ? palette.accentPrimaryColor : palette.textPrimaryColor.opacity(0.86)
                 )
                 .frame(width: 24, height: 24)
-                .background(active ? Color(hex: palette.accentSoftHex) : Color.clear)
+                .background(active ? palette.accentSoftColor : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -341,11 +341,11 @@ struct RightAIChatPaneView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -354,17 +354,17 @@ struct RightAIChatPaneView: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(palette.accentPrimaryColor)
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.accentSoftHex))
+                    .background(palette.accentSoftColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text("所捕获即所问答")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                     Text("提问将自动携带左侧最新 OCR 原文与多模态截图（若模型支持视觉），支持流式思考、联网引用与 MCP 工具。")
                         .font(.system(size: 11.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
             }
 
@@ -377,19 +377,19 @@ struct RightAIChatPaneView: View {
                             HStack(spacing: 7) {
                                 Image(systemName: prompt.icon)
                                     .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                                    .foregroundStyle(palette.accentPrimaryColor)
                                 Text(prompt.name)
                                     .font(.system(size: 12.2, weight: .medium))
-                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                    .foregroundStyle(palette.textPrimaryColor)
                                 Spacer()
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
-                            .background(Color(hex: palette.bgPaneAltHex))
+                            .background(palette.isGlass ? palette.controlFillColor : Color(hex: palette.bgPaneAltHex))
                             .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                                    .stroke(palette.cardBorderColor, lineWidth: 1)
                             )
                         }
                         .buttonStyle(.plain)
@@ -461,11 +461,11 @@ struct RightAIChatPaneView: View {
                             .font(.system(size: 13.5, weight: .regular))
                             .foregroundStyle(
                                 showClipboardPopover
-                                    ? Color(hex: palette.accentPrimaryHex)
-                                    : Color(hex: palette.textSecondaryHex)
+                                    ? palette.accentPrimaryColor
+                                    : palette.textSecondaryColor
                             )
                             .frame(width: 28, height: 28)
-                            .background(showClipboardPopover ? Color(hex: palette.bgCanvasHex) : Color.clear)
+                            .background(showClipboardPopover ? palette.controlFillColor : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -504,13 +504,13 @@ struct RightAIChatPaneView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
             }
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.035), radius: 5, x: 0, y: 1)
+            .shadow(color: palette.isDarkSurface ? Color.clear : Color.black.opacity(0.035), radius: 5, x: 0, y: 1)
             .zIndex(2)
         }
         .animation(.easeInOut(duration: 0.16), value: viewModel.taskQueue.count)

@@ -113,13 +113,15 @@ final class AppCoordinator: ObservableObject {
         self.pinWindowManager = PinWindowManager(settingsProvider: { settingsStore.settings })
         self.permissions = permissionChecker.currentStatus()
 
-        self.settingsCancellable = settingsStore.$settings.sink { updated in
+        self.settingsCancellable = settingsStore.$settings.sink { [weak self] updated in
             configBridge.update(from: updated)
+            self?.applyThemeAppearanceToAllWindows(updated.theme)
         }
 
         wirePinManagerCallbacks()
         settingsStore.settings.language.syncSystemAppleLanguagesPreference()
         applyAppIconForCurrentTheme()
+        applyThemeAppearanceToAllWindows(settingsStore.settings.theme)
         refreshFrontmostApp()
     }
 
@@ -171,6 +173,26 @@ final class AppCoordinator: ObservableObject {
     func setTheme(_ theme: AppTheme) {
         settingsStore.settings.theme = theme
         applyAppIconForCurrentTheme()
+        applyThemeAppearanceToAllWindows(theme)
+    }
+
+    func setLiquidCrystalReadingMode(_ mode: GlassReadingSurfaceMode) {
+        settingsStore.settings.liquidCrystalReadingMode = mode
+    }
+
+    func applyThemeAppearanceToAllWindows(_ theme: AppTheme? = nil) {
+        let resolvedTheme = theme ?? settingsStore.settings.theme
+        ThemeWindowStyler.applyGlobalAppearance(for: resolvedTheme)
+        if let settingsWindow {
+            ThemeWindowStyler.apply(theme: resolvedTheme, to: settingsWindow, customTitlebar: false)
+        }
+        splitWindowControllerStorage?.applyThemeAppearance(resolvedTheme)
+        superClipboardControllerStorage?.applyThemeAppearance(resolvedTheme)
+        activeWindowAIControllerStorage?.applyThemeAppearance(resolvedTheme)
+        recordingStudioControllerStorage?.applyThemeAppearance(resolvedTheme)
+        if let moduleStubPanel {
+            ThemeWindowStyler.apply(theme: resolvedTheme, to: moduleStubPanel, customTitlebar: false)
+        }
     }
 
     func setLanguage(_ language: AppLanguage) {
@@ -622,6 +644,7 @@ final class AppCoordinator: ObservableObject {
 
         if let window = settingsWindow {
             window.title = L10n.text("偏好设置", "Preferences", language: settingsStore.settings.language)
+            ThemeWindowStyler.apply(theme: settingsStore.settings.theme, to: window, customTitlebar: false)
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -631,11 +654,10 @@ final class AppCoordinator: ObservableObject {
         let hosting = NSHostingController(rootView: contentView)
         let window = NSWindow(contentViewController: hosting)
         window.title = L10n.text("偏好设置", "Preferences", language: settingsStore.settings.language)
-        window.appearance = NSAppearance(named: .aqua)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-        window.titlebarAppearsTransparent = false
-        window.setContentSize(NSSize(width: 790, height: 560))
-        window.minSize = NSSize(width: 720, height: 520)
+        ThemeWindowStyler.apply(theme: settingsStore.settings.theme, to: window, customTitlebar: false)
+        window.setContentSize(NSSize(width: 760, height: 540))
+        window.minSize = NSSize(width: 720, height: 500)
         window.center()
         window.isReleasedWhenClosed = false
         self.settingsWindow = window

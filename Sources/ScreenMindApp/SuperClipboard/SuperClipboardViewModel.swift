@@ -91,7 +91,7 @@ final class SuperClipboardViewModel: ObservableObject {
     }
 
     var settings: AppSettings { coordinator.settingsStore.settings }
-    var palette: ThemePalette { settings.theme.palette }
+    var palette: ThemePalette { settings.resolvedPalette }
     var pinnedItems: [ClipboardRecord] { items.filter(\.isPinned) }
     var regularItems: [ClipboardRecord] { items.filter { !$0.isPinned } }
     var orderedItems: [ClipboardRecord] { pinnedItems + regularItems }

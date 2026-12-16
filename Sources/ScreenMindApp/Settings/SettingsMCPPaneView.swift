@@ -28,7 +28,7 @@ struct SettingsMCPPaneView: View {
     @State private var draftSecretValue = ""
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -110,14 +110,14 @@ struct SettingsMCPPaneView: View {
                             )
                         )
                         .font(.system(size: 11.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(20)
-                    .background(Color(hex: palette.bgWindowHex))
+                    .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
                 } else {
                     SettingsGroupedCard(palette: palette) {
                         ForEach(Array(servers.enumerated()), id: \.element.id) { idx, server in
@@ -168,10 +168,10 @@ struct SettingsMCPPaneView: View {
                         .foregroundStyle(server.isEnabled ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
                     Text(server.transport == .stdio ? "STDIO" : "HTTP")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color(hex: palette.bgCanvasHex))
+                        .background(palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                     if !server.secretEnvKeys.isEmpty || !server.secretHeaderKeys.isEmpty {
                         Label("Keychain", systemImage: "lock.fill")
@@ -181,7 +181,7 @@ struct SettingsMCPPaneView: View {
                 }
                 Text(serverCommandSummary(server))
                     .font(.system(size: 10.6, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(stateDescription(state))
@@ -203,7 +203,7 @@ struct SettingsMCPPaneView: View {
             } label: {
                 Image(systemName: "pencil")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
@@ -310,8 +310,8 @@ struct SettingsMCPPaneView: View {
         }
         .padding(18)
         .frame(width: 440)
-        .background(Color(hex: palette.bgWindowHex))
-        .preferredColorScheme(.light)
+        .background(ThemeWindowBackdrop(theme: settingsStore.settings.theme, palette: palette))
+        .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
     }
 
     // MARK: - Actions

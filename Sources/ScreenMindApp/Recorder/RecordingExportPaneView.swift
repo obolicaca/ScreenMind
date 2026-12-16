@@ -12,7 +12,7 @@ struct RecordingExportPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
-    private var palette: ThemePalette { settingsStore.settings.theme.palette }
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
     var body: some View {
@@ -58,7 +58,7 @@ struct RecordingExportPaneView: View {
             pinnedExportCard
         }
         .padding(12)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgCanvasHex))
     }
 
     // MARK: - 1. Evenly Spaced Icon-Only Top Quick Toolbar
@@ -136,9 +136,9 @@ struct RecordingExportPaneView: View {
             } label: {
                 Image(systemName: "sparkle")
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.accentForegroundColor)
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.accentPrimaryHex))
+                    .background(palette.accentPrimaryColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -150,11 +150,11 @@ struct RecordingExportPaneView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -186,7 +186,7 @@ struct RecordingExportPaneView: View {
                     Spacer()
                 }
                 .padding(8)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -249,11 +249,11 @@ struct RecordingExportPaneView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 13)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -437,11 +437,11 @@ struct RecordingExportPaneView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 13)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -496,14 +496,14 @@ struct RecordingExportPaneView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
-                .foregroundStyle(isOn ? Color.white : Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(isOn ? palette.accentForegroundColor : palette.textSecondaryColor)
                 .padding(.horizontal, 10)
                 .frame(height: 24)
-                .background(isOn ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                .background(isOn ? palette.accentPrimaryColor : palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(isOn ? Color.clear : Color.black.opacity(0.08), lineWidth: 1)
+                        .stroke(isOn ? Color.clear : palette.cardBorderColor, lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -564,13 +564,13 @@ struct RecordingExportPaneView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             if viewModel.isExporting {
                 ProgressView(value: viewModel.exportProgress)
                     .progressViewStyle(.linear)
-                    .tint(Color(hex: palette.accentPrimaryHex))
+                    .tint(palette.accentPrimaryColor)
             }
 
             // Dual Primary Action Buttons (`复制 MP4` + `[⬇ 导出 MP4 文件 | ⌄]`)
@@ -585,14 +585,14 @@ struct RecordingExportPaneView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
-                    .background(Color(hex: palette.bgWindowHex))
+                    .background(palette.isGlass ? palette.controlFillColor : palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                            .stroke(palette.strongBorderColor, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -613,7 +613,7 @@ struct RecordingExportPaneView: View {
                             .font(.system(size: 12.2, weight: .semibold))
                             .lineLimit(1)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.accentForegroundColor)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
                     }
@@ -621,7 +621,7 @@ struct RecordingExportPaneView: View {
                     .disabled(viewModel.isExporting)
 
                     Rectangle()
-                        .fill(Color.white.opacity(0.22))
+                        .fill(palette.accentForegroundColor.opacity(0.24))
                         .frame(width: 1, height: 20)
 
                     Button {
@@ -640,12 +640,13 @@ struct RecordingExportPaneView: View {
                                     coordinator.openSettings(tab: .capture)
                                 })
                             ],
-                            separatorIndices: [2]
+                            separatorIndices: [2],
+                            palette: palette
                         )
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.accentForegroundColor)
                             .frame(width: 30, height: 36)
                             .contentShape(Rectangle())
                     }
@@ -654,7 +655,7 @@ struct RecordingExportPaneView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
-                .background(Color(hex: palette.accentPrimaryHex))
+                .background(palette.accentPrimaryColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
@@ -662,7 +663,7 @@ struct RecordingExportPaneView: View {
             HStack(spacing: 6) {
                 Text(L10n.text("保存路径：", "Path: ", language: lang) + settingsStore.settings.displayPath(for: .recording))
                     .font(.system(size: 10.8, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
@@ -672,7 +673,7 @@ struct RecordingExportPaneView: View {
                     Text(L10n.text("更改", "Change", language: lang))
                         .font(.system(size: 10.8, weight: .medium))
                         .underline()
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
                 .buttonStyle(.plain)
 
@@ -684,18 +685,18 @@ struct RecordingExportPaneView: View {
                     Text(L10n.text("另存到其他位置…", "Save As…", language: lang))
                         .font(.system(size: 10.8, weight: .medium))
                         .underline()
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
             }
         }
         .padding(12)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -703,7 +704,7 @@ struct RecordingExportPaneView: View {
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.10))
+            .fill(palette.subtleBorderColor)
             .frame(width: 1, height: 15)
     }
 
@@ -715,7 +716,7 @@ struct RecordingExportPaneView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(Color(hex: 0x09090B))
+                .foregroundStyle(palette.textPrimaryColor)
                 .frame(width: 28, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
@@ -727,7 +728,7 @@ struct RecordingExportPaneView: View {
         HStack(spacing: 10) {
             Text(label)
                 .font(.system(size: 12))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 .lineLimit(1)
             Spacer(minLength: 8)
             content()
@@ -739,7 +740,7 @@ struct RecordingExportPaneView: View {
             content()
         }
         .padding(2)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
@@ -747,10 +748,10 @@ struct RecordingExportPaneView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color.white : Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(selected ? palette.accentForegroundColor : palette.textPrimaryColor)
                 .padding(.horizontal, 10)
                 .frame(height: 24)
-                .background(selected ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                .background(selected ? palette.accentPrimaryColor : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
         }
         .buttonStyle(.plain)

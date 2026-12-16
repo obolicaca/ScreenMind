@@ -172,10 +172,15 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
     // 1. 外观与主题
     public var theme: AppTheme = .appleMonochrome
+    public var liquidCrystalReadingMode: GlassReadingSurfaceMode = .ivoryCard
     public var language: AppLanguage = .zhHans
     public var syncIconWithTheme: Bool = true
     public var launchAtLogin: Bool = true
     public var rememberWindowGeometry: Bool = true
+
+    public var resolvedPalette: ThemePalette {
+        theme.palette(readingMode: liquidCrystalReadingMode)
+    }
 
     // 2. 大模型（非敏感配置，API Key 走 KeychainStore；DEBUG 隔离遵循 ADR-0004）
     public var defaultAIProviderID: String = AppSettings.defaultAIProviderIDForBuild
@@ -254,6 +259,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
 
         theme = try c.decodeIfPresent(AppTheme.self, forKey: .theme) ?? defaults.theme
+        liquidCrystalReadingMode = try c.decodeIfPresent(GlassReadingSurfaceMode.self, forKey: .liquidCrystalReadingMode) ?? defaults.liquidCrystalReadingMode
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         syncIconWithTheme = try c.decodeIfPresent(Bool.self, forKey: .syncIconWithTheme) ?? defaults.syncIconWithTheme
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin

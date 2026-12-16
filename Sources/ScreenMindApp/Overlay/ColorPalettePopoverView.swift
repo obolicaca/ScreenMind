@@ -30,10 +30,10 @@ struct ColorPalettePopoverView: View {
                         Text("系统取色")
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -51,7 +51,7 @@ struct ColorPalettePopoverView: View {
                             .frame(width: 18, height: 18)
                             .overlay(
                                 Circle().stroke(
-                                    isSelected ? Color(hex: palette.accentPrimaryHex) : Color.black.opacity(0.16),
+                                    isSelected ? palette.accentPrimaryColor : palette.strongBorderColor,
                                     lineWidth: isSelected ? 2 : 1
                                 )
                             )
@@ -64,7 +64,7 @@ struct ColorPalettePopoverView: View {
             HStack(spacing: 6) {
                 Text("HEX")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
 
                 TextField("#E30000", text: $hexInput)
                     .textFieldStyle(.roundedBorder)
@@ -84,13 +84,14 @@ struct ColorPalettePopoverView: View {
         }
         .padding(10)
         .frame(width: 176)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.isGlass ? palette.chromeTintColor : Color(hex: palette.bgWindowHex))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.12), lineWidth: 1)
+                .stroke(palette.outerBorderColor, lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
         .onAppear {
             hexInput = selectedColor.hexString
         }

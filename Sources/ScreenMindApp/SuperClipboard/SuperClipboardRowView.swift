@@ -139,10 +139,10 @@ struct SuperClipboardRowView: View {
                     if let shortcutLabel {
                         Text(shortcutLabel)
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.8))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(Color(hex: palette.bgCanvasHex))
+                            .background(palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                     }
                 }
@@ -155,8 +155,10 @@ struct SuperClipboardRowView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .stroke(
-                    isSelected ? Color(hex: palette.accentPrimaryHex).opacity(0.55) : Color.black.opacity(isHovered ? 0.08 : 0.04),
-                    lineWidth: isSelected ? 1.2 : 0.8
+                    isSelected
+                        ? palette.accentPrimaryColor.opacity(0.60)
+                        : (isHovered ? palette.cardBorderColor : palette.subtleBorderColor),
+                    lineWidth: isSelected ? 1.2 : 0.85
                 )
         )
         .onHover { hovering in
@@ -180,7 +182,10 @@ struct SuperClipboardRowView: View {
 
     private var rowBackgroundColor: Color {
         if isSelected {
-            return Color(hex: palette.accentSoftHex).opacity(0.75)
+            return palette.accentSoftColor
+        }
+        if palette.isGlass {
+            return isHovered ? palette.cardHoverColor : palette.cardSurfaceColor
         }
         return isHovered ? Color(hex: palette.bgWindowHex) : Color(hex: palette.bgWindowHex).opacity(0.72)
     }
@@ -196,9 +201,9 @@ struct SuperClipboardRowView: View {
             } else {
                 Image(systemName: record.contentKind.symbolName)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .frame(width: 20, height: 20)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
             }
         }
@@ -214,16 +219,16 @@ struct SuperClipboardRowView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(Color.black.opacity(0.10), lineWidth: 0.7)
+                            .stroke(palette.cardBorderColor, lineWidth: 0.7)
                     )
             } else {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color(hex: palette.bgCanvasHex))
+                    .fill(palette.controlFillColor)
                     .frame(width: 44, height: 28)
                     .overlay(
                         Image(systemName: "photo")
                             .font(.system(size: 11))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.6))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(0.6))
                     )
             }
         }
@@ -255,10 +260,10 @@ struct SuperClipboardRowView: View {
     private func ocrBadge(text: String, highlighted: Bool) -> some View {
         Text(text)
             .font(.system(size: 9.2, weight: .semibold))
-            .foregroundStyle(highlighted ? .white : Color(hex: palette.accentPrimaryHex))
+            .foregroundStyle(highlighted ? palette.accentForegroundColor : palette.accentPrimaryColor)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(highlighted ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.accentSoftHex))
+            .background(highlighted ? palette.accentPrimaryColor : palette.accentSoftColor)
             .clipShape(Capsule())
     }
 }

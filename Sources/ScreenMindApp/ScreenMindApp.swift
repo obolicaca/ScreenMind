@@ -20,12 +20,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let popover = NSPopover()
     private let coordinator = AppCoordinator()
     private var recordingStatusCancellable: AnyCancellable?
+    private var themeCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOlderDuplicateInstances()
-        NSApp.appearance = NSAppearance(named: .aqua)
+        let currentTheme = coordinator.settingsStore.settings.theme
+        ThemeWindowStyler.applyGlobalAppearance(for: currentTheme)
         NSApp.setActivationPolicy(.accessory)
         configurePopover()
+        observeThemeForPopover()
         setupStatusBarItem()
         observeRecordingStatusForMenuBar()
         coordinator.onClosePopover = { [weak self] in
@@ -62,10 +65,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configurePopover() {
         popover.behavior = .transient
         popover.animates = true
-        popover.appearance = NSAppearance(named: .aqua)
+        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: popover)
         popover.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(coordinator: coordinator)
         )
+    }
+
+    private func observeThemeForPopover() {
+        themeCancellable = coordinator.settingsStore.$settings
+            .map(\.theme)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] theme in
+                guard let self else { return }
+                ThemeWindowStyler.applyGlobalAppearance(for: theme)
+                ThemeWindowStyler.apply(theme: theme, to: self.popover)
+            }
     }
 
     private func setupStatusBarItem() {
@@ -140,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ToastHUD.shared.show(
                 "ScreenMind 已启动（顶部菜单栏）· 按 ⇧⌘A 截图",
                 systemImage: "crop",
-                palette: coordinator.settingsStore.settings.theme.palette,
+                palette: coordinator.settingsStore.settings.resolvedPalette,
                 duration: 2.4
             )
         }

@@ -107,11 +107,29 @@ struct AnnotationPropertyBarView: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 36)
-            .background(Color(hex: palette.bgWindowHex).opacity(0.98))
+            .background(
+                Group {
+                    if palette.isGlass {
+                        ZStack {
+                            VisualEffectBackdropView(
+                                material: palette.isDarkSurface ? .hudWindow : .popover,
+                                blendingMode: .behindWindow,
+                                appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                            )
+                            palette.chromeTintColor
+                        }
+                    } else {
+                        Color(hex: palette.bgWindowHex).opacity(0.98)
+                    }
+                }
+            )
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                    .stroke(
+                        palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
+                        lineWidth: palette.hasLuminousRim ? 1.25 : 1
+                    )
             )
             .fixedSize()
         }
@@ -132,10 +150,10 @@ struct AnnotationPropertyBarView: View {
 
         return ZStack {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color(hex: palette.bgCanvasHex))
+                .fill(palette.controlFillColor)
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                        .stroke(palette.cardBorderColor, lineWidth: 1)
                 )
 
             // Strictly ONE centered proportional dot inside the fixed 68pt x 24pt container (FR-02.2)
@@ -194,11 +212,11 @@ struct AnnotationPropertyBarView: View {
         HStack(spacing: 3) {
             lineChoice(.solidArrow, symbol: "arrow.up.right", help: "实线箭头")
             customLineChoice(.dashedArrow, help: "虚线箭头") { isActive in
-                DashedArrowIconView(color: isActive ? .white : Color(hex: palette.textPrimaryHex))
+                DashedArrowIconView(color: isActive ? palette.accentForegroundColor : palette.textPrimaryColor)
             }
             lineChoice(.solidLine, symbol: "line.diagonal", help: "纯实线")
             customLineChoice(.dashedLine, help: "纯虚线") { isActive in
-                DashedDiagonalLineIconView(color: isActive ? .white : Color(hex: palette.textPrimaryHex))
+                DashedDiagonalLineIconView(color: isActive ? palette.accentForegroundColor : palette.textPrimaryColor)
             }
             lineChoice(.doubleArrow, symbol: "arrow.up.left.and.arrow.down.right", help: "双向箭头")
         }
@@ -222,7 +240,8 @@ struct AnnotationPropertyBarView: View {
             cornerRadius: 6,
             isActive: active,
             isDisabled: false,
-            activeFill: Color(hex: palette.accentPrimaryHex),
+            activeFill: palette.accentPrimaryColor,
+            isDarkSurface: palette.isDarkSurface,
             action: { editorState.updateStyle { $0.lineArrowStyle = style } }
         ) { _ in
             icon(active)
@@ -252,10 +271,10 @@ struct AnnotationPropertyBarView: View {
                 } label: {
                     Text(preset.displayName)
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(isSelected ? palette.accentForegroundColor : palette.textPrimaryColor)
                         .padding(.horizontal, 7)
                         .frame(height: 22)
-                        .background(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                        .background(isSelected ? palette.accentPrimaryColor : palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -269,7 +288,7 @@ struct AnnotationPropertyBarView: View {
         HStack(spacing: 6) {
             Text("下一序号")
                 .font(.system(size: 11))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
 
             Text("\(editorState.document.nextStepNumber)")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -282,10 +301,10 @@ struct AnnotationPropertyBarView: View {
                 editorState.resetStepCounter()
             }
             .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+            .foregroundStyle(palette.textPrimaryColor)
             .padding(.horizontal, 7)
             .frame(height: 22)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .buttonStyle(.plain)
         }
@@ -300,9 +319,9 @@ struct AnnotationPropertyBarView: View {
                 } label: {
                     Text(item.label)
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(isSelected ? palette.accentForegroundColor : palette.textPrimaryColor)
                         .frame(width: 24, height: 22)
-                        .background(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                        .background(isSelected ? palette.accentPrimaryColor : palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -317,20 +336,20 @@ struct AnnotationPropertyBarView: View {
             HStack(spacing: 4) {
                 Text(editorState.style.textStyle.fontFamily.displayName)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
             .padding(.horizontal, 7)
             .frame(width: 82, height: 24)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -376,17 +395,17 @@ struct AnnotationPropertyBarView: View {
             .darkTooltip("减小字号", edge: .bottom)
 
             Rectangle()
-                .fill(Color.black.opacity(0.08))
+                .fill(palette.subtleBorderColor)
                 .frame(width: 1, height: 14)
 
             HStack(spacing: 2) {
                 Text("\(currentPt)")
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .monospacedDigit()
                 Image(systemName: "chevron.down")
                     .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
             .frame(width: 40, height: 24)
             .contentShape(Rectangle())
@@ -400,7 +419,7 @@ struct AnnotationPropertyBarView: View {
             .darkTooltip("字号：\(currentPt)pt（点击选择或滚轮微调）", edge: .bottom)
 
             Rectangle()
-                .fill(Color.black.opacity(0.08))
+                .fill(palette.subtleBorderColor)
                 .frame(width: 1, height: 14)
 
             Button {
@@ -408,7 +427,7 @@ struct AnnotationPropertyBarView: View {
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(currentPt >= 72 ? 0.3 : 0.85))
+                    .foregroundStyle(palette.textPrimaryColor.opacity(currentPt >= 72 ? 0.3 : 0.85))
                     .frame(width: 20, height: 24)
                     .contentShape(Rectangle())
             }
@@ -416,11 +435,11 @@ struct AnnotationPropertyBarView: View {
             .disabled(currentPt >= 72)
             .darkTooltip("增大字号", edge: .bottom)
         }
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -478,16 +497,17 @@ struct AnnotationPropertyBarView: View {
             cornerRadius: 6,
             isActive: active,
             isDisabled: false,
-            activeFill: Color(hex: palette.accentPrimaryHex),
+            activeFill: palette.accentPrimaryColor,
+            isDarkSurface: palette.isDarkSurface,
             action: action
         ) { _ in
             label
-                .foregroundStyle(active ? .white : Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor)
         }
         .darkTooltip(help, edge: .bottom)
     }
 
-    // MARK: - Eraser Dual-Mode Controls (Unified Obsidian Ink #1D1D1F)
+    // MARK: - Eraser Dual-Mode Controls
 
     private var eraserModeSegment: some View {
         HStack(spacing: 4) {
@@ -502,10 +522,18 @@ struct AnnotationPropertyBarView: View {
                         Text(mode.displayName)
                             .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                     }
-                    .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(
+                        isSelected
+                            ? (palette.isDarkSurface ? palette.accentForegroundColor : .white)
+                            : palette.textPrimaryColor
+                    )
                     .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(isSelected ? Color(nsColor: AnnotationPalette.eraserInk.nsColor) : Color(hex: palette.bgCanvasHex))
+                    .background(
+                        isSelected
+                            ? (palette.isDarkSurface ? palette.accentPrimaryColor : Color(nsColor: AnnotationPalette.eraserInk.nsColor))
+                            : palette.controlFillColor
+                    )
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -519,7 +547,7 @@ struct AnnotationPropertyBarView: View {
         HStack(spacing: 5) {
             Image(systemName: "circle.lefthalf.filled")
                 .font(.system(size: 10.5))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
 
             GeometryReader { geo in
                 let minOp: CGFloat = 0.2
@@ -529,16 +557,16 @@ struct AnnotationPropertyBarView: View {
 
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.black.opacity(0.12))
+                        .fill(palette.isDarkSurface ? Color.white.opacity(0.22) : Color.black.opacity(0.12))
                         .frame(height: 3)
                     Capsule()
-                        .fill(Color(hex: palette.accentPrimaryHex))
+                        .fill(palette.accentPrimaryColor)
                         .frame(width: thumbX + 5, height: 3)
                     Circle()
                         .fill(.white)
                         .frame(width: 10, height: 10)
                         .overlay(
-                            Circle().stroke(Color(hex: palette.accentPrimaryHex), lineWidth: 1.5)
+                            Circle().stroke(palette.accentPrimaryColor, lineWidth: 1.5)
                         )
                         .offset(x: thumbX)
                 }
@@ -627,7 +655,7 @@ struct AnnotationPropertyBarView: View {
 
     private var barDivider: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.10))
+            .fill(palette.subtleBorderColor)
             .frame(width: 1, height: 16)
     }
 
@@ -643,12 +671,13 @@ struct AnnotationPropertyBarView: View {
             cornerRadius: 6,
             isActive: active,
             isDisabled: false,
-            activeFill: Color(hex: palette.accentPrimaryHex),
+            activeFill: palette.accentPrimaryColor,
+            isDarkSurface: palette.isDarkSurface,
             action: action
         ) { _ in
             Image(systemName: symbol)
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(active ? .white : Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor)
         }
         .darkTooltip(help, edge: .bottom)
     }

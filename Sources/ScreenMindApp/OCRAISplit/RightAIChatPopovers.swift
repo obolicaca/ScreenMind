@@ -109,7 +109,7 @@ struct RightAIChatMCPPopover: View {
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
-                                .background(Color(hex: palette.bgCanvasHex))
+                                .background(palette.controlFillColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 4))
                         }
                         .padding(.vertical, 4)
@@ -402,7 +402,7 @@ struct RightAIChatClipboardPopover: View {
             Image(systemName: item.contentType == "image" ? "photo" : "doc.text")
                 .font(.system(size: 11.5))
                 .frame(width: 20, height: 20)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
         }
     }

@@ -55,18 +55,21 @@ struct ModelSelectorPopoverView: View {
                 providerAndActionBar
             }
 
-            Divider()
-                .overlay(Color.black.opacity(0.06))
+            Rectangle()
+                .fill(palette.subtleBorderColor)
+                .frame(height: 1)
 
             modelListArea
 
-            Divider()
-                .overlay(Color.black.opacity(0.06))
+            Rectangle()
+                .fill(palette.subtleBorderColor)
+                .frame(height: 1)
 
             footerBar
         }
         .frame(width: 356)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.isGlass ? palette.windowTintColor : Color(hex: palette.bgWindowHex))
+        .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
         .onAppear {
             highlightedModelID = activeModelID.isEmpty ? filteredResults.first?.id : activeModelID
             DispatchQueue.main.async {
@@ -139,7 +142,7 @@ struct ModelSelectorPopoverView: View {
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.05))
+                    .background(palette.controlFillColor)
                     .clipShape(Capsule())
 
                 Button {
@@ -148,29 +151,29 @@ struct ModelSelectorPopoverView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12.5))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                        .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
                 }
                 .buttonStyle(.plain)
             } else if totalModelCount > 0 {
                 Text("\(totalModelCount)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.05))
+                    .background(palette.controlFillColor)
                     .clipShape(Capsule())
             }
         }
         .padding(.horizontal, 10)
         .frame(height: 34)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .stroke(
                     isSearchFocused
-                        ? Color(hex: palette.accentPrimaryHex).opacity(0.55)
-                        : Color.black.opacity(0.08),
+                        ? palette.accentPrimaryColor.opacity(0.65)
+                        : palette.cardBorderColor,
                     lineWidth: isSearchFocused ? 1.2 : 1
                 )
         )
@@ -214,11 +217,11 @@ struct ModelSelectorPopoverView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color(hex: palette.bgPaneAltHex))
+                    .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .stroke(Color.black.opacity(0.07), lineWidth: 1)
+                            .stroke(palette.cardBorderColor, lineWidth: 1)
                     )
                 }
                 .menuStyle(.borderlessButton)
@@ -254,11 +257,11 @@ struct ModelSelectorPopoverView: View {
                         }
                     }
                     .frame(width: 24, height: 24)
-                    .background(Color(hex: palette.bgPaneAltHex))
+                    .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .stroke(Color.black.opacity(0.07), lineWidth: 1)
+                            .stroke(palette.cardBorderColor, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -358,10 +361,10 @@ struct ModelSelectorPopoverView: View {
                 if showGroupBadge, let groupName = result.groupName {
                     Text(groupName)
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .padding(.horizontal, 5.5)
                         .padding(.vertical, 2)
-                        .background(Color(hex: palette.bgCanvasHex))
+                        .background(palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                 }
 
@@ -370,7 +373,7 @@ struct ModelSelectorPopoverView: View {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        .foregroundStyle(palette.accentPrimaryColor)
                 }
             }
             .padding(.horizontal, 9)
@@ -387,8 +390,8 @@ struct ModelSelectorPopoverView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(
                         isSelected
-                            ? Color(hex: palette.accentPrimaryHex).opacity(0.28)
-                            : (isHighlighted ? Color.black.opacity(0.08) : Color.clear),
+                            ? palette.accentPrimaryColor.opacity(0.35)
+                            : (isHighlighted ? palette.cardBorderColor : Color.clear),
                         lineWidth: 1
                     )
             )
@@ -425,10 +428,10 @@ struct ModelSelectorPopoverView: View {
 
     private func rowBackground(isSelected: Bool, isHighlighted: Bool, isHovered: Bool) -> Color {
         if isSelected {
-            return Color(hex: palette.accentSoftHex).opacity(0.82)
+            return palette.accentSoftColor
         }
         if isHovered || isHighlighted {
-            return Color.black.opacity(0.05)
+            return palette.cardHoverColor
         }
         return Color.clear
     }
@@ -473,10 +476,10 @@ struct ModelSelectorPopoverView: View {
                         } label: {
                             Text(L10n.text("直接使用「\(trimmedQuery)」", "Use \"\(trimmedQuery)\"", language: language))
                                 .font(.system(size: 11.2, weight: .medium))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(palette.accentForegroundColor)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(Color(hex: palette.accentPrimaryHex))
+                                .background(palette.accentPrimaryColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -488,10 +491,10 @@ struct ModelSelectorPopoverView: View {
                     } label: {
                         Text(L10n.text("清空搜索", "Clear Search", language: language))
                             .font(.system(size: 11.2, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.textPrimaryColor)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Color(hex: palette.bgCanvasHex))
+                            .background(palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -499,7 +502,7 @@ struct ModelSelectorPopoverView: View {
             } else {
                 Text(L10n.text("尚未获取到可用模型列表", "No models fetched yet", language: language))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
 
                 HStack(spacing: 8) {
                     if let onRefreshModels {
@@ -508,10 +511,10 @@ struct ModelSelectorPopoverView: View {
                         } label: {
                             Text(L10n.text("刷新模型列表", "Refresh Models", language: language))
                                 .font(.system(size: 11.2, weight: .medium))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(palette.accentForegroundColor)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(Color(hex: palette.accentPrimaryHex))
+                                .background(palette.accentPrimaryColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -525,10 +528,10 @@ struct ModelSelectorPopoverView: View {
                         } label: {
                             Text(L10n.text("模型设置…", "Model Settings…", language: language))
                                 .font(.system(size: 11.2, weight: .medium))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .foregroundStyle(palette.textPrimaryColor)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(Color(hex: palette.bgCanvasHex))
+                                .background(palette.controlFillColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -547,7 +550,7 @@ struct ModelSelectorPopoverView: View {
         HStack(spacing: 8) {
             Text(L10n.text("↑↓ 切换 · ↵ 选用 · Esc 关闭", "↑↓ Move · ↵ Select · Esc Close", language: language))
                 .font(.system(size: 10.2))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.85))
+                .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
 
             Spacer()
 
@@ -562,14 +565,14 @@ struct ModelSelectorPopoverView: View {
                         Text(L10n.text("模型设置", "Settings", language: language))
                             .font(.system(size: 10.8, weight: .medium))
                     }
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(palette.accentPrimaryColor)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 12)
         .frame(height: 30)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.paneAltTintColor)
     }
 
     // MARK: - Actions

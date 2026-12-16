@@ -27,14 +27,14 @@ struct NativeMarkdownView: View {
         case let .heading(level, text):
             inlineText(text)
                 .font(.system(size: headingSize(for: level), weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.readTextPrimaryColor)
                 .padding(.top, level <= 2 ? 6 : 3)
 
         case let .paragraph(text):
             inlineText(text)
                 .font(.system(size: baseFontSize))
                 .lineSpacing(4)
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.readTextPrimaryColor)
 
         case let .codeBlock(language, code):
             MarkdownCodeBlockView(
@@ -47,12 +47,12 @@ struct NativeMarkdownView: View {
         case let .blockquote(text):
             HStack(alignment: .top, spacing: 9) {
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color(hex: palette.accentPrimaryHex).opacity(0.45))
+                    .fill(palette.accentPrimaryColor.opacity(0.55))
                     .frame(width: 3)
                 inlineText(text)
                     .font(.system(size: baseFontSize - 0.5))
                     .lineSpacing(3.5)
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.readTextSecondaryColor)
             }
             .padding(.vertical, 3)
 
@@ -62,11 +62,11 @@ struct NativeMarkdownView: View {
                     HStack(alignment: .top, spacing: 7) {
                         Text("•")
                             .font(.system(size: baseFontSize, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                         inlineText(item)
                             .font(.system(size: baseFontSize))
                             .lineSpacing(3.5)
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.readTextPrimaryColor)
                     }
                 }
             }
@@ -77,12 +77,12 @@ struct NativeMarkdownView: View {
                     HStack(alignment: .top, spacing: 7) {
                         Text("\(idx + 1).")
                             .font(.system(size: baseFontSize - 0.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                             .frame(minWidth: 20, alignment: .trailing)
                         inlineText(item)
                             .font(.system(size: baseFontSize))
                             .lineSpacing(3.5)
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.readTextPrimaryColor)
                     }
                 }
             }
@@ -91,7 +91,9 @@ struct NativeMarkdownView: View {
             MarkdownTableView(headers: headers, rows: rows, palette: palette, fontSize: max(11.5, baseFontSize - 1))
 
         case .horizontalRule:
-            Divider()
+            Rectangle()
+                .fill(palette.readSubtleBorderColor)
+                .frame(height: 1)
                 .padding(.vertical, 4)
         }
     }
@@ -130,7 +132,7 @@ private struct MarkdownCodeBlockView: View {
             HStack {
                 Text(language.isEmpty ? "code" : language)
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.readTextSecondaryColor)
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
@@ -146,37 +148,39 @@ private struct MarkdownCodeBlockView: View {
                         Text(copied ? "已复制" : "复制代码")
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(copied ? Color(hex: palette.statusSuccessHex) : Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(copied ? palette.statusSuccessColor : palette.readTextSecondaryColor)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color(hex: palette.bgWindowHex))
+                    .background(palette.surfaceReadColor)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                            .stroke(palette.readSubtleBorderColor, lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(Color(hex: palette.bgPaneAltHex))
+            .background(palette.isReadSurfaceDark ? Color.white.opacity(0.05) : Color.black.opacity(0.03))
 
-            Divider()
+            Rectangle()
+                .fill(palette.readSubtleBorderColor)
+                .frame(height: 1)
 
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(code)
                     .font(.system(size: fontSize, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.readTextPrimaryColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
             }
         }
-        .background(Color(hex: palette.bgCanvasHex).opacity(0.75))
+        .background(palette.codeBlockColor)
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.readSubtleBorderColor, lineWidth: 1)
         )
     }
 }
@@ -194,40 +198,40 @@ private struct MarkdownTableView: View {
                     ForEach(Array(headers.enumerated()), id: \.offset) { idx, header in
                         Text(header)
                             .font(.system(size: fontSize, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.readTextPrimaryColor)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
                             .frame(minWidth: 96, alignment: .leading)
                         if idx < headers.count - 1 {
-                            Divider()
+                            Rectangle().fill(palette.readSubtleBorderColor).frame(width: 1)
                         }
                     }
                 }
-                .background(Color(hex: palette.bgPaneAltHex))
+                .background(palette.codeBlockColor)
 
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    Divider()
+                    Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
                     HStack(spacing: 0) {
                         ForEach(0..<headers.count, id: \.self) { col in
                             let value = col < row.count ? row[col] : ""
                             Text(value)
                                 .font(.system(size: fontSize))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .foregroundStyle(palette.readTextPrimaryColor)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5.5)
                                 .frame(minWidth: 96, alignment: .leading)
                             if col < headers.count - 1 {
-                                Divider()
+                                Rectangle().fill(palette.readSubtleBorderColor).frame(width: 1)
                             }
                         }
                     }
                 }
             }
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.surfaceReadColor)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(Color.black.opacity(0.10), lineWidth: 1)
+                    .stroke(palette.readSubtleBorderColor, lineWidth: 1)
             )
         }
     }

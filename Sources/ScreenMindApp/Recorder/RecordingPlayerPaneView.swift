@@ -42,10 +42,10 @@ struct RecordingPlayerPaneView: View {
             // 1. Live Beautified Video Preview Stage
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color(hex: palette.bgWindowHex))
+                    .fill(palette.cardSurfaceColor)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                            .stroke(palette.cardBorderColor, lineWidth: 1)
                     )
 
                 beautifiedVideoStage
@@ -60,7 +60,7 @@ struct RecordingPlayerPaneView: View {
             RecordingTimelineView(viewModel: viewModel, palette: palette, lang: lang)
         }
         .padding(12)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgCanvasHex))
     }
 
     private var beautifiedVideoStage: some View {
@@ -111,9 +111,9 @@ struct RecordingPlayerPaneView: View {
             } label: {
                 Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.accentForegroundColor)
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.accentPrimaryHex))
+                    .background(palette.accentPrimaryColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -129,20 +129,20 @@ struct RecordingPlayerPaneView: View {
             HStack(spacing: 4) {
                 Text(RecordingStudioViewModel.formatTimecode(viewModel.stitchedCurrentSeconds))
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                 Text("/")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                 Text(RecordingStudioViewModel.formatTimecode(viewModel.timeline.stitchedDuration))
                     .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
 
             Spacer(minLength: 6)
 
-            // Inline playback speed bar (solid black active pill + popover for all 9 rates: 0.5x..4x)
+            // Inline playback speed bar (solid accent active pill + popover for all 9 rates: 0.5x..4x)
             HStack(spacing: 2) {
                 ForEach(displayedInlineRates, id: \.self) { rate in
                     let active = abs(viewModel.playbackRate - rate) < 0.01
@@ -151,10 +151,10 @@ struct RecordingPlayerPaneView: View {
                     } label: {
                         Text(Self.formatRate(rate))
                             .font(.system(size: 11, weight: active ? .semibold : .medium, design: .monospaced))
-                            .foregroundStyle(active ? Color.white : Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor)
                             .padding(.horizontal, 7)
                             .frame(height: 22)
-                            .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                            .background(active ? palette.accentPrimaryColor : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -165,9 +165,9 @@ struct RecordingPlayerPaneView: View {
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 20, height: 22)
-                        .background(isShowingSpeedPopover ? Color.black.opacity(0.06) : Color.clear)
+                        .background(isShowingSpeedPopover ? palette.cardHoverColor : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -180,7 +180,7 @@ struct RecordingPlayerPaneView: View {
                 }
             }
             .padding(2)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
             // Beautify preview toggle
@@ -191,11 +191,11 @@ struct RecordingPlayerPaneView: View {
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(
                         viewModel.showBeautifyPreview
-                            ? Color(hex: palette.textPrimaryHex)
-                            : Color(hex: palette.textSecondaryHex).opacity(0.65)
+                            ? palette.textPrimaryColor
+                            : palette.textSecondaryColor.opacity(0.65)
                     )
                     .frame(width: 26, height: 26)
-                    .background(viewModel.showBeautifyPreview ? Color(hex: palette.bgCanvasHex) : Color.clear)
+                    .background(viewModel.showBeautifyPreview ? palette.controlFillColor : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -209,11 +209,11 @@ struct RecordingPlayerPaneView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(
                         viewModel.isLoopEnabled
-                            ? Color(hex: palette.textPrimaryHex)
-                            : Color(hex: palette.textSecondaryHex).opacity(0.55)
+                            ? palette.textPrimaryColor
+                            : palette.textSecondaryColor.opacity(0.55)
                     )
                     .frame(width: 26, height: 26)
-                    .background(viewModel.isLoopEnabled ? Color(hex: palette.bgCanvasHex) : Color.clear)
+                    .background(viewModel.isLoopEnabled ? palette.controlFillColor : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -227,11 +227,11 @@ struct RecordingPlayerPaneView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
                         viewModel.isMuted
-                            ? Color(hex: palette.textSecondaryHex)
-                            : Color(hex: palette.textPrimaryHex)
+                            ? palette.textSecondaryColor
+                            : palette.textPrimaryColor
                     )
                     .frame(width: 26, height: 26)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -250,9 +250,9 @@ struct RecordingPlayerPaneView: View {
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .frame(width: 26, height: 26)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -260,11 +260,11 @@ struct RecordingPlayerPaneView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -299,10 +299,10 @@ struct RecordingPlayerPaneView: View {
                     } label: {
                         Text(Self.formatRate(rate))
                             .font(.system(size: 11.5, weight: active ? .semibold : .medium, design: .monospaced))
-                            .foregroundStyle(active ? Color.white : Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor)
                             .frame(maxWidth: .infinity)
                             .frame(height: 26)
-                            .background(active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                            .background(active ? palette.accentPrimaryColor : palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)

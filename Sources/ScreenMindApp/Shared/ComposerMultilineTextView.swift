@@ -98,7 +98,7 @@ struct ComposerMultilineTextView: View {
             if text.isEmpty && inlineReferences.isEmpty {
                 Text(placeholder)
                     .font(.system(size: fontSize))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.60))
+                    .foregroundStyle(palette.textSecondaryColor.opacity(0.62))
                     .lineLimit(1)
                     .padding(.top, 4)
                     .padding(.leading, 2)
@@ -322,10 +322,17 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
 
+        let nextTextColor = NSColor(hex: palette.textPrimaryHex)
         textView.baseFont = NSFont.systemFont(ofSize: fontSize)
-        textView.baseTextColor = NSColor(Color(hex: palette.textPrimaryHex))
-        textView.insertionPointColor = NSColor(Color(hex: palette.accentPrimaryHex))
+        textView.baseTextColor = nextTextColor
+        textView.insertionPointColor = NSColor(hex: palette.accentPrimaryHex)
         textView.typingAttributes = textView.defaultTypingAttributes()
+        if let storage = textView.textStorage, storage.length > 0 {
+            let fullRange = NSRange(location: 0, length: storage.length)
+            storage.beginEditing()
+            storage.addAttribute(.foregroundColor, value: nextTextColor, range: fullRange)
+            storage.endEditing()
+        }
         textView.onSubmitAction = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onSubmit()
         }

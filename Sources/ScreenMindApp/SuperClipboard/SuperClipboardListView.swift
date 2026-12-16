@@ -15,19 +15,19 @@ struct SuperClipboardListView: View {
     @FocusState private var isSearchFocused: Bool
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     var body: some View {
         VStack(spacing: 0) {
             compactHeader
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
             historyList
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
             footerBar
         }
         .frame(width: SuperClipboardLayoutMath.collapsedWidth)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
     }
 
     // MARK: - Two-Row Compact Header
@@ -66,11 +66,11 @@ struct SuperClipboardListView: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.isGlass ? palette.controlFillColor : palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                    .stroke(Color.black.opacity(0.10), lineWidth: 1)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
             )
 
             HStack(spacing: 4) {
@@ -94,19 +94,19 @@ struct SuperClipboardListView: View {
                     }
                     .foregroundStyle(
                         hasMultiSelected
-                            ? .white
+                            ? palette.accentForegroundColor
                             : (viewModel.isMultiSelectMode
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textPrimaryHex))
+                                ? palette.accentPrimaryColor
+                                : palette.textPrimaryColor)
                     )
                     .padding(.horizontal, 9)
                     .frame(height: 25)
                     .background(
                         hasMultiSelected
-                            ? Color(hex: palette.accentPrimaryHex)
+                            ? palette.accentPrimaryColor
                             : (viewModel.isMultiSelectMode
-                                ? Color(hex: palette.accentPrimaryHex).opacity(0.08)
-                                : Color(hex: palette.bgWindowHex))
+                                ? palette.accentSoftColor
+                                : palette.cardSurfaceColor)
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
@@ -115,8 +115,8 @@ struct SuperClipboardListView: View {
                                 hasMultiSelected
                                     ? Color.clear
                                     : (viewModel.isMultiSelectMode
-                                        ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
-                                        : Color.black.opacity(0.14)),
+                                        ? palette.accentPrimaryColor.opacity(0.45)
+                                        : palette.strongBorderColor),
                                 lineWidth: 0.9
                             )
                     )
@@ -139,14 +139,14 @@ struct SuperClipboardListView: View {
                         Text("一键清空")
                             .font(.system(size: 11.2, weight: .medium))
                     }
-                    .foregroundStyle(Color(hex: palette.statusDangerHex))
+                    .foregroundStyle(palette.statusDangerColor)
                     .padding(.horizontal, 9)
                     .frame(height: 25)
-                    .background(Color(hex: palette.bgWindowHex))
+                    .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color(hex: palette.statusDangerHex).opacity(0.36), lineWidth: 0.9)
+                            .stroke(palette.statusDangerColor.opacity(0.42), lineWidth: 0.9)
                     )
                 }
                 .buttonStyle(.plain)
@@ -159,7 +159,7 @@ struct SuperClipboardListView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
     }
 
     private func filterIconButton(
@@ -173,13 +173,13 @@ struct SuperClipboardListView: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: active ? .semibold : .regular))
-                .foregroundStyle(active ? .white : Color(hex: palette.textPrimaryHex).opacity(0.82))
+                .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor.opacity(0.84))
                 .frame(width: 28, height: 24)
-                .background(active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgWindowHex))
+                .background(active ? palette.accentPrimaryColor : palette.cardSurfaceColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                        .stroke(active ? Color.clear : Color.black.opacity(0.08), lineWidth: 1)
+                        .stroke(active ? Color.clear : palette.cardBorderColor, lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -217,7 +217,7 @@ struct SuperClipboardListView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -273,7 +273,7 @@ struct SuperClipboardListView: View {
 
                         if !pinned.isEmpty && !regular.isEmpty {
                             Rectangle()
-                                .fill(Color.black.opacity(0.08))
+                                .fill(palette.subtleBorderColor)
                                 .frame(height: 1)
                                 .padding(.vertical, 5)
                                 .padding(.horizontal, 4)
@@ -438,10 +438,10 @@ struct SuperClipboardListView: View {
                         Text("多选送入 AI (\(viewModel.multiSelectedIDs.count))")
                             .font(.system(size: 11.2, weight: .semibold))
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.accentForegroundColor)
                     .padding(.horizontal, 10)
                     .frame(height: 24)
-                    .background(Color(hex: palette.accentPrimaryHex))
+                    .background(palette.accentPrimaryColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -449,11 +449,11 @@ struct SuperClipboardListView: View {
             } else {
                 Text("单击复制 · 双击\(viewModel.isDetailExpanded ? "粘贴" : "详情") · ⌘I 展开")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.85))
+                    .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
             }
         }
         .padding(.horizontal, 12)
         .frame(height: 36)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
     }
 }

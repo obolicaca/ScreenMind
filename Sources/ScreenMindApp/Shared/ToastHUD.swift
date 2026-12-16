@@ -83,18 +83,33 @@ private struct ToastPillView: View {
         HStack(spacing: 7) {
             Image(systemName: systemImage)
                 .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                .foregroundStyle(palette.accentPrimaryColor)
             Text(message)
                 .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
                 .lineLimit(1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(Color(hex: palette.bgWindowHex).opacity(0.96))
+        .background(
+            Group {
+                if palette.isGlass {
+                    ZStack {
+                        VisualEffectBackdropView(
+                            material: palette.isDarkSurface ? .hudWindow : .popover,
+                            blendingMode: .behindWindow,
+                            appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                        )
+                        palette.chromeTintColor
+                    }
+                } else {
+                    Color(hex: palette.bgWindowHex).opacity(0.96)
+                }
+            }
+        )
         .clipShape(Capsule())
         .overlay(
-            Capsule().stroke(Color.black.opacity(0.10), lineWidth: 1)
+            Capsule().stroke(palette.outerBorderColor, lineWidth: palette.hasLuminousRim ? 1.2 : 1)
         )
         .fixedSize()
         .padding(6)

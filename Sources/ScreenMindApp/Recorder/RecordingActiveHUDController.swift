@@ -482,7 +482,7 @@ private struct RecordingActiveHUDView: View {
     let onDiscard: () -> Void
     let onStop: () -> Void
 
-    private var palette: ThemePalette { settingsStore.settings.theme.palette }
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
     var body: some View {
@@ -490,16 +490,16 @@ private struct RecordingActiveHUDView: View {
             // Live indicator + timer + size
             HStack(spacing: 6) {
                 Circle()
-                    .fill(state.isPaused ? Color(hex: 0xF59E0B) : Color(hex: palette.statusDangerHex))
+                    .fill(state.isPaused ? Color(hex: 0xF59E0B) : Color(hex: 0xDC2626))
                     .frame(width: 8, height: 8)
                 Text(state.formattedElapsed)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 Text(state.formattedSize)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: 56, alignment: .leading)
@@ -511,7 +511,9 @@ private struct RecordingActiveHUDView: View {
                     let threshold = Float(idx + 1) / 5.0
                     let active = !state.isPaused && state.audioLevel >= threshold * 0.65
                     let barHeight: CGFloat = 5.0 + CGFloat(idx) * 2.5
-                    let barColor: Color = active ? Color(hex: palette.statusSuccessHex) : Color.black.opacity(0.14)
+                    let barColor: Color = active
+                        ? palette.statusSuccessColor
+                        : (palette.isDarkSurface ? Color.white.opacity(0.20) : Color.black.opacity(0.14))
                     RoundedRectangle(cornerRadius: 1)
                         .fill(barColor)
                         .frame(width: 2.5, height: barHeight)
@@ -521,16 +523,16 @@ private struct RecordingActiveHUDView: View {
             .padding(.horizontal, 2)
 
             Rectangle()
-                .fill(Color.black.opacity(0.10))
+                .fill(palette.subtleBorderColor)
                 .frame(width: 1, height: 18)
 
             // Pause / Resume
             Button(action: onTogglePause) {
                 Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(state.isPaused ? Color(hex: 0xD97706) : Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(state.isPaused ? Color(hex: 0xD97706) : palette.textPrimaryColor)
                     .frame(width: 28, height: 28)
-                    .background(state.isPaused ? Color(hex: 0xFEF3C7) : Color(hex: palette.bgCanvasHex))
+                    .background(state.isPaused ? Color(hex: 0xFEF3C7) : palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -545,9 +547,9 @@ private struct RecordingActiveHUDView: View {
             Button(action: onToggleBrush) {
                 Image(systemName: state.isBrushActive ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(state.isBrushActive ? Color.white : Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(state.isBrushActive ? palette.accentForegroundColor : palette.textPrimaryColor)
                     .frame(width: 28, height: 28)
-                    .background(state.isBrushActive ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                    .background(state.isBrushActive ? palette.accentPrimaryColor : palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -564,11 +566,11 @@ private struct RecordingActiveHUDView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
                         state.hasBrushStrokes
-                            ? Color(hex: palette.textPrimaryHex)
-                            : Color(hex: palette.textSecondaryHex).opacity(0.45)
+                            ? palette.textPrimaryColor
+                            : palette.textSecondaryColor.opacity(0.45)
                     )
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -584,9 +586,9 @@ private struct RecordingActiveHUDView: View {
             Button(action: onDiscard) {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -606,7 +608,7 @@ private struct RecordingActiveHUDView: View {
                 }
                 .padding(.horizontal, 11)
                 .frame(height: 28)
-                .background(Color(hex: palette.statusDangerHex))
+                .background(Color(hex: 0xDC2626))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -614,11 +616,29 @@ private struct RecordingActiveHUDView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 42)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(
+            Group {
+                if palette.isGlass {
+                    ZStack {
+                        VisualEffectBackdropView(
+                            material: palette.isDarkSurface ? .hudWindow : .popover,
+                            blendingMode: .behindWindow,
+                            appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                        )
+                        palette.chromeTintColor
+                    }
+                } else {
+                    Color(hex: palette.bgWindowHex)
+                }
+            }
+        )
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                .stroke(
+                    palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
+                    lineWidth: palette.hasLuminousRim ? 1.25 : 1
+                )
         )
     }
 }

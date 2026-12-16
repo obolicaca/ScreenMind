@@ -65,7 +65,7 @@ struct RecordingTimelineView: View {
                                 .foregroundStyle(Color(hex: palette.textSecondaryHex))
                                 .padding(.horizontal, 7)
                                 .frame(height: 22)
-                                .background(Color(hex: palette.bgCanvasHex))
+                                .background(palette.controlFillColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -82,10 +82,10 @@ struct RecordingTimelineView: View {
                 ZStack(alignment: .leading) {
                     // Track rail backdrop
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color(hex: palette.bgCanvasHex))
+                        .fill(palette.controlFillColor)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                                .stroke(palette.cardBorderColor, lineWidth: 1)
                         )
                         .contentShape(Rectangle())
                         .gesture(
@@ -205,11 +205,11 @@ struct RecordingTimelineView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -227,11 +227,11 @@ struct RecordingTimelineView: View {
         totalDuration: Double
     ) -> some View {
         let fillColor: Color = segment.isKept
-            ? (isSelected ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgWindowHex))
-            : Color.black.opacity(0.05)
+            ? (isSelected ? palette.accentSoftColor : palette.controlActiveColor)
+            : (palette.isDarkSurface ? Color.white.opacity(0.05) : Color.black.opacity(0.05))
         let borderColor: Color = isSelected
-            ? Color(hex: palette.accentPrimaryHex)
-            : (segment.isKept ? Color.black.opacity(0.16) : Color.black.opacity(0.10))
+            ? palette.accentPrimaryColor
+            : (segment.isKept ? palette.strongBorderColor : palette.subtleBorderColor)
 
         return ZStack {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -323,7 +323,7 @@ struct RecordingTimelineView: View {
             .foregroundStyle(Color(hex: palette.textPrimaryHex))
             .padding(.horizontal, 7)
             .frame(height: 22)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .buttonStyle(.plain)

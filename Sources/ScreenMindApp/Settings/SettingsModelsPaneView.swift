@@ -19,7 +19,7 @@ struct SettingsModelsPaneView: View {
     @State private var isErrorStatus = false
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -80,7 +80,7 @@ struct SettingsModelsPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("各服务商独立记住各自的 Base URL、模型与 Keychain 密钥", "Each provider remembers its own Base URL, model, and Keychain key", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -104,7 +104,7 @@ struct SettingsModelsPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("可手填模型 ID 或点击下方「自动获取模型」从端点选择", "Type a model ID or click \"Fetch Models\" below to search live", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -134,16 +134,16 @@ struct SettingsModelsPaneView: View {
                                     .frame(width: 26, height: 22)
                                     .background(
                                         showModelPopover
-                                            ? Color(hex: palette.accentSoftHex).opacity(0.75)
-                                            : Color(hex: palette.bgCanvasHex)
+                                            ? palette.accentSoftColor
+                                            : palette.controlFillColor
                                     )
                                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .stroke(
                                                 showModelPopover
-                                                    ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
-                                                    : Color.black.opacity(0.10),
+                                                    ? palette.accentPrimaryColor.opacity(0.55)
+                                                    : palette.cardBorderColor,
                                                 lineWidth: 1
                                             )
                                     )
@@ -187,7 +187,7 @@ struct SettingsModelsPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("仅加密存储于 macOS 钥匙串（本地环回端点可留空）", "Stored encrypted in macOS Keychain (optional for localhost endpoints)", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -224,7 +224,7 @@ struct SettingsModelsPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(baseURLHint)
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)

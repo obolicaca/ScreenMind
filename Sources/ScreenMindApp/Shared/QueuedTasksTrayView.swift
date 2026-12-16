@@ -30,15 +30,16 @@ struct QueuedTasksTrayView: View {
                         )
 
                         if index < queue.items.count - 1 {
-                            Divider()
-                                .overlay(Color.black.opacity(0.055))
+                            Rectangle()
+                                .fill(palette.subtleBorderColor)
+                                .frame(height: 1)
                                 .padding(.horizontal, 10)
                         }
                     }
                 }
             }
             .frame(maxHeight: queue.count == 1 ? 34 : 106)
-            .background(Color(hex: palette.bgWindowHex).opacity(0.84))
+            .background(palette.isGlass ? palette.cardSurfaceColor : Color(hex: palette.bgWindowHex).opacity(0.84))
             .clipShape(
                 UnevenRoundedRectangle(
                     topLeadingRadius: 9,
@@ -56,7 +57,7 @@ struct QueuedTasksTrayView: View {
                     topTrailingRadius: 9,
                     style: .continuous
                 )
-                .stroke(Color.black.opacity(0.065), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
             )
             .padding(.horizontal, 10)
             .padding(.bottom, -1)
@@ -107,12 +108,12 @@ private struct CodexQueuedRowView: View {
                 }
                 .foregroundStyle(
                     isSteerHovered
-                        ? Color(hex: palette.accentPrimaryHex)
-                        : Color(hex: palette.textSecondaryHex)
+                        ? palette.accentPrimaryColor
+                        : palette.textSecondaryColor
                 )
                 .padding(.horizontal, 6)
                 .frame(height: 22)
-                .background(isSteerHovered ? Color(hex: palette.accentSoftHex) : Color.clear)
+                .background(isSteerHovered ? palette.accentSoftColor : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -130,11 +131,11 @@ private struct CodexQueuedRowView: View {
                     .font(.system(size: 10.8, weight: .medium))
                     .foregroundStyle(
                         isEditHovered
-                            ? Color(hex: palette.textPrimaryHex)
-                            : Color(hex: palette.textSecondaryHex).opacity(0.75)
+                            ? palette.textPrimaryColor
+                            : palette.textSecondaryColor.opacity(0.82)
                     )
                     .frame(width: 22, height: 22)
-                    .background(isEditHovered ? Color.black.opacity(0.05) : Color.clear)
+                    .background(isEditHovered ? palette.cardHoverColor : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -147,11 +148,11 @@ private struct CodexQueuedRowView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(
                         isDeleteHovered
-                            ? Color(hex: palette.statusDangerHex)
-                            : Color(hex: palette.textSecondaryHex).opacity(0.75)
+                            ? palette.statusDangerColor
+                            : palette.textSecondaryColor.opacity(0.82)
                     )
                     .frame(width: 22, height: 22)
-                    .background(isDeleteHovered ? Color(hex: palette.statusDangerHex).opacity(0.09) : Color.clear)
+                    .background(isDeleteHovered ? palette.statusDangerColor.opacity(0.14) : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -160,7 +161,7 @@ private struct CodexQueuedRowView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(isRowHovered ? Color.black.opacity(0.018) : Color.clear)
+        .background(isRowHovered ? palette.cardHoverColor.opacity(0.55) : Color.clear)
         .onHover { isRowHovered = $0 }
     }
 }

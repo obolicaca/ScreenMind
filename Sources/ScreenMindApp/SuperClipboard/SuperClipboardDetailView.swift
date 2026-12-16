@@ -12,7 +12,7 @@ struct SuperClipboardDetailView: View {
     @ObservedObject var settingsStore: SettingsStore
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     var body: some View {
@@ -20,7 +20,7 @@ struct SuperClipboardDetailView: View {
             if let record = viewModel.selectedRecord {
                 VStack(spacing: 0) {
                     detailHeader(record)
-                    Divider()
+                    Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
                     VStack(spacing: 10) {
                         previewCard(record)
@@ -29,7 +29,7 @@ struct SuperClipboardDetailView: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    Divider()
+                    Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
                     bottomActionBar(record)
                 }
             } else {
@@ -37,10 +37,10 @@ struct SuperClipboardDetailView: View {
             }
         }
         .frame(width: SuperClipboardLayoutMath.collapsedWidth)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
         .overlay(alignment: .leading) {
             Rectangle()
-                .fill(Color.black.opacity(0.09))
+                .fill(palette.subtleBorderColor)
                 .frame(width: 1)
         }
     }
@@ -65,10 +65,10 @@ struct SuperClipboardDetailView: View {
 
             Text(record.contentKind.displayLabel)
                 .font(.system(size: 10.2, weight: .medium))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(Capsule())
 
             Spacer()
@@ -83,18 +83,18 @@ struct SuperClipboardDetailView: View {
                             Text(tab.title)
                                 .font(.system(size: 10.8, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(
-                                    selected ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex)
+                                    selected ? palette.textPrimaryColor : palette.textSecondaryColor
                                 )
                                 .padding(.horizontal, 8)
                                 .frame(height: 22)
-                                .background(selected ? Color(hex: palette.bgWindowHex) : Color.clear)
+                                .background(selected ? palette.controlActiveColor : Color.clear)
                                 .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(2)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             }
 
@@ -104,10 +104,10 @@ struct SuperClipboardDetailView: View {
                 Image(systemName: record.isPinned ? "pin.fill" : "pin")
                     .font(.system(size: 11.8, weight: .medium))
                     .foregroundStyle(
-                        record.isPinned ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex)
+                        record.isPinned ? palette.accentPrimaryColor : palette.textSecondaryColor
                     )
                     .frame(width: 24, height: 24)
-                    .background(record.isPinned ? Color(hex: palette.accentSoftHex) : Color.clear)
+                    .background(record.isPinned ? palette.accentSoftColor : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -118,7 +118,7 @@ struct SuperClipboardDetailView: View {
             } label: {
                 Image(systemName: "trash")
                     .font(.system(size: 11.8, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.statusDangerHex).opacity(0.85))
+                    .foregroundStyle(palette.statusDangerColor.opacity(0.85))
                     .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
@@ -126,10 +126,10 @@ struct SuperClipboardDetailView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
     }
 
-    // MARK: - Pure White Main Preview Card
+    // MARK: - High-Contrast Reading Preview Card
 
     private func previewCard(_ record: ClipboardRecord) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -147,12 +147,13 @@ struct SuperClipboardDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.surfaceReadColor)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.surfaceReadBorderColor, lineWidth: 1)
         )
+        .environment(\.colorScheme, palette.isReadSurfaceDark ? .dark : .light)
     }
 
     @ViewBuilder
@@ -160,7 +161,7 @@ struct SuperClipboardDetailView: View {
         if viewModel.imageDetailTab == .original {
             VStack(spacing: 0) {
                 ZStack {
-                    Color(hex: palette.bgCanvasHex).opacity(0.55)
+                    palette.codeBlockColor.opacity(0.65)
                     if let full = viewModel.selectedFullImage ?? viewModel.thumbnailImage(for: record) {
                         Image(nsImage: full)
                             .resizable()
@@ -171,31 +172,31 @@ struct SuperClipboardDetailView: View {
                             ProgressView().controlSize(.small)
                             Text("正在加载原图…")
                                 .font(.system(size: 11.5))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.readTextSecondaryColor)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                Divider()
+                Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
 
                 // Compact OCR summary strip beneath the original screenshot
                 HStack(spacing: 8) {
                     Image(systemName: "text.viewfinder")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        .foregroundStyle(palette.isReadSurfaceDark ? palette.accentPrimaryColor : Color(hex: 0x0284C7))
 
                     if let ocr = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
                         Text(ocr.replacingOccurrences(of: "\n", with: " "))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                             .lineLimit(2)
                         Spacer()
                         Button("查看完整 OCR") {
                             viewModel.imageDetailTab = .ocrText
                         }
                         .font(.system(size: 10.8, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        .foregroundStyle(palette.isReadSurfaceDark ? palette.accentPrimaryColor : Color(hex: 0x0284C7))
                         .buttonStyle(.plain)
                     } else {
                         Text(
@@ -204,13 +205,13 @@ struct SuperClipboardDetailView: View {
                                 : "后台图片自动 OCR 已关闭（可在设置开启）"
                         )
                         .font(.system(size: 11))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.readTextSecondaryColor)
                         Spacer()
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color(hex: palette.bgPaneAltHex))
+                .background(palette.isGlass ? palette.codeBlockColor.opacity(0.55) : Color(hex: palette.bgPaneAltHex))
             }
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -219,7 +220,7 @@ struct SuperClipboardDetailView: View {
                     if ocrText.isEmpty {
                         Text("此图片暂无后台 Vision OCR 文本，可点击下方「OCR / 翻译」执行高精度识别。")
                             .font(.system(size: 12))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                             .padding(14)
                     } else {
                         Text(
@@ -231,7 +232,7 @@ struct SuperClipboardDetailView: View {
                         )
                         .font(.system(size: 12.6))
                         .lineSpacing(4)
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.readTextPrimaryColor)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(14)
@@ -240,11 +241,11 @@ struct SuperClipboardDetailView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if !(record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                    Divider()
+                    Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
                     HStack {
                         Text("离线 Apple Vision 识别结果 · 支持自由划选")
                             .font(.system(size: 10.8))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                         Spacer()
                         Button {
                             viewModel.copyOCRText(of: record)
@@ -257,7 +258,7 @@ struct SuperClipboardDetailView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
-                    .background(Color(hex: palette.bgPaneAltHex))
+                    .background(palette.isGlass ? palette.codeBlockColor.opacity(0.55) : Color(hex: palette.bgPaneAltHex))
                 }
             }
         }
@@ -279,7 +280,7 @@ struct SuperClipboardDetailView: View {
                     : .system(size: 12.8)
             )
             .lineSpacing(isMonospace ? 3.5 : 4.5)
-            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+            .foregroundStyle(palette.readTextPrimaryColor)
             .textSelection(.enabled)
             .frame(maxWidth: isMonospace ? nil : 428, alignment: .leading)
             .padding(14)
@@ -289,32 +290,27 @@ struct SuperClipboardDetailView: View {
 
     private func linkPreviewBody(_ record: ClipboardRecord) -> some View {
         let raw = (record.textContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let linkAccent = palette.isReadSurfaceDark ? palette.accentPrimaryColor : (palette.isGlass ? Color(hex: 0x0284C7) : palette.accentPrimaryColor)
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "link.circle.fill")
                     .font(.system(size: 20))
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(linkAccent)
                 Text("网页链接")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.readTextPrimaryColor)
                 Spacer()
                 if let url = URL(string: raw) {
-                    Button {
+                    SettingsPrimaryButton(title: "在浏览器打开", palette: palette) {
                         NSWorkspace.shared.open(url)
-                    } label: {
-                        Label("在浏览器打开", systemImage: "safari")
-                            .font(.system(size: 11.5, weight: .medium))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color(hex: palette.accentPrimaryHex))
-                    .controlSize(.small)
                 }
             }
 
             ScrollView {
                 Text(SuperClipboardViewModel.highlightedAttributedString(raw, query: viewModel.searchQuery, palette: palette))
                     .font(.system(size: 12.4, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(linkAccent)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -331,7 +327,7 @@ struct SuperClipboardDetailView: View {
             HStack {
                 Label("本地文件引用（\(paths.count) 项）", systemImage: "folder")
                     .font(.system(size: 12.2, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.readTextPrimaryColor)
                 Spacer()
                 if let first = paths.first {
                     Button("在 Finder 中显示") {
@@ -341,7 +337,7 @@ struct SuperClipboardDetailView: View {
                     .controlSize(.small)
                 }
             }
-            Divider()
+            Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(paths, id: \.self) { path in
@@ -351,7 +347,7 @@ struct SuperClipboardDetailView: View {
                                 .frame(width: 16, height: 16)
                             Text(path)
                                 .font(.system(size: 11.4, design: .monospaced))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .foregroundStyle(palette.readTextPrimaryColor)
                                 .textSelection(.enabled)
                                 .lineLimit(2)
                         }
@@ -404,11 +400,11 @@ struct SuperClipboardDetailView: View {
                     .foregroundStyle(Color(hex: palette.accentPrimaryHex))
             }
         }
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -419,7 +415,7 @@ struct SuperClipboardDetailView: View {
         HStack {
             Text(label)
                 .font(.system(size: 11.2))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
             Spacer()
             value()
         }
@@ -481,10 +477,10 @@ struct SuperClipboardDetailView: View {
                     Text("直接粘贴")
                         .font(.system(size: 11.5, weight: .semibold))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.accentForegroundColor)
                 .padding(.horizontal, 11)
                 .frame(height: 26)
-                .background(Color(hex: palette.accentPrimaryHex))
+                .background(palette.accentPrimaryColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -492,7 +488,7 @@ struct SuperClipboardDetailView: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 42)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
     }
 
     private func compactActionButton(
@@ -509,14 +505,14 @@ struct SuperClipboardDetailView: View {
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+            .foregroundStyle(palette.textPrimaryColor)
             .padding(.horizontal, 8)
             .frame(height: 26)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -527,10 +523,10 @@ struct SuperClipboardDetailView: View {
         VStack(spacing: 8) {
             Image(systemName: "sidebar.right")
                 .font(.system(size: 24))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.45))
+                .foregroundStyle(palette.textSecondaryColor.opacity(0.45))
             Text("选择左侧任意一条剪贴板记录以预览详情")
                 .font(.system(size: 12.2))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

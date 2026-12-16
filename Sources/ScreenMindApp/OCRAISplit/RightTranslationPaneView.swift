@@ -13,7 +13,7 @@ struct RightTranslationPaneView: View {
     private let targetLanguages = ["简体中文", "English", "日本語", "한국어", "繁體中文"]
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     var body: some View {
@@ -25,7 +25,7 @@ struct RightTranslationPaneView: View {
         .padding(.bottom, 12)
         .padding(.leading, 8)
         .padding(.trailing, 12)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
     }
 
     // MARK: - Single-Row 38pt Rounded Toolbar (Equal Height to Left OCR Toolbar)
@@ -45,7 +45,7 @@ struct RightTranslationPaneView: View {
                     .darkTooltip("切换翻译引擎模式", edge: .bottom)
 
                     Rectangle()
-                        .fill(Color.black.opacity(0.08))
+                        .fill(palette.subtleBorderColor)
                         .frame(width: 1, height: 16)
 
                     Picker("", selection: $viewModel.translationSourceLanguage) {
@@ -62,9 +62,9 @@ struct RightTranslationPaneView: View {
                     } label: {
                         Image(systemName: "arrow.left.arrow.right")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
+                            .foregroundStyle(palette.textPrimaryColor.opacity(0.86))
                             .frame(width: 24, height: 24)
-                            .background(Color(hex: palette.bgCanvasHex))
+                            .background(palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -80,7 +80,7 @@ struct RightTranslationPaneView: View {
                     .frame(width: 82)
 
                     Rectangle()
-                        .fill(Color.black.opacity(0.08))
+                        .fill(palette.subtleBorderColor)
                         .frame(width: 1, height: 16)
 
                     Picker("", selection: $viewModel.translationStyle) {
@@ -144,9 +144,9 @@ struct RightTranslationPaneView: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11.8, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.accentForegroundColor)
                             .frame(width: 26, height: 26)
-                            .background(Color(hex: palette.accentPrimaryHex))
+                            .background(palette.accentPrimaryColor)
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -156,11 +156,11 @@ struct RightTranslationPaneView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -181,14 +181,14 @@ struct RightTranslationPaneView: View {
                     if let error = viewModel.translationError {
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(Color(hex: palette.statusDangerHex))
+                                .foregroundStyle(palette.statusDangerColor)
                             Text(error)
                                 .font(.system(size: 12))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .foregroundStyle(palette.readTextPrimaryColor)
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(hex: palette.statusDangerHex).opacity(0.08))
+                        .background(palette.statusDangerColor.opacity(0.10))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
 
@@ -204,23 +204,21 @@ struct RightTranslationPaneView: View {
                                 .controlSize(.small)
                             Text("正在流式翻译为 \(viewModel.translationTargetLanguage)…")
                                 .font(.system(size: 12.5))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.readTextSecondaryColor)
                         }
                         .padding(.top, 12)
                     } else {
                         VStack(spacing: 10) {
                             Image(systemName: "character.book.closed")
                                 .font(.system(size: 24))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.55))
+                                .foregroundStyle(palette.readTextSecondaryColor.opacity(0.55))
                             Text("点击下方按钮将左侧原文流式翻译为「\(viewModel.translationTargetLanguage)」")
                                 .font(.system(size: 12.2))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.readTextSecondaryColor)
                                 .multilineTextAlignment(.center)
-                            Button("立即翻译左侧原文") {
+                            SettingsPrimaryButton(title: "立即翻译左侧原文", palette: palette) {
                                 viewModel.triggerTranslation()
                             }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Color(hex: palette.accentPrimaryHex))
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.top, 64)
@@ -230,12 +228,14 @@ struct RightTranslationPaneView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
+            Rectangle()
+                .fill(palette.readSubtleBorderColor)
+                .frame(height: 1)
 
             HStack {
                 Text("\(viewModel.translationEngine.displayName) · \(viewModel.activeModelName.isEmpty ? "未配置模型" : viewModel.activeModelName) · \(viewModel.translationStyle.displayName)")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.readTextSecondaryColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
@@ -247,13 +247,14 @@ struct RightTranslationPaneView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 30)
-            .background(Color(hex: palette.bgPaneAltHex))
+            .background(palette.isGlass ? (palette.isReadSurfaceDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03)) : Color(hex: palette.bgPaneAltHex))
         }
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.surfaceReadColor)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.surfaceReadBorderColor, lineWidth: 1)
         )
+        .environment(\.colorScheme, palette.isReadSurfaceDark ? .dark : .light)
     }
 }

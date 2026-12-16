@@ -243,7 +243,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     }
 
     var palette: ThemePalette {
-        settings.theme.palette
+        settings.resolvedPalette
     }
 
     var availableModels: [String] {

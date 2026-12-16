@@ -16,7 +16,7 @@ struct SettingsVoicePaneView: View {
     @State private var isKeychainError: Bool = false
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -153,25 +153,25 @@ struct SettingsVoicePaneView: View {
                 }
                 Text(badge)
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(active ? palette.accentPrimaryColor : palette.textSecondaryColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(active ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgCanvasHex))
+                    .background(active ? palette.accentSoftColor : palette.controlFillColor)
                     .clipShape(Capsule())
                 Text(subtitle)
                     .font(.system(size: 11))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .lineSpacing(1.5)
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .stroke(
-                        active ? Color(hex: palette.accentPrimaryHex) : Color.black.opacity(0.09),
+                        active ? palette.accentPrimaryColor : palette.cardBorderColor,
                         lineWidth: active ? 1.6 : 1
                     )
             )
@@ -190,7 +190,7 @@ struct SettingsVoicePaneView: View {
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     Text(L10n.text("影响 Apple 原生识别模型及 Whisper 语言提示", "Sets Apple Speech locale and Whisper language hint", language: lang))
                         .font(.system(size: 11.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -224,7 +224,7 @@ struct SettingsVoicePaneView: View {
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     Text(L10n.text("检测到说话后，持续静音超过设定时长自动结束录音并落入文本", "Automatically finishes dictation after continuous silence following speech", language: lang))
                         .font(.system(size: 11.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -262,7 +262,7 @@ struct SettingsVoicePaneView: View {
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     Text(L10n.text("可固定使用外接 USB 麦、AirPods 或跟随系统默认输入", "Choose a specific microphone or follow macOS default input", language: lang))
                         .font(.system(size: 11.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -283,7 +283,7 @@ struct SettingsVoicePaneView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.plain)
@@ -350,8 +350,8 @@ struct SettingsVoicePaneView: View {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(
                         lit
-                            ? (index >= 14 ? Color(hex: palette.statusDangerHex) : Color(hex: palette.accentPrimaryHex))
-                            : Color.black.opacity(0.09)
+                            ? (index >= 14 ? palette.statusDangerColor : palette.accentPrimaryColor)
+                            : (palette.isDarkSurface ? Color.white.opacity(0.14) : Color.black.opacity(0.09))
                     )
                     .frame(height: 10)
                     .animation(.easeOut(duration: 0.08), value: lit)
@@ -385,7 +385,7 @@ struct SettingsVoicePaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("支持 OpenAI、Groq 或本地 whisper.cpp 服务地址", "OpenAI, Groq, or local whisper.cpp base URL", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -406,7 +406,7 @@ struct SettingsVoicePaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("加密存储于 macOS 钥匙串（本地环回端点可留空）", "Stored exclusively in macOS Keychain (optional for localhost)", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -462,7 +462,7 @@ struct SettingsVoicePaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("常用：whisper-1 / gpt-4o-mini-transcribe / whisper-large-v3-turbo", "Common: whisper-1, gpt-4o-mini-transcribe, whisper-large-v3-turbo", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -481,10 +481,10 @@ struct SettingsVoicePaneView: View {
                         } label: {
                             Text(preset)
                                 .font(.system(size: 10.2, weight: .medium, design: .monospaced))
-                                .foregroundStyle(selected ? .white : Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(selected ? palette.accentForegroundColor : palette.textSecondaryColor)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(selected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                                .background(selected ? palette.accentPrimaryColor : palette.controlFillColor)
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)

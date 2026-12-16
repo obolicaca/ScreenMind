@@ -511,10 +511,10 @@ private struct ClickThroughExitPillView: View {
                 Text("退出穿透")
                     .font(.system(size: 10.5, weight: .medium))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(palette.accentForegroundColor)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(Color(hex: palette.accentPrimaryHex).opacity(0.92))
+            .background(palette.accentPrimaryColor.opacity(0.94))
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
