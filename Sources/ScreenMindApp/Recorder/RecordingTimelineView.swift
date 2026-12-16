@@ -2,10 +2,12 @@ import RecorderEngine
 import ScreenMindCore
 import SwiftUI
 
-/// Interactive multi-segment non-destructive stitching timeline (`FR-03.2`), matching prototype Image 1:
-/// - Top row: `[✂️ 分割 (S)]` `[剔除选中段]` `[重置]` on left; `保留 X/Y 段 · 拼接 Xs` on right;
-/// - Bold dark-framed track with thick grip trim handles, centered `① 8.0s` segment blocks, red lollipop playhead;
-/// - Bottom row: subtle hint on left; `拼接：① → ③` on right.
+/// Interactive multi-segment non-destructive stitching timeline (`FR-03.2`):
+/// - Click/drag playhead red line anywhere;
+/// - Press `S` / click Split to divide segments (`① ② ③ …`);
+/// - Drag leading/trailing trim handles & any internal split boundary;
+/// - Double-click any segment or press `Backspace` to non-destructively exclude/restore;
+/// - Real-time stitch sequence summary (`拼接：① → ③ → ⑤`) & one-click Reset.
 struct RecordingTimelineView: View {
     @ObservedObject var viewModel: RecordingStudioViewModel
     let palette: ThemePalette
@@ -13,101 +15,66 @@ struct RecordingTimelineView: View {
 
     @State private var isDraggingPlayhead = false
 
-    private let trackHeight: CGFloat = 44
-    private let handleHitWidth: CGFloat = 14
+    private let trackHeight: CGFloat = 46
+    private let handleHitWidth: CGFloat = 12
 
     var body: some View {
-        VStack(spacing: 9) {
-            // Top Row: Edit buttons (left) + Kept/Stitched readout (right)
-            HStack(spacing: 6) {
-                Button {
-                    viewModel.splitAtPlayhead()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "scissors")
-                            .font(.system(size: 10.5, weight: .medium))
-                        Text(L10n.text("分割 (S)", "Split (S)", language: lang))
-                            .font(.system(size: 11.2, weight: .medium))
-                    }
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .padding(.horizontal, 9)
-                    .frame(height: 24)
-                    .background(Color(hex: palette.bgWindowHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(Color.black.opacity(0.12), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .darkTooltip(L10n.text("在红线处分割片段 (S)", "Split at Playhead (S)", language: lang), edge: .top)
+        VStack(spacing: 8) {
+            // Header: Timeline quick edit actions + stitched summary
+            HStack(spacing: 8) {
+                Text(viewModel.timeline.stitchOrderSummary(
+                    prefix: L10n.text("拼接：", "Stitch: ", language: lang)
+                ))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .lineLimit(1)
 
-                Button {
-                    viewModel.excludeOrRestoreSelectedSegment()
-                } label: {
-                    Text(
-                        selectedIsKept
-                            ? L10n.text("剔除选中段", "Exclude", language: lang)
-                            : L10n.text("恢复选中段", "Restore", language: lang)
-                    )
-                    .font(.system(size: 11.2, weight: .medium))
-                    .foregroundStyle(selectedIsKept ? Color(hex: palette.statusDangerHex) : Color(hex: palette.accentPrimaryHex))
-                    .padding(.horizontal, 9)
-                    .frame(height: 24)
-                    .background(
-                        selectedIsKept
-                            ? Color(hex: palette.statusDangerHex).opacity(0.08)
-                            : Color(hex: palette.accentSoftHex)
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(
-                                selectedIsKept
-                                    ? Color(hex: palette.statusDangerHex).opacity(0.24)
-                                    : Color(hex: palette.accentPrimaryHex).opacity(0.24),
-                                lineWidth: 1
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .darkTooltip(L10n.text("双击片段或按 Backspace 无损剔除/恢复", "Double-click or press Backspace to exclude/restore", language: lang), edge: .top)
-
-                Button {
-                    viewModel.resetTimeline()
-                } label: {
-                    Text(L10n.text("重置", "Reset", language: lang))
-                        .font(.system(size: 11.2, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(viewModel.timeline.canReset ? 0.9 : 0.45))
-                        .padding(.horizontal, 9)
-                        .frame(height: 24)
-                        .background(Color(hex: palette.bgWindowHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .stroke(Color.black.opacity(0.10), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(!viewModel.timeline.canReset)
-                .darkTooltip(L10n.text("重置为完整未剪辑单段", "Reset to full clip", language: lang), edge: .top)
+                Text("· \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.stitchedDuration))")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
 
                 Spacer()
 
-                let keptCount = viewModel.timeline.keptSegments.count
-                let totalCount = viewModel.timeline.segments.count
-                let stitchedStr = String(format: "%.1fs", viewModel.timeline.stitchedDuration)
-                Text(L10n.text(
-                    "保留 \(keptCount)/\(totalCount) 段 · 拼接 \(stitchedStr)",
-                    "Kept \(keptCount)/\(totalCount) · Stitched \(stitchedStr)",
-                    language: lang
-                ))
-                .font(.system(size: 11.2, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                .lineLimit(1)
+                HStack(spacing: 5) {
+                    timelineMiniButton(
+                        icon: "scissors",
+                        title: L10n.text("分割", "Split", language: lang),
+                        shortcut: "S",
+                        tooltip: L10n.text("在红线处分割片段 (S)", "Split at Playhead (S)", language: lang)
+                    ) {
+                        viewModel.splitAtPlayhead()
+                    }
+
+                    timelineMiniButton(
+                        icon: selectedIsKept ? "eye.slash" : "eye",
+                        title: selectedIsKept
+                            ? L10n.text("剔除段", "Exclude", language: lang)
+                            : L10n.text("恢复段", "Restore", language: lang),
+                        shortcut: "⌫",
+                        tooltip: L10n.text("双击片段或按 Backspace 无损剔除/恢复", "Double-click or press Backspace to exclude/restore", language: lang)
+                    ) {
+                        viewModel.excludeOrRestoreSelectedSegment()
+                    }
+
+                    if viewModel.timeline.canReset {
+                        Button {
+                            viewModel.resetTimeline()
+                        } label: {
+                            Text(L10n.text("重置", "Reset", language: lang))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .padding(.horizontal, 7)
+                                .frame(height: 22)
+                                .background(Color(hex: palette.bgCanvasHex))
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(L10n.text("重置为完整未剪辑单段", "Reset to single full clip", language: lang), edge: .top, alignment: .trailing)
+                    }
+                }
             }
 
-            // Interactive Multi-Segment Track (bold dark frame + thick edge handles + red lollipop playhead)
+            // Interactive multi-segment track
             GeometryReader { geo in
                 let width = max(1, geo.size.width)
                 let total = max(0.05, viewModel.timeline.totalDuration)
@@ -118,11 +85,11 @@ struct RecordingTimelineView: View {
                         .fill(Color(hex: palette.bgCanvasHex))
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(Color.black.opacity(0.12), lineWidth: 1)
+                                .stroke(Color.black.opacity(0.08), lineWidth: 1)
                         )
                         .contentShape(Rectangle())
                         .gesture(
-                            DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
+                            DragGesture(minimumDistance: 0)
                                 .onChanged { val in
                                     isDraggingPlayhead = true
                                     let sec = Double(min(max(0, val.location.x), width) / width) * total
@@ -133,7 +100,7 @@ struct RecordingTimelineView: View {
                                 }
                         )
 
-                    // Segment blocks
+                    // Segment blocks (single click/drag scrubs playhead smoothly in track coordinates; double-click toggles exclude)
                     ForEach(Array(viewModel.timeline.segments.enumerated()), id: \.element.id) { index, seg in
                         let startX = CGFloat(seg.startSeconds / total) * width
                         let segW = max(10, CGFloat(seg.duration / total) * width)
@@ -150,11 +117,11 @@ struct RecordingTimelineView: View {
                         .offset(x: startX)
                     }
 
-                    // Leading thick dark grip trim handle
+                    // Leading trim handle (segment[0].startSeconds)
                     if let first = viewModel.timeline.segments.first {
                         let startX = CGFloat(first.startSeconds / total) * width
-                        edgeTrimHandle()
-                            .offset(x: max(0, startX - 5))
+                        trimHandle(isEdge: true)
+                            .offset(x: startX - handleHitWidth / 2.0)
                             .gesture(
                                 DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
                                     .onChanged { val in
@@ -165,11 +132,11 @@ struct RecordingTimelineView: View {
                             )
                     }
 
-                    // Trailing thick dark grip trim handle
+                    // Trailing trim handle (segment[last].endSeconds)
                     if let last = viewModel.timeline.segments.last {
                         let endX = CGFloat(last.endSeconds / total) * width
-                        edgeTrimHandle()
-                            .offset(x: min(width - 10, endX - 5))
+                        trimHandle(isEdge: true)
+                            .offset(x: endX - handleHitWidth / 2.0)
                             .gesture(
                                 DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
                                     .onChanged { val in
@@ -187,7 +154,7 @@ struct RecordingTimelineView: View {
                         ForEach(0 ..< (viewModel.timeline.segments.count - 1), id: \.self) { leftIdx in
                             let splitSec = viewModel.timeline.segments[leftIdx].endSeconds
                             let splitX = CGFloat(splitSec / total) * width
-                            internalSplitHandle()
+                            trimHandle(isEdge: false)
                                 .offset(x: splitX - handleHitWidth / 2.0)
                                 .gesture(
                                     DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineTrack"))
@@ -200,50 +167,48 @@ struct RecordingTimelineView: View {
                         }
                     }
 
-                    // Red lollipop playhead (circle head + crisp vertical red line)
+                    // Vivid red playhead indicator line
                     let playheadX = CGFloat(min(max(0, viewModel.currentSourceSeconds), total) / total) * width
                     VStack(spacing: 0) {
-                        Circle()
+                        RoundedRectangle(cornerRadius: 2)
                             .fill(Color(hex: palette.statusDangerHex))
-                            .frame(width: 9, height: 9)
+                            .frame(width: 8, height: 6)
                         Rectangle()
                             .fill(Color(hex: palette.statusDangerHex))
-                            .frame(width: 2, height: trackHeight + 4)
+                            .frame(width: 2, height: trackHeight)
                     }
                     .allowsHitTesting(false)
-                    .offset(x: playheadX - 4.5, y: -5)
+                    .offset(x: playheadX - 4, y: -3)
                 }
                 .coordinateSpace(name: "timelineTrack")
             }
             .frame(height: trackHeight)
 
-            // Bottom Row: Hint on left, stitch sequence on right
+            // Subtle interaction hint row
             HStack {
                 Text(L10n.text(
-                    "点轨道定位红线 → 点「分割」切开 → 双击或剔除中间段，自动拼接",
-                    "Click track to position playhead → Split → Double-click to exclude & auto-stitch",
+                    "点击轨道定位红线 · 按 S 分割 · 双击片段或按 Backspace 剔除/恢复",
+                    "Click to scrub · Press S to split · Double-click or Backspace to exclude/restore",
                     language: lang
                 ))
-                .font(.system(size: 10.5))
+                .font(.system(size: 10.2))
                 .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                .lineLimit(1)
-
                 Spacer()
-
-                Text(viewModel.timeline.stitchOrderSummary(
-                    prefix: L10n.text("拼接：", "Stitch: ", language: lang)
+                Text(L10n.text(
+                    "原始 \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.totalDuration))",
+                    "Raw \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.totalDuration))",
+                    language: lang
                 ))
-                .font(.system(size: 10.8, weight: .medium))
+                .font(.system(size: 10.2, design: .monospaced))
                 .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                .lineLimit(1)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(Color.black.opacity(0.08), lineWidth: 1)
         )
     }
@@ -262,11 +227,11 @@ struct RecordingTimelineView: View {
         totalDuration: Double
     ) -> some View {
         let fillColor: Color = segment.isKept
-            ? Color(hex: 0xF3F4F6)
-            : Color.black.opacity(0.04)
-        let borderColor: Color = segment.isKept
-            ? (isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: 0x1D1D1F).opacity(0.75))
-            : Color.black.opacity(0.14)
+            ? (isSelected ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgWindowHex))
+            : Color.black.opacity(0.05)
+        let borderColor: Color = isSelected
+            ? Color(hex: palette.accentPrimaryHex)
+            : (segment.isKept ? Color.black.opacity(0.16) : Color.black.opacity(0.10))
 
         return ZStack {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -275,32 +240,30 @@ struct RecordingTimelineView: View {
                     RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .stroke(
                             borderColor,
-                            style: StrokeStyle(
-                                lineWidth: segment.isKept ? (isSelected ? 2.4 : 1.8) : 1.0,
-                                dash: segment.isKept ? [] : [4, 3]
-                            )
+                            style: StrokeStyle(lineWidth: isSelected ? 1.6 : 1, dash: segment.isKept ? [] : [4, 3])
                         )
                 )
 
-            if width >= 36 {
-                HStack(spacing: 4) {
+            if width >= 30 {
+                VStack(spacing: 1) {
                     Text(TimelineDocument.circledNumber(index + 1))
                         .font(.system(size: 11.5, weight: .semibold))
                         .strikethrough(!segment.isKept)
-                    if width >= 68 {
+                        .foregroundStyle(
+                            segment.isKept
+                                ? Color(hex: palette.textPrimaryHex)
+                                : Color(hex: palette.textSecondaryHex).opacity(0.65)
+                        )
+                    if width >= 54 {
                         Text(String(format: "%.1fs", segment.duration))
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .strikethrough(!segment.isKept)
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(segment.isKept ? 0.9 : 0.5))
                     }
                 }
-                .foregroundStyle(
-                    segment.isKept
-                        ? Color(hex: palette.textPrimaryHex)
-                        : Color(hex: palette.textSecondaryHex).opacity(0.55)
-                )
             }
         }
-        .frame(width: max(8, width - 1), height: trackHeight - 2)
+        .frame(width: max(8, width - 2), height: trackHeight - 6)
+        .padding(.horizontal, 1)
         .contentShape(Rectangle())
         .highPriorityGesture(
             TapGesture(count: 2).onEnded {
@@ -322,33 +285,48 @@ struct RecordingTimelineView: View {
         )
     }
 
-    private func edgeTrimHandle() -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                .fill(Color(hex: palette.accentPrimaryHex))
-                .frame(width: 10, height: trackHeight)
-            RoundedRectangle(cornerRadius: 1)
-                .fill(Color.white.opacity(0.92))
-                .frame(width: 1.8, height: 14)
-        }
-        .frame(width: 10, height: trackHeight)
-        .contentShape(Rectangle().inset(by: -3))
-        .onHover { hovering in
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        }
-    }
-
-    private func internalSplitHandle() -> some View {
+    private func trimHandle(isEdge: Bool) -> some View {
         ZStack {
             Color.clear
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Color(hex: 0x1D1D1F).opacity(0.65))
-                .frame(width: 3, height: trackHeight - 6)
+            RoundedRectangle(cornerRadius: 2)
+                .fill(isEdge ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex).opacity(0.55))
+                .frame(width: isEdge ? 4.5 : 3, height: isEdge ? trackHeight - 4 : trackHeight - 10)
         }
         .frame(width: handleHitWidth, height: trackHeight)
         .contentShape(Rectangle())
         .onHover { hovering in
-            if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            if hovering {
+                NSCursor.resizeLeftRight.push()
+            } else {
+                NSCursor.pop()
+            }
         }
+    }
+
+    private func timelineMiniButton(
+        icon: String,
+        title: String,
+        shortcut: String,
+        tooltip: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                Text(shortcut)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            }
+            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+            .padding(.horizontal, 7)
+            .frame(height: 22)
+            .background(Color(hex: palette.bgCanvasHex))
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .darkTooltip(tooltip, edge: .top)
     }
 }

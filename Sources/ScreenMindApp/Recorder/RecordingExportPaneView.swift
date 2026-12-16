@@ -64,22 +64,20 @@ struct RecordingExportPaneView: View {
     // MARK: - 1. Evenly Spaced Icon-Only Top Quick Toolbar
 
     private var topQuickToolbar: some View {
-        HStack(spacing: 0) {
-            // Group 1: Re-record / Grab Frame / Pin Frame
+        HStack(spacing: 5) {
+            // Group 1: Re-record / Grab Frame / Pin Frame (compact left-aligned like Image 4)
             toolbarIconButton(
                 icon: "arrow.uturn.backward",
                 tooltip: L10n.text("重新录制 (⇧⌘R)", "Record Again (⇧⌘R)", language: lang)
             ) {
                 viewModel.onRequestRestartRecording?()
             }
-            Spacer(minLength: 4)
             toolbarIconButton(
                 icon: "camera",
                 tooltip: L10n.text("截取当前帧存为 PNG / 复制", "Copy Current Frame PNG", language: lang)
             ) {
                 viewModel.captureCurrentFramePNG()
             }
-            Spacer(minLength: 4)
             toolbarIconButton(
                 icon: "pin",
                 tooltip: L10n.text("当前帧置顶贴图 (Pin)", "Pin Current Frame to Desktop", language: lang)
@@ -87,9 +85,8 @@ struct RecordingExportPaneView: View {
                 viewModel.pinCurrentFrame()
             }
 
-            Spacer(minLength: 4)
             toolbarDivider
-            Spacer(minLength: 4)
+                .padding(.horizontal, 2)
 
             // Group 2: OCR Frame / Split / Open Folder / Trash Popover
             toolbarIconButton(
@@ -98,21 +95,18 @@ struct RecordingExportPaneView: View {
             ) {
                 viewModel.ocrCurrentFrame()
             }
-            Spacer(minLength: 4)
             toolbarIconButton(
                 icon: "scissors",
                 tooltip: L10n.text("在红线处分割片段 (S)", "Split at Playhead (S)", language: lang)
             ) {
                 viewModel.splitAtPlayhead()
             }
-            Spacer(minLength: 4)
             toolbarIconButton(
                 icon: "folder",
                 tooltip: L10n.text("在 Finder 中打开当前录屏保存目录", "Reveal Recording Folder in Finder", language: lang)
             ) {
                 viewModel.openRecordingDirectoryInFinder()
             }
-            Spacer(minLength: 4)
 
             Button {
                 viewModel.isShowingDeletePopover.toggle()
@@ -120,7 +114,7 @@ struct RecordingExportPaneView: View {
                 Image(systemName: "trash")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(Color(hex: palette.statusDangerHex))
-                    .frame(width: 30, height: 28)
+                    .frame(width: 28, height: 28)
                     .background(viewModel.isShowingDeletePopover ? Color(hex: palette.statusDangerHex).opacity(0.10) : Color.clear)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
@@ -130,11 +124,9 @@ struct RecordingExportPaneView: View {
                 deleteConfirmationPopover
             }
 
-            Spacer(minLength: 4)
-            toolbarDivider
-            Spacer(minLength: 4)
+            Spacer(minLength: 8)
 
-            // Group 3: Primary Square `✦` AI Icon Button (Prototype Image 1)
+            // Group 3: Primary Square `✦` AI Icon Button pinned right
             Button {
                 viewModel.askAIWithCurrentFrame()
             } label: {
@@ -152,7 +144,7 @@ struct RecordingExportPaneView: View {
                 alignment: .trailing
             )
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(Color(hex: palette.bgWindowHex))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -525,14 +517,14 @@ struct RecordingExportPaneView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
-                .foregroundStyle(isOn ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(isOn ? Color.white : Color(hex: palette.textSecondaryHex))
                 .padding(.horizontal, 10)
                 .frame(height: 24)
-                .background(isOn ? Color(hex: palette.bgWindowHex) : Color(hex: palette.bgCanvasHex))
+                .background(isOn ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(isOn ? Color.black.opacity(0.16) : Color.black.opacity(0.08), lineWidth: 1)
+                        .stroke(isOn ? Color.clear : Color.black.opacity(0.08), lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -741,7 +733,7 @@ struct RecordingExportPaneView: View {
             Image(systemName: icon)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.84))
-                .frame(width: 30, height: 28)
+                .frame(width: 28, height: 28)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -772,15 +764,11 @@ struct RecordingExportPaneView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(selected ? Color.white : Color(hex: palette.textPrimaryHex))
                 .padding(.horizontal, 10)
-                .frame(height: 23)
-                .background(selected ? Color(hex: palette.bgWindowHex) : Color.clear)
+                .frame(height: 24)
+                .background(selected ? Color(hex: palette.accentPrimaryHex) : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                        .stroke(selected ? Color.black.opacity(0.08) : Color.clear, lineWidth: 0.7)
-                )
         }
         .buttonStyle(.plain)
     }
