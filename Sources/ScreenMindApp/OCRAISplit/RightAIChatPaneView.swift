@@ -10,6 +10,7 @@ struct RightAIChatPaneView: View {
     @ObservedObject var viewModel: OCRAISplitViewModel
     @ObservedObject var settingsStore: SettingsStore
 
+    @State private var showModelPopover = false
     @State private var showWebSearchPopover = false
     @State private var showMCPPopover = false
     @State private var showPromptManagerPopover = false
@@ -19,6 +20,10 @@ struct RightAIChatPaneView: View {
 
     private var palette: ThemePalette {
         settingsStore.settings.theme.palette
+    }
+
+    private var language: AppLanguage {
+        settingsStore.settings.language
     }
 
     var body: some View {
@@ -49,7 +54,7 @@ struct RightAIChatPaneView: View {
         HStack(spacing: 4) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    modelSelectorMenu
+                    modelSelectorButton
 
                     toolbarDivider
 
@@ -173,71 +178,90 @@ struct RightAIChatPaneView: View {
         }
     }
 
-    private var modelSelectorMenu: some View {
-        Menu {
-            Section("当前提供商：\(viewModel.activeProviderKind.displayName)") {
-                if viewModel.availableModels.isEmpty {
-                    Text("尚未获取模型列表（请先在偏好设置配置）")
-                } else {
-                    ForEach(viewModel.availableModels, id: \.self) { model in
-                        Button {
-                            viewModel.selectModel(model)
-                        } label: {
-                            HStack {
-                                Text(model)
-                                if model == viewModel.activeModelName {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    private var modelSelectorButton: some View {
+        let trimmedModel = viewModel.activeModelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayModelName = trimmedModel.isEmpty
+            ? L10n.text("未选择模型", "Select Model", language: language)
+            : trimmedModel
 
-            Divider()
-
-            Menu("切换模型提供商") {
-                ForEach(AIProviderKind.allCases) { kind in
-                    Button {
-                        viewModel.switchProvider(kind)
-                    } label: {
-                        HStack {
-                            Text(kind.displayName)
-                            if kind == viewModel.activeProviderKind {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button("刷新模型列表 (/v1/models)") {
+        return Button {
+            showModelPopover.toggle()
+            if showModelPopover && viewModel.availableModelInfos.isEmpty && !viewModel.isFetchingModels {
                 Task { await viewModel.refreshAvailableModelsSilently() }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text(viewModel.activeModelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未选择模型" : viewModel.activeModelName)
+            HStack(spacing: 5) {
+                Text(displayModelName)
                     .font(.system(size: 11.8, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+
+                if viewModel.isFetchingModels {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.62)
+                        .frame(width: 10, height: 10)
+                } else {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(
+                            showModelPopover
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textSecondaryHex)
+                        )
+                        .rotationEffect(.degrees(showModelPopover ? 180 : 0))
+                        .animation(.easeInOut(duration: 0.16), value: showModelPopover)
+                }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .frame(height: 26)
-            .frame(maxWidth: 146, alignment: .leading)
-            .background(Color(hex: palette.bgCanvasHex))
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .frame(maxWidth: 162, alignment: .leading)
+            .background(
+                showModelPopover
+                    ? Color(hex: palette.accentSoftHex).opacity(0.68)
+                    : Color(hex: palette.bgCanvasHex)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .stroke(
+                        showModelPopover
+                            ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
+                            : Color.black.opacity(0.09),
+                        lineWidth: 1
+                    )
             )
         }
-        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
-        .darkTooltip("切换 AI 提供商与模型", edge: .bottom)
+        .darkTooltip(L10n.text("搜索与切换 AI 模型 / 提供商", "Search & Switch AI Model / Provider", language: language), edge: .bottom)
+        .popover(isPresented: $showModelPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            ModelSelectorPopoverView(
+                models: viewModel.availableModelInfos,
+                activeModelID: viewModel.activeModelName,
+                activeProviderKind: viewModel.activeProviderKind,
+                isFetchingModels: viewModel.isFetchingModels,
+                palette: palette,
+                language: language,
+                allowCustomModelApply: true,
+                onSelectModel: { modelID in
+                    viewModel.selectModel(modelID)
+                },
+                onSwitchProvider: { kind in
+                    viewModel.switchProvider(kind)
+                },
+                onRefreshModels: {
+                    Task { await viewModel.refreshAvailableModelsSilently() }
+                },
+                onOpenModelSettings: {
+                    viewModel.openInlineSettings(tab: .models)
+                },
+                onDismiss: {
+                    showModelPopover = false
+                }
+            )
+        }
     }
 
     private var toolbarDivider: some View {

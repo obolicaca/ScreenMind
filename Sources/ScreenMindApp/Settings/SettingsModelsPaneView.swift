@@ -10,7 +10,8 @@ struct SettingsModelsPaneView: View {
 
     @State private var apiKeyInput = ""
     @State private var showAPIKey = false
-    @State private var fetchedModels: [String] = []
+    @State private var fetchedModelInfos: [AIModelInfo] = []
+    @State private var showModelPopover = false
     @State private var isFetchingModels = false
     @State private var isTestingConnection = false
     @State private var statusMessage: String?
@@ -18,6 +19,10 @@ struct SettingsModelsPaneView: View {
 
     private var palette: ThemePalette {
         settingsStore.settings.theme.palette
+    }
+
+    private var language: AppLanguage {
+        settingsStore.settings.language
     }
 
     private var currentProviderKind: AIProviderKind {
@@ -30,7 +35,8 @@ struct SettingsModelsPaneView: View {
             set: { newProviderID in
                 settingsStore.settings.switchActiveProvider(to: newProviderID)
                 loadKeychainForCurrentProvider()
-                fetchedModels = []
+                fetchedModelInfos = []
+                showModelPopover = false
                 statusMessage = nil
             }
         )
@@ -98,21 +104,61 @@ struct SettingsModelsPaneView: View {
                                 settingsStore.settings.providerDefaultModels[currentProviderKind.rawValue] = newVal
                             }
 
-                        if !fetchedModels.isEmpty {
-                            Menu {
-                                ForEach(fetchedModels, id: \.self) { model in
-                                    Button(model) {
-                                        settingsStore.settings.defaultAIModelName = model
-                                        settingsStore.settings.providerDefaultModels[currentProviderKind.rawValue] = model
-                                    }
-                                }
+                        if !fetchedModelInfos.isEmpty {
+                            Button {
+                                showModelPopover.toggle()
                             } label: {
                                 Image(systemName: "chevron.down")
-                                    .frame(width: 22, height: 22)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(
+                                        showModelPopover
+                                            ? Color(hex: palette.accentPrimaryHex)
+                                            : Color(hex: palette.textSecondaryHex)
+                                    )
+                                    .rotationEffect(.degrees(showModelPopover ? 180 : 0))
+                                    .animation(.easeInOut(duration: 0.16), value: showModelPopover)
+                                    .frame(width: 26, height: 22)
+                                    .background(
+                                        showModelPopover
+                                            ? Color(hex: palette.accentSoftHex).opacity(0.75)
+                                            : Color(hex: palette.bgCanvasHex)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .stroke(
+                                                showModelPopover
+                                                    ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
+                                                    : Color.black.opacity(0.10),
+                                                lineWidth: 1
+                                            )
+                                    )
                             }
-                            .menuStyle(.borderedButton)
-                            .frame(width: 28)
-                            .help("从已拉取的模型列表选择")
+                            .buttonStyle(.plain)
+                            .darkTooltip(L10n.text("搜索并选择已拉取的模型", "Search & Select Fetched Model", language: language), edge: .bottom)
+                            .popover(isPresented: $showModelPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                                ModelSelectorPopoverView(
+                                    models: fetchedModelInfos,
+                                    activeModelID: settingsStore.settings.defaultAIModelName,
+                                    activeProviderKind: currentProviderKind,
+                                    isFetchingModels: isFetchingModels,
+                                    palette: palette,
+                                    language: language,
+                                    allowCustomModelApply: true,
+                                    onSelectModel: { model in
+                                        settingsStore.settings.defaultAIModelName = model
+                                        settingsStore.settings.providerDefaultModels[currentProviderKind.rawValue] = model
+                                    },
+                                    onSwitchProvider: nil,
+                                    onRefreshModels: {
+                                        fetchModelsNow()
+                                    },
+                                    onOpenModelSettings: nil,
+                                    onDismiss: {
+                                        showModelPopover = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -291,14 +337,14 @@ struct SettingsModelsPaneView: View {
         Task {
             defer { isFetchingModels = false }
             do {
-                let models = try await coordinator.aiService.fetchModels(provider: kind, baseURL: baseURL)
-                fetchedModels = models
-                if settingsStore.settings.defaultAIModelName.isEmpty, let first = models.first {
+                let modelInfos = try await coordinator.aiService.fetchModelInfos(provider: kind, baseURL: baseURL)
+                fetchedModelInfos = modelInfos
+                if settingsStore.settings.defaultAIModelName.isEmpty, let first = modelInfos.first?.id {
                     settingsStore.settings.defaultAIModelName = first
                     settingsStore.settings.providerDefaultModels[kind.rawValue] = first
                 }
                 isErrorStatus = false
-                statusMessage = "成功拉取 \(models.count) 个可用模型（可在上方下拉菜单中选择）。"
+                statusMessage = "成功拉取 \(modelInfos.count) 个可用模型（点击右侧下拉按钮可搜索选择）。"
             } catch {
                 isErrorStatus = true
                 statusMessage = "拉取模型失败：\(error.localizedDescription)"

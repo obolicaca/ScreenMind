@@ -127,7 +127,8 @@
   - [x] 抽取 `AppCoordinator+Clipboard.swift`，接通 `⇧⌘V` 超级剪贴板、截图/OCR/VLM 自动复制隐私安全入库、双栏 AI 右栏最近 5 条纯隐私过滤同步、贴图/翻译/多选合并上下文直达双栏 AI，并消除 `shutdown()` 懒加载初始化
   - [x] 完成并行双轴 Code Review（Standards + Spec），清零全部硬规范与并发/交互/隐私缺陷并补充回归测试
   - [x] **实机体验反馈迭代（`c039b19`）**：OCR 左栏新增直达超级剪贴板入口图标、截图 OCR 默认展开原图对照抽屉（上图下文）、双栏顶栏右侧新增 `[◫]`（`⌘I`）右栏展开/收起按钮、落地 `zh-Hans`/`en` 本地化资源包与 `LocalizedOCRTextView` 中英双语右键菜单（设置页外观主题新增简体中文/English 实时切换），并修复旧版翻译目标语种（如 `"英文"`→`"English"`）导致下拉框空白的问题
-  - [x] 全套 `./scripts/test.sh` **103/103 通过（24 Suites）**，构建并签名 Release 版 `.output/ScreenMind.app`，完成实机启动冒烟与文档同步
+  - [x] **AI 模型选择器微调**：修复双栏 AI 顶栏与设置页模型下拉按钮双箭头问题，升级为共享可搜索弹窗 `ModelSelectorPopoverView`（自动聚焦搜索框、多关键词/首字母模糊排序高亮、前缀分组浏览、Vision/Reasoning 能力微标、键盘 `↑↓`/`↵`/`Esc` 防 IME 劫持导航与自定义模型一键选用）与 `AIModelSearchFilter` 单测
+  - [x] 全套 `./scripts/test.sh` **109/109 通过（25 Suites）**，构建并签名 Release 版 `.output/ScreenMind.app`，完成实机启动冒烟与文档同步
 
 ---
 
