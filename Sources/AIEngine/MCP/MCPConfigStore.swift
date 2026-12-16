@@ -227,6 +227,27 @@ public struct MCPConfigStore: Sendable {
         try? keychain.delete(for: .mcpToken(serverName: config.name))
     }
 
+    /// Migrates all Keychain secrets associated with `oldConfig.name` to `newServerName` before deleting the old keys.
+    public func migrateSecrets(
+        from oldConfig: MCPServerConfig,
+        to newServerName: String,
+        keychain: KeychainStore
+    ) throws {
+        guard oldConfig.name != newServerName else { return }
+        let allKeys = Set(oldConfig.secretEnvKeys).union(oldConfig.secretHeaderKeys)
+        for key in allKeys {
+            if let existing = try? keychain.read(for: .mcpEnvSecret(serverName: oldConfig.name, keyName: key)),
+               !existing.isEmpty {
+                try keychain.save(existing, for: .mcpEnvSecret(serverName: newServerName, keyName: key))
+            }
+        }
+        if let token = try? keychain.read(for: .mcpToken(serverName: oldConfig.name)),
+           !token.isEmpty {
+            try keychain.save(token, for: .mcpToken(serverName: newServerName))
+        }
+        deleteSecrets(for: oldConfig, keychain: keychain)
+    }
+
     private func stringValue(from raw: Any?) -> String {
         if let str = raw as? String {
             return str

@@ -169,6 +169,7 @@ public final class VoiceInputSession: ObservableObject {
     private var tapBridge: AudioTapCaptureBridge?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var whisperUploadTask: Task<Void, Never>?
+    private var finalizeGraceTask: Task<Void, Never>?
     private var elapsedTimer: Timer?
     private var tempWAVURL: URL?
 
@@ -278,14 +279,17 @@ public final class VoiceInputSession: ObservableObject {
 
         switch config?.engine ?? activeEngine {
         case .appleSpeech:
-            // Give Apple Speech a brief grace window to deliver final punctuated callback, otherwise commit latest live transcript.
-            let capturedLive = liveTranscript
-            Task { @MainActor [weak self] in
+            // Transition immediately to `.transcribing` to block duplicate stopAndFinalize() calls,
+            // while giving Apple Speech a brief grace window to deliver final punctuated text.
+            state = .transcribing
+            finalizeGraceTask?.cancel()
+            finalizeGraceTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(320))
-                guard let self, self.generation == runGen, !self.hasCommittedCurrentSession else { return }
+                guard let self, !Task.isCancelled, self.generation == runGen, !self.hasCommittedCurrentSession else { return }
+                self.finalizeGraceTask = nil
                 self.recognitionTask?.cancel()
                 self.recognitionTask = nil
-                self.commitFinalTranscript(capturedLive)
+                self.commitFinalTranscript(self.liveTranscript)
             }
 
         case .openAIWhisper:
@@ -571,6 +575,8 @@ public final class VoiceInputSession: ObservableObject {
 
     private func teardownRuntime(deleteTempFile: Bool) {
         stopAudioCaptureOnly()
+        finalizeGraceTask?.cancel()
+        finalizeGraceTask = nil
         recognitionTask?.cancel()
         recognitionTask = nil
         whisperUploadTask?.cancel()

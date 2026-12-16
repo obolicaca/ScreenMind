@@ -214,7 +214,8 @@ public final class ScreenSnapshotter {
 
     private func collectScreenMetrics() -> ScreenMetricsSnapshot {
         let screens = NSScreen.screens
-        let primaryHeight = screens.first?.frame.height
+        let primaryHeight = screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? screens.first?.frame.height
         let entries: [ScreenMetricEntry] = screens.compactMap { screen in
             guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
                 return nil

@@ -539,6 +539,19 @@ public struct ThemePalette: Equatable, Sendable {
     public let textTertiaryHex: UInt32
     public let textTertiaryAlpha: Double
 
+    /// Guaranteed high-contrast crimson fill for solid destructive/stop buttons paired with white foreground across all 5 themes.
+    public var dangerButtonFillHex: UInt32 { 0xDC2626 }
+
+    /// Returns true when `accentForegroundHex` is a dark ink (e.g. `#081824` on bright sky-blue accents),
+    /// allowing spinners and controls rendered over `accentPrimaryColor` to pick the matching color scheme.
+    public var isAccentForegroundDark: Bool {
+        let r = Double((accentForegroundHex >> 16) & 0xFF) / 255.0
+        let g = Double((accentForegroundHex >> 8) & 0xFF) / 255.0
+        let b = Double(accentForegroundHex & 0xFF) / 255.0
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance < 0.5
+    }
+
     public init(
         bgCanvasHex: UInt32,
         bgWindowHex: UInt32,

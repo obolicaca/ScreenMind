@@ -114,76 +114,128 @@ public final class OCRService: OCRRecognizing, Sendable {
 
     // MARK: - Private Vision Pipeline
 
+    private final class VisionCancelBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var request: VNRecognizeTextRequest?
+
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+
+        func attach(_ req: VNRecognizeTextRequest) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if cancelled { return false }
+            request = req
+            return true
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let active = request
+            request = nil
+            lock.unlock()
+            active?.cancel()
+        }
+    }
+
     private func recognizeLocal(
         cgImage: CGImage,
         orientation: CGImagePropertyOrientation
     ) async throws -> OCRResult {
         try Task.checkCancellation()
         let languages = preferredLanguages
+        let cancelBox = VisionCancelBox()
 
-        return try await withCheckedThrowingContinuation { continuation in
-            recognitionQueue.async {
-                let start = ContinuousClock.now
-
-                let request = VNRecognizeTextRequest()
-                request.recognitionLevel = .accurate
-                request.usesLanguageCorrection = true
-                request.automaticallyDetectsLanguage = true
-                request.recognitionLanguages = languages
-
-                let handler = VNImageRequestHandler(
-                    cgImage: cgImage,
-                    orientation: orientation,
-                    options: [:]
-                )
-
-                do {
-                    try handler.perform([request])
-                    let observations = request.results ?? []
-
-                    var blocks: [OCRTextBlock] = []
-                    blocks.reserveCapacity(observations.count)
-
-                    for observation in observations {
-                        guard let candidate = observation.topCandidates(1).first else { continue }
-                        let line = candidate.string
-                        guard !line.isEmpty else { continue }
-                        blocks.append(
-                            OCRTextBlock(
-                                text: line,
-                                boundingBox: observation.boundingBox,
-                                confidence: candidate.confidence
-                            )
-                        )
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                recognitionQueue.async {
+                    if cancelBox.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
                     }
 
-                    let text = blocks.map(\.text).joined(separator: "\n")
-                    let detectedLanguages = Self.detectLanguages(in: text)
-                    let elapsed = start.duration(to: .now)
-                    let durationMilliseconds = Self.milliseconds(from: elapsed)
+                    let start = ContinuousClock.now
 
-                    AppLogger.ocr.debug(
-                        "Vision OCR finished: \(blocks.count, privacy: .public) blocks in \(durationMilliseconds, privacy: .public)ms"
+                    let request = VNRecognizeTextRequest()
+                    request.recognitionLevel = .accurate
+                    request.usesLanguageCorrection = true
+                    request.automaticallyDetectsLanguage = true
+                    request.recognitionLanguages = languages
+
+                    guard cancelBox.attach(request) else {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+
+                    let handler = VNImageRequestHandler(
+                        cgImage: cgImage,
+                        orientation: orientation,
+                        options: [:]
                     )
 
-                    continuation.resume(
-                        returning: OCRResult(
-                            text: text,
-                            durationMilliseconds: durationMilliseconds,
-                            detectedLanguages: detectedLanguages,
-                            blocks: blocks,
-                            usedAIEnhancement: false
+                    do {
+                        try handler.perform([request])
+                        if cancelBox.isCancelled {
+                            continuation.resume(throwing: CancellationError())
+                            return
+                        }
+                        let observations = request.results ?? []
+
+                        var blocks: [OCRTextBlock] = []
+                        blocks.reserveCapacity(observations.count)
+
+                        for observation in observations {
+                            guard let candidate = observation.topCandidates(1).first else { continue }
+                            let line = candidate.string
+                            guard !line.isEmpty else { continue }
+                            blocks.append(
+                                OCRTextBlock(
+                                    text: line,
+                                    boundingBox: observation.boundingBox,
+                                    confidence: candidate.confidence
+                                )
+                            )
+                        }
+
+                        let text = blocks.map(\.text).joined(separator: "\n")
+                        let detectedLanguages = Self.detectLanguages(in: text)
+                        let elapsed = start.duration(to: .now)
+                        let durationMilliseconds = Self.milliseconds(from: elapsed)
+
+                        AppLogger.ocr.debug(
+                            "Vision OCR finished: \(blocks.count, privacy: .public) blocks in \(durationMilliseconds, privacy: .public)ms"
                         )
-                    )
-                } catch {
-                    AppLogger.ocr.error(
-                        "Vision OCR failed: \(error.localizedDescription, privacy: .public)"
-                    )
-                    continuation.resume(
-                        throwing: ScreenMindError.ocrFailed(error.localizedDescription)
-                    )
+
+                        continuation.resume(
+                            returning: OCRResult(
+                                text: text,
+                                durationMilliseconds: durationMilliseconds,
+                                detectedLanguages: detectedLanguages,
+                                blocks: blocks,
+                                usedAIEnhancement: false
+                            )
+                        )
+                    } catch {
+                        if cancelBox.isCancelled {
+                            continuation.resume(throwing: CancellationError())
+                            return
+                        }
+                        AppLogger.ocr.error(
+                            "Vision OCR failed: \(error.localizedDescription, privacy: .public)"
+                        )
+                        continuation.resume(
+                            throwing: ScreenMindError.ocrFailed(error.localizedDescription)
+                        )
+                    }
                 }
             }
+        } onCancel: {
+            cancelBox.cancel()
         }
     }
 

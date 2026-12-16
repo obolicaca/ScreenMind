@@ -104,12 +104,14 @@ enum ClipExporter {
         options: VideoExportOptions,
         onProgress: (@Sendable (Double) -> Void)?
     ) async throws -> ClipExportResult {
+        try Task.checkCancellation()
         onProgress?(0.02)
         let stitched = try await buildStitchedComposition(
             sourceURL: request.sourceURL,
             timeline: request.timeline,
             includeAudio: options.includeAudio
         )
+        try Task.checkCancellation()
 
         let outputSize = options.beautify.outputPixelSize(for: stitched.sourcePixelSize)
         let destinationURL = request.destinationURL
@@ -220,6 +222,7 @@ enum ClipExporter {
             }
         }
 
+        try Task.checkCancellation()
         guard reader.startReading() else {
             throw ScreenMindError.exportFailed("无法读取源录屏数据：\(reader.error?.localizedDescription ?? "未知错误")")
         }
@@ -244,7 +247,25 @@ enum ClipExporter {
             onProgress: onProgress
         )
 
-        try await box.runToCompletion()
+        do {
+            try Task.checkCancellation()
+            try await withTaskCancellationHandler {
+                try await box.runToCompletion()
+            } onCancel: {
+                box.cancel()
+            }
+        } catch is CancellationError {
+            box.cancel()
+            try? FileManager.default.removeItem(at: destinationURL)
+            throw CancellationError()
+        } catch {
+            if box.isCancelled {
+                try? FileManager.default.removeItem(at: destinationURL)
+                throw CancellationError()
+            }
+            try? FileManager.default.removeItem(at: destinationURL)
+            throw error
+        }
 
         let fileSize = (try? FileManager.default.attributesOfItem(atPath: destinationURL.path)[.size] as? NSNumber)?.int64Value ?? 0
         onProgress?(1.0)
@@ -337,27 +358,90 @@ private final class ExportPipelineBox: @unchecked Sendable {
         self.onProgress = onProgress
     }
 
+    private let cancelLock = NSLock()
+    private let videoQueue = DispatchQueue(label: "com.screenmind.exporter.video", qos: .userInitiated)
+    private let audioQueue = DispatchQueue(label: "com.screenmind.exporter.audio", qos: .userInitiated)
+    private var _isCancelled = false
     private var videoFinished = false
-    private var lastEmittedSeconds = -10.0
     private var audioFinished = false
+    private var videoContinuation: CheckedContinuation<Void, Never>?
+    private var audioContinuation: CheckedContinuation<Void, Never>?
+    private var lastEmittedSeconds = -10.0
+
+    var isCancelled: Bool {
+        cancelLock.lock()
+        defer { cancelLock.unlock() }
+        return _isCancelled
+    }
+
+    func cancel() {
+        cancelLock.lock()
+        let alreadyCancelled = _isCancelled
+        _isCancelled = true
+        cancelLock.unlock()
+        guard !alreadyCancelled else { return }
+        // Wake both pump queues serially so any suspended continuation finishes cleanly without racing copy/append.
+        videoQueue.async { [weak self] in
+            self?.finishVideo(markInputFinished: false)
+        }
+        audioQueue.async { [weak self] in
+            self?.finishAudio(markInputFinished: false)
+        }
+    }
+
+    private func finishVideo(markInputFinished: Bool) {
+        cancelLock.lock()
+        let shouldFinish = !videoFinished
+        videoFinished = true
+        let cont = videoContinuation
+        videoContinuation = nil
+        cancelLock.unlock()
+
+        if shouldFinish && markInputFinished && writer.status == .writing {
+            videoInput.markAsFinished()
+        }
+        cont?.resume()
+    }
+
+    private func finishAudio(markInputFinished: Bool) {
+        cancelLock.lock()
+        let shouldFinish = !audioFinished
+        audioFinished = true
+        let cont = audioContinuation
+        audioContinuation = nil
+        cancelLock.unlock()
+
+        if shouldFinish && markInputFinished && writer.status == .writing {
+            audioInput?.markAsFinished()
+        }
+        cont?.resume()
+    }
 
     func runToCompletion() async throws {
-        let videoQueue = DispatchQueue(label: "com.screenmind.exporter.video", qos: .userInitiated)
-        let audioQueue = DispatchQueue(label: "com.screenmind.exporter.audio", qos: .userInitiated)
+        try Task.checkCancellation()
 
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
-                await self.pumpVideo(on: videoQueue)
+                await self.pumpVideo()
             }
             if self.audioOutput != nil && self.audioInput != nil {
                 group.addTask {
-                    await self.pumpAudio(on: audioQueue)
+                    await self.pumpAudio()
                 }
             }
         }
 
+        if isCancelled || Task.isCancelled {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw CancellationError()
+        }
+
         await writer.finishWriting()
 
+        if isCancelled || Task.isCancelled {
+            throw CancellationError()
+        }
         if reader.status == .failed {
             throw ScreenMindError.exportFailed("读取录屏数据中断：\(reader.error?.localizedDescription ?? "未知错误")")
         }
@@ -366,23 +450,40 @@ private final class ExportPipelineBox: @unchecked Sendable {
         }
     }
 
-    private func pumpVideo(on queue: DispatchQueue) async {
+    private func pumpVideo() async {
         let minInterval = targetFPS < 60 ? (1.0 / Double(max(1, targetFPS))) * 0.92 : 0.0
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            videoInput.requestMediaDataWhenReady(on: queue) { [weak self] in
-                guard let self, !self.videoFinished else { return }
+            let alreadyDone: Bool = cancelLock.withLock {
+                if _isCancelled || videoFinished {
+                    videoFinished = true
+                    return true
+                }
+                videoContinuation = continuation
+                return false
+            }
+            if alreadyDone {
+                continuation.resume()
+                return
+            }
+
+            videoInput.requestMediaDataWhenReady(on: videoQueue) { [weak self] in
+                guard let self else { return }
+                let done = self.cancelLock.withLock { self.videoFinished }
+                guard !done else { return }
+
+                if self.isCancelled || self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
+                    self.finishVideo(markInputFinished: !self.isCancelled)
+                    return
+                }
+
                 while self.videoInput.isReadyForMoreMediaData {
-                    if self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
-                        self.videoFinished = true
-                        self.videoInput.markAsFinished()
-                        continuation.resume()
+                    if self.isCancelled || self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
+                        self.finishVideo(markInputFinished: !self.isCancelled)
                         return
                     }
                     guard let sample = self.videoOutput.copyNextSampleBuffer() else {
-                        self.videoFinished = true
-                        self.videoInput.markAsFinished()
-                        continuation.resume()
+                        self.finishVideo(markInputFinished: true)
                         return
                     }
 
@@ -422,29 +523,51 @@ private final class ExportPipelineBox: @unchecked Sendable {
 
                     let pct = min(0.95, max(0.05, sec / self.totalDuration))
                     self.onProgress?(pct)
+
+                    if self.isCancelled {
+                        self.finishVideo(markInputFinished: false)
+                        return
+                    }
                 }
             }
         }
     }
 
-    private func pumpAudio(on queue: DispatchQueue) async {
+    private func pumpAudio() async {
         guard let audioInput else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            audioInput.requestMediaDataWhenReady(on: queue) { [weak self] in
-                guard let self, !self.audioFinished,
+            let alreadyDone: Bool = cancelLock.withLock {
+                if _isCancelled || audioFinished {
+                    audioFinished = true
+                    return true
+                }
+                audioContinuation = continuation
+                return false
+            }
+            if alreadyDone {
+                continuation.resume()
+                return
+            }
+
+            audioInput.requestMediaDataWhenReady(on: audioQueue) { [weak self] in
+                guard let self,
                       let aIn = self.audioInput,
                       let aOut = self.audioOutput else { return }
+                let done = self.cancelLock.withLock { self.audioFinished }
+                guard !done else { return }
+
+                if self.isCancelled || self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
+                    self.finishAudio(markInputFinished: !self.isCancelled)
+                    return
+                }
+
                 while aIn.isReadyForMoreMediaData {
-                    if self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
-                        self.audioFinished = true
-                        aIn.markAsFinished()
-                        continuation.resume()
+                    if self.isCancelled || self.writer.status != .writing || self.reader.status == .failed || self.reader.status == .cancelled {
+                        self.finishAudio(markInputFinished: !self.isCancelled)
                         return
                     }
                     guard let sample = aOut.copyNextSampleBuffer() else {
-                        self.audioFinished = true
-                        aIn.markAsFinished()
-                        continuation.resume()
+                        self.finishAudio(markInputFinished: true)
                         return
                     }
                     aIn.append(sample)

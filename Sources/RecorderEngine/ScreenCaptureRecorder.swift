@@ -531,6 +531,7 @@ final class ScreenCaptureRecorder: NSObject, @unchecked Sendable, SCStreamOutput
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         AppLogger.recorder.error("SCStream stopped with error: \(error.localizedDescription, privacy: .public)")
+        stopMicrophoneEngine()
         onStreamError(error)
     }
 

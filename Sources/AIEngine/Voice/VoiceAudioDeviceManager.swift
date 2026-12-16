@@ -175,23 +175,34 @@ public final class MicrophoneLevelMonitor: ObservableObject {
     @Published public private(set) var errorMessage: String?
 
     private var audioEngine: AVAudioEngine?
+    private var monitorGeneration: UInt64 = 0
+    private var startTask: Task<Void, Never>?
 
     public init() {}
 
     public func toggle(preferredDeviceUID: String?) {
-        if isMonitoring {
+        if isMonitoring || startTask != nil {
             stop()
         } else {
-            Task { await start(preferredDeviceUID: preferredDeviceUID) }
+            startTask = Task { [weak self] in
+                await self?.start(preferredDeviceUID: preferredDeviceUID)
+            }
         }
     }
 
     public func start(preferredDeviceUID: String?) async {
         stop()
+        monitorGeneration &+= 1
+        let runGen = monitorGeneration
         errorMessage = nil
 
         let granted = await requestMicrophonePermission()
+        guard monitorGeneration == runGen, !Task.isCancelled else {
+            startTask = nil
+            return
+        }
         guard granted else {
+            startTask = nil
             errorMessage = ScreenMindError.permissionDenied(.microphone).localizedDescription
             return
         }
@@ -202,13 +213,14 @@ public final class MicrophoneLevelMonitor: ObservableObject {
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
+            startTask = nil
             errorMessage = "当前麦克风未就绪，请检查音频输入设备。"
             return
         }
 
         let tapBlock = VoiceAudioTapFactory.makeLevelTapBlock { [weak self] sampleLevel in
             Task { @MainActor [weak self] in
-                guard let self, self.isMonitoring else { return }
+                guard let self, self.isMonitoring, self.monitorGeneration == runGen else { return }
                 self.level = self.level * 0.45 + sampleLevel * 0.55
             }
         }
@@ -219,13 +231,18 @@ public final class MicrophoneLevelMonitor: ObservableObject {
             try engine.start()
             self.audioEngine = engine
             self.isMonitoring = true
+            self.startTask = nil
         } catch {
             inputNode.removeTap(onBus: 0)
+            self.startTask = nil
             errorMessage = "启动麦克风测试失败：\(error.localizedDescription)"
         }
     }
 
     public func stop() {
+        monitorGeneration &+= 1
+        startTask?.cancel()
+        startTask = nil
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()

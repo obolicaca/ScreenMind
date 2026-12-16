@@ -32,12 +32,15 @@ public struct ExportDestinationManager {
 
         case .askEveryTime:
             try? fileManager.createDirectory(at: defaultDir, withIntermediateDirectories: true)
+            let lang = settings.language
+            let categoryName = category.localizedDisplayName(for: lang)
             let panel = NSSavePanel()
-            panel.title = "选择\(category.displayName)保存位置"
-            panel.prompt = "存储"
+            panel.title = L10n.text("选择\(categoryName)保存位置", "Choose Save Location for \(categoryName)", language: lang)
+            panel.prompt = L10n.text("存储", "Save", language: lang)
             panel.canCreateDirectories = true
             panel.directoryURL = defaultDir
             panel.nameFieldStringValue = suggestedFileName
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
             if !allowedContentTypes.isEmpty {
                 panel.allowedContentTypes = allowedContentTypes
             }
@@ -51,14 +54,17 @@ public struct ExportDestinationManager {
         for category: ExportCategory,
         currentSettings: AppSettings
     ) -> URL? {
+        let lang = currentSettings.language
+        let categoryName = category.localizedDisplayName(for: lang)
         let panel = NSOpenPanel()
-        panel.title = "自定义\(category.displayName)默认保存路径"
-        panel.prompt = "选择此文件夹"
+        panel.title = L10n.text("自定义\(categoryName)默认保存路径", "Choose Default Folder for \(categoryName)", language: lang)
+        panel.prompt = L10n.text("选择此文件夹", "Choose Folder", language: lang)
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = currentSettings.directoryURL(for: category)
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         NSApp.activate(ignoringOtherApps: true)
         return panel.runModal() == .OK ? panel.url : nil
     }

@@ -36,6 +36,7 @@ public actor MCPClientManager: MCPClientManaging {
     private var activeTransports: [String: any MCPTransport] = [:]
     private var states: [String: MCPServerConnectionState] = [:]
     private var toolsByServer: [String: [MCPToolDefinition]] = [:]
+    private var connectionGeneration: [String: UInt64] = [:]
 
     public init(
         configStore: MCPConfigStore = MCPConfigStore(),
@@ -162,6 +163,29 @@ public actor MCPClientManager: MCPClientManaging {
         try await saveConfigs(updated)
     }
 
+    /// Renames an existing MCP server while migrating all Keychain secrets and cleaning up the old transport cleanly.
+    public func renameServer(
+        from oldName: String,
+        to config: MCPServerConfig,
+        secretEnvValues: [String: String] = [:],
+        secretHeaderValues: [String: String] = [:]
+    ) async throws {
+        guard oldName != config.name else {
+            try await upsertServer(config, secretEnvValues: secretEnvValues, secretHeaderValues: secretHeaderValues)
+            return
+        }
+        await disconnect(serverName: oldName)
+        try await ensureConfigsLoaded()
+        if let existing = configs.first(where: { $0.name == oldName }) {
+            try configStore.migrateSecrets(from: existing, to: config.name, keychain: keychain)
+        }
+        configs.removeAll { $0.name == oldName }
+        states.removeValue(forKey: oldName)
+        toolsByServer.removeValue(forKey: oldName)
+        connectionGeneration.removeValue(forKey: oldName)
+        try await upsertServer(config, secretEnvValues: secretEnvValues, secretHeaderValues: secretHeaderValues)
+    }
+
     public func removeServer(named serverName: String) async throws {
         await disconnect(serverName: serverName)
         try await ensureConfigsLoaded()
@@ -171,6 +195,7 @@ public actor MCPClientManager: MCPClientManaging {
         let remaining = configs.filter { $0.name != serverName }
         states.removeValue(forKey: serverName)
         toolsByServer.removeValue(forKey: serverName)
+        connectionGeneration.removeValue(forKey: serverName)
         try await saveConfigs(remaining)
     }
 
@@ -182,8 +207,14 @@ public actor MCPClientManager: MCPClientManaging {
             throw ScreenMindError.mcpConnectionFailed("未找到名为「\(serverName)」的 MCP 服务配置。")
         }
 
+        let connectGen = (connectionGeneration[serverName] ?? 0) &+ 1
+        connectionGeneration[serverName] = connectGen
+
         if let existing = activeTransports.removeValue(forKey: serverName) {
             await existing.disconnect()
+        }
+        guard connectionGeneration[serverName] == connectGen else {
+            throw CancellationError()
         }
 
         states[serverName] = .connecting
@@ -196,21 +227,37 @@ public actor MCPClientManager: MCPClientManaging {
         do {
             transport = try transportFactory(config, runtimeEnv, runtimeHeaders)
         } catch {
-            states[serverName] = .failed(error.localizedDescription)
+            if connectionGeneration[serverName] == connectGen {
+                states[serverName] = .failed(error.localizedDescription)
+            }
             throw error
         }
 
         do {
             try await transport.connect()
+            guard connectionGeneration[serverName] == connectGen, !Task.isCancelled else {
+                await transport.disconnect()
+                throw CancellationError()
+            }
             let tools = try await transport.listTools()
+            guard connectionGeneration[serverName] == connectGen, !Task.isCancelled else {
+                await transport.disconnect()
+                throw CancellationError()
+            }
             activeTransports[serverName] = transport
             toolsByServer[serverName] = tools
             states[serverName] = .connected(toolCount: tools.count)
             return tools
         } catch {
             await transport.disconnect()
-            states[serverName] = .failed(error.localizedDescription)
-            toolsByServer.removeValue(forKey: serverName)
+            if connectionGeneration[serverName] == connectGen {
+                if error is CancellationError {
+                    states[serverName] = .disconnected
+                } else {
+                    states[serverName] = .failed(error.localizedDescription)
+                }
+                toolsByServer.removeValue(forKey: serverName)
+            }
             throw error
         }
     }
@@ -223,6 +270,7 @@ public actor MCPClientManager: MCPClientManaging {
     }
 
     public func disconnect(serverName: String) async {
+        connectionGeneration[serverName] = (connectionGeneration[serverName] ?? 0) &+ 1
         if let transport = activeTransports.removeValue(forKey: serverName) {
             await transport.disconnect()
         }
@@ -286,12 +334,16 @@ public actor MCPClientManager: MCPClientManaging {
     }
 
     public func shutdownAll() async {
+        let allKnownNames = Set(connectionGeneration.keys).union(states.keys).union(activeTransports.keys)
+        for name in allKnownNames {
+            connectionGeneration[name] = (connectionGeneration[name] ?? 0) &+ 1
+            states[name] = .disconnected
+        }
         let transports = activeTransports
         activeTransports.removeAll()
         toolsByServer.removeAll()
-        for (name, transport) in transports {
+        for (_, transport) in transports {
             await transport.disconnect()
-            states[name] = .disconnected
         }
     }
 

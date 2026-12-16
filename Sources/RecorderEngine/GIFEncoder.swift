@@ -20,12 +20,14 @@ enum GIFEncoder {
         options: GIFExportOptions,
         onProgress: (@Sendable (Double) -> Void)?
     ) async throws -> ClipExportResult {
+        try Task.checkCancellation()
         onProgress?(0.02)
         let stitched = try await ClipExporter.buildStitchedComposition(
             sourceURL: request.sourceURL,
             timeline: request.timeline,
             includeAudio: false
         )
+        try Task.checkCancellation()
 
         let targetSize = options.scaledOutputSize(for: stitched.sourcePixelSize)
         let fps = max(5, min(30, options.framesPerSecond))
@@ -42,13 +44,17 @@ enum GIFEncoder {
         var lastSignature: [UInt8]?
 
         for index in 0 ..< totalFrames {
+            try Task.checkCancellation()
             let t = min(Double(index) * frameDelay, max(0, stitched.stitchedDuration - 0.005))
             let cmTime = CMTime(seconds: t, preferredTimescale: 600)
 
             let rawCG: CGImage
             do {
                 rawCG = try await generator.image(at: cmTime).image
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
+                if Task.isCancelled { throw CancellationError() }
                 AppLogger.recorder.warning("GIF frame decode skipped at \(t, privacy: .public)s: \(error.localizedDescription, privacy: .public)")
                 continue
             }
@@ -81,6 +87,7 @@ enum GIFEncoder {
             onProgress?(pct)
         }
 
+        try Task.checkCancellation()
         guard !frames.isEmpty else {
             throw ScreenMindError.exportFailed("未能从录屏中采样到有效 GIF 画面帧")
         }
@@ -111,6 +118,10 @@ enum GIFEncoder {
         CGImageDestinationSetProperties(destination, fileProperties)
 
         for (idx, frame) in frames.enumerated() {
+            if Task.isCancelled {
+                try? FileManager.default.removeItem(at: destinationURL)
+                throw CancellationError()
+            }
             let clampedDelay = max(0.02, frame.delaySeconds)
             let frameProperties: CFDictionary = [
                 kCGImagePropertyGIFDictionary as String: [
@@ -124,7 +135,13 @@ enum GIFEncoder {
             onProgress?(pct)
         }
 
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: destinationURL)
+            throw CancellationError()
+        }
+
         guard CGImageDestinationFinalize(destination) else {
+            try? FileManager.default.removeItem(at: destinationURL)
             throw ScreenMindError.exportFailed("GIF 编码封装失败")
         }
 

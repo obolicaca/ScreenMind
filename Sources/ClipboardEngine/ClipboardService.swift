@@ -402,11 +402,23 @@ public actor ClipboardService: ClipboardManaging {
 
     public func delete(ids: [UUID]) async throws {
         guard !ids.isEmpty else { return }
+        await ocrQueue?.cancel(itemIDs: ids)
         try await storage.deleteClipboard(ids: ids)
         broadcast(.deleted(ids))
     }
 
     public func clear(includePinned: Bool) async throws {
+        if includePinned {
+            await ocrQueue?.cancelAll()
+        } else {
+            let unpinned = try await storage.searchClipboard(
+                query: "",
+                limit: 2000
+            ).filter { !$0.isPinned }.map(\.id)
+            if !unpinned.isEmpty {
+                await ocrQueue?.cancel(itemIDs: unpinned)
+            }
+        }
         try await storage.clearClipboard(includePinned: includePinned)
         broadcast(.cleared)
     }

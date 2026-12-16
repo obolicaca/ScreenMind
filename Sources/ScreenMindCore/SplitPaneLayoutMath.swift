@@ -80,6 +80,20 @@ public enum SplitPaneLayoutMath: Sendable {
         )
     }
 
+    /// Normalizes legacy persisted translation source language strings into canonical dropdown tags.
+    public static func normalizedTranslationSource(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonical = ["自动检测", "简体中文", "English", "日本語", "한국어", "繁體中文"]
+        if canonical.contains(trimmed) {
+            return trimmed
+        }
+        let lower = trimmed.lowercased()
+        if trimmed.isEmpty || trimmed.contains("自动") || lower.contains("auto") || lower.contains("detect") {
+            return "自动检测"
+        }
+        return normalizedTranslationTarget(trimmed)
+    }
+
     /// Normalizes legacy persisted translation target strings into canonical dropdown tags.
     public static func normalizedTranslationTarget(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)

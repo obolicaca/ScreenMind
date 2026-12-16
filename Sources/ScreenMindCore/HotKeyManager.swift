@@ -5,14 +5,23 @@ import Foundation
 /// Works system-wide without requiring Accessibility permissions.
 @MainActor
 public final class HotKeyManager {
-    private var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
+    private nonisolated(unsafe) var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var idToAction: [UInt32: HotkeyAction] = [:]
-    private var eventHandlerRef: EventHandlerRef?
+    private nonisolated(unsafe) var eventHandlerRef: EventHandlerRef?
     private var onTrigger: (@MainActor (HotkeyAction) -> Void)?
 
     private static let signature: OSType = 0x534D4E44 // 'SMND'
 
     public init() {}
+
+    deinit {
+        for (_, ref) in hotKeyRefs {
+            UnregisterEventHotKey(ref)
+        }
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+        }
+    }
 
     public func registerDefaults(
         handler: @escaping @MainActor (HotkeyAction) -> Void
@@ -33,6 +42,16 @@ public final class HotKeyManager {
         }
         hotKeyRefs.removeAll()
         idToAction.removeAll()
+    }
+
+    /// Unregisters all hotkeys and removes the Carbon application event handler so no unretained pointer remains registered.
+    public func teardown() {
+        unregisterAll()
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
+        }
+        onTrigger = nil
     }
 
     private func register(action: HotkeyAction, combo: KeyCombo, id: UInt32) {
