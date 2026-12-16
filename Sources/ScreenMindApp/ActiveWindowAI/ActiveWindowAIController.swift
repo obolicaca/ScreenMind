@@ -687,17 +687,11 @@ private struct ActiveWindowAIPanelView: View {
                         Button {
                             viewModel.copyLatestAnswer()
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.system(size: 10.5, weight: .medium))
-                                Text(L10n.text("复制回答", "Copy", language: language))
-                                    .font(.system(size: 10.6, weight: .medium))
-                            }
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                            .padding(.horizontal, 8)
-                            .frame(height: 24)
-                            .background(Color(hex: palette.bgCanvasHex))
-                            .clipShape(Capsule())
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .frame(width: 26, height: 26)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .darkTooltip("复制最新回答", edge: .top)
@@ -716,57 +710,19 @@ private struct ActiveWindowAIPanelView: View {
                             }
                         )
 
-                        if viewModel.isStreaming {
-                            Button {
-                                viewModel.stopStreaming()
-                            } label: {
-                                Image(systemName: "stop.fill")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(hasInput ? Color(hex: palette.statusDangerHex) : .white)
-                                    .frame(width: 26, height: 26)
-                                    .background(
-                                        hasInput
-                                            ? Color(hex: palette.statusDangerHex).opacity(0.12)
-                                            : Color(hex: palette.statusDangerHex)
-                                    )
-                                    .clipShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .darkTooltip("停止生成（保留队列）", edge: .top)
-
-                            if hasInput {
-                                Button {
-                                    viewModel.sendCurrentInput()
-                                } label: {
-                                    Image(systemName: "text.badge.plus")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 26, height: 26)
-                                        .background(Color(hex: palette.accentPrimaryHex))
-                                        .clipShape(Circle())
-                                }
-                                .buttonStyle(.plain)
-                                .darkTooltip("加入排队 (↵)", edge: .top)
-                            }
-                        } else {
-                            Button {
+                        ComposerPrimaryActionButton(
+                            hasInput: hasInput,
+                            isStreaming: viewModel.isStreaming,
+                            palette: palette,
+                            language: language,
+                            buttonSize: 26,
+                            onSendOrQueue: {
                                 viewModel.sendCurrentInput()
-                            } label: {
-                                Image(systemName: "arrow.up")
-                                    .font(.system(size: 11.5, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 26, height: 26)
-                                    .background(
-                                        hasInput
-                                            ? Color(hex: palette.accentPrimaryHex)
-                                            : Color(hex: palette.textSecondaryHex).opacity(0.35)
-                                    )
-                                    .clipShape(Circle())
+                            },
+                            onStop: {
+                                viewModel.stopStreaming()
                             }
-                            .buttonStyle(.plain)
-                            .disabled(!hasInput)
-                            .darkTooltip("发送提问 (↵，⌘/⇧+↵ 换行)", edge: .top)
-                        }
+                        )
                     }
                     .padding(.horizontal, 10)
                     .padding(.bottom, 8)

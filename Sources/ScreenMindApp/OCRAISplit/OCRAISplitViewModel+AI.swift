@@ -106,18 +106,31 @@ extension OCRAISplitViewModel {
     }
 
     func attachClipboardSnippet(_ snippet: ClipboardReferenceSnippet) {
-        guard !attachedClipboardSnippets.contains(where: { $0.id == snippet.id }) else { return }
-        attachedClipboardSnippets.append(snippet)
+        guard !inlineComposerReferences.contains(where: { $0.id == snippet.id }) else { return }
+        let cleanedPreview = snippet.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chipTitle = cleanedPreview.isEmpty
+            ? snippet.sourceAppName
+            : String(cleanedPreview.prefix(28))
+        let ref = ComposerInlineReference(
+            id: snippet.id,
+            title: chipTitle,
+            fullText: snippet.fullText,
+            sourceAppBundleID: snippet.sourceAppBundleID,
+            sourceAppName: snippet.sourceAppName,
+            contentType: snippet.contentType,
+            metaSummary: snippet.metaSummary
+        )
+        pendingInlineInsertion = ComposerInsertionRequest(reference: ref)
     }
 
-    func removeClipboardSnippet(_ id: UUID) {
-        attachedClipboardSnippets.removeAll { $0.id == id }
+    func removeInlineReference(_ id: UUID) {
+        inlineComposerReferences.removeAll { $0.id == id }
     }
 
     func sendQuickPrompt(_ prompt: AIPromptTemplate) {
         rightMode = .aiChat
         if isStreamingChat {
-            enqueueTask(prompt: prompt.promptBody, snippets: [])
+            enqueueTask(prompt: prompt.promptBody, references: [])
         } else {
             sendChatTurn(userPrompt: prompt.promptBody, clipboardSnippets: [])
         }
@@ -125,26 +138,33 @@ extension OCRAISplitViewModel {
 
     func sendCurrentComposerMessage() {
         voiceSession.stopSilentlyWithoutRestoring()
-        let prompt = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
+        let rawPrompt = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let refs = inlineComposerReferences
+        guard !rawPrompt.isEmpty || !refs.isEmpty else { return }
+
+        let prompt = rawPrompt.isEmpty
+            ? "请结合引用的剪贴板内容进行分析说明。"
+            : rawPrompt
+
         composerText = ""
-        let snippets = attachedClipboardSnippets
-        attachedClipboardSnippets.removeAll()
+        inlineComposerReferences.removeAll()
+        pendingInlineInsertion = nil
+
         if isStreamingChat {
-            enqueueTask(prompt: prompt, snippets: snippets)
+            enqueueTask(prompt: prompt, references: refs)
         } else {
-            sendChatTurn(userPrompt: prompt, clipboardSnippets: snippets.map(\.fullText))
+            sendChatTurn(userPrompt: prompt, clipboardSnippets: refs.map(\.fullText))
         }
     }
 
-    func enqueueTask(prompt: String, snippets: [ClipboardReferenceSnippet]) {
+    func enqueueTask(prompt: String, references: [ComposerInlineReference]) {
         guard let task = taskQueue.enqueue(
             prompt: prompt,
-            clipboardSnippetTexts: snippets.map(\.fullText),
-            attachmentCount: snippets.count
+            clipboardSnippetTexts: references.map(\.fullText),
+            attachmentCount: references.count
         ) else { return }
-        if !snippets.isEmpty {
-            queuedClipboardSnippetsByTaskID[task.id] = snippets
+        if !references.isEmpty {
+            queuedReferencesByTaskID[task.id] = references
         }
     }
 
@@ -152,7 +172,7 @@ extension OCRAISplitViewModel {
     /// with the chosen queued task, keeping all other queued items in order.
     func steerQueuedTask(id: UUID) {
         guard let task = taskQueue.steer(id: id) else { return }
-        queuedClipboardSnippetsByTaskID.removeValue(forKey: id)
+        queuedReferencesByTaskID.removeValue(forKey: id)
 
         let wasStreaming = isStreamingChat
         if wasStreaming {
@@ -172,31 +192,31 @@ extension OCRAISplitViewModel {
         )
     }
 
-    /// Pops a queued task back into the composer (restoring any attached clipboard snippets) for editing.
+    /// Pops a queued task back into the composer (restoring any inline clipboard chips) for editing.
     func editQueuedTask(id: UUID) {
         guard let task = taskQueue.remove(id: id) else { return }
-        let restoredSnippets = queuedClipboardSnippetsByTaskID.removeValue(forKey: id) ?? []
+        let restoredRefs = queuedReferencesByTaskID.removeValue(forKey: id) ?? []
         let existing = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         composerText = existing.isEmpty ? task.prompt : "\(composerText)\n\(task.prompt)"
-        for snippet in restoredSnippets where !attachedClipboardSnippets.contains(where: { $0.id == snippet.id }) {
-            attachedClipboardSnippets.append(snippet)
+        for ref in restoredRefs where !inlineComposerReferences.contains(where: { $0.id == ref.id }) {
+            inlineComposerReferences.append(ref)
         }
         composerFocusTrigger &+= 1
     }
 
     func removeQueuedTask(id: UUID) {
         _ = taskQueue.remove(id: id)
-        queuedClipboardSnippetsByTaskID.removeValue(forKey: id)
+        queuedReferencesByTaskID.removeValue(forKey: id)
     }
 
     func clearQueuedTasks() {
         taskQueue.clear()
-        queuedClipboardSnippetsByTaskID.removeAll()
+        queuedReferencesByTaskID.removeAll()
     }
 
     private func dequeueNextQueuedTask() -> QueuedAITask? {
         guard let next = taskQueue.dequeueNext() else { return nil }
-        queuedClipboardSnippetsByTaskID.removeValue(forKey: next.id)
+        queuedReferencesByTaskID.removeValue(forKey: next.id)
         return next
     }
 
@@ -444,7 +464,8 @@ extension OCRAISplitViewModel {
         clearQueuedTasks()
         messages.removeAll()
         currentConversationID = nil
-        attachedClipboardSnippets.removeAll()
+        inlineComposerReferences.removeAll()
+        pendingInlineInsertion = nil
     }
 
     func copyLatestAssistantReply() {

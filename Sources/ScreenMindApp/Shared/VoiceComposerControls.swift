@@ -3,10 +3,10 @@ import AppKit
 import ScreenMindCore
 import SwiftUI
 
-/// Minimal circular voice dictation toggle button sitting directly beside the AI send button.
-/// - Idle: subtle circular mic icon
-/// - Listening: solid coral-red circle with live reactive white audio bars; click once to stop & keep text
-/// - Transcribing: subtle accent circle with mini spinner; click to cancel
+/// Minimal native macOS small-radius (`6pt`) voice toggle button sitting directly beside the single primary button.
+/// - Idle: understated ghost mic icon
+/// - Listening: solid red with 3 live reactive white audio bars; click once to stop & keep text
+/// - Transcribing: subtle accent with mini spinner; click to cancel
 struct VoiceMicButton: View {
     @ObservedObject var session: VoiceInputSession
     let palette: ThemePalette
@@ -37,22 +37,17 @@ struct VoiceMicButton: View {
                         .colorScheme(.dark)
                 } else {
                     Image(systemName: "mic")
-                        .font(.system(size: 12.6, weight: .medium))
+                        .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(
                             isHovered
-                                ? Color(hex: palette.accentPrimaryHex)
+                                ? Color(hex: palette.textPrimaryHex)
                                 : Color(hex: palette.textSecondaryHex)
                         )
                 }
             }
             .frame(width: buttonSize, height: buttonSize)
             .background(buttonBackground)
-            .clipShape(Circle())
-            .overlay(
-                Circle()
-                    .stroke(borderStrokeColor, lineWidth: 1)
-            )
-            .scaleEffect(isListening && isHovered ? 0.96 : 1.0)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .animation(.easeOut(duration: 0.14), value: isListening)
             .animation(.easeOut(duration: 0.12), value: isHovered)
         }
@@ -71,19 +66,9 @@ struct VoiceMicButton: View {
             return Color(hex: palette.accentPrimaryHex).opacity(0.85)
         }
         if isHovered {
-            return Color(hex: palette.accentSoftHex).opacity(0.85)
+            return Color(hex: palette.bgCanvasHex)
         }
-        return Color(hex: palette.bgCanvasHex)
-    }
-
-    private var borderStrokeColor: Color {
-        if isListening || isBusyNonListening {
-            return Color.clear
-        }
-        if isHovered {
-            return Color(hex: palette.accentPrimaryHex).opacity(0.30)
-        }
-        return Color.black.opacity(0.08)
+        return Color.clear
     }
 
     private var tooltipText: String {
@@ -97,6 +82,66 @@ struct VoiceMicButton: View {
         case .idle, .error:
             L10n.text("语音输入指令（⇧⌘M）", "Voice Input (⇧⌘M)", language: language)
         }
+    }
+}
+
+/// Strict single primary button paired with `VoiceMicButton` (ALWAYS 2 buttons total on bottom-right):
+/// - `hasInput == true` → Send / Enqueue (`↑`)
+/// - `hasInput == false && isStreaming == true` → Pause / Stop active turn (`■`)
+/// - `hasInput == false && isStreaming == false` → Muted Send (`↑`, disabled)
+struct ComposerPrimaryActionButton: View {
+    let hasInput: Bool
+    let isStreaming: Bool
+    let palette: ThemePalette
+    let language: AppLanguage
+    let buttonSize: CGFloat
+    let onSendOrQueue: () -> Void
+    let onStop: () -> Void
+
+    var body: some View {
+        let isStopMode = !hasInput && isStreaming
+        let isDisabled = !hasInput && !isStreaming
+
+        Button {
+            if hasInput {
+                onSendOrQueue()
+            } else if isStreaming {
+                onStop()
+            }
+        } label: {
+            Group {
+                if isStopMode {
+                    Image(systemName: "stop.fill")
+                        .font(.system(size: 10, weight: .bold))
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 12.2, weight: .bold))
+                }
+            }
+            .foregroundStyle(.white)
+            .frame(width: buttonSize, height: buttonSize)
+            .background(
+                isDisabled
+                    ? Color(hex: palette.textSecondaryHex).opacity(0.24)
+                    : Color(hex: palette.accentPrimaryHex)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .darkTooltip(tooltipText, edge: .top)
+    }
+
+    private var tooltipText: String {
+        if hasInput {
+            return isStreaming
+                ? L10n.text("加入排队 (↵)", "Add to Queue (↵)", language: language)
+                : L10n.text("发送 (↵，⌘/⇧+↵ 换行)", "Send (↵, ⌘/⇧+↵ for newline)", language: language)
+        }
+        if isStreaming {
+            return L10n.text("暂停当前任务", "Pause Current Task", language: language)
+        }
+        return L10n.text("发送 (↵)", "Send (↵)", language: language)
     }
 }
 
@@ -142,18 +187,18 @@ struct VoiceErrorNoticeView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color(hex: palette.statusDangerHex).opacity(0.07))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .stroke(Color(hex: palette.statusDangerHex).opacity(0.24), lineWidth: 1)
             )
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .padding(.top, 7)
         }
     }
 }
 
-/// Compact 3-bar white waveform animated inside the active red voice circle button.
+/// Compact 3-bar white waveform animated inside the active red voice button.
 private struct InlineWhiteWaveformBars: View {
     let level: Float
 

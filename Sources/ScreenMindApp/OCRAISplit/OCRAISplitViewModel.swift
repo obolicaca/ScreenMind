@@ -194,7 +194,8 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var conversations: [AIConversationRecord] = []
     @Published var messages: [ChatDisplayMessage] = []
     @Published var composerText: String = ""
-    @Published var attachedClipboardSnippets: [ClipboardReferenceSnippet] = []
+    @Published var inlineComposerReferences: [ComposerInlineReference] = []
+    @Published var pendingInlineInsertion: ComposerInsertionRequest?
     @Published var recentClipboardItems: [ClipboardReferenceSnippet] = []
     @Published var quickPrompts: [AIPromptTemplate] = []
     @Published var taskQueue = AITaskQueue()
@@ -202,7 +203,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var activeStatusHint: String?
     @Published var pendingApproval: PendingMCPApproval?
 
-    var queuedClipboardSnippetsByTaskID: [UUID: [ClipboardReferenceSnippet]] = [:]
+    var queuedReferencesByTaskID: [UUID: [ComposerInlineReference]] = [:]
     var chatTurnGeneration: UInt64 = 0
     var activeStreamingAssistantID: UUID?
 
@@ -490,7 +491,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         chatTask = nil
         activeStreamingAssistantID = nil
         taskQueue.clear()
-        queuedClipboardSnippetsByTaskID.removeAll()
+        queuedReferencesByTaskID.removeAll()
         vlmTask?.cancel()
         vlmTask = nil
         translationTask?.cancel()
