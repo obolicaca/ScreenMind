@@ -90,8 +90,11 @@ public enum RecordingAspectPreset: String, CaseIterable, Sendable, Identifiable 
     case fullScreen
     case freeform
     case ratio16x9
+    case ratio9x16
     case ratio4x3
+    case ratio3x4
     case ratio1x1
+    case ratio21x9
 
     public var id: String { rawValue }
 
@@ -100,8 +103,11 @@ public enum RecordingAspectPreset: String, CaseIterable, Sendable, Identifiable 
         switch self {
         case .fullScreen, .freeform: nil
         case .ratio16x9: 16.0 / 9.0
+        case .ratio9x16: 9.0 / 16.0
         case .ratio4x3: 4.0 / 3.0
+        case .ratio3x4: 3.0 / 4.0
         case .ratio1x1: 1.0
+        case .ratio21x9: 21.0 / 9.0
         }
     }
 
@@ -110,8 +116,11 @@ public enum RecordingAspectPreset: String, CaseIterable, Sendable, Identifiable 
         case .fullScreen: L10n.text("全屏", "Full Screen", language: language)
         case .freeform: L10n.text("自由框选", "Freeform", language: language)
         case .ratio16x9: "16:9"
+        case .ratio9x16: "9:16"
         case .ratio4x3: "4:3"
+        case .ratio3x4: "3:4"
         case .ratio1x1: "1:1"
+        case .ratio21x9: "21:9"
         }
     }
 }

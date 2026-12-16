@@ -73,15 +73,15 @@ final class RecordingSetupState: ObservableObject {
             return
         }
         if let ratio = preset.aspectRatio {
-            let maxW = activeDisplayFrame.width * 0.70
-            let maxH = activeDisplayFrame.height * 0.68
+            let maxW = activeDisplayFrame.width * 0.72
+            let maxH = activeDisplayFrame.height * 0.74
             var w = maxW
             var h = w / ratio
             if h > maxH {
                 h = maxH
                 w = h * ratio
             }
-            w = max(240, w.rounded())
+            w = max(180, w.rounded())
             h = max(180, h.rounded())
             selectionAppKitRect = CGRect(
                 x: (activeDisplayFrame.midX - w / 2.0).rounded(),
@@ -251,7 +251,7 @@ final class RecordingSetupOverlayController {
         hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 700, height: 84),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 82),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -281,8 +281,8 @@ final class RecordingSetupOverlayController {
     private func repositionToolbar(for state: RecordingSetupState) {
         guard let panel = toolbarPanel, let contentView = panel.contentView else { return }
         let fitting = contentView.fittingSize
-        let width = max(620, min(840, fitting.width))
-        let height = max(78, fitting.height)
+        let width = max(480, min(660, fitting.width.rounded(.up)))
+        let height = max(76, fitting.height.rounded(.up))
         let screenFrame = state.activeDisplayFrame
 
         let targetX: CGFloat
@@ -657,33 +657,35 @@ private struct RecordingSetupToolbarView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            // Row 1: Aspect mode presets + live pixel size
-            HStack(spacing: 5) {
+            // Row 1: Aspect mode presets + live pixel size (tight fit, zero excess whitespace)
+            HStack(spacing: 4) {
                 ForEach(RecordingAspectPreset.allCases) { preset in
                     let active = state.aspectPreset == preset
                     Button {
                         onPresetChanged(preset)
                     } label: {
                         Text(preset.localizedTitle(for: lang))
-                            .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                            .font(.system(size: 11.2, weight: active ? .semibold : .medium))
                             .foregroundStyle(active ? Color.white : Color(hex: palette.textPrimaryHex))
-                            .padding(.horizontal, 9)
+                            .padding(.horizontal, 8)
                             .frame(height: 24)
                             .background(active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .buttonStyle(.plain)
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 10)
 
                 Text(state.pixelDimensionsText + " px")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .font(.system(size: 10.8, weight: .medium, design: .monospaced))
                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 7)
                     .frame(height: 24)
                     .background(Color(hex: palette.bgCanvasHex))
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             Divider()
@@ -796,8 +798,9 @@ private struct RecordingSetupToolbarView: View {
                 .darkTooltip(L10n.text("开始录制选定区域 (回车)", "Start recording (Return)", language: lang), edge: .top, alignment: .trailing)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .fixedSize(horizontal: true, vertical: true)
         .background(Color(hex: palette.bgWindowHex))
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
