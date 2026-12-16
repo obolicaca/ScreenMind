@@ -131,12 +131,16 @@ final class ActiveWindowAIViewModel: ObservableObject {
     @Published var quickPrompts: [AIPromptTemplate] = []
     @Published var messages: [ChatDisplayMessage] = []
     @Published var inputText: String = ""
+    @Published var inputFocusTrigger: Int = 0
+    @Published var taskQueue = AITaskQueue()
     @Published var isStreaming: Bool = false
     @Published var statusHint: String?
     @Published var pendingApproval: PendingMCPApproval?
 
     let voiceSession = VoiceInputSession()
     private var streamTask: Task<Void, Never>?
+    private var turnGeneration: UInt64 = 0
+    private var activeAssistantID: UUID?
 
     var onClose: (() -> Void)?
     var onExpandToSplit: ((CapturedImageAsset, OCRResult?, [ChatDisplayMessage]) -> Void)?
@@ -148,6 +152,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
 
     func load(asset: CapturedImageAsset, ocrResult: OCRResult?, sourceAppName: String) {
         voiceSession.cancel()
+        taskQueue.clear()
         stopStreaming()
         self.asset = asset
         self.pngData = asset.pngData()
@@ -167,8 +172,11 @@ final class ActiveWindowAIViewModel: ObservableObject {
     }
 
     func sendQuickPrompt(_ prompt: AIPromptTemplate) {
-        inputText = prompt.promptBody
-        sendCurrentInput()
+        if isStreaming {
+            taskQueue.enqueue(prompt: prompt.promptBody)
+        } else {
+            runTurn(prompt: prompt.promptBody)
+        }
     }
 
     func toggleVoiceInput() {
@@ -185,7 +193,8 @@ final class ActiveWindowAIViewModel: ObservableObject {
             onFinalCommit: { [weak self] merged, shouldAutoSend in
                 guard let self else { return }
                 self.inputText = merged
-                if shouldAutoSend && !self.isStreaming {
+                self.inputFocusTrigger &+= 1
+                if shouldAutoSend {
                     self.sendCurrentInput()
                 }
             },
@@ -200,7 +209,52 @@ final class ActiveWindowAIViewModel: ObservableObject {
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         inputText = ""
-        runTurn(prompt: trimmed)
+        if isStreaming {
+            taskQueue.enqueue(prompt: trimmed)
+        } else {
+            runTurn(prompt: trimmed)
+        }
+    }
+
+    func steerQueuedTask(id: UUID) {
+        guard let task = taskQueue.steer(id: id) else { return }
+        let wasStreaming = isStreaming
+        if wasStreaming {
+            freezeActiveAssistant(fallbackText: "（已被引导指令切入）")
+            turnGeneration &+= 1
+            streamTask?.cancel()
+            streamTask = nil
+            cancelPendingApproval()
+            isStreaming = false
+            statusHint = nil
+        }
+        runTurn(prompt: task.prompt, isSteering: wasStreaming)
+    }
+
+    func editQueuedTask(id: UUID) {
+        guard let task = taskQueue.remove(id: id) else { return }
+        let existing = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
+        inputText = existing.isEmpty ? task.prompt : "\(inputText)\n\(task.prompt)"
+        inputFocusTrigger &+= 1
+    }
+
+    func removeQueuedTask(id: UUID) {
+        _ = taskQueue.remove(id: id)
+    }
+
+    func clearQueuedTasks() {
+        taskQueue.clear()
+    }
+
+    private func freezeActiveAssistant(fallbackText: String) {
+        guard let activeAssistantID else { return }
+        mutateAssistant(id: activeAssistantID) { msg in
+            msg.isStreaming = false
+            if msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                msg.content = fallbackText
+            }
+        }
+        self.activeAssistantID = nil
     }
 
     func cancelPendingApproval() {
@@ -210,9 +264,11 @@ final class ActiveWindowAIViewModel: ObservableObject {
     }
 
     func stopStreaming() {
+        turnGeneration &+= 1
         streamTask?.cancel()
         streamTask = nil
         cancelPendingApproval()
+        freezeActiveAssistant(fallbackText: "（已停止生成）")
         isStreaming = false
         statusHint = nil
     }
@@ -220,6 +276,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
     func expandToSplitWindow() {
         guard let asset else { return }
         voiceSession.cancel()
+        taskQueue.clear()
         stopStreaming()
         let finalized = messages.map { msg -> ChatDisplayMessage in
             var copy = msg
@@ -240,7 +297,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
         )
     }
 
-    private func runTurn(prompt: String) {
+    private func runTurn(prompt: String, isSteering: Bool = false) {
+        turnGeneration &+= 1
+        let runGen = turnGeneration
         streamTask?.cancel()
         cancelPendingApproval()
 
@@ -258,17 +317,26 @@ final class ActiveWindowAIViewModel: ObservableObject {
                     errorMessage: "请先在「偏好设置 → 大模型」配置默认模型、Base URL 与 Keychain API Key。"
                 )
             )
+            isStreaming = false
+            statusHint = nil
             updateAdaptiveHeight()
             return
         }
 
         let assistantID = UUID()
+        activeAssistantID = assistantID
         messages.append(ChatDisplayMessage(id: assistantID, role: .assistant, content: "", isStreaming: true))
         updateAdaptiveHeight()
 
-        let history: [AIMessage] = messages
+        var history: [AIMessage] = messages
             .filter { $0.id != assistantID && ($0.role == .user || $0.role == .assistant) && !$0.content.isEmpty }
             .map { AIMessage(role: $0.role, content: $0.content) }
+        if isSteering, let lastIdx = history.indices.last, history[lastIdx].role == .user {
+            history[lastIdx] = AIMessage(
+                role: .user,
+                content: "【用户实时引导插话】请优先响应以下最新指令：\n\(prompt)"
+            )
+        }
 
         let config = AIProviderConfig(kind: providerKind, baseURL: baseURL, modelName: model)
         let context = AgentContextInput(
@@ -283,12 +351,13 @@ final class ActiveWindowAIViewModel: ObservableObject {
         )
 
         isStreaming = true
-        statusHint = "正在分析「\(sourceAppName)」画面…"
+        statusHint = isSteering ? "已切入引导指令，正在响应…" : "正在分析「\(sourceAppName)」画面…"
 
         streamTask = Task { [weak self] in
             guard let self else { return }
 
             for serverName in context.enabledMCPServers {
+                guard self.turnGeneration == runGen else { return }
                 let state = await self.coordinator.aiService.mcpManager.connectionState(for: serverName)
                 if case .connected = state { continue }
                 do {
@@ -297,6 +366,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
                     AppLogger.ai.warning("Auto-connect MCP server \(serverName, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
+            guard self.turnGeneration == runGen else { return }
 
             let gate: ToolApprovalGate = { [weak self] req in
                 guard let self else { return false }
@@ -312,6 +382,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
                 )
                 for try await event in stream {
                     try Task.checkCancellation()
+                    guard self.turnGeneration == runGen else { return }
                     switch event {
                     case let .webSearchStart(_, backend):
                         self.statusHint = "正在通过 \(backend.displayName) 检索…"
@@ -359,19 +430,29 @@ final class ActiveWindowAIViewModel: ObservableObject {
                         break
                     }
                 }
+                guard self.turnGeneration == runGen else { return }
                 self.mutateAssistant(id: assistantID) { $0.isStreaming = false }
-                self.isStreaming = false
-                self.statusHint = nil
+                self.activeAssistantID = nil
                 self.updateAdaptiveHeight()
+                if let next = self.taskQueue.dequeueNext() {
+                    self.runTurn(prompt: next.prompt)
+                } else {
+                    self.isStreaming = false
+                    self.statusHint = nil
+                }
             } catch is CancellationError {
+                guard self.turnGeneration == runGen else { return }
                 self.mutateAssistant(id: assistantID) { $0.isStreaming = false }
+                self.activeAssistantID = nil
                 self.isStreaming = false
                 self.statusHint = nil
             } catch {
+                guard self.turnGeneration == runGen else { return }
                 self.mutateAssistant(id: assistantID) { msg in
                     msg.isStreaming = false
                     msg.errorMessage = error.localizedDescription
                 }
+                self.activeAssistantID = nil
                 self.isStreaming = false
                 self.statusHint = nil
                 self.updateAdaptiveHeight()
@@ -509,7 +590,6 @@ private struct ActiveWindowAIPanelView: View {
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                .disabled(viewModel.isStreaming)
                             }
                         }
                     }
@@ -561,86 +641,136 @@ private struct ActiveWindowAIPanelView: View {
 
             Divider()
 
+            let hasInput = !viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
             VStack(spacing: 0) {
-                VoiceErrorNoticeView(
-                    session: viewModel.voiceSession,
+                QueuedTasksTrayView(
+                    queue: viewModel.taskQueue,
+                    isStreaming: viewModel.isStreaming,
                     palette: palette,
                     language: language,
-                    onOpenSettings: { tab in
-                        coordinator.openSettings(tab: tab)
-                    }
+                    onSteer: { id in viewModel.steerQueuedTask(id: id) },
+                    onEdit: { id in viewModel.editQueuedTask(id: id) },
+                    onRemove: { id in viewModel.removeQueuedTask(id: id) },
+                    onClearAll: { viewModel.clearQueuedTasks() }
                 )
+                .padding(.top, viewModel.taskQueue.isEmpty ? 0 : 6)
 
-                HStack(alignment: .bottom, spacing: 7) {
-                    Button {
-                        viewModel.copyLatestAnswer()
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                            .frame(width: 24, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                    .darkTooltip("复制最新回答", edge: .top)
-                    .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
+                VStack(alignment: .leading, spacing: 5) {
+                    VoiceErrorNoticeView(
+                        session: viewModel.voiceSession,
+                        palette: palette,
+                        language: language,
+                        onOpenSettings: { tab in
+                            coordinator.openSettings(tab: tab)
+                        }
+                    )
 
                     ComposerMultilineTextView(
                         text: $viewModel.inputText,
-                        placeholder: L10n.text("针对当前窗口继续提问…（回车发送，⌘/⇧+回车换行）", "Ask about this window… (Return to send, ⌘/⇧+Return for newline)", language: language),
+                        placeholder: viewModel.isStreaming
+                            ? L10n.text("输入下一条指令…（回车排队，⌘/⇧+回车换行）", "Queue follow-up… (Return to queue, ⌘/⇧+Return for newline)", language: language)
+                            : L10n.text("针对当前窗口继续提问…（回车发送，⌘/⇧+回车换行）", "Ask about this window… (Return to send, ⌘/⇧+Return for newline)", language: language),
                         fontSize: 12.5,
                         minHeight: 24,
                         maxHeight: 92,
                         palette: palette,
-                        focusTrigger: 0,
+                        focusTrigger: viewModel.inputFocusTrigger,
                         onSubmit: {
-                            if !viewModel.isStreaming {
-                                viewModel.sendCurrentInput()
-                            }
-                        }
-                    )
-
-                    VoiceMicButton(
-                        session: viewModel.voiceSession,
-                        palette: palette,
-                        language: language,
-                        buttonSize: 26,
-                        isDisabled: false,
-                        onToggle: {
-                            viewModel.toggleVoiceInput()
-                        }
-                    )
-
-                    if viewModel.isStreaming {
-                        Button {
-                            viewModel.stopStreaming()
-                        } label: {
-                            Image(systemName: "stop.fill")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
-                                .background(Color(hex: palette.statusDangerHex))
-                                .clipShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .darkTooltip("停止生成", edge: .top)
-                    } else {
-                        Button {
                             viewModel.sendCurrentInput()
+                        }
+                    )
+                    .padding(.horizontal, 10)
+                    .padding(.top, 7)
+
+                    HStack(spacing: 6) {
+                        Button {
+                            viewModel.copyLatestAnswer()
                         } label: {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 26, height: 26)
-                                .background(Color(hex: palette.accentPrimaryHex))
-                                .clipShape(Circle())
+                            HStack(spacing: 4) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                Text(L10n.text("复制回答", "Copy", language: language))
+                                    .font(.system(size: 10.6, weight: .medium))
+                            }
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .padding(.horizontal, 8)
+                            .frame(height: 24)
+                            .background(Color(hex: palette.bgCanvasHex))
+                            .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
-                        .disabled(viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .darkTooltip("发送提问 (↵，⌘/⇧+↵ 换行)", edge: .top)
+                        .darkTooltip("复制最新回答", edge: .top)
+                        .disabled(viewModel.messages.last(where: { $0.role == .assistant }) == nil)
+
+                        Spacer(minLength: 4)
+
+                        VoiceMicButton(
+                            session: viewModel.voiceSession,
+                            palette: palette,
+                            language: language,
+                            buttonSize: 26,
+                            isDisabled: false,
+                            onToggle: {
+                                viewModel.toggleVoiceInput()
+                            }
+                        )
+
+                        if viewModel.isStreaming {
+                            Button {
+                                viewModel.stopStreaming()
+                            } label: {
+                                Image(systemName: "stop.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(hasInput ? Color(hex: palette.statusDangerHex) : .white)
+                                    .frame(width: 26, height: 26)
+                                    .background(
+                                        hasInput
+                                            ? Color(hex: palette.statusDangerHex).opacity(0.12)
+                                            : Color(hex: palette.statusDangerHex)
+                                    )
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .darkTooltip("停止生成（保留队列）", edge: .top)
+
+                            if hasInput {
+                                Button {
+                                    viewModel.sendCurrentInput()
+                                } label: {
+                                    Image(systemName: "text.badge.plus")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 26, height: 26)
+                                        .background(Color(hex: palette.accentPrimaryHex))
+                                        .clipShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .darkTooltip("加入排队 (↵)", edge: .top)
+                            }
+                        } else {
+                            Button {
+                                viewModel.sendCurrentInput()
+                            } label: {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 26, height: 26)
+                                    .background(
+                                        hasInput
+                                            ? Color(hex: palette.accentPrimaryHex)
+                                            : Color(hex: palette.textSecondaryHex).opacity(0.35)
+                                    )
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!hasInput)
+                            .darkTooltip("发送提问 (↵，⌘/⇧+↵ 换行)", edge: .top)
+                        }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 8)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
             }
             .background(Color(hex: palette.bgWindowHex))
             .onKeyPress(.escape) {

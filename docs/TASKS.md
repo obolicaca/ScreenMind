@@ -129,7 +129,8 @@
   - [x] **实机体验反馈迭代（`c039b19`）**：OCR 左栏新增直达超级剪贴板入口图标、截图 OCR 默认展开原图对照抽屉（上图下文）、双栏顶栏右侧新增 `[◫]`（`⌘I`）右栏展开/收起按钮、落地 `zh-Hans`/`en` 本地化资源包与 `LocalizedOCRTextView` 中英双语右键菜单（设置页外观主题新增简体中文/English 实时切换），并修复旧版翻译目标语种（如 `"英文"`→`"English"`）导致下拉框空白的问题
   - [x] **AI 模型选择器微调**：修复双栏 AI 顶栏与设置页模型下拉按钮双箭头问题，升级为共享可搜索弹窗 `ModelSelectorPopoverView`（自动聚焦搜索框、多关键词/首字母模糊排序高亮、前缀分组浏览、Vision/Reasoning 能力微标、键盘 `↑↓`/`↵`/`Esc` 防 IME 劫持导航与自定义模型一键选用）与 `AIModelSearchFilter` 单测
   - [x] **双引擎 AI 语音输入、极简按钮态与多行快捷键输入框**：在 `AIEngine/Voice/` 落地 Apple 原生实时语音识别（`SFSpeechRecognizer` 端侧离线优先）+ 云端 Whisper `/audio/transcriptions` 双引擎、静音自动停止、麦克风选择与实时试麦；在双栏 AI 与 `⌥⌘A` 抓窗口发送键旁采用无额外顶部语音条的极简圆形按钮（录音态红圆白波纹，点击即停）与 `ComposerMultilineTextView`（回车发送、`⌘+回车` / `⇧+回车` / `⌥+回车` 换行且不劫持中文 IME）；新增独立「语音输入」设置页及系统权限页「语音识别」状态联动
-  - [x] 全套 `./scripts/test.sh` **116/116 通过（26 Suites）**，构建并使用 `ScreenMind Local Dev` 稳定证书签名 Release 版 `.output/ScreenMind.app`，完成实机启动冒烟与文档同步
+  - [x] **AI 输入框双层重构 + 任务排队与实时引导插队**：将剪贴板引用升级为输入框底栏统一胶囊，解放上方全宽多行输入区；落地 `AITaskQueue` 与 Codex/Antigravity 风格贴顶排队托盘 `QueuedTasksTrayView`，支持流式生成中按回车/快捷指令继续排队、自动顺序消化，并支持一键「↳ 引导」立即暂停当前流并切入插队指令、撤回编辑与移除队列（双栏 AI 与 `⌥⌘A` 抓窗口悬浮窗双端统一）
+  - [x] 全套 `./scripts/test.sh` **119/119 通过（27 Suites）**，构建并使用 `ScreenMind Local Dev` 稳定证书签名 Release 版 `.output/ScreenMind.app`，完成实机启动冒烟与文档同步
 
 ---
 

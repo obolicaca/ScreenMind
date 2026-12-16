@@ -35,7 +35,7 @@ ScreenMind/
 │   │   ├── Overlay/                 # 全屏多屏选区覆盖层、放大镜、双层悬浮工具条与调色板
 │   │   ├── Pin/                     # 无边框桌面贴图（Pin）、Space 原地标注与 5 组右键菜单
 │   │   ├── Settings/                # 分模块设置子页（大模型 / MCP 扩展 / 搜索与联网 / 语音输入 / 剪贴板与隐私）
-│   │   ├── Shared/                  # 跨页面共享 UI（NativeMarkdownView、ChatBubbleView、ModelSelectorPopoverView、ComposerMultilineTextView、VoiceComposerControls、FloatingDarkTooltip、ToastHUD、AnnotationCanvasInteractor）
+│   │   ├── Shared/                  # 跨页面共享 UI（NativeMarkdownView、ChatBubbleView、ModelSelectorPopoverView、ComposerMultilineTextView、QueuedTasksTrayView、VoiceComposerControls、FloatingDarkTooltip、ToastHUD、AnnotationCanvasInteractor）
 │   │   └── SuperClipboard/          # 超级剪贴板 480pt↔960pt 浮窗、Maccy 来源卡与多选 AI 联动（⇧⌘V）
 │   ├── ScreenMindCore/              # 跨模块共享：领域模型、主题 Token、中英本地化（AppLocalization）、几何数学与 UI 契约、日志、错误、权限、Keychain、全局热键、导出
 │   ├── ScreenMindStorage/           # 本地存储：SQLite3 WAL + FTS5（含剪贴板筛选与孤立媒体清扫）、Migrations/ 与媒体文件托管

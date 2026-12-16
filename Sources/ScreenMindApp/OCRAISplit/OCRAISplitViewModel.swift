@@ -197,9 +197,14 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var attachedClipboardSnippets: [ClipboardReferenceSnippet] = []
     @Published var recentClipboardItems: [ClipboardReferenceSnippet] = []
     @Published var quickPrompts: [AIPromptTemplate] = []
+    @Published var taskQueue = AITaskQueue()
     @Published var isStreamingChat: Bool = false
     @Published var activeStatusHint: String?
     @Published var pendingApproval: PendingMCPApproval?
+
+    var queuedClipboardSnippetsByTaskID: [UUID: [ClipboardReferenceSnippet]] = [:]
+    var chatTurnGeneration: UInt64 = 0
+    var activeStreamingAssistantID: UUID?
 
     // MARK: - Right Translation State
     @Published var translationEngine: TranslationEngineOption = .llmAccurate
@@ -468,7 +473,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
                 guard let self else { return }
                 self.composerText = merged
                 self.composerFocusTrigger &+= 1
-                if shouldAutoSend && !self.isStreamingChat {
+                if shouldAutoSend {
                     self.sendCurrentComposerMessage()
                 }
             },
@@ -480,8 +485,12 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
 
     func stopAllTasks() {
         voiceSession.cancel()
+        chatTurnGeneration &+= 1
         chatTask?.cancel()
         chatTask = nil
+        activeStreamingAssistantID = nil
+        taskQueue.clear()
+        queuedClipboardSnippetsByTaskID.removeAll()
         vlmTask?.cancel()
         vlmTask = nil
         translationTask?.cancel()

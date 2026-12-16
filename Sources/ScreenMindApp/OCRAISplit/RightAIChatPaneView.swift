@@ -84,12 +84,13 @@ struct RightAIChatPaneView: View {
                     ForEach(viewModel.quickPrompts.prefix(4)) { prompt in
                         toolbarIconButton(
                             symbol: prompt.icon,
-                            tooltip: "快捷指令：\(prompt.name)",
+                            tooltip: viewModel.isStreamingChat
+                                ? "快捷指令：\(prompt.name)（点击加入排队）"
+                                : "快捷指令：\(prompt.name)",
                             active: false
                         ) {
                             viewModel.sendQuickPrompt(prompt)
                         }
-                        .disabled(viewModel.isStreamingChat)
                     }
 
                     toolbarIconButton(
@@ -399,138 +400,223 @@ struct RightAIChatPaneView: View {
         .padding(4)
     }
 
-    // MARK: - Bottom Composer Card
+    // MARK: - Bottom Composer Card (Docked Queue Tray + 2-Tier Modern Input Card)
 
     private var composerCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            VoiceErrorNoticeView(
-                session: viewModel.voiceSession,
+        let hasText = !viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return VStack(spacing: 0) {
+            QueuedTasksTrayView(
+                queue: viewModel.taskQueue,
+                isStreaming: viewModel.isStreamingChat,
                 palette: palette,
                 language: language,
-                onOpenSettings: { tab in
-                    viewModel.openInlineSettings(tab: tab)
-                }
+                onSteer: { id in viewModel.steerQueuedTask(id: id) },
+                onEdit: { id in viewModel.editQueuedTask(id: id) },
+                onRemove: { id in viewModel.removeQueuedTask(id: id) },
+                onClearAll: { viewModel.clearQueuedTasks() }
             )
 
-            if !viewModel.attachedClipboardSnippets.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(viewModel.attachedClipboardSnippets) { snippet in
-                            HStack(spacing: 4) {
-                                Image(systemName: "clipboard").font(.system(size: 10))
-                                Text("\(snippet.sourceAppName): \(String(snippet.previewText.prefix(20)))")
-                                    .font(.system(size: 10.8))
-                                    .lineLimit(1)
-                                Button {
-                                    viewModel.removeClipboardSnippet(snippet.id)
-                                } label: {
-                                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+            VStack(alignment: .leading, spacing: 6) {
+                VoiceErrorNoticeView(
+                    session: viewModel.voiceSession,
+                    palette: palette,
+                    language: language,
+                    onOpenSettings: { tab in
+                        viewModel.openInlineSettings(tab: tab)
+                    }
+                )
+
+                if !viewModel.attachedClipboardSnippets.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(viewModel.attachedClipboardSnippets) { snippet in
+                                HStack(spacing: 4) {
+                                    Image(systemName: "clipboard").font(.system(size: 10))
+                                    Text("\(snippet.sourceAppName): \(String(snippet.previewText.prefix(20)))")
+                                        .font(.system(size: 10.8))
+                                        .lineLimit(1)
+                                    Button {
+                                        viewModel.removeClipboardSnippet(snippet.id)
+                                    } label: {
+                                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
+                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Color(hex: palette.accentSoftHex))
+                                .clipShape(Capsule())
                             }
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color(hex: palette.accentSoftHex))
-                            .clipShape(Capsule())
                         }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 7)
-                }
-            }
-
-            HStack(alignment: .bottom, spacing: 8) {
-                Button {
-                    Task { await viewModel.refreshRecentClipboardItems() }
-                    showClipboardPopover.toggle()
-                } label: {
-                    Image(systemName: "clipboard")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(
-                            showClipboardPopover
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
-                        )
-                        .frame(width: 26, height: 26)
-                        .background(showClipboardPopover ? Color(hex: palette.accentSoftHex) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .darkTooltip("引用剪贴板历史（最近 5 条）", edge: .top)
-                .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                    RightAIChatClipboardPopover(viewModel: viewModel, palette: palette) {
-                        showClipboardPopover = false
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
                     }
                 }
 
+                // Tier 1: Full-width multi-line composer
                 ComposerMultilineTextView(
                     text: $viewModel.composerText,
-                    placeholder: L10n.text("基于左侧原文继续追问…（回车发送，⌘/⇧+回车换行）", "Ask about the OCR content… (Return to send, ⌘/⇧+Return for newline)", language: language),
+                    placeholder: viewModel.isStreamingChat
+                        ? L10n.text("继续输入下一条指令…（回车加入排队，⌘/⇧+回车换行）", "Queue another instruction… (Return to queue, ⌘/⇧+Return for newline)", language: language)
+                        : L10n.text("基于左侧原文继续追问…（回车发送，⌘/⇧+回车换行）", "Ask about the OCR content… (Return to send, ⌘/⇧+Return for newline)", language: language),
                     fontSize: 12.8,
-                    minHeight: 26,
+                    minHeight: 28,
                     maxHeight: 112,
                     palette: palette,
                     focusTrigger: viewModel.composerFocusTrigger,
                     onSubmit: {
-                        if !viewModel.isStreamingChat {
-                            viewModel.sendCurrentComposerMessage()
+                        viewModel.sendCurrentComposerMessage()
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, viewModel.attachedClipboardSnippets.isEmpty ? 8 : 2)
+
+                // Tier 2: Clean bottom action bar (Clipboard pill left | Hint | Mic + Stop/Queue/Send right)
+                HStack(spacing: 7) {
+                    Button {
+                        Task { await viewModel.refreshRecentClipboardItems() }
+                        showClipboardPopover.toggle()
+                    } label: {
+                        HStack(spacing: 4.5) {
+                            Image(systemName: "clipboard")
+                                .font(.system(size: 11.5, weight: .medium))
+                            Text(
+                                viewModel.attachedClipboardSnippets.isEmpty
+                                    ? L10n.text("剪贴板", "Clipboard", language: language)
+                                    : L10n.text("剪贴板 · \(viewModel.attachedClipboardSnippets.count)", "Clips · \(viewModel.attachedClipboardSnippets.count)", language: language)
+                            )
+                            .font(.system(size: 11.2, weight: .medium))
+                        }
+                        .foregroundStyle(
+                            (showClipboardPopover || !viewModel.attachedClipboardSnippets.isEmpty)
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textSecondaryHex)
+                        )
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(
+                            (showClipboardPopover || !viewModel.attachedClipboardSnippets.isEmpty)
+                                ? Color(hex: palette.accentSoftHex)
+                                : Color(hex: palette.bgCanvasHex)
+                        )
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    (showClipboardPopover || !viewModel.attachedClipboardSnippets.isEmpty)
+                                        ? Color(hex: palette.accentPrimaryHex).opacity(0.28)
+                                        : Color.black.opacity(0.07),
+                                    lineWidth: 1
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .darkTooltip(L10n.text("引用剪贴板历史（最近 5 条）", "Attach recent clipboard items", language: language), edge: .top)
+                    .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                        RightAIChatClipboardPopover(viewModel: viewModel, palette: palette) {
+                            showClipboardPopover = false
                         }
                     }
-                )
 
-                VoiceMicButton(
-                    session: viewModel.voiceSession,
-                    palette: palette,
-                    language: language,
-                    buttonSize: 28,
-                    isDisabled: false,
-                    onToggle: {
-                        viewModel.toggleVoiceInput()
+                    if viewModel.isStreamingChat {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color(hex: palette.accentPrimaryHex))
+                                .frame(width: 5, height: 5)
+                            Text(L10n.text("回车可排队", "Return to queue", language: language))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.8))
+                        }
+                    } else {
+                        Text(L10n.text("⌘/⇧+↵ 换行", "⌘/⇧+↵ Newline", language: language))
+                            .font(.system(size: 10.2))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.62))
                     }
-                )
 
-                if viewModel.isStreamingChat {
-                    Button {
-                        viewModel.stopStreamingChat()
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(Color(hex: palette.statusDangerHex))
-                            .clipShape(Circle())
+                    Spacer(minLength: 4)
+
+                    VoiceMicButton(
+                        session: viewModel.voiceSession,
+                        palette: palette,
+                        language: language,
+                        buttonSize: 28,
+                        isDisabled: false,
+                        onToggle: {
+                            viewModel.toggleVoiceInput()
+                        }
+                    )
+
+                    if viewModel.isStreamingChat {
+                        Button {
+                            viewModel.stopStreamingChat()
+                        } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(hasText ? Color(hex: palette.statusDangerHex) : .white)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    hasText
+                                        ? Color(hex: palette.statusDangerHex).opacity(0.12)
+                                        : Color(hex: palette.statusDangerHex)
+                                )
+                                .clipShape(Circle())
+                                .overlay(
+                                    Circle()
+                                        .stroke(
+                                            hasText ? Color(hex: palette.statusDangerHex).opacity(0.32) : Color.clear,
+                                            lineWidth: 1
+                                        )
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(L10n.text("停止当前生成（保留排队任务）", "Stop current reply (keeps queue)", language: language), edge: .top)
+
+                        if hasText {
+                            Button {
+                                viewModel.sendCurrentComposerMessage()
+                            } label: {
+                                Image(systemName: "text.badge.plus")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 28, height: 28)
+                                    .background(Color(hex: palette.accentPrimaryHex))
+                                    .clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .darkTooltip(L10n.text("加入待执行队列 (↵)", "Add to task queue (↵)", language: language), edge: .top)
+                        }
+                    } else {
+                        Button {
+                            viewModel.sendCurrentComposerMessage()
+                        } label: {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    hasText
+                                        ? Color(hex: palette.accentPrimaryHex)
+                                        : Color(hex: palette.textSecondaryHex).opacity(0.35)
+                                )
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!hasText)
+                        .darkTooltip(L10n.text("发送追问 (↵，⌘/⇧+↵ 换行)", "Send (↵, ⌘/⇧+↵ for newline)", language: language), edge: .top)
                     }
-                    .buttonStyle(.plain)
-                    .darkTooltip("停止生成", edge: .top)
-                } else {
-                    Button {
-                        viewModel.sendCurrentComposerMessage()
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    ? Color(hex: palette.textSecondaryHex).opacity(0.35)
-                                    : Color(hex: palette.accentPrimaryHex)
-                            )
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .darkTooltip("发送追问 (↵，⌘/⇧+↵ 换行)", edge: .top)
                 }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .background(Color(hex: palette.bgWindowHex))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(Color.black.opacity(0.09), lineWidth: 1)
+            )
         }
-        .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.09), lineWidth: 1)
-        )
+        .animation(.easeInOut(duration: 0.16), value: viewModel.taskQueue.count)
     }
 }
