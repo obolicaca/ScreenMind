@@ -1,6 +1,6 @@
 # Ticket 05: 阶段三 1:1 等宽录屏回放剪辑与 GIF/视频导出工作台
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-05-screen-recording/spec.md
 Blocked by: 01, 03
 
