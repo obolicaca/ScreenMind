@@ -18,6 +18,10 @@ struct LeftOCRWorkbenchView: View {
         settingsStore.settings.theme.palette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             leftToolbar
@@ -173,13 +177,21 @@ struct LeftOCRWorkbenchView: View {
                     }
                     toolbarIconButton(
                         symbol: "square.and.arrow.down",
-                        tooltip: "导出文本 (.md / .txt，支持默认路径与路径窗口)",
+                        tooltip: L10n.text("导出文本 (.md / .txt，支持默认路径与路径窗口)", "Export Text (.md / .txt)", language: lang),
                         active: showExportPopover
                     ) {
                         showExportPopover.toggle()
                     }
                     .popover(isPresented: $showExportPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                         exportOptionsPopover
+                    }
+
+                    toolbarIconButton(
+                        symbol: "clipboard",
+                        tooltip: L10n.text("打开超级剪贴板 (⇧⌘V)", "Open Super Clipboard (⇧⌘V)", language: lang),
+                        active: false
+                    ) {
+                        viewModel.onRequestOpenSuperClipboard?()
                     }
                 }
                 .padding(.vertical, 2)
@@ -510,8 +522,14 @@ struct LeftOCRWorkbenchView: View {
                         fontSize: viewModel.fontSize,
                         isMonospace: false,
                         palette: palette,
+                        language: lang,
                         findQuery: viewModel.showFindDrawer ? viewModel.findQuery : "",
-                        activeMatchIndex: viewModel.activeFindMatchIndex
+                        activeMatchIndex: viewModel.activeFindMatchIndex,
+                        onMergeLineBreaks: { viewModel.toggleMergeLineBreaks() },
+                        onCleanWhitespace: { viewModel.cleanExtraWhitespace() },
+                        onSpeakText: { viewModel.toggleSpeakLeftOCR() },
+                        onSendToTranslation: { viewModel.sendToRightTranslation() },
+                        onSendToAI: { viewModel.sendToRightAIChat() }
                     )
 
                 case .code:
@@ -521,8 +539,14 @@ struct LeftOCRWorkbenchView: View {
                         fontSize: viewModel.fontSize,
                         isMonospace: true,
                         palette: palette,
+                        language: lang,
                         findQuery: viewModel.showFindDrawer ? viewModel.findQuery : "",
-                        activeMatchIndex: viewModel.activeFindMatchIndex
+                        activeMatchIndex: viewModel.activeFindMatchIndex,
+                        onMergeLineBreaks: { viewModel.toggleMergeLineBreaks() },
+                        onCleanWhitespace: { viewModel.cleanExtraWhitespace() },
+                        onSpeakText: { viewModel.toggleSpeakLeftOCR() },
+                        onSendToTranslation: { viewModel.sendToRightTranslation() },
+                        onSendToAI: { viewModel.sendToRightAIChat() }
                     )
                     .background(Color(hex: palette.bgCanvasHex).opacity(0.42))
 

@@ -246,6 +246,10 @@ private struct SuperClipboardRootView: View {
         settingsStore.settings.theme.palette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             unifiedTitlebar
@@ -269,7 +273,7 @@ private struct SuperClipboardRootView: View {
             // Reserve 72pt for native macOS traffic lights
             Spacer().frame(width: 72)
 
-            Text("超级剪贴板")
+            Text(L10n.text("超级剪贴板", "Super Clipboard", language: lang))
                 .font(.system(size: 13.2, weight: .semibold))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
 
@@ -281,7 +285,7 @@ private struct SuperClipboardRootView: View {
                     Circle()
                         .fill(Color(hex: palette.statusSuccessHex))
                         .frame(width: 6, height: 6)
-                    Text("隐私保护")
+                    Text(L10n.text("隐私保护", "Privacy Guard", language: lang))
                         .font(.system(size: 10.6, weight: .medium))
                         .foregroundStyle(Color(hex: palette.statusSuccessHex))
                 }

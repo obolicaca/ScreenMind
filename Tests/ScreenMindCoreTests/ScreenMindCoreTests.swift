@@ -202,4 +202,60 @@ struct ScreenMindCoreTests {
         #expect(plain.horizontallyResizable == false)
         #expect(plain.containerSize.width == 460)
     }
+
+    @Test("SplitPaneLayoutMath right-pane collapse keeps left anchor steady and re-expands safely within screen")
+    func splitPaneRightCollapseAndExpandGeometry() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let expanded = CGRect(x: 180, y: 100, width: 1080, height: 700)
+
+        let collapsed = SplitPaneLayoutMath.frameForRightPaneToggle(
+            currentFrame: expanded,
+            expanding: false,
+            splitRatio: 0.50,
+            savedExpandedWidth: 1080,
+            visibleScreenFrame: screen
+        )
+        #expect(collapsed.origin.x == 180)
+        #expect(collapsed.width == 538)
+        #expect(collapsed.height == 700)
+
+        let reExpanded = SplitPaneLayoutMath.frameForRightPaneToggle(
+            currentFrame: collapsed,
+            expanding: true,
+            splitRatio: 0.50,
+            savedExpandedWidth: 1080,
+            visibleScreenFrame: screen
+        )
+        #expect(reExpanded.origin.x == 180)
+        #expect(reExpanded.width == 1080)
+
+        // Near right edge clamps back inside visible screen frame
+        let nearRightCollapsed = CGRect(x: 860, y: 100, width: 538, height: 700)
+        let clampedExpanded = SplitPaneLayoutMath.frameForRightPaneToggle(
+            currentFrame: nearRightCollapsed,
+            expanding: true,
+            splitRatio: 0.50,
+            savedExpandedWidth: 1080,
+            visibleScreenFrame: screen
+        )
+        #expect(clampedExpanded.width == 1080)
+        #expect(clampedExpanded.maxX <= screen.maxX - SplitPaneLayoutMath.screenEdgeMargin)
+    }
+
+    @Test("AppLanguage defaults to Simplified Chinese, switches live via L10n, and normalizes legacy translation targets")
+    func localizationAndTranslationTargetNormalization() throws {
+        let settings = AppSettings()
+        #expect(settings.language == .zhHans)
+        #expect(L10n.text("识别结果", "OCR Result", language: .zhHans) == "识别结果")
+        #expect(L10n.text("识别结果", "OCR Result", language: .en) == "OCR Result")
+
+        let legacyJSON = Data("{\"theme\":\"citrus_frost\"}".utf8)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        #expect(decoded.language == .zhHans)
+
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("英文") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("English") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("日语") == "日本語")
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("未知语言") == "简体中文")
+    }
 }

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ScreenMind",
-    defaultLocalization: "en",
+    defaultLocalization: "zh-Hans",
     platforms: [
         .macOS(.v14)
     ],

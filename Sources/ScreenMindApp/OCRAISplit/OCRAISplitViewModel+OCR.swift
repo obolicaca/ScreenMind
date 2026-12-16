@@ -146,15 +146,21 @@ extension OCRAISplitViewModel {
     }
 
     func sendToRightTranslation() {
+        setRightPaneVisible(true)
         rightMode = .translation
         triggerTranslation()
     }
 
     func sendToRightAIChat() {
+        setRightPaneVisible(true)
         rightMode = .aiChat
         composerFocusTrigger += 1
         if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            composerText = "请帮我梳理并解释左侧这段内容的核心信息。"
+            composerText = L10n.text(
+                "请帮我梳理并解释左侧这段内容的核心信息。",
+                "Please summarize and explain the key information from the text on the left.",
+                language: settings.language
+            )
         }
     }
 

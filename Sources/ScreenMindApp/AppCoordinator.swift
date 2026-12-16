@@ -109,6 +109,7 @@ final class AppCoordinator: ObservableObject {
         }
 
         wirePinManagerCallbacks()
+        settingsStore.settings.language.syncSystemAppleLanguagesPreference()
         applyAppIconForCurrentTheme()
         refreshFrontmostApp()
     }
@@ -159,6 +160,16 @@ final class AppCoordinator: ObservableObject {
     func setTheme(_ theme: AppTheme) {
         settingsStore.settings.theme = theme
         applyAppIconForCurrentTheme()
+    }
+
+    func setLanguage(_ language: AppLanguage) {
+        settingsStore.settings.language = language
+        language.syncSystemAppleLanguagesPreference()
+        ToastHUD.shared.show(
+            L10n.text("已切换为简体中文界面", "Switched interface language to English", language: language),
+            systemImage: "globe",
+            palette: settingsStore.settings.theme.palette
+        )
     }
 
     func applyAppIconForCurrentTheme() {

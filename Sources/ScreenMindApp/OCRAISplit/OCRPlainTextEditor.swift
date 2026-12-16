@@ -5,15 +5,22 @@ import SwiftUI
 /// AppKit-backed editable text view for the Left OCR Workbench supporting:
 /// - exact text selection tracking (powers multi-engine selection search),
 /// - live `⌘F` find-in-page highlights and active match scrolling,
-/// - clean monospace code mode with horizontal scrolling and non-zero container sizing (`Bonus Bug 4`).
+/// - clean monospace code mode with horizontal scrolling and non-zero container sizing,
+/// - 100% localized Chinese/English right-click context menu synced to `AppLanguage` (Image 5).
 struct OCRPlainTextEditor: NSViewRepresentable {
     @Binding var text: String
     @Binding var selectedText: String
     var fontSize: CGFloat
     var isMonospace: Bool
     var palette: ThemePalette
+    var language: AppLanguage
     var findQuery: String
     var activeMatchIndex: Int
+    var onMergeLineBreaks: () -> Void = {}
+    var onCleanWhitespace: () -> Void = {}
+    var onSpeakText: () -> Void = {}
+    var onSendToTranslation: () -> Void = {}
+    var onSendToAI: () -> Void = {}
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -28,8 +35,10 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         scrollView.borderType = .noBorder
 
         let initialSpec = OCRTextContainerSpec.compute(viewportSize: scrollView.contentSize, isMonospace: isMonospace)
-        let textView = NSTextView(frame: NSRect(origin: .zero, size: initialSpec.minimumTextViewSize))
+        let textView = LocalizedOCRTextView(frame: NSRect(origin: .zero, size: initialSpec.minimumTextViewSize))
         textView.delegate = context.coordinator
+        textView.actionCoordinator = context.coordinator
+        textView.appLanguage = language
         textView.isEditable = true
         textView.isSelectable = true
         textView.isRichText = false
@@ -60,8 +69,10 @@ struct OCRPlainTextEditor: NSViewRepresentable {
 
     func updateNSView(_ scrollView: AutoSizingOCRScrollView, context: Context) {
         context.coordinator.parent = self
-        guard let textView = scrollView.documentView as? NSTextView else { return }
+        guard let textView = scrollView.documentView as? LocalizedOCRTextView else { return }
 
+        textView.appLanguage = language
+        textView.actionCoordinator = context.coordinator
         scrollView.isMonospaceMode = isMonospace
         scrollView.hasHorizontalScroller = isMonospace
         scrollView.syncTextContainerLayout()
@@ -140,6 +151,7 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: OCRPlainTextEditor
 
@@ -167,6 +179,110 @@ struct OCRPlainTextEditor: NSViewRepresentable {
                 parent.selectedText = ""
             }
         }
+
+        @objc func handleMergeLineBreaks() { parent.onMergeLineBreaks() }
+        @objc func handleCleanWhitespace() { parent.onCleanWhitespace() }
+        @objc func handleSpeakText() { parent.onSpeakText() }
+        @objc func handleSendToTranslation() { parent.onSendToTranslation() }
+        @objc func handleSendToAI() { parent.onSendToAI() }
+    }
+}
+
+/// Custom `NSTextView` replacing macOS's verbose English default context menu with a crisp,
+/// 100% localized Simplified Chinese / English menu synced live to `AppLanguage`.
+@MainActor
+private final class LocalizedOCRTextView: NSTextView {
+    var appLanguage: AppLanguage = .zhHans
+    weak var actionCoordinator: OCRPlainTextEditor.Coordinator?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+
+        let lang = appLanguage
+        let hasSelection = selectedRange().length > 0
+        let hasText = !string.isEmpty
+        let canPaste = NSPasteboard.general.string(forType: .string)?.isEmpty == false
+        let canUndo = undoManager?.canUndo ?? false
+        let canRedo = undoManager?.canRedo ?? false
+
+        func addItem(
+            zh: String,
+            en: String,
+            action: Selector,
+            target: AnyObject?,
+            key: String = "",
+            enabled: Bool
+        ) {
+            let item = NSMenuItem(
+                title: L10n.text(zh, en, language: lang),
+                action: action,
+                keyEquivalent: key
+            )
+            item.target = target
+            item.isEnabled = enabled
+            menu.addItem(item)
+        }
+
+        addItem(zh: "剪切", en: "Cut", action: #selector(NSText.cut(_:)), target: self, key: "x", enabled: hasSelection)
+        addItem(zh: "复制", en: "Copy", action: #selector(NSText.copy(_:)), target: self, key: "c", enabled: hasSelection)
+        addItem(zh: "复制全部文本", en: "Copy All Text", action: #selector(copyAllText(_:)), target: self, enabled: hasText)
+        addItem(zh: "粘贴", en: "Paste", action: #selector(NSTextView.pasteAsPlainText(_:)), target: self, key: "v", enabled: canPaste)
+        addItem(zh: "全选", en: "Select All", action: #selector(NSText.selectAll(_:)), target: self, key: "a", enabled: hasText)
+
+        menu.addItem(.separator())
+
+        addItem(zh: "撤销", en: "Undo", action: Selector(("undo:")), target: undoManager, key: "z", enabled: canUndo)
+        addItem(zh: "重做", en: "Redo", action: Selector(("redo:")), target: undoManager, key: "Z", enabled: canRedo)
+
+        menu.addItem(.separator())
+
+        addItem(
+            zh: "智能合并段落断行",
+            en: "Merge Paragraph Line Breaks",
+            action: #selector(OCRPlainTextEditor.Coordinator.handleMergeLineBreaks),
+            target: actionCoordinator,
+            enabled: hasText
+        )
+        addItem(
+            zh: "清理多余空格",
+            en: "Clean Extra Whitespace",
+            action: #selector(OCRPlainTextEditor.Coordinator.handleCleanWhitespace),
+            target: actionCoordinator,
+            enabled: hasText
+        )
+        addItem(
+            zh: "系统语音朗读",
+            en: "Speak Text",
+            action: #selector(OCRPlainTextEditor.Coordinator.handleSpeakText),
+            target: actionCoordinator,
+            enabled: hasText
+        )
+
+        menu.addItem(.separator())
+
+        addItem(
+            zh: "送去右侧翻译对照",
+            en: "Send to Right Translation",
+            action: #selector(OCRPlainTextEditor.Coordinator.handleSendToTranslation),
+            target: actionCoordinator,
+            enabled: hasText
+        )
+        addItem(
+            zh: "送去右侧 AI 问答",
+            en: "Send to Right AI Chat",
+            action: #selector(OCRPlainTextEditor.Coordinator.handleSendToAI),
+            target: actionCoordinator,
+            enabled: hasText
+        )
+
+        return menu
+    }
+
+    @objc private func copyAllText(_ sender: Any?) {
+        guard !string.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
     }
 }
 

@@ -24,9 +24,13 @@ enum SplitRightPaneMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var title: String {
+        localizedTitle(for: .zhHans)
+    }
+
+    func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .aiChat: "AI 问答"
-        case .translation: "翻译对照"
+        case .aiChat: L10n.text("AI 问答", "AI Chat", language: language)
+        case .translation: L10n.text("翻译对照", "Translate", language: language)
         }
     }
 
@@ -142,6 +146,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     // MARK: - Window & Layout State
     @Published var splitRatio: Double = SplitPaneLayoutMath.defaultRatio
     @Published var rightMode: SplitRightPaneMode = .aiChat
+    @Published var isRightPaneVisible: Bool = true
     @Published var isWindowPinned: Bool = false
     @Published var isShowingInlineSettings: Bool = false
     @Published var composerFocusTrigger: Int = 0
@@ -159,7 +164,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         didSet { activeFindMatchIndex = 0 }
     }
     @Published var activeFindMatchIndex: Int = 0
-    @Published var showOriginalImageDrawer: Bool = false
+    @Published var showOriginalImageDrawer: Bool = true
     @Published var capturedAsset: CapturedImageAsset?
     @Published var capturedPNGData: Data?
     @Published var ocrEngineLabel: String = "Vision"
@@ -214,6 +219,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     var onRequestOpenSuperClipboard: (() -> Void)?
     var onPinnedStateChanged: ((Bool) -> Void)?
     var onInlineSettingsToggled: ((Bool) -> Void)?
+    var onRightPaneVisibilityChanged: ((Bool) -> Void)?
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -292,7 +298,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         webSearchBackend = WebSearchBackend.from(settingValue: s.defaultAISearchBackend)
         mcpEnabledServers = Set(s.enabledMCPServerNames)
         translationSourceLanguage = s.defaultTranslateSourceLanguage
-        translationTargetLanguage = s.defaultTranslateTarget
+        translationTargetLanguage = SplitPaneLayoutMath.normalizedTranslationTarget(s.defaultTranslateTarget)
         translationStyle = TranslationStyle.from(settingValue: s.defaultTranslateStyle)
     }
 
@@ -323,7 +329,12 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         }
         self.capturedAsset = asset
         self.capturedPNGData = asset.pngData()
+        // Always show Original Screenshot above OCR text by default on capture/OCR open (Image 2)
+        self.showOriginalImageDrawer = true
         self.rightMode = initialRightMode
+        if initialRightMode == .translation || focusComposer || !(autoPrompt?.isEmpty ?? true) {
+            setRightPaneVisible(true)
+        }
         self.ocrErrorBanner = nil
         self.translationError = nil
         self.translatedText = ""
@@ -364,6 +375,9 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.capturedPNGData = nil
         self.showOriginalImageDrawer = false
         self.rightMode = initialRightMode
+        if initialRightMode == .translation || focusComposer || autoTriggerTranslation {
+            setRightPaneVisible(true)
+        }
         self.ocrErrorBanner = nil
         self.translationError = nil
         self.translatedText = ""
@@ -398,6 +412,16 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     func toggleWindowPinned() {
         isWindowPinned.toggle()
         onPinnedStateChanged?(isWindowPinned)
+    }
+
+    func toggleRightPaneVisible() {
+        setRightPaneVisible(!isRightPaneVisible)
+    }
+
+    func setRightPaneVisible(_ visible: Bool) {
+        guard isRightPaneVisible != visible else { return }
+        isRightPaneVisible = visible
+        onRightPaneVisibilityChanged?(visible)
     }
 
     func toggleInlineSettings() {

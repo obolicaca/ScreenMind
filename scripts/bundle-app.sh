@@ -36,6 +36,12 @@ if [[ -d "$ROOT_DIR/Resources/Assets" ]]; then
   fi
 fi
 
+for lproj in "$ROOT_DIR"/Resources/*.lproj; do
+  if [[ -d "$lproj" ]]; then
+    cp -R "$lproj" "$RESOURCES_DIR/"
+  fi
+done
+
 SIGN_IDENTITY="${SCREENMIND_SIGN_IDENTITY:-}"
 if [[ -z "$SIGN_IDENTITY" ]]; then
   if security find-identity -v -p codesigning 2>/dev/null | grep -Fq '"ScreenMind Local Dev"'; then

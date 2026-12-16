@@ -18,6 +18,10 @@ struct SettingsWindowView: View {
         settingsStore.settings.theme.palette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             sidebar
@@ -33,7 +37,7 @@ struct SettingsWindowView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(SettingsTab.allCases) { tab in
-                if let header = tab.sectionHeader {
+                if let header = tab.localizedSectionHeader(for: lang) {
                     Text(header)
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
@@ -54,7 +58,7 @@ struct SettingsWindowView: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .frame(width: 16)
                             .foregroundStyle(isSelected ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex))
-                        Text(tab.title)
+                        Text(tab.localizedTitle(for: lang))
                             .font(.system(size: 12.8, weight: isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
                         Spacer()
@@ -110,8 +114,12 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: 14) {
             paneHeader(
                 icon: "sun.max",
-                title: "外观与主题",
-                subtitle: "精选两套克制的 macOS 原生亮色主题，切换后界面色彩与应用图标同步联动。"
+                title: L10n.text("外观、主题与界面语言", "Appearance & Language", language: lang),
+                subtitle: L10n.text(
+                    "精选两套克制的 macOS 原生亮色主题，并支持简体中文与 English 实时切换。",
+                    "Choose between two crisp native macOS themes and switch UI language live between Chinese & English.",
+                    language: lang
+                )
             )
 
             HStack(spacing: 12) {
@@ -157,7 +165,36 @@ struct SettingsWindowView: View {
                 }
             }
 
-            sectionLabel("窗口与常驻行为")
+            sectionLabel(L10n.text("界面语言 / Interface Language", "Interface Language / 界面语言", language: lang))
+            groupedCard {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.text("界面与右键菜单显示语言", "Display & Context Menu Language", language: lang))
+                            .font(.system(size: 12.8))
+                        Text(L10n.text("立即生效于菜单栏、窗口顶栏、右键菜单与提示文案", "Applies immediately to menu bar, titlebars, context menus, and tooltips", language: lang))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { settingsStore.settings.language },
+                            set: { coordinator.setLanguage($0) }
+                        )
+                    ) {
+                        ForEach(AppLanguage.allCases) { language in
+                            Text(language.displayName).tag(language)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 170)
+                }
+                .padding(.vertical, 6)
+            }
+
+            sectionLabel(L10n.text("窗口与常驻行为", "Window & Launch Behavior", language: lang))
             groupedCard {
                 toggleRow(
                     title: "应用图标跟随主题自动切换",

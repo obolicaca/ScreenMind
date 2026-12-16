@@ -100,6 +100,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
     // 1. 外观与主题
     public var theme: AppTheme = .appleMonochrome
+    public var language: AppLanguage = .zhHans
     public var syncIconWithTheme: Bool = true
     public var launchAtLogin: Bool = true
     public var rememberWindowGeometry: Bool = true
@@ -170,6 +171,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
 
         theme = try c.decodeIfPresent(AppTheme.self, forKey: .theme) ?? defaults.theme
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         syncIconWithTheme = try c.decodeIfPresent(Bool.self, forKey: .syncIconWithTheme) ?? defaults.syncIconWithTheme
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
         rememberWindowGeometry = try c.decodeIfPresent(Bool.self, forKey: .rememberWindowGeometry) ?? defaults.rememberWindowGeometry
