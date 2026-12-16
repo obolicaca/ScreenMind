@@ -7,6 +7,8 @@ import ScreenMindStorage
 
 public enum ClipboardContentType: String, Codable, Sendable {
     case text
+    case code
+    case link
     case image
     case file
     case rtf

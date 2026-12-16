@@ -1,6 +1,9 @@
 # Ticket 02: ClipboardEngine 隐私过滤、内容分类、缩略图与 0.35s 轮询器
 
-Status: ready-for-agent
+Status: resolved
+
+## Answer
+Implemented `ClipboardPrivacyFilter`, `ClipboardImageProcessor`, `ClipboardContentClassifier`, `PasteboardReading` (`SystemPasteboardReader`), and `PasteboardPoller` in `ClipboardEngine`. Verified with 4 passing TDD tests in `ClipboardEngineTests` covering privacy types/blacklists, 6 content categories, `<= 160px` JPEG thumbnails, SHA-256 hashing, and self-write loop suppression.
 Spec: .scratch/sub-prd-04-super-clipboard/spec.md
 Blocked by: 01
 
