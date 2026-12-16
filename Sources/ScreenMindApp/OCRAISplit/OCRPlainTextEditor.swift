@@ -33,7 +33,7 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
-        scrollView.appearance = NSAppearance(named: palette.isReadSurfaceDark ? .darkAqua : .aqua)
+        SlimScrollbarStyler.apply(to: scrollView, palette: palette, useReadingSurfacePolarity: true)
 
         let initialSpec = OCRTextContainerSpec.compute(viewportSize: scrollView.contentSize, isMonospace: isMonospace)
         let textView = LocalizedOCRTextView(frame: NSRect(origin: .zero, size: initialSpec.minimumTextViewSize))
@@ -76,7 +76,7 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         textView.actionCoordinator = context.coordinator
         scrollView.isMonospaceMode = isMonospace
         scrollView.hasHorizontalScroller = isMonospace
-        scrollView.appearance = NSAppearance(named: palette.isReadSurfaceDark ? .darkAqua : .aqua)
+        SlimScrollbarStyler.apply(to: scrollView, palette: palette, useReadingSurfacePolarity: true)
         scrollView.syncTextContainerLayout()
 
         if textView.string != text {

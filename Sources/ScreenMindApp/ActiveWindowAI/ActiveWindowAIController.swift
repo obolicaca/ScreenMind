@@ -749,6 +749,7 @@ private struct ActiveWindowAIPanelView: View {
         }
         .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .themedWindowSlimScrollbars(palette: palette)
         .ignoresSafeArea(.container, edges: .top)
         .sheet(
             item: $viewModel.pendingApproval,

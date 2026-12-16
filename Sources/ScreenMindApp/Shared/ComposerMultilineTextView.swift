@@ -273,6 +273,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        SlimScrollbarStyler.apply(to: scrollView, palette: palette)
 
         let textView = MultilineComposerNSTextView()
         textView.delegate = context.coordinator
@@ -321,6 +322,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
+        SlimScrollbarStyler.apply(to: scrollView, palette: palette)
 
         let nextTextColor = NSColor(hex: palette.textPrimaryHex)
         textView.baseFont = NSFont.systemFont(ofSize: fontSize)
@@ -536,7 +538,15 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
             let contentHeight = ceil(usedRect.height + insetY)
             let clamped = min(max(parent.minHeight, contentHeight), parent.maxHeight)
 
-            scrollView?.hasVerticalScroller = contentHeight > parent.maxHeight + 1
+            if let scrollView {
+                let needsScroller = contentHeight > parent.maxHeight + 1
+                if scrollView.hasVerticalScroller != needsScroller {
+                    scrollView.hasVerticalScroller = needsScroller
+                    if needsScroller {
+                        SlimScrollbarStyler.apply(to: scrollView, palette: parent.palette)
+                    }
+                }
+            }
             if abs(parent.measuredHeight - clamped) > 0.5 {
                 parent.measuredHeight = clamped
             }

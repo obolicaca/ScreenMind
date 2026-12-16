@@ -153,6 +153,7 @@ struct SuperClipboardDetailView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(palette.surfaceReadBorderColor, lineWidth: 1)
         )
+        .themedReadingSlimScrollbar(palette: palette)
         .environment(\.colorScheme, palette.isReadSurfaceDark ? .dark : .light)
     }
 

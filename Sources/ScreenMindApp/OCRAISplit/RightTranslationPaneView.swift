@@ -226,6 +226,7 @@ struct RightTranslationPaneView: View {
                 }
                 .padding(14)
             }
+            .themedReadingSlimScrollbar(palette: palette)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Rectangle()

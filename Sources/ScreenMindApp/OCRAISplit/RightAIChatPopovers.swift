@@ -121,6 +121,7 @@ struct RightAIChatMCPPopover: View {
         }
         .padding(12)
         .frame(width: 274)
+        .themedWindowSlimScrollbars(palette: palette)
     }
 
     private func mcpStateLabel(_ state: MCPServerConnectionState) -> String {
@@ -228,6 +229,7 @@ struct RightAIChatPromptManagerPopover: View {
         }
         .padding(12)
         .frame(width: 296)
+        .themedWindowSlimScrollbars(palette: palette)
     }
 
     private func saveDraft() {
@@ -315,6 +317,7 @@ struct RightAIChatHistoryPopover: View {
         }
         .padding(12)
         .frame(width: 274)
+        .themedWindowSlimScrollbars(palette: palette)
     }
 }
 

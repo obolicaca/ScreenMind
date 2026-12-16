@@ -289,6 +289,10 @@ struct OCRAISplitRootView: View {
         }
         .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .themedWindowSlimScrollbars(
+            palette: palette,
+            trigger: viewModel.rightMode.hashValue ^ viewModel.textViewMode.hashValue ^ (viewModel.isShowingInlineSettings ? 1024 : 0)
+        )
         .ignoresSafeArea(.container, edges: .top)
     }
 

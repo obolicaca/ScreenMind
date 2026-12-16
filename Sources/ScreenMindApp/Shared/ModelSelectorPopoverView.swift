@@ -70,6 +70,7 @@ struct ModelSelectorPopoverView: View {
         .frame(width: 356)
         .background(palette.isGlass ? palette.windowTintColor : Color(hex: palette.bgWindowHex))
         .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
+        .themedWindowSlimScrollbars(palette: palette, trigger: filteredResults.count)
         .onAppear {
             highlightedModelID = activeModelID.isEmpty ? filteredResults.first?.id : activeModelID
             DispatchQueue.main.async {

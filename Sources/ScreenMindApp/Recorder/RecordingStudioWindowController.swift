@@ -178,6 +178,7 @@ private struct RecordingStudioRootView: View {
             }
             .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
             .preferredColorScheme(theme.swiftUIColorScheme)
+            .themedWindowSlimScrollbars(palette: palette)
             .ignoresSafeArea(.container, edges: .top)
 
             if viewModel.isShowingFullscreenCinema {

@@ -41,6 +41,7 @@ struct SettingsWindowView: View {
                 .ignoresSafeArea()
         )
         .preferredColorScheme(theme.swiftUIColorScheme)
+        .themedWindowSlimScrollbars(palette: palette, trigger: coordinator.selectedSettingsTab.hashValue)
     }
 
     // MARK: - Left Sidebar (192pt)

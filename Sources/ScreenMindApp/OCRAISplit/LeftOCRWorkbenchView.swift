@@ -562,6 +562,7 @@ struct LeftOCRWorkbenchView: View {
                             .padding(14)
                         }
                     }
+                    .themedReadingSlimScrollbar(palette: palette)
                 }
 
                 if viewModel.isRunningLocalOCR {

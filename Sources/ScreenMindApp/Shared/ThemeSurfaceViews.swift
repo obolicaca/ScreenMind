@@ -401,6 +401,7 @@ enum ThemeWindowStyler {
             window.backgroundColor = NSColor(hex: customTitlebar ? palette.bgWindowHex : palette.bgPaneAltHex)
             window.titlebarAppearsTransparent = customTitlebar
         }
+        SlimScrollbarStyler.apply(to: window, palette: palette)
         window.invalidateShadow()
     }
 
