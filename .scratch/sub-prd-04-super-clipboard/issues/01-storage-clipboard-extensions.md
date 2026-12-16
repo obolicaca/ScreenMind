@@ -1,6 +1,9 @@
 # Ticket 01: ScreenMindStorage 剪贴板扩展与 ClipboardEngineTests 目标注册
 
-Status: ready-for-agent
+Status: resolved
+
+## Answer
+Extended `StorageManaging` & `SQLiteStore` (`SQLiteStore+Clipboard.swift`) with `ClipboardFilterKind`, `fetchClipboardItem(id:)`, `fetchClipboardItem(byContentHash:)`, filtered `searchClipboard`, `updateClipboardOCRText`, `setClipboardPinned`, `recordClipboardCopyUsage`, `saveClipboardMedia`, and `sweepOrphanedClipboardMedia`; registered `ClipboardEngineTests` and linked Apple frameworks in `Package.swift`. All 90 tests pass via `./scripts/test.sh`.
 Spec: .scratch/sub-prd-04-super-clipboard/spec.md
 Blocked by: none
 

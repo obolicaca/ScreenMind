@@ -59,7 +59,14 @@ let package = Package(
         ),
         .target(
             name: "ClipboardEngine",
-            dependencies: ["ScreenMindCore", "ScreenMindStorage", "OCREngine"]
+            dependencies: ["ScreenMindCore", "ScreenMindStorage", "OCREngine"],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("UniformTypeIdentifiers")
+            ]
         ),
         .target(
             name: "AIEngine",
@@ -102,6 +109,10 @@ let package = Package(
         .testTarget(
             name: "AIEngineTests",
             dependencies: ["AIEngine", "ScreenMindCore", "ScreenMindStorage"]
+        ),
+        .testTarget(
+            name: "ClipboardEngineTests",
+            dependencies: ["ClipboardEngine", "ScreenMindCore", "ScreenMindStorage", "OCREngine"]
         )
     ]
 )

@@ -21,6 +21,24 @@ public enum StoragePaths {
     }
 }
 
+public enum ClipboardFilterKind: String, CaseIterable, Codable, Sendable {
+    case all
+    case image
+    case text
+    case codeAndLink
+    case pinned
+}
+
+public struct ClipboardMediaPaths: Equatable, Sendable {
+    public let mediaRelativePath: String
+    public let thumbRelativePath: String?
+
+    public init(mediaRelativePath: String, thumbRelativePath: String?) {
+        self.mediaRelativePath = mediaRelativePath
+        self.thumbRelativePath = thumbRelativePath
+    }
+}
+
 public struct ClipboardRecord: Identifiable, Equatable, Codable, Sendable {
     public let id: UUID
     public let contentType: String
@@ -195,11 +213,18 @@ public protocol StorageManaging: Sendable {
 
     // Clipboard
     func recentClipboard(limit: Int) async throws -> [ClipboardRecord]
+    func fetchClipboardItem(id: UUID) async throws -> ClipboardRecord?
+    func fetchClipboardItem(byContentHash contentHash: String) async throws -> ClipboardRecord?
     func searchClipboard(query: String, limit: Int) async throws -> [ClipboardRecord]
+    func searchClipboard(query: String, filter: ClipboardFilterKind, limit: Int) async throws -> [ClipboardRecord]
     func upsertClipboard(_ record: ClipboardRecord) async throws
+    func updateClipboardOCRText(id: UUID, ocrText: String) async throws
+    func setClipboardPinned(id: UUID, isPinned: Bool) async throws
+    func recordClipboardCopyUsage(id: UUID, at date: Date) async throws -> ClipboardRecord?
     func deleteClipboard(ids: [UUID]) async throws
     func clearClipboard(includePinned: Bool) async throws
     func pruneExpiredClipboard(retentionDays: Int, maxItems: Int) async throws -> Int
+    func sweepOrphanedClipboardMedia() async throws -> Int
 
     // AI Conversations & Messages
     func createConversation(_ conversation: AIConversationRecord) async throws
@@ -217,5 +242,6 @@ public protocol StorageManaging: Sendable {
     // Media Files
     func saveAIMediaImage(pngData: Data) async throws -> String
     func saveClipboardMediaImage(pngData: Data) async throws -> String
+    func saveClipboardMedia(pngData: Data, thumbJPEGData: Data?) async throws -> ClipboardMediaPaths
     func loadMediaData(relativePath: String) async throws -> Data
 }
