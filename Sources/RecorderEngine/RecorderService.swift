@@ -3,10 +3,13 @@ import Foundation
 import ScreenMindCore
 
 /// High-leverage facade actor for Sub-PRD 05 (`RecorderEngine`).
-/// Ticket 02 fills in live `ScreenCaptureRecorder` capture and Ticket 03 fills in `ClipExporter` / `GIFEncoder`.
+/// Coordinates live `ScreenCaptureRecorder` capture, zero-drift pause/resume, telemetry streaming,
+/// multi-segment hardware export (`ClipExporter` / `GIFEncoder`), frame extraction, and safe Trash deletion.
 public actor RecorderService: RecordingManaging {
     public private(set) var state: RecordingSessionState = .idle
+    private var activeRecorder: ScreenCaptureRecorder?
     private var telemetrySubscribers: [UUID: AsyncStream<RecordingTelemetry>.Continuation] = [:]
+    private var lastStreamErrorMessage: String?
 
     public init() {}
 
@@ -28,24 +31,66 @@ public actor RecorderService: RecordingManaging {
         telemetrySubscribers.removeValue(forKey: id)
     }
 
+    private func broadcastTelemetry(_ telemetry: RecordingTelemetry) {
+        for continuation in telemetrySubscribers.values {
+            continuation.yield(telemetry)
+        }
+    }
+
+    private func recordStreamError(_ error: Error) {
+        lastStreamErrorMessage = error.localizedDescription
+    }
+
     public func startRecording(options: RecordingOptions) async throws {
-        state = .recording
-        AppLogger.recorder.info("RecorderService startRecording(fps=\(options.framesPerSecond))")
+        if state != .idle {
+            await discardCurrentRecording()
+        }
+
+        state = .preparing
+        lastStreamErrorMessage = nil
+
+        let recorder = ScreenCaptureRecorder(
+            options: options,
+            onTelemetry: { [weak self] telemetry in
+                Task { await self?.broadcastTelemetry(telemetry) }
+            },
+            onStreamError: { [weak self] error in
+                Task { await self?.recordStreamError(error) }
+            }
+        )
+
+        do {
+            try await recorder.start()
+            activeRecorder = recorder
+            state = .recording
+        } catch {
+            state = .idle
+            activeRecorder = nil
+            throw error
+        }
     }
 
     public func pauseRecording() async {
-        guard state == .recording else { return }
+        guard state == .recording, let recorder = activeRecorder else { return }
         state = .paused
+        recorder.pause()
     }
 
     public func resumeRecording() async {
-        guard state == .paused else { return }
+        guard state == .paused, let recorder = activeRecorder else { return }
         state = .recording
+        recorder.resume()
     }
 
     public func stopRecording() async throws -> RecordedClipInfo? {
-        state = .idle
-        return nil
+        guard state.isActive, let recorder = activeRecorder else {
+            state = .idle
+            return nil
+        }
+        state = .stopping
+        activeRecorder = nil
+        defer { state = .idle }
+        return try await recorder.stop()
     }
 
     public func exportClip(
@@ -71,6 +116,11 @@ public actor RecorderService: RecordingManaging {
     }
 
     public func discardCurrentRecording() async {
+        let recorder = activeRecorder
+        activeRecorder = nil
         state = .idle
+        if let recorder {
+            await recorder.discard()
+        }
     }
 }

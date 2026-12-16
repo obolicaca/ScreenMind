@@ -1,6 +1,6 @@
 # Ticket 02: ScreenCaptureKit 原生录屏、系统音与麦克风采集及零漂移暂停/继续
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-05-screen-recording/spec.md
 Blocked by: 01
 
