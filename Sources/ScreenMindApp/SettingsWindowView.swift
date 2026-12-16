@@ -30,6 +30,7 @@ struct SettingsWindowView: View {
         }
         .frame(minWidth: 720, idealWidth: 790, minHeight: 520, idealHeight: 560)
         .background(Color(hex: palette.bgPaneAltHex))
+        .preferredColorScheme(.light)
     }
 
     // MARK: - Left Sidebar (206pt)
@@ -172,9 +173,10 @@ struct SettingsWindowView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("界面与右键菜单显示语言", "Display & Context Menu Language", language: lang))
                             .font(.system(size: 12.8))
+                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("立即生效于菜单栏、窗口顶栏、右键菜单与提示文案", "Applies immediately to menu bar, titlebars, context menus, and tooltips", language: lang))
                             .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
                     }
                     Spacer()
                     Picker(
