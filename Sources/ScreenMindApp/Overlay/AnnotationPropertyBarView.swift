@@ -134,6 +134,7 @@ struct AnnotationPropertyBarView: View {
                     )
             )
             .fixedSize()
+            .environment(\.locale, lang.locale)
         }
     }
 
@@ -325,9 +326,10 @@ struct AnnotationPropertyBarView: View {
     }
 
     private var stepSizeControls: some View {
-        HStack(spacing: 3) {
+        let activePresetPt = AnnotationStyle.nearestStepBadgeFontSize(for: editorState.style.fontSize)
+        return HStack(spacing: 3) {
             ForEach([(label: t("小", "S"), pt: 14), (label: t("中", "M"), pt: 18), (label: t("大", "L"), pt: 23)], id: \.pt) { item in
-                let isSelected = abs(editorState.style.fontSize - CGFloat(item.pt)) <= 2
+                let isSelected = activePresetPt == item.pt
                 Button {
                     editorState.updateStyle { $0.fontSize = CGFloat(item.pt) }
                 } label: {
@@ -344,11 +346,12 @@ struct AnnotationPropertyBarView: View {
     }
 
     private var fontFamilyPickerButton: some View {
-        Button {
+        let currentFontTitle = editorState.style.textStyle.fontFamily.localizedDisplayName(for: lang)
+        return Button {
             presentFontFamilyMenu()
         } label: {
             HStack(spacing: 4) {
-                Text(editorState.style.textStyle.fontFamily.displayName)
+                Text(currentFontTitle)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(palette.textPrimaryColor)
                     .lineLimit(1)
@@ -367,7 +370,7 @@ struct AnnotationPropertyBarView: View {
             )
         }
         .buttonStyle(.plain)
-        .darkTooltip(t("切换字体：\(editorState.style.textStyle.fontFamily.displayName)", "Font: \(editorState.style.textStyle.fontFamily.displayName)"), edge: .bottom)
+        .darkTooltip(t("切换字体：\(currentFontTitle)", "Font: \(currentFontTitle)"), edge: .bottom)
     }
 
     private func presentFontFamilyMenu() {
@@ -375,7 +378,7 @@ struct AnnotationPropertyBarView: View {
         let entries = AnnotationFontFamily.allCases.map { family in
             let previewFont = family.resolvedBaseFont(size: 13, preferBold: false)
             return ToolbarPopupMenuHelper.MenuEntry(
-                title: family.displayName,
+                title: family.localizedDisplayName(for: lang),
                 previewFont: previewFont,
                 isSelected: family == current
             ) { [editorState] in

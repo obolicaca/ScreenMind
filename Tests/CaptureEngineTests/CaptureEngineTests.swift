@@ -699,4 +699,30 @@ struct PinImageTransformerTests {
             return
         }
     }
+
+    @Test("AnnotationStyle.nearestStepBadgeFontSize always resolves to a single preset without dual highlight at default 16pt")
+    func stepBadgeSizePresetSingleSelection() {
+        let presets = [14, 18, 23]
+        for pt in 10 ... 72 {
+            let resolved = AnnotationStyle.nearestStepBadgeFontSize(for: CGFloat(pt))
+            let matches = presets.filter { $0 == resolved }
+            #expect(matches.count == 1)
+        }
+        // Default AnnotationStyle fontSize (16pt) sits halfway between 14 and 18 and must deterministically select medium (18pt).
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: AnnotationStyle().fontSize) == 18)
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: 14) == 14)
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: 15) == 14)
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: 23) == 23)
+    }
+
+    @Test("AnnotationFontFamily provides clean English labels without leaking CJK defaults")
+    func annotationFontFamilyBilingualLabels() {
+        #expect(AnnotationFontFamily.system.localizedDisplayName(for: .zhHans) == "系统默认")
+        #expect(AnnotationFontFamily.system.localizedDisplayName(for: .en) == "System")
+        for family in AnnotationFontFamily.allCases {
+            let en = family.localizedDisplayName(for: .en)
+            #expect(!en.isEmpty)
+            #expect(en.unicodeScalars.allSatisfy { $0.isASCII })
+        }
+    }
 }

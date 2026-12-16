@@ -162,17 +162,21 @@ public enum AnnotationFontFamily: String, CaseIterable, Codable, Sendable, Hasha
     case menlo
 
     public var displayName: String {
+        localizedDisplayName(for: .zhHans)
+    }
+
+    public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .system: "系统默认"
-        case .yahei: "微软雅黑"
-        case .songti: "宋体"
-        case .heiti: "黑体"
-        case .kaiti: "楷体"
-        case .fangsong: "仿宋"
-        case .yuanti: "圆体"
+        case .system: L10n.text("系统默认", "System", language: language)
+        case .yahei: L10n.text("微软雅黑", "YaHei", language: language)
+        case .songti: L10n.text("宋体", "Songti", language: language)
+        case .heiti: L10n.text("黑体", "Heiti", language: language)
+        case .kaiti: L10n.text("楷体", "Kaiti", language: language)
+        case .fangsong: L10n.text("仿宋", "FangSong", language: language)
+        case .yuanti: L10n.text("圆体", "Yuanti", language: language)
         case .helvetica: "Helvetica"
         case .georgia: "Georgia"
-        case .menlo: "Menlo 等宽"
+        case .menlo: L10n.text("Menlo 等宽", "Menlo Mono", language: language)
         }
     }
 
@@ -334,6 +338,23 @@ public struct AnnotationStyle: Equatable, Codable, Sendable {
         self.eraserDiameter = min(48.0, max(3.0, eraserDiameter))
         self.fontSize = min(72.0, max(10.0, fontSize))
         self.textStyle = textStyle
+    }
+
+    /// Resolves a continuous font size to the single closest Step Counter preset (`14`, `18`, or `23`),
+    /// deterministically breaking mid-point ties (e.g. default `16pt`) toward medium (`18pt`)
+    /// so the `S / M / L` selector never highlights two pills at once.
+    public static func nearestStepBadgeFontSize(for fontSize: CGFloat) -> Int {
+        let presets = [14, 18, 23]
+        var best = 18
+        var bestDistance = abs(fontSize - CGFloat(best))
+        for pt in presets {
+            let distance = abs(fontSize - CGFloat(pt))
+            if distance < bestDistance {
+                best = pt
+                bestDistance = distance
+            }
+        }
+        return best
     }
 }
 

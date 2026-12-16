@@ -96,7 +96,7 @@ struct ColorPalettePopoverView: View {
             }
         }
         .padding(10)
-        .frame(width: 182)
+        .frame(width: 198)
         .themedPopoverChrome(palette: palette)
         .onAppear {
             hexInput = selectedColor.hexString

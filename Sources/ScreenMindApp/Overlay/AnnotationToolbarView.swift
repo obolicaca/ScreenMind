@@ -33,6 +33,7 @@ struct AnnotationToolbarView: View {
         }
         .padding(1)
         .fixedSize()
+        .environment(\.locale, lang.locale)
     }
 
     private var primaryToolbarRow: some View {
