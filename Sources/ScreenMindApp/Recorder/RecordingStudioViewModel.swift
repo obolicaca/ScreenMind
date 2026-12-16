@@ -65,7 +65,8 @@ final class RecordingStudioViewModel: ObservableObject {
     var onRequestCopyExportedFile: ((URL) -> Void)?
     var onClipTrashedAndClosed: (() -> Void)?
 
-    static let availablePlaybackRates: [Float] = [0.5, 1.0, 1.5, 2.0]
+    static let availablePlaybackRates: [Float] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0]
+    static let primaryInlinePlaybackRates: [Float] = [0.5, 1.0, 1.5, 2.0]
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator

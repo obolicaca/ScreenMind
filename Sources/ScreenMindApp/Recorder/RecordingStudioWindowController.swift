@@ -184,7 +184,7 @@ private struct RecordingStudioRootView: View {
     }
 
     private func unifiedTitlebar(totalWidth: CGFloat) -> some View {
-        let segmentedWidth: CGFloat = 296
+        let segmentedWidth: CGFloat = 320
         let centerX = SplitPaneLayoutMath.segmentedCenterX(
             totalWidth: totalWidth,
             ratio: viewModel.splitRatio,

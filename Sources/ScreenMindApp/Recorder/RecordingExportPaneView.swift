@@ -310,43 +310,18 @@ struct RecordingExportPaneView: View {
 
     private var videoParametersBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Row 1: Native-style single-chevron dropdown for 容器与编码
+            // Row 1: 3-pill selector matching Image 2 (`MP4 (H.264) | MP4 (HEVC) | MOV`)
             prototypeRow(label: L10n.text("容器与编码", "Format", language: lang)) {
-                Menu {
+                lightSegmentedTrack {
                     ForEach(RecordingFormat.videoFormats) { fmt in
-                        Button {
+                        lightSegmentButton(
+                            title: fmt.shortLabel(language: lang),
+                            selected: viewModel.videoOptions.format == fmt
+                        ) {
                             viewModel.videoOptions.format = fmt
-                        } label: {
-                            if viewModel.videoOptions.format == fmt {
-                                Label(fmt.displayTitle(language: lang), systemImage: "checkmark")
-                            } else {
-                                Text(fmt.displayTitle(language: lang))
-                            }
                         }
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(viewModel.videoOptions.format.displayTitle(language: lang))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                            .lineLimit(1)
-                        Spacer(minLength: 6)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(width: 220, height: 28)
-                    .background(Color(hex: palette.bgCanvasHex))
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.black.opacity(0.12), lineWidth: 1)
-                    )
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
             }
 
             // Row 2: Light segmented control `[ 原画 | 标准 | 轻量 ]`

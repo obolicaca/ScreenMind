@@ -35,6 +35,8 @@ struct RecordingPlayerPaneView: View {
     let palette: ThemePalette
     let lang: AppLanguage
 
+    @State private var isShowingSpeedPopover = false
+
     var body: some View {
         VStack(spacing: 10) {
             // 1. Live Beautified Video Preview Stage
@@ -140,26 +142,41 @@ struct RecordingPlayerPaneView: View {
 
             Spacer(minLength: 6)
 
-            // Inline 4-speed Apple segmented control (`0.5x | 1x | 1.5x | 2x`)
+            // Inline playback speed bar (solid black active pill + popover for all 9 rates: 0.5x..4x)
             HStack(spacing: 2) {
-                ForEach(RecordingStudioViewModel.availablePlaybackRates, id: \.self) { rate in
+                ForEach(displayedInlineRates, id: \.self) { rate in
                     let active = abs(viewModel.playbackRate - rate) < 0.01
                     Button {
                         viewModel.setPlaybackRate(rate)
                     } label: {
                         Text(Self.formatRate(rate))
                             .font(.system(size: 11, weight: active ? .semibold : .medium, design: .monospaced))
-                            .foregroundStyle(active ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(active ? Color.white : Color(hex: palette.textPrimaryHex))
                             .padding(.horizontal, 7)
                             .frame(height: 22)
-                            .background(active ? Color(hex: palette.bgWindowHex) : Color.clear)
+                            .background(active ? Color(hex: palette.accentPrimaryHex) : Color.clear)
                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .stroke(active ? Color.black.opacity(0.08) : Color.clear, lineWidth: 0.7)
-                            )
                     }
                     .buttonStyle(.plain)
+                }
+
+                Button {
+                    isShowingSpeedPopover.toggle()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .frame(width: 20, height: 22)
+                        .background(isShowingSpeedPopover ? Color.black.opacity(0.06) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(
+                    L10n.text("全部倍速（0.5x / 0.75x / 1x / 1.25x / 1.5x / 1.75x / 2x / 3x / 4x）", "All Speeds (0.5x – 4x)", language: lang),
+                    edge: .top
+                )
+                .popover(isPresented: $isShowingSpeedPopover, arrowEdge: .top) {
+                    speedPickerPopover
                 }
             }
             .padding(2)
@@ -249,11 +266,58 @@ struct RecordingPlayerPaneView: View {
         )
     }
 
-    static func formatRate(_ rate: Float) -> String {
-        if rate == floor(rate) {
-            return "\(Int(rate))x"
+    private var displayedInlineRates: [Float] {
+        let base = RecordingStudioViewModel.primaryInlinePlaybackRates
+        if base.contains(where: { abs($0 - viewModel.playbackRate) < 0.01 }) {
+            return base
         }
-        return String(format: "%.1fx", rate)
+        // Keep 3 core rates plus the active custom rate (0.75x / 1.25x / 1.75x / 3x / 4x) in sorted order
+        var list: [Float] = [0.5, 1.0, 2.0, viewModel.playbackRate]
+        list.sort()
+        return list
+    }
+
+    private var speedPickerPopover: some View {
+        let columns = [
+            GridItem(.fixed(54), spacing: 6),
+            GridItem(.fixed(54), spacing: 6),
+            GridItem(.fixed(54), spacing: 6)
+        ]
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.text("选择回放倍速", "Playback Speed", language: lang))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(RecordingStudioViewModel.availablePlaybackRates, id: \.self) { rate in
+                    let active = abs(viewModel.playbackRate - rate) < 0.01
+                    Button {
+                        viewModel.setPlaybackRate(rate)
+                        isShowingSpeedPopover = false
+                    } label: {
+                        Text(Self.formatRate(rate))
+                            .font(.system(size: 11.5, weight: active ? .semibold : .medium, design: .monospaced))
+                            .foregroundStyle(active ? Color.white : Color(hex: palette.textPrimaryHex))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 26)
+                            .background(active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(10)
+    }
+
+    static func formatRate(_ rate: Float) -> String {
+        if abs(rate - rate.rounded()) < 0.001 {
+            return "\(Int(rate.rounded()))x"
+        }
+        if abs(rate * 10 - (rate * 10).rounded()) < 0.001 {
+            return String(format: "%.1fx", rate)
+        }
+        return String(format: "%.2fx", rate)
     }
 }
 
