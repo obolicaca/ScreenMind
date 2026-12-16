@@ -528,6 +528,66 @@ struct AnnotationEngineTests {
         let blueAfterClear = PixelColorSampler.sampleColor(in: afterClear, atPixel: CGPoint(x: 20, y: 20))!
         #expect(blueAfterClear.blue > 200 && blueAfterClear.red < 40)
     }
+
+    @Test("AnnotationRenderer renders dark legible digits on bright white/yellow step counters and white digits on dark badges")
+    func stepCounterDigitContrastAdaptsToBadgeLuminance() {
+        let base = makeSyntheticTestImage(width: 120, height: 60) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [0.5, 0.5, 0.5, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 60))
+        }
+
+        var doc = AnnotationDocument()
+        // Bright white badge at (30, 30) with digit "8" (dense glyph strokes near center)
+        doc.addElement(
+            AnnotationElement(
+                payload: .stepCounter(number: 8, center: CGPoint(x: 30, y: 30), radius: 18),
+                color: AnnotationRGBA(hex: 0xFFFFFF)
+            )
+        )
+        // Dark obsidian badge at (90, 30) with digit "8"
+        doc.addElement(
+            AnnotationElement(
+                payload: .stepCounter(number: 8, center: CGPoint(x: 90, y: 30), radius: 18),
+                color: AnnotationRGBA(hex: 0x1D1D1F)
+            )
+        )
+
+        let renderer = AnnotationRenderer()
+        let rendered = renderer.renderComposite(
+            baseImage: base,
+            logicalSize: CGSize(width: 120, height: 60),
+            document: doc
+        )!
+
+        // Scan interior of white badge (x: 22..38, y: 20..40) — must contain dark ink pixels (< 90)
+        var foundDarkDigitOnWhiteBadge = false
+        for y in 20...40 {
+            for x in 22...38 {
+                if let px = PixelColorSampler.sampleColor(in: rendered, atPixel: CGPoint(x: x, y: y)),
+                   px.red < 90 && px.green < 90 && px.blue < 90 {
+                    foundDarkDigitOnWhiteBadge = true
+                    break
+                }
+            }
+            if foundDarkDigitOnWhiteBadge { break }
+        }
+        #expect(foundDarkDigitOnWhiteBadge == true)
+
+        // Scan interior of dark badge (x: 82..98, y: 20..40) — must contain bright white ink pixels (> 200)
+        var foundWhiteDigitOnDarkBadge = false
+        for y in 20...40 {
+            for x in 82...98 {
+                if let px = PixelColorSampler.sampleColor(in: rendered, atPixel: CGPoint(x: x, y: y)),
+                   px.red > 200 && px.green > 200 && px.blue > 200 {
+                    foundWhiteDigitOnDarkBadge = true
+                    break
+                }
+            }
+            if foundWhiteDigitOnDarkBadge { break }
+        }
+        #expect(foundWhiteDigitOnDarkBadge == true)
+    }
 }
 
 // MARK: - T6: Pin Image Transforms (Rotation, Flip, Grayscale & Thumbnail Sizing)

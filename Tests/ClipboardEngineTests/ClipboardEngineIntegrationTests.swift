@@ -315,15 +315,31 @@ struct ClipboardEngineIntegrationTests {
 
     @Test("BackgroundImageOCRQueue generation guard prevents cancelled in-flight OCR from clobbering new jobs")
     func backgroundOCRQueueCancelGenerationSafety() async throws {
-        actor SlowFakeOCR: OCRRecognizing {
+        actor GatedSlowFakeOCR: OCRRecognizing {
             private var callIndex = 0
+            private var firstStarted = false
+            private var startedWaiter: CheckedContinuation<Void, Never>?
+            private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+            func waitUntilFirstStarted() async {
+                if firstStarted { return }
+                await withCheckedContinuation { startedWaiter = $0 }
+            }
+
+            func releaseFirst() {
+                releaseWaiter?.resume()
+                releaseWaiter = nil
+            }
 
             func recognizeLocal(imageData: Data) async throws -> OCRResult {
                 callIndex += 1
                 let current = callIndex
                 if current == 1 {
-                    // Simulate slow in-flight work that ignores cooperative cancellation
-                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    firstStarted = true
+                    startedWaiter?.resume()
+                    startedWaiter = nil
+                    // Pause deterministically in-flight, ignoring Task cancellation just like an uninterruptible Vision call.
+                    await withCheckedContinuation { releaseWaiter = $0 }
                     return OCRResult(text: "STALE_CANCELLED_TEXT", durationMilliseconds: 80)
                 }
                 return OCRResult(text: "FRESH_ACTIVE_TEXT", durationMilliseconds: 5)
@@ -343,18 +359,21 @@ struct ClipboardEngineIntegrationTests {
         try await store.upsertClipboard(staleRec)
         try await store.upsertClipboard(freshRec)
 
+        let fakeOCR = GatedSlowFakeOCR()
         let queue = BackgroundImageOCRQueue(
-            ocr: SlowFakeOCR(),
+            ocr: fakeOCR,
             storage: store,
             onOCRCompleted: { _, _ in }
         )
 
         await queue.enqueue(itemID: staleRec.id, pngData: Data([1, 2, 3]))
-        try? await Task.sleep(nanoseconds: 15_000_000)
+        await fakeOCR.waitUntilFirstStarted()
         await queue.cancelAll()
         await queue.enqueue(itemID: freshRec.id, pngData: Data([4, 5, 6]))
         await queue.waitUntilIdle()
-        try? await Task.sleep(nanoseconds: 90_000_000)
+        await fakeOCR.releaseFirst()
+        // Give the released stale task a brief tick to verify its return value is dropped
+        try? await Task.sleep(nanoseconds: 25_000_000)
 
         let fetchedStale = try await store.fetchClipboardItem(id: staleRec.id)
         let fetchedFresh = try await store.fetchClipboardItem(id: freshRec.id)
@@ -364,13 +383,33 @@ struct ClipboardEngineIntegrationTests {
 
     @Test("BackgroundImageOCRQueue.cancel(itemIDs:) drops both in-flight and queued deleted items without disrupting surviving jobs")
     func backgroundOCRQueueSelectiveCancelByItemIDs() async throws {
-        actor TaggedSlowOCR: OCRRecognizing {
+        actor GatedTaggedOCR: OCRRecognizing {
+            private let gatedTag: String
+            private var gatedStarted = false
+            private var startedWaiter: CheckedContinuation<Void, Never>?
+            private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+            init(gatedTag: String) {
+                self.gatedTag = gatedTag
+            }
+
+            func waitUntilGatedStarted() async {
+                if gatedStarted { return }
+                await withCheckedContinuation { startedWaiter = $0 }
+            }
+
+            func releaseGated() {
+                releaseWaiter?.resume()
+                releaseWaiter = nil
+            }
+
             func recognizeLocal(imageData: Data) async throws -> OCRResult {
                 let tag = String(decoding: imageData, as: UTF8.self)
-                if tag == "ITEM_1" {
-                    try? await Task.sleep(nanoseconds: 70_000_000)
-                } else {
-                    try? await Task.sleep(nanoseconds: 10_000_000)
+                if tag == gatedTag {
+                    gatedStarted = true
+                    startedWaiter?.resume()
+                    startedWaiter = nil
+                    await withCheckedContinuation { releaseWaiter = $0 }
                 }
                 return OCRResult(text: "OCR_\(tag)", durationMilliseconds: 10)
             }
@@ -397,8 +436,9 @@ struct ClipboardEngineIntegrationTests {
         }
 
         let collector = CallbackCollector()
+        let ocr = GatedTaggedOCR(gatedTag: "ITEM_1")
         let queue = BackgroundImageOCRQueue(
-            ocr: TaggedSlowOCR(),
+            ocr: ocr,
             storage: store,
             onOCRCompleted: { id, _ in
                 await collector.append(id)
@@ -408,14 +448,85 @@ struct ClipboardEngineIntegrationTests {
         await queue.enqueue(itemID: rec1.id, pngData: Data("ITEM_1".utf8))
         await queue.enqueue(itemID: rec2.id, pngData: Data("ITEM_2".utf8))
         await queue.enqueue(itemID: rec3.id, pngData: Data("ITEM_3".utf8))
-        // Let ITEM_1 become active, then cancel both in-flight ITEM_1 and queued ITEM_2
-        try? await Task.sleep(nanoseconds: 15_000_000)
+        // Deterministically wait until ITEM_1 is in-flight, cancel ITEM_1 & queued ITEM_2, then release ITEM_1
+        await ocr.waitUntilGatedStarted()
         await queue.cancel(itemIDs: [rec1.id, rec2.id])
+        await ocr.releaseGated()
         await queue.waitUntilIdle()
 
         #expect(try await store.fetchClipboardItem(id: rec1.id)?.ocrText == nil)
         #expect(try await store.fetchClipboardItem(id: rec2.id)?.ocrText == nil)
         #expect(try await store.fetchClipboardItem(id: rec3.id)?.ocrText == "OCR_ITEM_3")
         #expect(await collector.completedIDs == [rec3.id])
+    }
+
+    @Test("BackgroundImageOCRQueue.cancelAll(except:) preserves pinned jobs while cancelling all unpinned active and queued jobs")
+    func backgroundOCRQueueCancelAllExceptPinned() async throws {
+        actor GatedTaggedOCR: OCRRecognizing {
+            private let gatedTag: String
+            private var gatedStarted = false
+            private var startedWaiter: CheckedContinuation<Void, Never>?
+            private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+            init(gatedTag: String) {
+                self.gatedTag = gatedTag
+            }
+
+            func waitUntilGatedStarted() async {
+                if gatedStarted { return }
+                await withCheckedContinuation { startedWaiter = $0 }
+            }
+
+            func releaseGated() {
+                releaseWaiter?.resume()
+                releaseWaiter = nil
+            }
+
+            func recognizeLocal(imageData: Data) async throws -> OCRResult {
+                let tag = String(decoding: imageData, as: UTF8.self)
+                if tag == gatedTag {
+                    gatedStarted = true
+                    startedWaiter?.resume()
+                    startedWaiter = nil
+                    await withCheckedContinuation { releaseWaiter = $0 }
+                }
+                return OCRResult(text: "OCR_\(tag)", durationMilliseconds: 10)
+            }
+
+            func recognizeLocal(cgImage: CGImage) async throws -> OCRResult {
+                OCRResult(text: "", durationMilliseconds: 0)
+            }
+        }
+
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let unpinned1 = ClipboardRecord(contentType: "image", contentHash: "u1", sourceAppName: "Test", isPinned: false)
+        let unpinned2 = ClipboardRecord(contentType: "image", contentHash: "u2", sourceAppName: "Test", isPinned: false)
+        let pinned = ClipboardRecord(contentType: "image", contentHash: "p1", sourceAppName: "Test", isPinned: true)
+        for rec in [unpinned1, unpinned2, pinned] {
+            try await store.upsertClipboard(rec)
+        }
+
+        let ocr = GatedTaggedOCR(gatedTag: "UNPIN_1")
+        let queue = BackgroundImageOCRQueue(
+            ocr: ocr,
+            storage: store,
+            onOCRCompleted: { _, _ in }
+        )
+
+        await queue.enqueue(itemID: unpinned1.id, pngData: Data("UNPIN_1".utf8))
+        await queue.enqueue(itemID: unpinned2.id, pngData: Data("UNPIN_2".utf8))
+        await queue.enqueue(itemID: pinned.id, pngData: Data("PIN_1".utf8))
+        await ocr.waitUntilGatedStarted()
+
+        await queue.cancelAll(except: [pinned.id])
+        await ocr.releaseGated()
+        await queue.waitUntilIdle()
+
+        #expect(try await store.fetchClipboardItem(id: unpinned1.id)?.ocrText == nil)
+        #expect(try await store.fetchClipboardItem(id: unpinned2.id)?.ocrText == nil)
+        #expect(try await store.fetchClipboardItem(id: pinned.id)?.ocrText == "OCR_PIN_1")
     }
 }

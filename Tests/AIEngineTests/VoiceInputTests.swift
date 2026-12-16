@@ -193,6 +193,71 @@ struct VoiceInputTests {
         #expect(capturedLevel != nil && (capturedLevel ?? 0) > 0.1)
         #expect(speechBox.get()?.contains("test-bg") == true)
     }
+
+    @Test("MicrophoneLevelMonitor.toggle() does not self-cancel and stops cleanly if toggled off while permission is pending")
+    @MainActor
+    func microphoneLevelMonitorToggleDoesNotSelfCancel() async {
+        // Case 1: Denied permission must actually run and report error (proves toggle() did not self-cancel its startTask).
+        let callCount = LockedValue<Int>(0)
+        let deniedMonitor = MicrophoneLevelMonitor {
+            callCount.set(callCount.get() + 1)
+            return false
+        }
+        deniedMonitor.toggle(preferredDeviceUID: nil)
+        try? await Task.sleep(for: .milliseconds(60))
+        #expect(callCount.get() == 1)
+        #expect(deniedMonitor.isMonitoring == false)
+        #expect(deniedMonitor.errorMessage != nil)
+        #expect(deniedMonitor.isStarting == false)
+
+        // Case 2: Toggling OFF while permission prompt is suspended cancels startup cleanly without leaking or setting error.
+        let pendingMonitor = MicrophoneLevelMonitor {
+            try? await Task.sleep(for: .milliseconds(120))
+            return false
+        }
+        pendingMonitor.toggle(preferredDeviceUID: nil)
+        #expect(pendingMonitor.isStarting == true)
+        pendingMonitor.toggle(preferredDeviceUID: nil)
+        #expect(pendingMonitor.isStarting == false)
+        try? await Task.sleep(for: .milliseconds(160))
+        #expect(pendingMonitor.isMonitoring == false)
+        #expect(pendingMonitor.errorMessage == nil)
+    }
+
+    @Test("VoiceInputSession.toggle() followed immediately by cancel() aborts pending start and restores the latest draft")
+    @MainActor
+    func voiceInputSessionImmediateCancelAfterToggleRestoresLatestDraft() async {
+        let session = VoiceInputSession()
+        var restoredDraft: String?
+        let config = VoiceTranscriptionConfig(
+            engine: .openAIWhisper,
+            localeID: "zh-CN",
+            preferOnDevice: true,
+            autoSendAfterRecognition: false,
+            autoStopSilenceSeconds: 2.5,
+            preferredMicrophoneUID: nil,
+            whisperBaseURL: "https://api.openai.com/v1",
+            whisperModelName: "whisper-1",
+            whisperAPIKey: nil
+        )
+
+        session.toggle(
+            existingDraft: "fresh draft text",
+            config: config,
+            onDraftUpdate: { _ in },
+            onFinalCommit: { _, _ in },
+            onCancelRestore: { restoredDraft = $0 }
+        )
+        #expect(session.state == .requestingPermission)
+
+        session.cancel()
+        #expect(session.state == .idle)
+        #expect(restoredDraft == "fresh draft text")
+
+        // Ensure cancelled startTask does not re-enter requestingPermission or listening after yielding
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(session.state == .idle)
+    }
 }
 
 private final class ObjCCallbackHolder: @unchecked Sendable {

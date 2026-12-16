@@ -920,6 +920,57 @@ struct StreamableHTTPAndManagerTests {
         let resolvedHeaders = store.resolveRuntimeHeaders(for: renamed, keychain: keychain)
         #expect(resolvedHeaders["Authorization"] == "Bearer header_migrate_2")
     }
+
+    @Test("MCPConfigStore.importStandardMCPJSON handles duplicate existing names safely and upsertServer disconnects stale transports on edit")
+    func duplicateConfigSafetyAndStaleTransportDisconnectOnEdit() async throws {
+        actor CountingTransport: MCPTransport {
+            private(set) var connectCount = 0
+            private(set) var disconnectCount = 0
+            func connect() async throws { connectCount += 1 }
+            func listTools() async throws -> [MCPToolDefinition] { [] }
+            func callTool(name: String, argumentsJSON: String) async throws -> MCPToolCallResult {
+                MCPToolCallResult(content: "", isError: false)
+            }
+            func disconnect() async { disconnectCount += 1 }
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screenmind-mcp-dup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let configURL = tempDir.appendingPathComponent("mcp-servers.json")
+        let store = MCPConfigStore(fileURL: configURL)
+        let keychain = KeychainStore(service: "com.screenmind.test.\(UUID().uuidString)")
+
+        // Pre-seed disk file with duplicate server names (e.g. hand-edited JSON) — must NOT crash on import
+        let dup1 = MCPServerConfig(name: "dup-srv", transport: .stdio, commandOrURL: "echo", args: ["1"])
+        let dup2 = MCPServerConfig(name: "dup-srv", transport: .stdio, commandOrURL: "echo", args: ["2"])
+        try store.save([dup1, dup2])
+
+        let importJSON = Data(#"{"mcpServers":{"dup-srv":{"command":"echo","args":["3"]}}}"#.utf8)
+        let imported = try store.importStandardMCPJSON(data: importJSON, keychain: keychain, persist: true)
+        #expect(imported.count == 1)
+        #expect(imported[0].args == ["3"])
+
+        // Editing a connected server's command/args via upsertServer must disconnect the stale transport
+        let transport = CountingTransport()
+        let manager = MCPClientManager(
+            configStore: store,
+            keychain: keychain,
+            transportFactory: { _, _, _ in transport }
+        )
+        _ = try await manager.connect(serverName: "dup-srv")
+        #expect(await transport.connectCount == 1)
+        #expect(await manager.connectionState(for: "dup-srv") == .connected(toolCount: 0))
+
+        var edited = try #require(try await manager.loadConfigs().first)
+        edited.args = ["updated-arg"]
+        try await manager.upsertServer(edited)
+
+        #expect(await transport.disconnectCount >= 1)
+        #expect(await manager.connectionState(for: "dup-srv") == .disconnected)
+    }
 }
 
 // MARK: - Slice 5: AgentLoop, TranslationService, VLMOCRService & AIEngineService Facade

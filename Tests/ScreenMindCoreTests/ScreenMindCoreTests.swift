@@ -509,6 +509,31 @@ struct ScreenMindCoreTests {
         #expect(obsidian.surfaceReadHex != 0x000000)
     }
 
+    @Test("Reading-surface accent and semantic status tokens satisfy WCAG AA (>= 4.5:1) across all 5 themes including Liquid Crystal ivoryCard")
+    func readingSurfaceStatusAndAccentTokensMeetWCAGAA() {
+        let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
+            ($0.rawValue, $0.palette(readingMode: .pureGlass))
+        } + [("liquid_crystal_ivory", AppTheme.liquidCrystal.palette(readingMode: .ivoryCard))]
+
+        for (label, palette) in palettes {
+            let effectiveReadBg = Self.alphaComposite(
+                foreground: palette.surfaceReadHex,
+                alpha: palette.surfaceReadAlpha,
+                over: palette.bgWindowHex
+            )
+
+            let accentRatio = Self.contrastRatio(palette.readAccentHex, effectiveReadBg)
+            let successRatio = Self.contrastRatio(palette.readStatusSuccessHex, effectiveReadBg)
+            let warningRatio = Self.contrastRatio(palette.readStatusWarningHex, effectiveReadBg)
+            let dangerRatio = Self.contrastRatio(palette.readStatusDangerHex, effectiveReadBg)
+
+            #expect(accentRatio >= 4.5, "readAccentHex contrast too low for \(label): \(accentRatio)")
+            #expect(successRatio >= 4.5, "readStatusSuccessHex contrast too low for \(label): \(successRatio)")
+            #expect(warningRatio >= 4.5, "readStatusWarningHex contrast too low for \(label): \(warningRatio)")
+            #expect(dangerRatio >= 4.5, "readStatusDangerHex contrast too low for \(label): \(dangerRatio)")
+        }
+    }
+
     @Test("HotKeyManager.teardown() is idempotent and safely clears registrations on MainActor")
     @MainActor
     func hotKeyManagerTeardownIdempotency() {
