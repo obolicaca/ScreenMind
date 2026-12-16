@@ -87,6 +87,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
     func dismiss() {
         isActive = false
         cancellables.removeAll()
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
 
         toolbarPanel?.orderOut(nil)
         toolbarPanel = nil
@@ -193,7 +194,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
 
         let rootView = AnnotationToolbarView(
             editorState: state,
-            context: .selectionOverlay,
+            mode: .selectionOverlay,
             defaultSaveDisplayPath: settings.displayPath(for: .screenshot),
             completeActionPinAndCopy: settings.completeActionPinAndCopy,
             onPin: { [weak self] in
@@ -242,6 +243,8 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         )
 
         let hosting = NSHostingController(rootView: rootView)
+        hosting.view.wantsLayer = true
+        hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
         let panel = FloatingToolbarPanel()
         panel.contentViewController = hosting
         self.toolbarHosting = hosting

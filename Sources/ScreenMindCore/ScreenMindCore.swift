@@ -4,6 +4,7 @@ import AVFoundation
 import Carbon
 import CoreGraphics
 import Foundation
+import Speech
 
 public enum AppConstants {
     public static let appName = "ScreenMind"
@@ -88,6 +89,8 @@ public struct ThemePalette: Equatable, Sendable {
     public let statusWarningHex: UInt32
     public let highlightMatchHex: UInt32
     public let highlightActiveMatchHex: UInt32
+    public let tooltipBackgroundHex: UInt32
+    public let tooltipForegroundHex: UInt32
 
     public init(
         bgCanvasHex: UInt32,
@@ -102,7 +105,9 @@ public struct ThemePalette: Equatable, Sendable {
         statusSuccessHex: UInt32,
         statusWarningHex: UInt32 = 0xD97706,
         highlightMatchHex: UInt32 = 0xFDE047,
-        highlightActiveMatchHex: UInt32 = 0xFB923C
+        highlightActiveMatchHex: UInt32 = 0xFB923C,
+        tooltipBackgroundHex: UInt32 = 0x1A1A1E,
+        tooltipForegroundHex: UInt32 = 0xFFFFFF
     ) {
         self.bgCanvasHex = bgCanvasHex
         self.bgWindowHex = bgWindowHex
@@ -117,6 +122,8 @@ public struct ThemePalette: Equatable, Sendable {
         self.statusWarningHex = statusWarningHex
         self.highlightMatchHex = highlightMatchHex
         self.highlightActiveMatchHex = highlightActiveMatchHex
+        self.tooltipBackgroundHex = tooltipBackgroundHex
+        self.tooltipForegroundHex = tooltipForegroundHex
     }
 }
 
@@ -205,6 +212,7 @@ public enum SystemPermissionKind: String, CaseIterable, Sendable {
     case screenRecording
     case accessibility
     case microphone
+    case speechRecognition
 
     public var systemSettingsURL: URL? {
         switch self {
@@ -214,6 +222,8 @@ public enum SystemPermissionKind: String, CaseIterable, Sendable {
             URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         case .microphone:
             URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        case .speechRecognition:
+            URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition")
         }
     }
 }
@@ -222,11 +232,18 @@ public struct PermissionSnapshot: Equatable, Sendable {
     public let screenRecording: Bool
     public let accessibility: Bool
     public let microphone: Bool
+    public let speechRecognition: Bool
 
-    public init(screenRecording: Bool, accessibility: Bool, microphone: Bool) {
+    public init(
+        screenRecording: Bool,
+        accessibility: Bool,
+        microphone: Bool,
+        speechRecognition: Bool = false
+    ) {
         self.screenRecording = screenRecording
         self.accessibility = accessibility
         self.microphone = microphone
+        self.speechRecognition = speechRecognition
     }
 
     /// Core capture/OCR/AI workflows only require Screen Recording; Accessibility is optional (auto-paste).
@@ -246,10 +263,12 @@ public struct PermissionChecker: Sendable {
         let screenRecording = CGPreflightScreenCaptureAccess()
         let accessibility = AXIsProcessTrusted()
         let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let speechRecognition = SFSpeechRecognizer.authorizationStatus() == .authorized
         return PermissionSnapshot(
             screenRecording: screenRecording,
             accessibility: accessibility,
-            microphone: microphone
+            microphone: microphone,
+            speechRecognition: speechRecognition
         )
     }
 

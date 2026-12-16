@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "ScreenMind",
-    defaultLocalization: "en",
+    defaultLocalization: "zh-Hans",
     platforms: [
         .macOS(.v14)
     ],
@@ -26,7 +26,8 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("CoreGraphics"),
-                .linkedFramework("Security")
+                .linkedFramework("Security"),
+                .linkedFramework("Speech")
             ]
         ),
         .target(
@@ -59,11 +60,23 @@ let package = Package(
         ),
         .target(
             name: "ClipboardEngine",
-            dependencies: ["ScreenMindCore", "ScreenMindStorage", "OCREngine"]
+            dependencies: ["ScreenMindCore", "ScreenMindStorage", "OCREngine"],
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices"),
+                .linkedFramework("CoreGraphics"),
+                .linkedFramework("ImageIO"),
+                .linkedFramework("UniformTypeIdentifiers")
+            ]
         ),
         .target(
             name: "AIEngine",
-            dependencies: ["ScreenMindCore", "ScreenMindStorage"]
+            dependencies: ["ScreenMindCore", "ScreenMindStorage"],
+            linkerSettings: [
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("CoreAudio"),
+                .linkedFramework("Speech")
+            ]
         ),
         .target(
             name: "RecorderEngine",
@@ -102,6 +115,10 @@ let package = Package(
         .testTarget(
             name: "AIEngineTests",
             dependencies: ["AIEngine", "ScreenMindCore", "ScreenMindStorage"]
+        ),
+        .testTarget(
+            name: "ClipboardEngineTests",
+            dependencies: ["ClipboardEngine", "ScreenMindCore", "ScreenMindStorage", "OCREngine"]
         )
     ]
 )

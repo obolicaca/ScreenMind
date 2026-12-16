@@ -2,6 +2,7 @@ import AIEngine
 import AppKit
 import CaptureEngine
 import ClipboardEngine
+import Combine
 import OCREngine
 import RecorderEngine
 import ScreenMindCore
@@ -31,8 +32,13 @@ final class AppCoordinator: ObservableObject {
     let selectionOverlayController: SelectionOverlayController
     let pinWindowManager: PinWindowManager
 
-    // Sub-PRD 03 UI controllers
-    lazy var splitWindowController: OCRAISplitWindowController = {
+    // Sub-PRD 03 & 04 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
+    private var splitWindowControllerStorage: OCRAISplitWindowController?
+    private var activeWindowAIControllerStorage: ActiveWindowAIController?
+    var superClipboardControllerStorage: SuperClipboardWindowController?
+
+    var splitWindowController: OCRAISplitWindowController {
+        if let existing = splitWindowControllerStorage { return existing }
         let controller = OCRAISplitWindowController(coordinator: self)
         controller.viewModel.onRequestRecaptureOCR = { [weak self] in
             self?.trigger(.ocrArea)
@@ -40,12 +46,23 @@ final class AppCoordinator: ObservableObject {
         controller.viewModel.onRequestOpenSuperClipboard = { [weak self] in
             self?.trigger(.clipboardHistory)
         }
+        splitWindowControllerStorage = controller
         return controller
-    }()
+    }
 
-    lazy var activeWindowAIController: ActiveWindowAIController = {
-        ActiveWindowAIController(coordinator: self)
-    }()
+    var activeWindowAIController: ActiveWindowAIController {
+        if let existing = activeWindowAIControllerStorage { return existing }
+        let controller = ActiveWindowAIController(coordinator: self)
+        activeWindowAIControllerStorage = controller
+        return controller
+    }
+
+    var superClipboardController: SuperClipboardWindowController {
+        getOrCreateSuperClipboardController()
+    }
+
+    private let clipboardConfigBridge: ClipboardConfigBridge
+    private var settingsCancellable: AnyCancellable?
 
     @Published var selectedSettingsTab: SettingsTab = .appearance
     @Published var permissions: PermissionSnapshot
@@ -74,14 +91,25 @@ final class AppCoordinator: ObservableObject {
         self.storage = storage
         self.captureService = CaptureService()
         self.ocrService = ocrService
-        self.clipboardService = ClipboardService(storage: storage, ocr: ocrService)
+        let configBridge = ClipboardConfigBridge(settings: settingsStore.settings)
+        self.clipboardConfigBridge = configBridge
+        self.clipboardService = ClipboardService(
+            storage: storage,
+            ocr: ocrService,
+            configurationProvider: { configBridge.current }
+        )
         self.aiService = AIEngineService(keychain: keychainStore)
         self.recorderService = RecorderService()
         self.selectionOverlayController = SelectionOverlayController()
         self.pinWindowManager = PinWindowManager(settingsProvider: { settingsStore.settings })
         self.permissions = permissionChecker.currentStatus()
 
+        self.settingsCancellable = settingsStore.$settings.sink { updated in
+            configBridge.update(from: updated)
+        }
+
         wirePinManagerCallbacks()
+        settingsStore.settings.language.syncSystemAppleLanguagesPreference()
         applyAppIconForCurrentTheme()
         refreshFrontmostApp()
     }
@@ -101,10 +129,12 @@ final class AppCoordinator: ObservableObject {
     }
 
     func shutdown() {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         selectionOverlayController.dismiss()
         pinWindowManager.closeAllPins()
-        splitWindowController.closeWindow()
-        activeWindowAIController.close()
+        splitWindowControllerStorage?.closeWindow()
+        activeWindowAIControllerStorage?.close()
+        superClipboardControllerStorage?.shutdown()
         hotKeyManager.unregisterAll()
         // Synchronous STDIO MCP child teardown guarantees zero orphan subprocesses before applicationWillTerminate returns.
         aiService.terminateAllSubprocessesSynchronously()
@@ -130,6 +160,16 @@ final class AppCoordinator: ObservableObject {
     func setTheme(_ theme: AppTheme) {
         settingsStore.settings.theme = theme
         applyAppIconForCurrentTheme()
+    }
+
+    func setLanguage(_ language: AppLanguage) {
+        settingsStore.settings.language = language
+        language.syncSystemAppleLanguagesPreference()
+        ToastHUD.shared.show(
+            L10n.text("已切换为简体中文界面", "Switched interface language to English", language: language),
+            systemImage: "globe",
+            palette: settingsStore.settings.theme.palette
+        )
     }
 
     func applyAppIconForCurrentTheme() {
@@ -201,10 +241,7 @@ final class AppCoordinator: ObservableObject {
             )
 
         case .clipboardHistory:
-            presentModuleStub(
-                title: "超级剪贴板 (⇧⌘V)",
-                subtitle: "已连接 ClipboardEngine + ScreenMindStorage FTS5 预留接口，将在 Phase 3（子 PRD 04）填充 480pt / 960pt 折叠与等宽双栏浮窗。"
-            )
+            superClipboardController.toggleOrPresent()
         }
     }
 
@@ -236,6 +273,11 @@ final class AppCoordinator: ObservableObject {
 
         pinWindowManager.onRequestAIAsset = { [weak self] asset in
             self?.routeAssetToAI(asset)
+        }
+
+        pinWindowManager.onRequestRecordRegion = { [weak self] region in
+            self?.captureService.saveLastRegion(region)
+            self?.routeRegionToRecorder(region)
         }
     }
 
@@ -318,28 +360,6 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func copyAssetToPasteboardAndIngest(_ asset: CapturedImageAsset) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        let pngData = asset.pngData()
-        if let pngData {
-            pasteboard.setData(pngData, forType: .png)
-        }
-        if let tiffData = asset.makeNSImage().tiffRepresentation {
-            pasteboard.setData(tiffData, forType: .tiff)
-        }
-        if let pngData {
-            let pixelSize = asset.pixelSize
-            Task { [clipboardService] in
-                await clipboardService.ingestCapturedImage(
-                    pngData: pngData,
-                    pixelSize: pixelSize,
-                    sourceAppName: AppConstants.appName
-                )
-            }
-        }
-    }
-
     private func saveAssetToDisk(
         _ asset: CapturedImageAsset,
         overrideMode: ExportSaveMode?,
@@ -372,7 +392,11 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private func routeAssetToOCR(_ asset: CapturedImageAsset) {
+    func routeAssetToOCR(
+        _ asset: CapturedImageAsset,
+        initialRightMode: SplitRightPaneMode = .aiChat,
+        autoTriggerTranslation: Bool = false
+    ) {
         let palette = settingsStore.settings.theme.palette
         guard let pngData = asset.pngData() else {
             ToastHUD.shared.show("图像编码失败，无法执行 OCR", systemImage: "exclamationmark.triangle", palette: palette)
@@ -387,23 +411,22 @@ final class AppCoordinator: ObservableObject {
                     let finalText = self.settingsStore.settings.mergeOCRLineBreaksByDefault
                         ? OCRTextProcessor.mergeParagraphLineBreaks(result.text)
                         : result.text
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(finalText, forType: .string)
+                    await self.clipboardService.copyTextMarkedInternal(finalText)
                     await self.clipboardService.ingestCapturedText(finalText, sourceAppName: AppConstants.appName)
                 }
                 self.lastStatusBanner = "Vision OCR 完成（\(result.durationMilliseconds)ms · \(result.text.count) 字符）"
                 self.splitWindowController.present(
                     asset: asset,
                     ocrResult: result,
-                    initialRightMode: .aiChat
+                    initialRightMode: initialRightMode,
+                    autoTriggerTranslation: autoTriggerTranslation
                 )
             } catch {
                 AppLogger.ocr.error("OCR recognition failed: \(error.localizedDescription, privacy: .public)")
                 self.splitWindowController.present(
                     asset: asset,
                     ocrResult: OCRResult(text: "", durationMilliseconds: 0),
-                    initialRightMode: .aiChat
+                    initialRightMode: initialRightMode
                 )
                 self.splitWindowController.viewModel.ocrErrorBanner = error.localizedDescription
             }
@@ -518,7 +541,8 @@ final class AppCoordinator: ObservableObject {
             permissions = PermissionSnapshot(
                 screenRecording: true,
                 accessibility: permissions.accessibility,
-                microphone: permissions.microphone
+                microphone: permissions.microphone,
+                speechRecognition: permissions.speechRecognition
             )
         }
     }

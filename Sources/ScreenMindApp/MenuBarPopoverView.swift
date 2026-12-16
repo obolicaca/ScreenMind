@@ -17,6 +17,10 @@ struct MenuBarPopoverView: View {
         settingsStore.settings.theme.palette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
     var body: some View {
         VStack(spacing: 9) {
             // 1. Minimal brand header + live permission pill
@@ -42,8 +46,10 @@ struct MenuBarPopoverView: View {
                             ? Color(hex: palette.statusSuccessHex)
                             : Color(hex: palette.statusDangerHex))
                     let pillText: String = coordinator.permissions.isCoreReady
-                        ? "权限已就绪"
-                        : (coordinator.permissions.isCaptureReady ? "录屏已就绪" : "待授权")
+                        ? L10n.text("权限已就绪", "Ready", language: lang)
+                        : (coordinator.permissions.isCaptureReady
+                            ? L10n.text("录屏已就绪", "Capture Ready", language: lang)
+                            : L10n.text("待授权", "Setup Needed", language: lang))
                     HStack(spacing: 5) {
                         Circle()
                             .fill(dotColor)
@@ -65,29 +71,29 @@ struct MenuBarPopoverView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
                 workflowTile(
                     icon: "crop",
-                    title: "截图与贴图",
-                    subtitle: "选区 · 窗口吸附 · Pin",
+                    title: L10n.text("截图与贴图", "Capture & Pin", language: lang),
+                    subtitle: L10n.text("选区 · 窗口吸附 · Pin", "Area · Snap · Pin", language: lang),
                     shortcut: "⇧⌘A",
                     action: .captureArea
                 )
                 workflowTile(
                     icon: "text.viewfinder",
-                    title: "OCR 与翻译",
-                    subtitle: "本地识字 · 双栏问答",
+                    title: L10n.text("OCR 与翻译", "OCR & Translate", language: lang),
+                    subtitle: L10n.text("本地识字 · 双栏问答", "Offline OCR · Split AI", language: lang),
                     shortcut: "⇧⌘O",
                     action: .ocrArea
                 )
                 workflowTile(
                     icon: "record.circle",
-                    title: "屏幕录制",
-                    subtitle: "区域 / 全屏 · 剪辑导出",
+                    title: L10n.text("屏幕录制", "Screen Record", language: lang),
+                    subtitle: L10n.text("区域 / 全屏 · 剪辑导出", "Region · Trim · GIF/MP4", language: lang),
                     shortcut: "⇧⌘R",
                     action: .recordScreen
                 )
                 workflowTile(
                     icon: "clipboard",
-                    title: "超级剪贴板",
-                    subtitle: "历史记忆 · 图内 OCR",
+                    title: L10n.text("超级剪贴板", "Super Clipboard", language: lang),
+                    subtitle: L10n.text("历史记忆 · 图内 OCR", "FTS5 · Image OCR", language: lang),
                     shortcut: "⇧⌘V",
                     action: .clipboardHistory
                 )
@@ -106,10 +112,10 @@ struct MenuBarPopoverView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 1.5) {
-                        Text("抓取当前窗口并问 AI")
+                        Text(L10n.text("抓取当前窗口并问 AI", "Capture Active Window & Ask AI", language: lang))
                             .font(.system(size: 12.2, weight: .semibold))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text("当前活动窗口：\(coordinator.frontmostAppName)")
+                        Text(L10n.text("当前活动窗口：\(coordinator.frontmostAppName)", "Frontmost: \(coordinator.frontmostAppName)", language: lang))
                             .font(.system(size: 10.5))
                             .foregroundStyle(Color(hex: palette.textSecondaryHex))
                             .lineLimit(1)
@@ -136,17 +142,27 @@ struct MenuBarPopoverView: View {
             HStack(spacing: 6) {
                 utilityPill(
                     icon: "pin",
-                    label: coordinator.pinsVisible ? "贴图显示 (\(coordinator.activePinCount))" : "贴图已隐藏 (\(coordinator.activePinCount))",
+                    label: coordinator.pinsVisible
+                        ? L10n.text("贴图显示 (\(coordinator.activePinCount))", "Pins On (\(coordinator.activePinCount))", language: lang)
+                        : L10n.text("贴图已隐藏 (\(coordinator.activePinCount))", "Pins Hidden (\(coordinator.activePinCount))", language: lang),
                     isActive: coordinator.pinsVisible
                 ) {
                     coordinator.trigger(.togglePins)
                 }
 
-                utilityPill(icon: "arrow.counterclockwise", label: "重复选区", isActive: false) {
+                utilityPill(
+                    icon: "arrow.counterclockwise",
+                    label: L10n.text("重复选区", "Repeat", language: lang),
+                    isActive: false
+                ) {
                     coordinator.trigger(.repeatLastCapture)
                 }
 
-                utilityPill(icon: "eyedropper", label: "屏幕取色", isActive: false) {
+                utilityPill(
+                    icon: "eyedropper",
+                    label: L10n.text("屏幕取色", "Color", language: lang),
+                    isActive: false
+                ) {
                     coordinator.trigger(.colorPicker)
                 }
             }
@@ -184,7 +200,7 @@ struct MenuBarPopoverView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "gearshape")
                             .font(.system(size: 11.5))
-                        Text("偏好设置…")
+                        Text(L10n.text("偏好设置…", "Settings…", language: lang))
                             .font(.system(size: 11.8, weight: .medium))
                         Text("⌘,")
                             .font(.system(size: 10.5, design: .monospaced))
@@ -200,7 +216,7 @@ struct MenuBarPopoverView: View {
                     NSApp.terminate(nil)
                 } label: {
                     HStack(spacing: 4) {
-                        Text("退出")
+                        Text(L10n.text("退出", "Quit", language: lang))
                             .font(.system(size: 11.8, weight: .medium))
                         Text("⌘Q")
                             .font(.system(size: 10.5, design: .monospaced))

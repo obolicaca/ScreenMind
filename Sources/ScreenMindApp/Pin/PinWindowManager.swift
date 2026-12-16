@@ -20,6 +20,7 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
     var onRequestSaveAsset: ((CapturedImageAsset, ExportSaveMode?, PinnedImagePanel) -> Void)?
     var onRequestOCRAsset: ((CapturedImageAsset) -> Void)?
     var onRequestAIAsset: ((CapturedImageAsset) -> Void)?
+    var onRequestRecordRegion: ((CaptureRegionDescriptor) -> Void)?
 
     init(settingsProvider: @escaping () -> AppSettings) {
         self.settingsProvider = settingsProvider
@@ -121,6 +122,15 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
 
     func pinPanel(_ panel: PinnedImagePanel, didRequestAI asset: CapturedImageAsset) {
         onRequestAIAsset?(asset)
+    }
+
+    func pinPanel(_ panel: PinnedImagePanel, didRequestDuplicatePin asset: CapturedImageAsset, offsetFrom origin: NSPoint) {
+        _ = pin(asset: asset, initialOrigin: origin)
+        ToastHUD.shared.show("已复制生成新贴图副本", systemImage: "pin.fill", palette: settingsProvider().theme.palette)
+    }
+
+    func pinPanel(_ panel: PinnedImagePanel, didRequestStartRecording region: CaptureRegionDescriptor) {
+        onRequestRecordRegion?(region)
     }
 
     func pinPanelDidRequestNewFromClipboard(_ panel: PinnedImagePanel) {

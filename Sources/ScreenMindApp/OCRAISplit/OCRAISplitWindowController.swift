@@ -24,6 +24,9 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         viewModel.onInlineSettingsToggled = { [weak self] showingSettings in
             self?.animateWindowWidth(forInlineSettings: showingSettings)
         }
+        viewModel.onRightPaneVisibilityChanged = { [weak self] visible in
+            self?.animateWindowWidth(forRightPaneVisible: visible)
+        }
     }
 
     private func removeKeyEventMonitor() {
@@ -39,7 +42,8 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         initialRightMode: SplitRightPaneMode = .aiChat,
         autoPrompt: String? = nil,
         focusComposer: Bool = false,
-        prefilledMessages: [ChatDisplayMessage]? = nil
+        prefilledMessages: [ChatDisplayMessage]? = nil,
+        autoTriggerTranslation: Bool = false
     ) {
         viewModel.syncDefaultsFromSettings()
         viewModel.loadCaptureAndOCR(
@@ -49,6 +53,27 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
             autoPrompt: autoPrompt,
             focusComposer: focusComposer,
             prefilledMessages: prefilledMessages
+        )
+        if autoTriggerTranslation && initialRightMode == .translation {
+            viewModel.triggerTranslation()
+        }
+        showWindow()
+    }
+
+    func presentTextContext(
+        text: String,
+        sourceLabel: String,
+        initialRightMode: SplitRightPaneMode,
+        autoTriggerTranslation: Bool = false,
+        focusComposer: Bool = false
+    ) {
+        viewModel.syncDefaultsFromSettings()
+        viewModel.loadTextContext(
+            text: text,
+            sourceLabel: sourceLabel,
+            initialRightMode: initialRightMode,
+            autoTriggerTranslation: autoTriggerTranslation,
+            focusComposer: focusComposer
         )
         showWindow()
     }
@@ -61,6 +86,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     }
 
     func closeWindow() {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         viewModel.stopAllTasks()
         removeKeyEventMonitor()
         window?.close()
@@ -117,6 +143,10 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
                 self.viewModel.toggleInlineSettings()
                 return nil
             }
+            if flags == .command && chars == "i" && !self.viewModel.isShowingInlineSettings {
+                self.viewModel.toggleRightPaneVisible()
+                return nil
+            }
             if event.keyCode == 53 { // Escape
                 if self.viewModel.isShowingInlineSettings {
                     self.viewModel.toggleInlineSettings()
@@ -134,11 +164,35 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private func animateWindowWidth(forRightPaneVisible visible: Bool) {
+        guard let window, !viewModel.isShowingInlineSettings else { return }
+        if !visible {
+            savedSplitFrameSize = window.frame.size
+        }
+        let visibleScreen = window.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetFrame = SplitPaneLayoutMath.frameForRightPaneToggle(
+            currentFrame: window.frame,
+            expanding: visible,
+            splitRatio: viewModel.splitRatio,
+            savedExpandedWidth: savedSplitFrameSize.width,
+            visibleScreenFrame: visibleScreen
+        )
+        window.minSize = NSSize(
+            width: visible ? SplitPaneLayoutMath.expandedMinWidth : SplitPaneLayoutMath.collapsedLeftMinWidth,
+            height: 560
+        )
+        window.setFrame(targetFrame, display: true, animate: true)
+    }
+
     private func animateWindowWidth(forInlineSettings showingSettings: Bool) {
         guard let window else { return }
         var frame = window.frame
         if showingSettings {
-            savedSplitFrameSize = frame.size
+            if viewModel.isRightPaneVisible {
+                savedSplitFrameSize = frame.size
+            }
             let targetWidth: CGFloat = 790
             let targetHeight: CGFloat = max(560, min(frame.height, 600))
             window.minSize = NSSize(width: 720, height: 520)
@@ -152,9 +206,15 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
             )
             window.setFrame(frame, display: true, animate: true)
         } else {
-            let targetWidth = max(920, savedSplitFrameSize.width)
+            let expanded = viewModel.isRightPaneVisible
+            let targetWidth: CGFloat = expanded
+                ? max(SplitPaneLayoutMath.expandedMinWidth, savedSplitFrameSize.width)
+                : max(SplitPaneLayoutMath.collapsedLeftMinWidth, SplitPaneLayoutMath.leftPaneWidth(totalWidth: max(920, savedSplitFrameSize.width), ratio: viewModel.splitRatio))
             let targetHeight = max(560, savedSplitFrameSize.height)
-            window.minSize = NSSize(width: 920, height: 560)
+            window.minSize = NSSize(
+                width: expanded ? SplitPaneLayoutMath.expandedMinWidth : SplitPaneLayoutMath.collapsedLeftMinWidth,
+                height: 560
+            )
             let deltaX = (frame.width - targetWidth) / 2.0
             let deltaY = (frame.height - targetHeight) / 2.0
             frame = NSRect(
@@ -170,7 +230,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowDidResize(_ notification: Notification) {
-        guard let window, !viewModel.isShowingInlineSettings else { return }
+        guard let window, !viewModel.isShowingInlineSettings, viewModel.isRightPaneVisible else { return }
         let size = window.contentLayoutRect.size
         savedSplitFrameSize = window.frame.size
         if coordinator.settingsStore.settings.rememberWindowGeometry {
@@ -180,6 +240,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         viewModel.stopAllTasks()
     }
 }
@@ -194,6 +255,10 @@ struct OCRAISplitRootView: View {
 
     private var palette: ThemePalette {
         settingsStore.settings.theme.palette
+    }
+
+    private var lang: AppLanguage {
+        settingsStore.settings.language
     }
 
     var body: some View {
@@ -221,7 +286,8 @@ struct OCRAISplitRootView: View {
         let centerX = SplitPaneLayoutMath.segmentedCenterX(
             totalWidth: totalWidth,
             ratio: viewModel.splitRatio,
-            segmentedWidth: segmentedWidth
+            segmentedWidth: segmentedWidth,
+            rightReservedWidth: 148
         )
 
         return ZStack {
@@ -238,7 +304,7 @@ struct OCRAISplitRootView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text("返回识别结果")
+                            Text(L10n.text("返回识别结果", "Back to OCR", language: lang))
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
@@ -249,19 +315,49 @@ struct OCRAISplitRootView: View {
                     }
                     .buttonStyle(.plain)
 
-                    Text("偏好设置")
+                    Text(L10n.text("偏好设置", "Settings", language: lang))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 } else {
-                    Text("识别结果")
+                    Text(L10n.text("识别结果", "OCR Result", language: lang))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
                 }
 
                 Spacer()
 
-                // Right unified window controls: Settings + Pin
+                // Right unified window controls: [◫] (⌘I) · divider · ⚙️ (⌘,) · 📌 (Pin) — matching Image 3 & Image 4
                 HStack(spacing: 6) {
+                    if !viewModel.isShowingInlineSettings {
+                        Button {
+                            viewModel.toggleRightPaneVisible()
+                        } label: {
+                            Image(systemName: "sidebar.right")
+                                .font(.system(size: 13, weight: viewModel.isRightPaneVisible ? .semibold : .regular))
+                                .foregroundStyle(
+                                    viewModel.isRightPaneVisible
+                                        ? Color(hex: palette.accentPrimaryHex)
+                                        : Color(hex: palette.textPrimaryHex).opacity(0.8)
+                                )
+                                .frame(width: 28, height: 28)
+                                .background(viewModel.isRightPaneVisible ? Color(hex: palette.accentSoftHex) : Color.clear)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(
+                            viewModel.isRightPaneVisible
+                                ? L10n.text("收起右侧栏，仅保留左侧 OCR (⌘I)", "Collapse Right Pane (⌘I)", language: lang)
+                                : L10n.text("展开右侧 AI 问答 / 翻译对照栏 (⌘I)", "Expand Right Pane (⌘I)", language: lang),
+                            edge: .bottom,
+                            alignment: .trailing
+                        )
+
+                        Rectangle()
+                            .fill(Color.black.opacity(0.10))
+                            .frame(width: 1, height: 15)
+                            .padding(.horizontal, 1)
+                    }
+
                     Button {
                         viewModel.toggleInlineSettings()
                     } label: {
@@ -277,7 +373,7 @@ struct OCRAISplitRootView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help("偏好设置 (⌘,)")
+                    .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
 
                     Button {
                         viewModel.toggleWindowPinned()
@@ -294,13 +390,19 @@ struct OCRAISplitRootView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .help(viewModel.isWindowPinned ? "取消窗口置顶" : "窗口置顶悬浮")
+                    .darkTooltip(
+                        viewModel.isWindowPinned
+                            ? L10n.text("取消窗口置顶", "Unpin Window", language: lang)
+                            : L10n.text("窗口置顶悬浮", "Keep Window on Top", language: lang),
+                        edge: .bottom,
+                        alignment: .trailing
+                    )
                 }
                 .padding(.trailing, 12)
             }
 
-            // Center-seam pixel-locked segmented switch (`AI 问答 | 翻译对照`)
-            if !viewModel.isShowingInlineSettings {
+            // Center-seam pixel-locked segmented switch (`AI 问答 | 翻译对照`) shown when dual-pane expanded
+            if !viewModel.isShowingInlineSettings && viewModel.isRightPaneVisible {
                 modeSegmentedControl
                     .frame(width: segmentedWidth, height: 30)
                     .position(x: centerX, y: 22)
@@ -321,7 +423,7 @@ struct OCRAISplitRootView: View {
                     HStack(spacing: 5) {
                         Image(systemName: mode.symbolName)
                             .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-                        Text(mode.title)
+                        Text(mode.localizedTitle(for: lang))
                             .font(.system(size: 12.2, weight: selected ? .semibold : .regular))
                     }
                     .foregroundStyle(
@@ -346,50 +448,56 @@ struct OCRAISplitRootView: View {
 
     // MARK: - Strict 1:1 Split Body + Draggable 5pt Divider
 
+    @ViewBuilder
     private func splitWorkspace(totalWidth: CGFloat) -> some View {
-        let leftWidth = SplitPaneLayoutMath.leftPaneWidth(totalWidth: totalWidth, ratio: viewModel.splitRatio)
-        let rightWidth = max(0, totalWidth - leftWidth - SplitPaneLayoutMath.dividerWidth)
-
-        return HStack(spacing: 0) {
+        if !viewModel.isRightPaneVisible {
             LeftOCRWorkbenchView(viewModel: viewModel, settingsStore: settingsStore)
-                .frame(width: leftWidth)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let leftWidth = SplitPaneLayoutMath.leftPaneWidth(totalWidth: totalWidth, ratio: viewModel.splitRatio)
+            let rightWidth = max(0, totalWidth - leftWidth - SplitPaneLayoutMath.dividerWidth)
 
-            // Draggable 5pt vertical divider (32%–68%)
-            ZStack {
-                Color(hex: palette.bgPaneAltHex)
-                Rectangle()
-                    .fill(Color.black.opacity(0.08))
-                    .frame(width: 1)
-            }
-            .frame(width: SplitPaneLayoutMath.dividerWidth)
-            .contentShape(Rectangle())
-            .onHover { hovering in
-                if hovering {
-                    NSCursor.resizeLeftRight.push()
-                } else {
-                    NSCursor.pop()
+            HStack(spacing: 0) {
+                LeftOCRWorkbenchView(viewModel: viewModel, settingsStore: settingsStore)
+                    .frame(width: leftWidth)
+
+                // Draggable 5pt vertical divider (32%–68%)
+                ZStack {
+                    Color(hex: palette.bgPaneAltHex)
+                    Rectangle()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(width: 1)
                 }
-            }
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                    .onChanged { value in
-                        if dragStartRatio == nil {
-                            dragStartRatio = viewModel.splitRatio
+                .frame(width: SplitPaneLayoutMath.dividerWidth)
+                .contentShape(Rectangle())
+                .onHover { hovering in
+                    if hovering {
+                        NSCursor.resizeLeftRight.push()
+                    } else {
+                        NSCursor.pop()
+                    }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            if dragStartRatio == nil {
+                                dragStartRatio = viewModel.splitRatio
+                            }
+                            let start = dragStartRatio ?? viewModel.splitRatio
+                            let usable = max(1, totalWidth - SplitPaneLayoutMath.dividerWidth)
+                            let nextRatio = start + Double(value.translation.width / usable)
+                            viewModel.persistSplitRatio(nextRatio, windowWidth: totalWidth)
                         }
-                        let start = dragStartRatio ?? viewModel.splitRatio
-                        let usable = max(1, totalWidth - SplitPaneLayoutMath.dividerWidth)
-                        let nextRatio = start + Double(value.translation.width / usable)
-                        viewModel.persistSplitRatio(nextRatio, windowWidth: totalWidth)
-                    }
-                    .onEnded { _ in
-                        dragStartRatio = nil
-                    }
-            )
+                        .onEnded { _ in
+                            dragStartRatio = nil
+                        }
+                )
 
-            rightPaneSlot
-                .frame(width: rightWidth)
+                rightPaneSlot
+                    .frame(width: rightWidth)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder

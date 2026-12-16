@@ -10,15 +10,19 @@ struct RightAIChatPaneView: View {
     @ObservedObject var viewModel: OCRAISplitViewModel
     @ObservedObject var settingsStore: SettingsStore
 
+    @State private var showModelPopover = false
     @State private var showWebSearchPopover = false
     @State private var showMCPPopover = false
     @State private var showPromptManagerPopover = false
     @State private var showHistoryPopover = false
     @State private var showClipboardPopover = false
-    @FocusState private var isComposerFocused: Bool
 
     private var palette: ThemePalette {
         settingsStore.settings.theme.palette
+    }
+
+    private var language: AppLanguage {
+        settingsStore.settings.language
     }
 
     var body: some View {
@@ -32,8 +36,15 @@ struct RightAIChatPaneView: View {
         .padding(.leading, 8)
         .padding(.trailing, 12)
         .background(Color(hex: palette.bgPaneAltHex))
-        .onChange(of: viewModel.composerFocusTrigger) { _, _ in
-            isComposerFocused = true
+        .onDisappear {
+            viewModel.voiceSession.cancel()
+        }
+        .onKeyPress(.escape) {
+            if viewModel.voiceSession.state.isBusy {
+                viewModel.voiceSession.cancel()
+                return .handled
+            }
+            return .ignored
         }
         .sheet(
             item: $viewModel.pendingApproval,
@@ -49,7 +60,7 @@ struct RightAIChatPaneView: View {
         HStack(spacing: 4) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    modelSelectorMenu
+                    modelSelectorButton
 
                     toolbarDivider
 
@@ -73,12 +84,13 @@ struct RightAIChatPaneView: View {
                     ForEach(viewModel.quickPrompts.prefix(4)) { prompt in
                         toolbarIconButton(
                             symbol: prompt.icon,
-                            tooltip: "快捷指令：\(prompt.name)",
+                            tooltip: viewModel.isStreamingChat
+                                ? "快捷指令：\(prompt.name)（点击加入排队）"
+                                : "快捷指令：\(prompt.name)",
                             active: false
                         ) {
                             viewModel.sendQuickPrompt(prompt)
                         }
-                        .disabled(viewModel.isStreamingChat)
                     }
 
                     toolbarIconButton(
@@ -165,7 +177,7 @@ struct RightAIChatPaneView: View {
             }
         }
         .buttonStyle(.plain)
-        .help("MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）")
+        .darkTooltip("MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）", edge: .bottom)
         .popover(isPresented: $showMCPPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             RightAIChatMCPPopover(viewModel: viewModel, palette: palette) {
                 showMCPPopover = false
@@ -173,71 +185,90 @@ struct RightAIChatPaneView: View {
         }
     }
 
-    private var modelSelectorMenu: some View {
-        Menu {
-            Section("当前提供商：\(viewModel.activeProviderKind.displayName)") {
-                if viewModel.availableModels.isEmpty {
-                    Text("尚未获取模型列表（请先在偏好设置配置）")
-                } else {
-                    ForEach(viewModel.availableModels, id: \.self) { model in
-                        Button {
-                            viewModel.selectModel(model)
-                        } label: {
-                            HStack {
-                                Text(model)
-                                if model == viewModel.activeModelName {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    private var modelSelectorButton: some View {
+        let trimmedModel = viewModel.activeModelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayModelName = trimmedModel.isEmpty
+            ? L10n.text("未选择模型", "Select Model", language: language)
+            : trimmedModel
 
-            Divider()
-
-            Menu("切换模型提供商") {
-                ForEach(AIProviderKind.allCases) { kind in
-                    Button {
-                        viewModel.switchProvider(kind)
-                    } label: {
-                        HStack {
-                            Text(kind.displayName)
-                            if kind == viewModel.activeProviderKind {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button("刷新模型列表 (/v1/models)") {
+        return Button {
+            showModelPopover.toggle()
+            if showModelPopover && viewModel.availableModelInfos.isEmpty && !viewModel.isFetchingModels {
                 Task { await viewModel.refreshAvailableModelsSilently() }
             }
         } label: {
-            HStack(spacing: 4) {
-                Text(viewModel.activeModelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未选择模型" : viewModel.activeModelName)
+            HStack(spacing: 5) {
+                Text(displayModelName)
                     .font(.system(size: 11.8, weight: .medium))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+
+                if viewModel.isFetchingModels {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.62)
+                        .frame(width: 10, height: 10)
+                } else {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(
+                            showModelPopover
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textSecondaryHex)
+                        )
+                        .rotationEffect(.degrees(showModelPopover ? 180 : 0))
+                        .animation(.easeInOut(duration: 0.16), value: showModelPopover)
+                }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .frame(height: 26)
-            .frame(maxWidth: 146, alignment: .leading)
-            .background(Color(hex: palette.bgCanvasHex))
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .frame(maxWidth: 162, alignment: .leading)
+            .background(
+                showModelPopover
+                    ? Color(hex: palette.accentSoftHex).opacity(0.68)
+                    : Color(hex: palette.bgCanvasHex)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                    .stroke(
+                        showModelPopover
+                            ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
+                            : Color.black.opacity(0.09),
+                        lineWidth: 1
+                    )
             )
         }
-        .menuStyle(.borderlessButton)
+        .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
-        .help("切换 AI 提供商与模型")
+        .darkTooltip(L10n.text("搜索与切换 AI 模型 / 提供商", "Search & Switch AI Model / Provider", language: language), edge: .bottom)
+        .popover(isPresented: $showModelPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            ModelSelectorPopoverView(
+                models: viewModel.availableModelInfos,
+                activeModelID: viewModel.activeModelName,
+                activeProviderKind: viewModel.activeProviderKind,
+                isFetchingModels: viewModel.isFetchingModels,
+                palette: palette,
+                language: language,
+                allowCustomModelApply: true,
+                onSelectModel: { modelID in
+                    viewModel.selectModel(modelID)
+                },
+                onSwitchProvider: { kind in
+                    viewModel.switchProvider(kind)
+                },
+                onRefreshModels: {
+                    Task { await viewModel.refreshAvailableModelsSilently() }
+                },
+                onOpenModelSettings: {
+                    viewModel.openInlineSettings(tab: .models)
+                },
+                onDismiss: {
+                    showModelPopover = false
+                }
+            )
+        }
     }
 
     private var toolbarDivider: some View {
@@ -264,7 +295,7 @@ struct RightAIChatPaneView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(tooltip)
+        .darkTooltip(tooltip, edge: .bottom)
     }
 
     // MARK: - Conversation List Card
@@ -369,115 +400,119 @@ struct RightAIChatPaneView: View {
         .padding(4)
     }
 
-    // MARK: - Bottom Composer Card
+    // MARK: - Bottom Composer Card (Direction B: Codex Recessed Queue Tray + Inline Chips + Strict 2 Buttons)
 
     private var composerCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !viewModel.attachedClipboardSnippets.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(viewModel.attachedClipboardSnippets) { snippet in
-                            HStack(spacing: 4) {
-                                Image(systemName: "clipboard").font(.system(size: 10))
-                                Text("\(snippet.sourceAppName): \(String(snippet.previewText.prefix(20)))")
-                                    .font(.system(size: 10.8))
-                                    .lineLimit(1)
-                                Button {
-                                    viewModel.removeClipboardSnippet(snippet.id)
-                                } label: {
-                                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Color(hex: palette.accentSoftHex))
-                            .clipShape(Capsule())
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 7)
-                }
-            }
+        let hasInput = !viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !viewModel.inlineComposerReferences.isEmpty
 
-            HStack(alignment: .bottom, spacing: 8) {
-                Button {
-                    Task { await viewModel.refreshRecentClipboardItems() }
-                    showClipboardPopover.toggle()
-                } label: {
-                    Image(systemName: "clipboard")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(
-                            showClipboardPopover
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
-                        )
-                        .frame(width: 26, height: 26)
-                        .background(showClipboardPopover ? Color(hex: palette.accentSoftHex) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("引用剪贴板历史（最近 5 条）")
-                .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                    RightAIChatClipboardPopover(viewModel: viewModel, palette: palette) {
-                        showClipboardPopover = false
-                    }
-                }
+        return VStack(spacing: 0) {
+            QueuedTasksTrayView(
+                queue: viewModel.taskQueue,
+                isStreaming: viewModel.isStreamingChat,
+                palette: palette,
+                language: language,
+                onSteer: { id in viewModel.steerQueuedTask(id: id) },
+                onEdit: { id in viewModel.editQueuedTask(id: id) },
+                onRemove: { id in viewModel.removeQueuedTask(id: id) },
+                onClearAll: { viewModel.clearQueuedTasks() }
+            )
 
-                TextField("基于左侧原文继续追问…（回车发送）", text: $viewModel.composerText, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.8))
-                    .lineLimit(1...4)
-                    .focused($isComposerFocused)
-                    .onSubmit {
-                        if !viewModel.isStreamingChat {
-                            viewModel.sendCurrentComposerMessage()
-                        }
+            VStack(alignment: .leading, spacing: 6) {
+                VoiceErrorNoticeView(
+                    session: viewModel.voiceSession,
+                    palette: palette,
+                    language: language,
+                    onOpenSettings: { tab in
+                        viewModel.openInlineSettings(tab: tab)
                     }
-                    .padding(.vertical, 4)
+                )
 
-                if viewModel.isStreamingChat {
-                    Button {
-                        viewModel.stopStreamingChat()
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(Color(hex: palette.statusDangerHex))
-                            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .help("停止生成")
-                } else {
-                    Button {
+                // Full-width multi-line composer with true inline soft-mint reference chips (Fig 6 & Fig 7)
+                ComposerMultilineTextView(
+                    text: $viewModel.composerText,
+                    inlineReferences: $viewModel.inlineComposerReferences,
+                    pendingInsertion: viewModel.pendingInlineInsertion,
+                    placeholder: L10n.text("继续提问…（回车发送，⌘/⇧+回车换行）", "Ask a follow-up… (Return to send, ⌘/⇧+Return for newline)", language: language),
+                    fontSize: 12.8,
+                    minHeight: 28,
+                    maxHeight: 112,
+                    palette: palette,
+                    focusTrigger: viewModel.composerFocusTrigger,
+                    onConsumeInsertion: {
+                        viewModel.pendingInlineInsertion = nil
+                    },
+                    onSubmit: {
                         viewModel.sendCurrentComposerMessage()
+                    }
+                )
+                .padding(.horizontal, 12)
+                .padding(.top, 9)
+
+                // Clean bottom row: all controls neatly grouped on the right ([Clipboard] [Voice] [Send/Pause])
+                HStack(spacing: 6) {
+                    Spacer(minLength: 4)
+
+                    Button {
+                        Task { await viewModel.refreshRecentClipboardItems() }
+                        showClipboardPopover.toggle()
                     } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 28, height: 28)
-                            .background(
-                                viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    ? Color(hex: palette.textSecondaryHex).opacity(0.35)
-                                    : Color(hex: palette.accentPrimaryHex)
+                        Image(systemName: "clipboard")
+                            .font(.system(size: 13.5, weight: .regular))
+                            .foregroundStyle(
+                                showClipboardPopover
+                                    ? Color(hex: palette.accentPrimaryHex)
+                                    : Color(hex: palette.textSecondaryHex)
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                            .frame(width: 28, height: 28)
+                            .background(showClipboardPopover ? Color(hex: palette.bgCanvasHex) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("发送追问 (↵)")
+                    .darkTooltip(L10n.text("引用剪贴板历史（点击插入行内标签）", "Insert clipboard reference inline", language: language), edge: .top)
+                    .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                        RightAIChatClipboardPopover(viewModel: viewModel, palette: palette) {
+                            showClipboardPopover = false
+                        }
+                    }
+
+                    VoiceMicButton(
+                        session: viewModel.voiceSession,
+                        palette: palette,
+                        language: language,
+                        buttonSize: 28,
+                        isDisabled: false,
+                        onToggle: {
+                            viewModel.toggleVoiceInput()
+                        }
+                    )
+
+                    ComposerPrimaryActionButton(
+                        hasInput: hasInput,
+                        isStreaming: viewModel.isStreamingChat,
+                        palette: palette,
+                        language: language,
+                        buttonSize: 28,
+                        onSendOrQueue: {
+                            viewModel.sendCurrentComposerMessage()
+                        },
+                        onStop: {
+                            viewModel.stopStreamingChat()
+                        }
+                    )
                 }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .background(Color(hex: palette.bgWindowHex))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.black.opacity(0.09), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.035), radius: 5, x: 0, y: 1)
+            .zIndex(2)
         }
-        .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.09), lineWidth: 1)
-        )
+        .animation(.easeInOut(duration: 0.16), value: viewModel.taskQueue.count)
     }
 }

@@ -174,7 +174,7 @@ struct RightAIChatPromptManagerPopover: View {
                                     .foregroundStyle(Color(hex: palette.textSecondaryHex))
                             }
                             .buttonStyle(.plain)
-                            .help("编辑指令")
+                            .darkTooltip("编辑指令", edge: .bottom)
 
                             if !prompt.isBuiltin {
                                 Button {
@@ -188,7 +188,7 @@ struct RightAIChatPromptManagerPopover: View {
                                         .foregroundStyle(Color(hex: palette.statusDangerHex))
                                 }
                                 .buttonStyle(.plain)
-                                .help("删除指令")
+                                .darkTooltip("删除指令", edge: .bottom)
                             }
                         }
                     }

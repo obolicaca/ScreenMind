@@ -2,16 +2,12 @@ import CaptureEngine
 import ScreenMindCore
 import SwiftUI
 
-enum AnnotationToolbarContext {
-    case selectionOverlay
-    case pinInlineEdit
-}
-
 /// Snipaste-style double-layer floating toolbar (`FR-02.1` + `FR-02.2`).
-/// Reused across both full-screen screenshot selection overlay and borderless Pin `Space` inline editing.
+/// Strictly unified across BOTH full-screen screenshot selection overlay and borderless Pin `Space` inline editing
+/// with zero bottom shadow artifacts (`Bug 1` & `Bug 2`) and crisp dark floating tooltips (`Bug 3`).
 struct AnnotationToolbarView: View {
     @ObservedObject var editorState: AnnotationEditorState
-    let context: AnnotationToolbarContext
+    let mode: AnnotationToolbarMode
     let defaultSaveDisplayPath: String
     let completeActionPinAndCopy: Bool
 
@@ -33,7 +29,7 @@ struct AnnotationToolbarView: View {
 
             AnnotationPropertyBarView(editorState: editorState)
         }
-        .padding(6)
+        .padding(1)
         .fixedSize()
     }
 
@@ -62,54 +58,60 @@ struct AnnotationToolbarView: View {
                 editorState.clearAll()
             }
 
-            if context == .selectionOverlay {
-                toolbarDivider
+            toolbarDivider
 
-                // Group 3: Cross-Engine Handoff
-                actionButton(symbol: "pin", help: "仅贴图置顶到桌面 (Pin)", action: onPin)
-                actionButton(symbol: "arrow.up.and.down.text.horizontal", help: "滚动长截图（后续迭代）", action: onScrollCapture)
-                actionButton(symbol: "record.circle", help: "直接录制当前选区（无需重框选）", action: onStartRecording)
-                actionButton(symbol: "text.viewfinder", help: "OCR 离线识字与翻译", action: onOCR)
-                actionButton(symbol: "sparkles", help: "发给 AI 多模态问答", action: onAskAI)
+            // Group 3: Cross-Engine Handoff (100% unified across selectionOverlay and pinInlineEdit)
+            actionButton(
+                symbol: "pin",
+                help: mode == .pinInlineEdit ? "复制为新贴图副本 (Pin)" : "仅贴图置顶到桌面 (Pin)",
+                action: onPin
+            )
+            actionButton(
+                symbol: "arrow.up.and.down.text.horizontal",
+                help: "滚动长截图（后续迭代）",
+                action: onScrollCapture
+            )
+            actionButton(
+                symbol: "record.circle",
+                help: mode == .pinInlineEdit ? "录制当前贴图所在区域" : "直接录制当前选区（无需重框选）",
+                action: onStartRecording
+            )
+            actionButton(
+                symbol: "text.viewfinder",
+                help: "OCR 离线识字与翻译",
+                action: onOCR
+            )
+            actionButton(
+                symbol: "sparkles",
+                help: "发给 AI 多模态问答",
+                action: onAskAI
+            )
 
-                toolbarDivider
+            toolbarDivider
 
-                // Group 4: Output & Finish
-                actionButton(symbol: "xmark", help: "取消截图 (Esc)", action: onCancel)
-                dualModeSaveControl
-                actionButton(symbol: "doc.on.doc", help: "仅复制到剪贴板并关闭 (⌘C)", action: onCopyOnly)
+            // Group 4: Output & Finish (100% unified across selectionOverlay and pinInlineEdit)
+            actionButton(
+                symbol: "xmark",
+                help: mode == .pinInlineEdit ? "取消本次编辑 (Esc)" : "取消截图 (Esc)",
+                action: onCancel
+            )
+            dualModeSaveControl
+            actionButton(
+                symbol: "doc.on.doc",
+                help: mode == .pinInlineEdit ? "复制贴图到剪贴板 (⌘C)" : "仅复制到剪贴板并关闭 (⌘C)",
+                action: onCopyOnly
+            )
 
-                Button(action: onComplete) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 28)
-                        .background(Color(hex: palette.accentPrimaryHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help(completeActionPinAndCopy ? "完成：同时贴图置顶 + 复制到剪贴板 (↵)" : "完成：复制到剪贴板 (↵)")
-            } else {
-                toolbarDivider
-
-                actionButton(symbol: "xmark", help: "取消本次编辑 (Esc)", action: onCancel)
-
-                Button(action: onComplete) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11.5, weight: .bold))
-                        Text("保存")
-                            .font(.system(size: 11.5, weight: .semibold))
-                    }
+            Button(action: onComplete) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
+                    .frame(width: 30, height: 28)
                     .background(Color(hex: palette.accentPrimaryHex))
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .help("合成新标注并返回纯净贴图 (Space)")
             }
+            .buttonStyle(.plain)
+            .darkTooltip(completeButtonTooltip, edge: .top)
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
@@ -117,9 +119,15 @@ struct AnnotationToolbarView: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.black.opacity(0.11), lineWidth: 1)
+                .stroke(Color.black.opacity(0.14), lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+    }
+
+    private var completeButtonTooltip: String {
+        if mode == .pinInlineEdit {
+            return "保存新标注并返回纯净贴图 (Space)"
+        }
+        return completeActionPinAndCopy ? "完成：同时贴图置顶 + 复制到剪贴板 (↵)" : "完成：复制到剪贴板 (↵)"
     }
 
     /// Dual-mode local save button (`⌘S` default mode + `▾` instant choice between default path and `NSSavePanel`).
@@ -134,7 +142,7 @@ struct AnnotationToolbarView: View {
                     .frame(width: 26, height: 28)
             }
             .buttonStyle(.plain)
-            .help("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)")
+            .darkTooltip("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)", edge: .top)
 
             Menu {
                 Button("一键存至默认路径 (\(defaultSaveDisplayPath))") {
@@ -152,7 +160,7 @@ struct AnnotationToolbarView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("切换本次保存方式")
+            .darkTooltip("切换本次保存方式", edge: .top)
         }
         .background(Color.black.opacity(0.03))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -171,7 +179,7 @@ struct AnnotationToolbarView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(help)
+        .darkTooltip(help, edge: .top)
     }
 
     private func actionButton(
@@ -189,7 +197,7 @@ struct AnnotationToolbarView: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .help(help)
+        .darkTooltip(help, edge: .top)
     }
 
     private var toolbarDivider: some View {

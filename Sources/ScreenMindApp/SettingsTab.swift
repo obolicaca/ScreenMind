@@ -8,6 +8,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case mcp
     case ocr
     case search
+    case voice
     case capture
     case clipboard
     case hotkeys
@@ -17,17 +18,22 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 
     public var title: String {
+        localizedTitle(for: .zhHans)
+    }
+
+    public func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .appearance: "外观与主题"
-        case .models: "大模型"
-        case .mcp: "MCP 扩展"
-        case .ocr: "OCR 与翻译"
-        case .search: "搜索与联网"
-        case .capture: "截图与录制"
-        case .clipboard: "剪贴板"
-        case .hotkeys: "快捷键"
-        case .about: "关于"
-        case .permissions: "系统权限"
+        case .appearance: L10n.text("外观与主题", "Appearance", language: language)
+        case .models: L10n.text("大模型", "AI Models", language: language)
+        case .mcp: L10n.text("MCP 扩展", "MCP Tools", language: language)
+        case .ocr: L10n.text("OCR 与翻译", "OCR & Translate", language: language)
+        case .search: L10n.text("搜索与联网", "Web Search", language: language)
+        case .voice: L10n.text("语音输入", "Voice Input", language: language)
+        case .capture: L10n.text("截图与录制", "Capture & Record", language: language)
+        case .clipboard: L10n.text("剪贴板", "Clipboard", language: language)
+        case .hotkeys: L10n.text("快捷键", "Shortcuts", language: language)
+        case .about: L10n.text("关于", "About", language: language)
+        case .permissions: L10n.text("系统权限", "Permissions", language: language)
         }
     }
 
@@ -38,6 +44,7 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
         case .mcp: "point.3.connected.trianglepath.dotted"
         case .ocr: "text.viewfinder"
         case .search: "magnifyingglass"
+        case .voice: "waveform.and.mic"
         case .capture: "record.circle"
         case .clipboard: "clipboard"
         case .hotkeys: "keyboard"
@@ -47,11 +54,15 @@ public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     }
 
     public var sectionHeader: String? {
+        localizedSectionHeader(for: .zhHans)
+    }
+
+    public func localizedSectionHeader(for language: AppLanguage) -> String? {
         switch self {
-        case .appearance: "基础"
-        case .models: "智能与检索"
-        case .capture: "捕获与效率"
-        case .about: "系统"
+        case .appearance: L10n.text("基础", "General", language: language)
+        case .models: L10n.text("智能与检索", "AI & Search", language: language)
+        case .capture: L10n.text("捕获与效率", "Capture & Tools", language: language)
+        case .about: L10n.text("系统", "System", language: language)
         default: nil
         }
     }

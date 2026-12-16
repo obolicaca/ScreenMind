@@ -12,6 +12,8 @@ protocol PinnedImagePanelDelegate: AnyObject {
     func pinPanel(_ panel: PinnedImagePanel, didRequestSave asset: CapturedImageAsset, overrideMode: ExportSaveMode?)
     func pinPanel(_ panel: PinnedImagePanel, didRequestOCR asset: CapturedImageAsset)
     func pinPanel(_ panel: PinnedImagePanel, didRequestAI asset: CapturedImageAsset)
+    func pinPanel(_ panel: PinnedImagePanel, didRequestDuplicatePin asset: CapturedImageAsset, offsetFrom origin: NSPoint)
+    func pinPanel(_ panel: PinnedImagePanel, didRequestStartRecording region: CaptureRegionDescriptor)
     func pinPanelDidRequestNewFromClipboard(_ panel: PinnedImagePanel)
     func pinPanelAvailableGroups(_ panel: PinnedImagePanel) -> [String]
     func pinPanel(_ panel: PinnedImagePanel, didCreateGroup name: String)
@@ -169,25 +171,61 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
 
         let toolbarView = AnnotationToolbarView(
             editorState: state,
-            context: .pinInlineEdit,
+            mode: .pinInlineEdit,
             defaultSaveDisplayPath: settings.displayPath(for: .screenshot),
             completeActionPinAndCopy: settings.completeActionPinAndCopy,
-            onPin: {},
-            onScrollCapture: {},
-            onStartRecording: {},
-            onOCR: {},
-            onAskAI: {},
+            onPin: { [weak self] in
+                guard let self else { return }
+                self.exitInlineEditing(commit: true, showSavedToast: false)
+                let duplicateAsset = self.makeCurrentExportAsset()
+                let offsetOrigin = NSPoint(x: self.frame.origin.x + 22, y: self.frame.origin.y - 22)
+                self.pinDelegate?.pinPanel(self, didRequestDuplicatePin: duplicateAsset, offsetFrom: offsetOrigin)
+            },
+            onScrollCapture: { [weak self] in
+                guard let self else { return }
+                ToastHUD.shared.show(
+                    "滚动长截图入口已预留，将在后续增强迭代中支持自动拼接",
+                    systemImage: "arrow.up.and.down.text.horizontal",
+                    palette: self.settingsProvider().theme.palette
+                )
+            },
+            onStartRecording: { [weak self] in
+                guard let self else { return }
+                self.exitInlineEditing(commit: true, showSavedToast: false)
+                let region = self.makeCurrentScreenRegionDescriptor()
+                self.pinDelegate?.pinPanel(self, didRequestStartRecording: region)
+            },
+            onOCR: { [weak self] in
+                guard let self else { return }
+                self.exitInlineEditing(commit: true, showSavedToast: false)
+                self.pinDelegate?.pinPanel(self, didRequestOCR: self.makeCurrentExportAsset())
+            },
+            onAskAI: { [weak self] in
+                guard let self else { return }
+                self.exitInlineEditing(commit: true, showSavedToast: false)
+                self.pinDelegate?.pinPanel(self, didRequestAI: self.makeCurrentExportAsset())
+            },
             onCancel: { [weak self] in
                 self?.exitInlineEditing(commit: false)
             },
-            onSave: { _ in },
-            onCopyOnly: {},
+            onSave: { [weak self] overrideMode in
+                guard let self else { return }
+                self.exitInlineEditing(commit: true, showSavedToast: false)
+                self.pinDelegate?.pinPanel(self, didRequestSave: self.makeCurrentExportAsset(), overrideMode: overrideMode)
+            },
+            onCopyOnly: { [weak self] in
+                guard let self else { return }
+                self.exitInlineEditing(commit: true, showSavedToast: false)
+                self.pinDelegate?.pinPanel(self, didRequestCopy: self.makeCurrentExportAsset())
+            },
             onComplete: { [weak self] in
                 self?.exitInlineEditing(commit: true)
             }
         )
 
         let hosting = NSHostingController(rootView: toolbarView)
+        hosting.view.wantsLayer = true
+        hosting.view.layer?.backgroundColor = NSColor.clear.cgColor
         let toolbarPanel = FloatingToolbarPanel(level: NSWindow.Level(rawValue: level.rawValue + 2))
         toolbarPanel.contentViewController = hosting
         self.inlineToolbarHosting = hosting
@@ -198,8 +236,9 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
         makeFirstResponder(canvasView)
     }
 
-    func exitInlineEditing(commit: Bool) {
+    func exitInlineEditing(commit: Bool, showSavedToast: Bool = true) {
         guard isInlineEditing else { return }
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         canvasView.commitInlineTextFieldIfNeeded()
 
         if commit, let editor = inlineEditorState, !editor.document.isEmpty {
@@ -229,7 +268,9 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
                 transformState.flippedVertical = false
                 transformState.isGrayscale = false
                 canvasView.displayedImage = composited
-                ToastHUD.shared.show("已保存贴图新标注", systemImage: "checkmark.circle.fill", palette: settingsProvider().theme.palette)
+                if showSavedToast {
+                    ToastHUD.shared.show("已保存贴图新标注", systemImage: "checkmark.circle.fill", palette: settingsProvider().theme.palette)
+                }
             }
         }
 
@@ -241,6 +282,29 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
         isInlineEditing = false
         canvasView.inlineEditorState = nil
         canvasView.isInlineEditing = false
+    }
+
+    private func makeCurrentScreenRegionDescriptor() -> CaptureRegionDescriptor {
+        let hostScreen = screen ?? NSScreen.main
+        let displayID: CGDirectDisplayID = {
+            if let num = hostScreen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                return CGDirectDisplayID(num.uint32Value)
+            }
+            return asset.region?.displayID ?? CGMainDisplayID()
+        }()
+        let screenFrame = hostScreen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let localRect = CGRect(
+            x: frame.minX - screenFrame.minX,
+            y: screenFrame.maxY - frame.maxY,
+            width: frame.width,
+            height: frame.height
+        )
+        return CaptureRegionDescriptor(
+            displayID: displayID,
+            appKitRect: frame,
+            displayLocalRect: localRect,
+            backingScaleFactor: hostScreen?.backingScaleFactor ?? asset.backingScaleFactor
+        )
     }
 
     func setClickThrough(_ enabled: Bool) {

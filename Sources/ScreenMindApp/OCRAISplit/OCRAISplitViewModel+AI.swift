@@ -81,7 +81,8 @@ extension OCRAISplitViewModel {
     func refreshRecentClipboardItems() async {
         var snippets: [ClipboardReferenceSnippet] = []
         do {
-            let stored = try await coordinator.storage.recentClipboard(limit: 5)
+            // Read exclusively from privacy-filtered ClipboardService storage so concealed/blacklisted secrets never leak
+            let stored = try await coordinator.clipboardService.recentItems(limit: 5)
             for record in stored {
                 let full = record.textContent ?? record.ocrText ?? record.metaSummary
                 guard !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
@@ -101,53 +102,138 @@ extension OCRAISplitViewModel {
             AppLogger.storage.error("Failed querying recent clipboard items: \(error.localizedDescription, privacy: .public)")
         }
 
-        if let liveString = NSPasteboard.general.string(forType: .string)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !liveString.isEmpty,
-           !snippets.contains(where: { $0.fullText.trimmingCharacters(in: .whitespacesAndNewlines) == liveString }) {
-            let frontBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-            snippets.insert(
-                ClipboardReferenceSnippet(
-                    id: UUID(),
-                    sourceAppBundleID: frontBundleID,
-                    sourceAppName: "当前剪贴板",
-                    contentType: "text",
-                    previewText: String(liveString.replacingOccurrences(of: "\n", with: " ").prefix(84)),
-                    fullText: liveString,
-                    metaSummary: "\(liveString.count) 字符"
-                ),
-                at: 0
-            )
-        }
-
         recentClipboardItems = Array(snippets.prefix(5))
     }
 
     func attachClipboardSnippet(_ snippet: ClipboardReferenceSnippet) {
-        guard !attachedClipboardSnippets.contains(where: { $0.id == snippet.id }) else { return }
-        attachedClipboardSnippets.append(snippet)
+        guard !inlineComposerReferences.contains(where: { $0.id == snippet.id }) else { return }
+        let cleanedPreview = snippet.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let chipTitle = cleanedPreview.isEmpty
+            ? snippet.sourceAppName
+            : String(cleanedPreview.prefix(28))
+        let ref = ComposerInlineReference(
+            id: snippet.id,
+            title: chipTitle,
+            fullText: snippet.fullText,
+            sourceAppBundleID: snippet.sourceAppBundleID,
+            sourceAppName: snippet.sourceAppName,
+            contentType: snippet.contentType,
+            metaSummary: snippet.metaSummary
+        )
+        pendingInlineInsertion = ComposerInsertionRequest(reference: ref)
     }
 
-    func removeClipboardSnippet(_ id: UUID) {
-        attachedClipboardSnippets.removeAll { $0.id == id }
+    func removeInlineReference(_ id: UUID) {
+        inlineComposerReferences.removeAll { $0.id == id }
     }
 
     func sendQuickPrompt(_ prompt: AIPromptTemplate) {
         rightMode = .aiChat
-        composerText = prompt.promptBody
-        sendCurrentComposerMessage()
+        if isStreamingChat {
+            enqueueTask(prompt: prompt.promptBody, references: [])
+        } else {
+            sendChatTurn(userPrompt: prompt.promptBody, clipboardSnippets: [])
+        }
     }
 
     func sendCurrentComposerMessage() {
-        let prompt = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty else { return }
+        voiceSession.stopSilentlyWithoutRestoring()
+        let rawPrompt = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let refs = inlineComposerReferences
+        guard !rawPrompt.isEmpty || !refs.isEmpty else { return }
+
+        let prompt = rawPrompt.isEmpty
+            ? "请结合引用的剪贴板内容进行分析说明。"
+            : rawPrompt
+
         composerText = ""
-        let snippets = attachedClipboardSnippets
-        attachedClipboardSnippets.removeAll()
-        sendChatTurn(userPrompt: prompt, clipboardSnippets: snippets.map(\.fullText))
+        inlineComposerReferences.removeAll()
+        pendingInlineInsertion = nil
+
+        if isStreamingChat {
+            enqueueTask(prompt: prompt, references: refs)
+        } else {
+            sendChatTurn(userPrompt: prompt, clipboardSnippets: refs.map(\.fullText))
+        }
     }
 
-    func sendChatTurn(userPrompt: String, clipboardSnippets: [String] = []) {
+    func enqueueTask(prompt: String, references: [ComposerInlineReference]) {
+        guard let task = taskQueue.enqueue(
+            prompt: prompt,
+            clipboardSnippetTexts: references.map(\.fullText),
+            attachmentCount: references.count
+        ) else { return }
+        if !references.isEmpty {
+            queuedReferencesByTaskID[task.id] = references
+        }
+    }
+
+    /// Interrupts any active AI turn (preserving partial output) and immediately steers the conversation
+    /// with the chosen queued task, keeping all other queued items in order.
+    func steerQueuedTask(id: UUID) {
+        guard let task = taskQueue.steer(id: id) else { return }
+        queuedReferencesByTaskID.removeValue(forKey: id)
+
+        let wasStreaming = isStreamingChat
+        if wasStreaming {
+            freezeActiveStreamingAssistant(fallbackText: "（已被引导指令切入）")
+            chatTurnGeneration &+= 1
+            chatTask?.cancel()
+            chatTask = nil
+            cancelPendingApproval()
+            isStreamingChat = false
+            activeStatusHint = nil
+        }
+
+        sendChatTurn(
+            userPrompt: task.prompt,
+            clipboardSnippets: task.clipboardSnippetTexts,
+            isSteering: wasStreaming
+        )
+    }
+
+    /// Pops a queued task back into the composer (restoring any inline clipboard chips) for editing.
+    func editQueuedTask(id: UUID) {
+        guard let task = taskQueue.remove(id: id) else { return }
+        let restoredRefs = queuedReferencesByTaskID.removeValue(forKey: id) ?? []
+        let existing = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        composerText = existing.isEmpty ? task.prompt : "\(composerText)\n\(task.prompt)"
+        for ref in restoredRefs where !inlineComposerReferences.contains(where: { $0.id == ref.id }) {
+            inlineComposerReferences.append(ref)
+        }
+        composerFocusTrigger &+= 1
+    }
+
+    func removeQueuedTask(id: UUID) {
+        _ = taskQueue.remove(id: id)
+        queuedReferencesByTaskID.removeValue(forKey: id)
+    }
+
+    func clearQueuedTasks() {
+        taskQueue.clear()
+        queuedReferencesByTaskID.removeAll()
+    }
+
+    private func dequeueNextQueuedTask() -> QueuedAITask? {
+        guard let next = taskQueue.dequeueNext() else { return nil }
+        queuedReferencesByTaskID.removeValue(forKey: next.id)
+        return next
+    }
+
+    private func freezeActiveStreamingAssistant(fallbackText: String) {
+        guard let assistantID = activeStreamingAssistantID else { return }
+        updateAssistantMessage(id: assistantID) { msg in
+            msg.isStreaming = false
+            if msg.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                msg.content = fallbackText
+            }
+        }
+        activeStreamingAssistantID = nil
+    }
+
+    func sendChatTurn(userPrompt: String, clipboardSnippets: [String] = [], isSteering: Bool = false) {
+        chatTurnGeneration &+= 1
+        let runGen = chatTurnGeneration
         chatTask?.cancel()
         cancelPendingApproval()
 
@@ -161,17 +247,26 @@ extension OCRAISplitViewModel {
             #endif
             messages.append(ChatDisplayMessage(role: .user, content: userPrompt))
             messages.append(ChatDisplayMessage(role: .assistant, content: "", errorMessage: hint))
+            isStreamingChat = false
+            activeStatusHint = nil
             return
         }
 
         let userDisplay = ChatDisplayMessage(role: .user, content: userPrompt)
         let assistantID = UUID()
+        activeStreamingAssistantID = assistantID
         messages.append(userDisplay)
         messages.append(ChatDisplayMessage(id: assistantID, role: .assistant, content: "", isStreaming: true))
 
-        let historyForModel: [AIMessage] = messages
+        var historyForModel: [AIMessage] = messages
             .filter { $0.id != assistantID && ($0.role == .user || $0.role == .assistant) && !$0.content.isEmpty }
             .map { AIMessage(role: $0.role, content: $0.content) }
+        if isSteering, let lastIdx = historyForModel.indices.last, historyForModel[lastIdx].role == .user {
+            historyForModel[lastIdx] = AIMessage(
+                role: .user,
+                content: "【用户实时引导插话】请优先响应以下最新指令：\n\(userPrompt)"
+            )
+        }
 
         let imagePayload: Data? = selectedModelSupportsVision ? capturedPNGData : nil
         let contextInput = AgentContextInput(
@@ -187,7 +282,9 @@ extension OCRAISplitViewModel {
         )
 
         isStreamingChat = true
-        activeStatusHint = webSearchEnabled ? "正在联网检索…" : "正在思考…"
+        activeStatusHint = isSteering
+            ? "已切入引导指令，正在响应…"
+            : (webSearchEnabled ? "正在联网检索…" : "正在思考…")
 
         chatTask = Task { [weak self] in
             guard let self else { return }
@@ -195,6 +292,7 @@ extension OCRAISplitViewModel {
             await self.persistUserMessage(conversationID: conversationID, content: userPrompt, includeImage: self.messages.count <= 2)
 
             for serverName in contextInput.enabledMCPServers {
+                guard self.chatTurnGeneration == runGen else { return }
                 let state = await self.coordinator.aiService.mcpManager.connectionState(for: serverName)
                 if case .connected = state { continue }
                 do {
@@ -203,6 +301,7 @@ extension OCRAISplitViewModel {
                     AppLogger.ai.warning("Auto-connect MCP server \(serverName, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
                 }
             }
+            guard self.chatTurnGeneration == runGen else { return }
             self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
 
             let approvalGate: ToolApprovalGate = { [weak self] request in
@@ -224,6 +323,7 @@ extension OCRAISplitViewModel {
 
                 for try await event in stream {
                     try Task.checkCancellation()
+                    guard self.chatTurnGeneration == runGen else { return }
                     self.applyAgentEvent(
                         event,
                         assistantID: assistantID,
@@ -234,13 +334,13 @@ extension OCRAISplitViewModel {
                     )
                 }
 
+                guard self.chatTurnGeneration == runGen else { return }
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
                     if msg.content.isEmpty && !finalText.isEmpty { msg.content = finalText }
                     msg.citations = finalCitations
                 }
-                self.isStreamingChat = false
-                self.activeStatusHint = nil
+                self.activeStreamingAssistantID = nil
 
                 await self.persistAssistantMessage(
                     conversationID: conversationID,
@@ -248,18 +348,33 @@ extension OCRAISplitViewModel {
                     reasoning: finalReasoning.isEmpty ? nil : finalReasoning,
                     citations: finalCitations
                 )
+
+                guard self.chatTurnGeneration == runGen else { return }
+                if let nextTask = self.dequeueNextQueuedTask() {
+                    self.sendChatTurn(
+                        userPrompt: nextTask.prompt,
+                        clipboardSnippets: nextTask.clipboardSnippetTexts
+                    )
+                } else {
+                    self.isStreamingChat = false
+                    self.activeStatusHint = nil
+                }
             } catch is CancellationError {
+                guard self.chatTurnGeneration == runGen else { return }
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
                     if msg.content.isEmpty { msg.content = "（已停止生成）" }
                 }
+                self.activeStreamingAssistantID = nil
                 self.isStreamingChat = false
                 self.activeStatusHint = nil
             } catch {
+                guard self.chatTurnGeneration == runGen else { return }
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
                     msg.errorMessage = error.localizedDescription
                 }
+                self.activeStreamingAssistantID = nil
                 self.isStreamingChat = false
                 self.activeStatusHint = nil
             }
@@ -327,9 +442,11 @@ extension OCRAISplitViewModel {
     }
 
     func stopStreamingChat() {
+        chatTurnGeneration &+= 1
         chatTask?.cancel()
         chatTask = nil
         cancelPendingApproval()
+        freezeActiveStreamingAssistant(fallbackText: "（已停止生成）")
         isStreamingChat = false
         activeStatusHint = nil
     }
@@ -344,9 +461,11 @@ extension OCRAISplitViewModel {
 
     func clearConversation() {
         stopStreamingChat()
+        clearQueuedTasks()
         messages.removeAll()
         currentConversationID = nil
-        attachedClipboardSnippets.removeAll()
+        inlineComposerReferences.removeAll()
+        pendingInlineInsertion = nil
     }
 
     func copyLatestAssistantReply() {
@@ -359,6 +478,7 @@ extension OCRAISplitViewModel {
 
     func loadSavedConversation(_ conversation: AIConversationRecord) {
         stopStreamingChat()
+        clearQueuedTasks()
         currentConversationID = conversation.id
         Task {
             do {

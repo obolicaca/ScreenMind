@@ -149,7 +149,7 @@ struct ChatBubbleView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             }
                             .buttonStyle(.plain)
-                            .help(citation.url)
+                            .darkTooltip(citation.url, edge: .bottom)
                         }
                     }
                 }

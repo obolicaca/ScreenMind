@@ -173,4 +173,169 @@ struct ScreenMindStorageTests {
         let loadedAfter = try? await store.loadMediaData(relativePath: imgRel)
         #expect(loadedAfter == nil)
     }
+
+    @Test("updateClipboardOCRText refreshes FTS5 index so image clips are immediately searchable")
+    func updateClipboardOCRTextRefreshesFTS() async throws {
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let imageRecord = ClipboardRecord(
+            contentType: "image",
+            contentHash: "hash-bg-ocr-1",
+            textContent: nil,
+            ocrText: nil,
+            sourceAppBundleID: "com.apple.Safari",
+            sourceAppName: "Safari",
+            metaSummary: "PNG 1200×800"
+        )
+        try await store.upsertClipboard(imageRecord)
+
+        let before = try await store.searchClipboard(query: "数据库索引", filter: .image, limit: 20)
+        #expect(before.isEmpty)
+
+        try await store.updateClipboardOCRText(id: imageRecord.id, ocrText: "SQLite FTS5 数据库索引优化实践")
+
+        let fetched = try await store.fetchClipboardItem(id: imageRecord.id)
+        #expect(fetched?.ocrText == "SQLite FTS5 数据库索引优化实践")
+
+        let chineseHits = try await store.searchClipboard(query: "数据库索引", filter: .image, limit: 20)
+        #expect(chineseHits.count == 1)
+        #expect(chineseHits.first?.id == imageRecord.id)
+
+        let englishHits = try await store.searchClipboard(query: "FTS5", filter: .all, limit: 20)
+        #expect(englishHits.count == 1)
+        #expect(englishHits.first?.id == imageRecord.id)
+
+        let shortHits = try await store.searchClipboard(query: "索引", filter: .image, limit: 20)
+        #expect(shortHits.count == 1)
+    }
+
+    @Test("Filtered search, pin toggling, copy usage tracking, and hash lookup behave per Sub-PRD 04")
+    func filteredSearchPinAndCopyUsage() async throws {
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let now = Date()
+        let imgRec = ClipboardRecord(
+            contentType: "image",
+            contentHash: "h-img",
+            ocrText: "错误截图",
+            sourceAppName: "ScreenMind",
+            firstCopiedAt: now.addingTimeInterval(-300),
+            lastCopiedAt: now.addingTimeInterval(-300)
+        )
+        let textRec = ClipboardRecord(
+            contentType: "text",
+            contentHash: "h-txt",
+            textContent: "今天上午会议纪要",
+            sourceAppName: "Notes",
+            firstCopiedAt: now.addingTimeInterval(-200),
+            lastCopiedAt: now.addingTimeInterval(-200)
+        )
+        let codeRec = ClipboardRecord(
+            contentType: "code",
+            contentHash: "h-code",
+            textContent: "func greet() { print(\"hello\") }",
+            sourceAppName: "Cursor",
+            firstCopiedAt: now.addingTimeInterval(-100),
+            lastCopiedAt: now.addingTimeInterval(-100)
+        )
+        let linkRec = ClipboardRecord(
+            contentType: "link",
+            contentHash: "h-link",
+            textContent: "https://developer.apple.com/documentation",
+            sourceAppName: "Safari",
+            firstCopiedAt: now.addingTimeInterval(-50),
+            lastCopiedAt: now.addingTimeInterval(-50)
+        )
+
+        for rec in [imgRec, textRec, codeRec, linkRec] {
+            try await store.upsertClipboard(rec)
+        }
+
+        // Hash lookup returns canonical record
+        let byHash = try await store.fetchClipboardItem(byContentHash: "h-code")
+        #expect(byHash?.id == codeRec.id)
+
+        // Pin oldest image item -> must float to very top regardless of timestamp
+        try await store.setClipboardPinned(id: imgRec.id, isPinned: true)
+        let allItems = try await store.searchClipboard(query: "", filter: .all, limit: 20)
+        #expect(allItems.first?.id == imgRec.id)
+        #expect(allItems.first?.isPinned == true)
+
+        let pinnedOnly = try await store.searchClipboard(query: "", filter: .pinned, limit: 20)
+        #expect(pinnedOnly.map(\.id) == [imgRec.id])
+
+        let codeAndLink = try await store.searchClipboard(query: "", filter: .codeAndLink, limit: 20)
+        #expect(Set(codeAndLink.map(\.id)) == Set([codeRec.id, linkRec.id]))
+
+        let textOnly = try await store.searchClipboard(query: "", filter: .text, limit: 20)
+        #expect(textOnly.map(\.id) == [textRec.id])
+
+        // recordClipboardCopyUsage atomically increments copyCount & updates lastCopiedAt
+        let usedAt = now.addingTimeInterval(60)
+        let refreshed = try await store.recordClipboardCopyUsage(id: textRec.id, at: usedAt)
+        #expect(refreshed?.copyCount == 2)
+        #expect(abs((refreshed?.lastCopiedAt.timeIntervalSince1970 ?? 0) - usedAt.timeIntervalSince1970) < 0.01)
+    }
+
+    @Test("saveClipboardMedia persists original + thumb, prune preserves pinned, and orphan sweeper cleans stray files")
+    func mediaSavePruneAndOrphanSweep() async throws {
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02])
+        let thumb = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x03, 0x04])
+        let savedPinned = try await store.saveClipboardMedia(pngData: png, thumbJPEGData: thumb)
+        let savedExpired = try await store.saveClipboardMedia(pngData: png, thumbJPEGData: thumb)
+        let orphanMedia = try await store.saveClipboardMedia(pngData: png, thumbJPEGData: thumb)
+
+        let oldDate = Date().addingTimeInterval(-45 * 86_400)
+        let pinnedRec = ClipboardRecord(
+            contentType: "image",
+            contentHash: "h-pinned-old",
+            mediaRelativePath: savedPinned.mediaRelativePath,
+            thumbRelativePath: savedPinned.thumbRelativePath,
+            sourceAppName: "ScreenMind",
+            isPinned: true,
+            firstCopiedAt: oldDate,
+            lastCopiedAt: oldDate
+        )
+        let expiredRec = ClipboardRecord(
+            contentType: "image",
+            contentHash: "h-unpinned-old",
+            mediaRelativePath: savedExpired.mediaRelativePath,
+            thumbRelativePath: savedExpired.thumbRelativePath,
+            sourceAppName: "ScreenMind",
+            isPinned: false,
+            firstCopiedAt: oldDate,
+            lastCopiedAt: oldDate
+        )
+        try await store.upsertClipboard(pinnedRec)
+        try await store.upsertClipboard(expiredRec)
+
+        let pruned = try await store.pruneExpiredClipboard(retentionDays: 30, maxItems: 100)
+        #expect(pruned == 1)
+
+        // Pinned record and its media survive; expired record and its media are removed
+        #expect(try await store.fetchClipboardItem(id: pinnedRec.id) != nil)
+        #expect(try await store.fetchClipboardItem(id: expiredRec.id) == nil)
+        #expect(try await store.loadMediaData(relativePath: savedPinned.mediaRelativePath) == png)
+        #expect(try await store.loadMediaData(relativePath: savedPinned.thumbRelativePath!) == thumb)
+        #expect((try? await store.loadMediaData(relativePath: savedExpired.mediaRelativePath)) == nil)
+
+        // Fresh orphan files are spared by the 30s TOCTOU grace window, while 0s sweep cleans them immediately
+        let skippedFresh = try await store.sweepOrphanedClipboardMedia(minimumAgeSeconds: 30)
+        #expect(skippedFresh == 0)
+        #expect(try await store.loadMediaData(relativePath: orphanMedia.mediaRelativePath) == png)
+
+        let sweptCount = try await store.sweepOrphanedClipboardMedia(minimumAgeSeconds: 0)
+        #expect(sweptCount == 2)
+        #expect((try? await store.loadMediaData(relativePath: orphanMedia.mediaRelativePath)) == nil)
+        #expect((try? await store.loadMediaData(relativePath: orphanMedia.thumbRelativePath!)) == nil)
+        #expect(try await store.loadMediaData(relativePath: savedPinned.mediaRelativePath) == png)
+    }
 }

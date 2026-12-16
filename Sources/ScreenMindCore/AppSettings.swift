@@ -70,6 +70,62 @@ public enum MaskBlurStyle: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum VoiceInputEngineKind: String, CaseIterable, Codable, Sendable, Identifiable {
+    case appleSpeech = "apple_speech"
+    case openAIWhisper = "openai_whisper"
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .appleSpeech:
+            L10n.text("Apple 原生语音识别（实时流式）", "Apple Speech (Live Streaming)", language: language)
+        case .openAIWhisper:
+            L10n.text("云端 Whisper / OpenAI 兼容接口", "Cloud Whisper / OpenAI Compatible", language: language)
+        }
+    }
+
+    public func localizedBadge(for language: AppLanguage) -> String {
+        switch self {
+        case .appleSpeech:
+            L10n.text("Apple 实时", "Apple Live", language: language)
+        case .openAIWhisper:
+            "Whisper"
+        }
+    }
+}
+
+public struct VoiceInputLocaleOption: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let titleZh: String
+    public let titleEn: String
+    /// ISO-639-1 language hint for Whisper `/audio/transcriptions` (`nil` = auto-detect).
+    public let whisperLanguageCode: String?
+
+    public func localizedTitle(for language: AppLanguage) -> String {
+        L10n.text(titleZh, titleEn, language: language)
+    }
+
+    public static let allOptions: [VoiceInputLocaleOption] = [
+        VoiceInputLocaleOption(id: "zh-CN", titleZh: "简体中文（普通话）", titleEn: "Chinese (Mandarin)", whisperLanguageCode: "zh"),
+        VoiceInputLocaleOption(id: "en-US", titleZh: "English (US)", titleEn: "English (US)", whisperLanguageCode: "en"),
+        VoiceInputLocaleOption(id: "zh-HK", titleZh: "中文（粤语）", titleEn: "Chinese (Cantonese)", whisperLanguageCode: "zh"),
+        VoiceInputLocaleOption(id: "zh-TW", titleZh: "繁體中文（台灣）", titleEn: "Chinese (Traditional)", whisperLanguageCode: "zh"),
+        VoiceInputLocaleOption(id: "ja-JP", titleZh: "日本語", titleEn: "Japanese", whisperLanguageCode: "ja"),
+        VoiceInputLocaleOption(id: "ko-KR", titleZh: "한국어", titleEn: "Korean", whisperLanguageCode: "ko"),
+        VoiceInputLocaleOption(id: "auto", titleZh: "跟随系统 / 自动检测", titleEn: "System / Auto-Detect", whisperLanguageCode: nil)
+    ]
+
+    public static func whisperLanguageCode(for localeID: String) -> String? {
+        if let option = allOptions.first(where: { $0.id == localeID }) {
+            return option.whisperLanguageCode
+        }
+        let lower = localeID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty, lower != "auto" else { return nil }
+        return lower.split(separator: "-").first.map(String.init)
+    }
+}
+
 public struct CustomSearchEngineTemplate: Identifiable, Equatable, Codable, Sendable {
     public let id: UUID
     public var name: String
@@ -100,6 +156,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
     // 1. 外观与主题
     public var theme: AppTheme = .appleMonochrome
+    public var language: AppLanguage = .zhHans
     public var syncIconWithTheme: Bool = true
     public var launchAtLogin: Bool = true
     public var rememberWindowGeometry: Bool = true
@@ -131,6 +188,17 @@ public struct AppSettings: Equatable, Codable, Sendable {
     public var aiWebSearchEnabledByDefault: Bool = false
     public var includeSearchCitations: Bool = true
     public var customSearchEngines: [CustomSearchEngineTemplate] = []
+
+    // 5B. 语音输入（非敏感配置；独立 Whisper API Key 存 KeychainStore .voiceAPIKey）
+    public var voiceInputEngine: VoiceInputEngineKind = .appleSpeech
+    public var voiceInputLocaleID: String = "zh-CN"
+    public var voicePreferOnDevice: Bool = true
+    public var voiceAutoSendAfterRecognition: Bool = false
+    public var voiceAutoStopSilenceSeconds: Double = 2.5
+    public var voicePreferredMicrophoneUID: String?
+    public var voiceWhisperReuseAIProvider: Bool = true
+    public var voiceWhisperBaseURL: String = "https://api.openai.com/v1"
+    public var voiceWhisperModelName: String = "whisper-1"
 
     // 6. 截图与录制 + 双模式本地导出路径
     public var completeActionPinAndCopy: Bool = true
@@ -170,6 +238,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
 
         theme = try c.decodeIfPresent(AppTheme.self, forKey: .theme) ?? defaults.theme
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         syncIconWithTheme = try c.decodeIfPresent(Bool.self, forKey: .syncIconWithTheme) ?? defaults.syncIconWithTheme
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
         rememberWindowGeometry = try c.decodeIfPresent(Bool.self, forKey: .rememberWindowGeometry) ?? defaults.rememberWindowGeometry
@@ -197,6 +266,16 @@ public struct AppSettings: Equatable, Codable, Sendable {
         aiWebSearchEnabledByDefault = try c.decodeIfPresent(Bool.self, forKey: .aiWebSearchEnabledByDefault) ?? defaults.aiWebSearchEnabledByDefault
         includeSearchCitations = try c.decodeIfPresent(Bool.self, forKey: .includeSearchCitations) ?? defaults.includeSearchCitations
         customSearchEngines = try c.decodeIfPresent([CustomSearchEngineTemplate].self, forKey: .customSearchEngines) ?? defaults.customSearchEngines
+
+        voiceInputEngine = try c.decodeIfPresent(VoiceInputEngineKind.self, forKey: .voiceInputEngine) ?? defaults.voiceInputEngine
+        voiceInputLocaleID = try c.decodeIfPresent(String.self, forKey: .voiceInputLocaleID) ?? defaults.voiceInputLocaleID
+        voicePreferOnDevice = try c.decodeIfPresent(Bool.self, forKey: .voicePreferOnDevice) ?? defaults.voicePreferOnDevice
+        voiceAutoSendAfterRecognition = try c.decodeIfPresent(Bool.self, forKey: .voiceAutoSendAfterRecognition) ?? defaults.voiceAutoSendAfterRecognition
+        voiceAutoStopSilenceSeconds = try c.decodeIfPresent(Double.self, forKey: .voiceAutoStopSilenceSeconds) ?? defaults.voiceAutoStopSilenceSeconds
+        voicePreferredMicrophoneUID = try c.decodeIfPresent(String.self, forKey: .voicePreferredMicrophoneUID)
+        voiceWhisperReuseAIProvider = try c.decodeIfPresent(Bool.self, forKey: .voiceWhisperReuseAIProvider) ?? defaults.voiceWhisperReuseAIProvider
+        voiceWhisperBaseURL = try c.decodeIfPresent(String.self, forKey: .voiceWhisperBaseURL) ?? defaults.voiceWhisperBaseURL
+        voiceWhisperModelName = try c.decodeIfPresent(String.self, forKey: .voiceWhisperModelName) ?? defaults.voiceWhisperModelName
 
         completeActionPinAndCopy = try c.decodeIfPresent(Bool.self, forKey: .completeActionPinAndCopy) ?? defaults.completeActionPinAndCopy
         defaultMaskStyle = try c.decodeIfPresent(MaskBlurStyle.self, forKey: .defaultMaskStyle) ?? defaults.defaultMaskStyle

@@ -18,6 +18,10 @@ struct LeftOCRWorkbenchView: View {
         settingsStore.settings.theme.palette
     }
 
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             leftToolbar
@@ -173,13 +177,21 @@ struct LeftOCRWorkbenchView: View {
                     }
                     toolbarIconButton(
                         symbol: "square.and.arrow.down",
-                        tooltip: "导出文本 (.md / .txt，支持默认路径与路径窗口)",
+                        tooltip: L10n.text("导出文本 (.md / .txt，支持默认路径与路径窗口)", "Export Text (.md / .txt)", language: lang),
                         active: showExportPopover
                     ) {
                         showExportPopover.toggle()
                     }
                     .popover(isPresented: $showExportPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
                         exportOptionsPopover
+                    }
+
+                    toolbarIconButton(
+                        symbol: "clipboard",
+                        tooltip: L10n.text("打开超级剪贴板 (⇧⌘V)", "Open Super Clipboard (⇧⌘V)", language: lang),
+                        active: false
+                    ) {
+                        viewModel.onRequestOpenSuperClipboard?()
                     }
                 }
                 .padding(.vertical, 2)
@@ -207,7 +219,7 @@ struct LeftOCRWorkbenchView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil)
-            .help("AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）")
+            .darkTooltip("AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）", edge: .bottom)
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
@@ -243,7 +255,7 @@ struct LeftOCRWorkbenchView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(tooltip)
+        .darkTooltip(tooltip, edge: .bottom)
     }
 
     // MARK: - Popovers
@@ -478,7 +490,7 @@ struct LeftOCRWorkbenchView: View {
                         .foregroundStyle(Color(hex: palette.textSecondaryHex))
                 }
                 .buttonStyle(.plain)
-                .help("折叠原图")
+                .darkTooltip("折叠原图", edge: .bottom)
             }
 
             Image(nsImage: asset.makeNSImage())
@@ -510,8 +522,14 @@ struct LeftOCRWorkbenchView: View {
                         fontSize: viewModel.fontSize,
                         isMonospace: false,
                         palette: palette,
+                        language: lang,
                         findQuery: viewModel.showFindDrawer ? viewModel.findQuery : "",
-                        activeMatchIndex: viewModel.activeFindMatchIndex
+                        activeMatchIndex: viewModel.activeFindMatchIndex,
+                        onMergeLineBreaks: { viewModel.toggleMergeLineBreaks() },
+                        onCleanWhitespace: { viewModel.cleanExtraWhitespace() },
+                        onSpeakText: { viewModel.toggleSpeakLeftOCR() },
+                        onSendToTranslation: { viewModel.sendToRightTranslation() },
+                        onSendToAI: { viewModel.sendToRightAIChat() }
                     )
 
                 case .code:
@@ -521,8 +539,14 @@ struct LeftOCRWorkbenchView: View {
                         fontSize: viewModel.fontSize,
                         isMonospace: true,
                         palette: palette,
+                        language: lang,
                         findQuery: viewModel.showFindDrawer ? viewModel.findQuery : "",
-                        activeMatchIndex: viewModel.activeFindMatchIndex
+                        activeMatchIndex: viewModel.activeFindMatchIndex,
+                        onMergeLineBreaks: { viewModel.toggleMergeLineBreaks() },
+                        onCleanWhitespace: { viewModel.cleanExtraWhitespace() },
+                        onSpeakText: { viewModel.toggleSpeakLeftOCR() },
+                        onSendToTranslation: { viewModel.sendToRightTranslation() },
+                        onSendToAI: { viewModel.sendToRightAIChat() }
                     )
                     .background(Color(hex: palette.bgCanvasHex).opacity(0.42))
 
@@ -586,7 +610,7 @@ struct LeftOCRWorkbenchView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!viewModel.canRestoreInitialOCRText)
-                .help("还原初始识别原文")
+                .darkTooltip("还原初始识别原文", edge: .top)
             }
             .padding(.horizontal, 12)
             .frame(height: 30)

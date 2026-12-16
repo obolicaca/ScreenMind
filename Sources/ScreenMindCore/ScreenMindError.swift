@@ -15,6 +15,7 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
     case webSearchFailed(String)
     case mcpConnectionFailed(String)
     case mcpToolExecutionFailed(String)
+    case voiceInputFailed(String)
     case unsupportedOperation(String)
 
     public var errorDescription: String? {
@@ -24,7 +25,9 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
         case .permissionDenied(.accessibility):
             return "尚未授予「辅助功能」权限，无法执行自动粘贴或全局事件模拟。"
         case .permissionDenied(.microphone):
-            return "尚未授予「麦克风」权限，无法录制人声音轨。"
+            return "尚未授予「麦克风」权限，无法录制语音或人声音轨。"
+        case .permissionDenied(.speechRecognition):
+            return "尚未授予「语音识别」权限，无法使用 Apple 原生实时语音转文字。"
         case let .captureFailed(detail):
             return "屏幕捕获失败：\(detail)"
         case let .exportFailed(detail):
@@ -49,6 +52,8 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
             return "MCP 服务连接失败：\(detail)"
         case let .mcpToolExecutionFailed(detail):
             return "MCP 工具执行失败：\(detail)"
+        case let .voiceInputFailed(detail):
+            return "语音识别失败：\(detail)"
         case let .unsupportedOperation(detail):
             return detail
         }
@@ -62,6 +67,10 @@ public enum ScreenMindError: Error, LocalizedError, Sendable, Equatable {
             return "请前往「系统设置 → 隐私与安全性 → 辅助功能」勾选 ScreenMind。"
         case .permissionDenied(.microphone):
             return "请前往「系统设置 → 隐私与安全性 → 麦克风」勾选 ScreenMind。"
+        case .permissionDenied(.speechRecognition):
+            return "请前往「系统设置 → 隐私与安全性 → 语音识别」勾选 ScreenMind，或在「偏好设置 → 语音输入」切换为云端 Whisper 模式。"
+        case .voiceInputFailed:
+            return "请检查麦克风输入设备、语音识别权限或 Whisper 接口配置后重试。"
         case .aiConfigurationMissing:
             return "请前往「偏好设置 → 大模型」配置服务商 Base URL、模型名称与 Keychain API Key。"
         case .aiNetworkFailed:

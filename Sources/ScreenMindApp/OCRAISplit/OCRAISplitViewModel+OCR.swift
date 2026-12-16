@@ -146,15 +146,21 @@ extension OCRAISplitViewModel {
     }
 
     func sendToRightTranslation() {
+        setRightPaneVisible(true)
         rightMode = .translation
         triggerTranslation()
     }
 
     func sendToRightAIChat() {
+        setRightPaneVisible(true)
         rightMode = .aiChat
         composerFocusTrigger += 1
         if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            composerText = "请帮我梳理并解释左侧这段内容的核心信息。"
+            composerText = L10n.text(
+                "请帮我梳理并解释左侧这段内容的核心信息。",
+                "Please summarize and explain the key information from the text on the left.",
+                language: settings.language
+            )
         }
     }
 
@@ -228,6 +234,7 @@ extension OCRAISplitViewModel {
                 self.isRunningVLMOCR = false
                 if self.settings.autoCopyAfterOCR && !accumulated.isEmpty {
                     self.copyTextToSystemPasteboard(accumulated, showToast: false)
+                    await self.coordinator.clipboardService.ingestCapturedText(accumulated, sourceAppName: AppConstants.appName)
                 }
                 ToastHUD.shared.show("VLM 视觉增强识别完成", systemImage: "sparkles", palette: self.palette)
             } catch is CancellationError {

@@ -1,0 +1,264 @@
+import AppKit
+import ClipboardEngine
+import ScreenMindCore
+import ScreenMindStorage
+import SwiftUI
+
+/// Single compact history row for the Super Clipboard left list (`FR-02.5` & `FR-02.6`).
+/// Checkbox and Pin controls sit outside the row-body click/double-click target so button presses
+/// never accidentally trigger copy or overwrite the system pasteboard.
+struct SuperClipboardRowView: View {
+    let record: ClipboardRecord
+    let isSelected: Bool
+    let isChecked: Bool
+    let hasAnyMultiSelection: Bool
+    let isCopiedFlash: Bool
+    let shortcutLabel: String?
+    let searchQuery: String
+    let didMatchOCR: Bool
+    let sourceAppIcon: NSImage?
+    let thumbnail: NSImage?
+    let palette: ThemePalette
+
+    let onSingleClick: (Bool) -> Void
+    let onDoubleClick: () -> Void
+    let onCopy: () -> Void
+    let onToggleCheck: () -> Void
+    let onTogglePin: () -> Void
+    let onCopyPlainText: () -> Void
+    let onPaste: () -> Void
+    let onPinImage: () -> Void
+    let onOCRorTranslate: () -> Void
+    let onSendToAI: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered = false
+
+    private var isImage: Bool { record.isImageRecord }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if isHovered || isChecked || hasAnyMultiSelection {
+                Button(action: onToggleCheck) {
+                    Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(
+                            isChecked ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex)
+                        )
+                        .frame(width: 18, height: 18)
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(isChecked ? "取消勾选" : "勾选用于批量清理或多选送入 AI", edge: .top)
+            }
+
+            // Main interactive body: cleanly owns single-click and double-click without colliding with Checkbox / Pin buttons
+            HStack(spacing: 8) {
+                sourceAppIconView
+
+                if isImage {
+                    inlineThumbnailView
+                }
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(spacing: 5) {
+                        contentTitleView
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        if isImage {
+                            if didMatchOCR {
+                                ocrBadge(text: "OCR 命中", highlighted: true)
+                            } else if !(record.ocrText?.isEmpty ?? true) {
+                                ocrBadge(text: "OCR", highlighted: false)
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 5) {
+                        Text(record.sourceAppName.isEmpty ? "系统" : record.sourceAppName)
+                            .font(.system(size: 10.4, weight: .medium))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        if !record.metaSummary.isEmpty {
+                            Text("· \(record.metaSummary)")
+                                .font(.system(size: 10.2, design: .monospaced))
+                                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.85))
+                                .lineLimit(1)
+                        }
+                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt))")
+                            .font(.system(size: 10.2))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                            .lineLimit(1)
+                        if record.copyCount > 1 {
+                            Text("×\(record.copyCount)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                onDoubleClick()
+            }
+            .onTapGesture(count: 1) {
+                let cmdHeld = NSEvent.modifierFlags.contains(.command)
+                onSingleClick(cmdHeld)
+            }
+
+            if isCopiedFlash {
+                HStack(spacing: 3) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text("已复制")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color(hex: palette.statusSuccessHex).opacity(0.12))
+                .clipShape(Capsule())
+            } else {
+                HStack(spacing: 4) {
+                    if isHovered || record.isPinned {
+                        Button(action: onTogglePin) {
+                            Image(systemName: record.isPinned ? "pin.fill" : "pin")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(
+                                    record.isPinned
+                                        ? Color(hex: palette.accentPrimaryHex)
+                                        : Color(hex: palette.textSecondaryHex).opacity(0.75)
+                                )
+                                .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(record.isPinned ? "取消置顶收藏" : "置顶收藏（免受自动清理）", edge: .top)
+                    }
+
+                    if let shortcutLabel {
+                        Text(shortcutLabel)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.8))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(Color(hex: palette.bgCanvasHex))
+                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(rowBackgroundColor)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(
+                    isSelected ? Color(hex: palette.accentPrimaryHex).opacity(0.55) : Color.black.opacity(isHovered ? 0.08 : 0.04),
+                    lineWidth: isSelected ? 1.2 : 0.8
+                )
+        )
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .contextMenu {
+            Button("复制到剪贴板") { onCopy() }
+            Button("复制纯文本") { onCopyPlainText() }
+            Button("直接粘贴至前一个应用 (↵)") { onPaste() }
+            Divider()
+            Button(record.isPinned ? "取消置顶收藏" : "置顶收藏") { onTogglePin() }
+            if isImage {
+                Button("贴图置顶到桌面 (Pin)") { onPinImage() }
+            }
+            Button("送入双栏 OCR / 翻译") { onOCRorTranslate() }
+            Button("送入双栏 AI 问答") { onSendToAI() }
+            Divider()
+            Button("删除此条记录", role: .destructive) { onDelete() }
+        }
+    }
+
+    private var rowBackgroundColor: Color {
+        if isSelected {
+            return Color(hex: palette.accentSoftHex).opacity(0.75)
+        }
+        return isHovered ? Color(hex: palette.bgWindowHex) : Color(hex: palette.bgWindowHex).opacity(0.72)
+    }
+
+    private var sourceAppIconView: some View {
+        Group {
+            if let sourceAppIcon {
+                Image(nsImage: sourceAppIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 20, height: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+            } else {
+                Image(systemName: record.contentKind.symbolName)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .frame(width: 20, height: 20)
+                    .background(Color(hex: palette.bgCanvasHex))
+                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+            }
+        }
+    }
+
+    private var inlineThumbnailView: some View {
+        Group {
+            if let thumbnail {
+                Image(nsImage: thumbnail)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 44, height: 28)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(Color.black.opacity(0.10), lineWidth: 0.7)
+                    )
+            } else {
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color(hex: palette.bgCanvasHex))
+                    .frame(width: 44, height: 28)
+                    .overlay(
+                        Image(systemName: "photo")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.6))
+                    )
+            }
+        }
+    }
+
+    private var contentTitleView: some View {
+        let rawLine: String = {
+            if isImage {
+                if let ocr = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
+                    return ocr.replacingOccurrences(of: "\n", with: " ")
+                }
+                return "图片截图 · \(record.metaSummary)"
+            }
+            let raw = (record.textContent ?? record.ocrText ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\n", with: " ")
+            return raw.isEmpty ? "（空内容）" : raw
+        }()
+
+        let font: Font = record.contentKind == .code
+            ? .system(size: 11.8, weight: .medium, design: .monospaced)
+            : .system(size: 12.2, weight: .medium)
+
+        return Text(SuperClipboardViewModel.highlightedAttributedString(rawLine, query: searchQuery, palette: palette))
+            .font(font)
+            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+    }
+
+    private func ocrBadge(text: String, highlighted: Bool) -> some View {
+        Text(text)
+            .font(.system(size: 9.2, weight: .semibold))
+            .foregroundStyle(highlighted ? .white : Color(hex: palette.accentPrimaryHex))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(highlighted ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.accentSoftHex))
+            .clipShape(Capsule())
+    }
+}

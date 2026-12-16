@@ -45,6 +45,64 @@ public enum SplitPaneLayoutMath: Sendable {
         return min(max(target, minCenter), maxCenter)
     }
 
+    public static let collapsedLeftMinWidth: CGFloat = 460
+    public static let expandedMinWidth: CGFloat = 920
+    public static let screenEdgeMargin: CGFloat = 12
+
+    /// Computes the exact target window frame when collapsing or re-expanding the right pane of the split workbench,
+    /// keeping the left pane anchored with zero horizontal jump and clamping safely inside `visibleScreenFrame`.
+    public static func frameForRightPaneToggle(
+        currentFrame: CGRect,
+        expanding: Bool,
+        splitRatio: Double,
+        savedExpandedWidth: CGFloat,
+        visibleScreenFrame: CGRect
+    ) -> CGRect {
+        let targetWidth: CGFloat
+        if expanding {
+            let maxAllowed = max(expandedMinWidth, visibleScreenFrame.width - screenEdgeMargin * 2)
+            targetWidth = min(max(expandedMinWidth, savedExpandedWidth), maxAllowed)
+        } else {
+            let leftWidth = leftPaneWidth(totalWidth: currentFrame.width, ratio: splitRatio)
+            let maxAllowed = max(collapsedLeftMinWidth, visibleScreenFrame.width - screenEdgeMargin * 2)
+            targetWidth = min(max(collapsedLeftMinWidth, leftWidth), maxAllowed)
+        }
+
+        let minX = visibleScreenFrame.minX + screenEdgeMargin
+        let maxX = max(minX, visibleScreenFrame.maxX - screenEdgeMargin - targetWidth)
+        let clampedX = min(max(currentFrame.origin.x, minX), maxX).rounded()
+
+        return CGRect(
+            x: clampedX,
+            y: currentFrame.origin.y.rounded(),
+            width: targetWidth.rounded(),
+            height: currentFrame.height.rounded()
+        )
+    }
+
+    /// Normalizes legacy persisted translation target strings into canonical dropdown tags.
+    public static func normalizedTranslationTarget(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonical = ["简体中文", "English", "日本語", "한국어", "繁體中文"]
+        if canonical.contains(trimmed) {
+            return trimmed
+        }
+        let lower = trimmed.lowercased()
+        if trimmed.contains("繁") || lower.contains("traditional") {
+            return "繁體中文"
+        }
+        if trimmed.contains("日") || lower.contains("japanese") {
+            return "日本語"
+        }
+        if trimmed.contains("韩") || trimmed.contains("韓") || lower.contains("korean") {
+            return "한국어"
+        }
+        if trimmed.contains("英") || lower.contains("english") {
+            return "English"
+        }
+        return "简体中文"
+    }
+
     /// Finds all case-insensitive substring match ranges in UTF-16 coordinates (for `NSTextView` highlighting).
     public static func findMatchNSRanges(in text: String, query: String) -> [NSRange] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

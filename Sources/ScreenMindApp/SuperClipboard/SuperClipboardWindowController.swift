@@ -1,0 +1,377 @@
+import AppKit
+import ClipboardEngine
+import ScreenMindCore
+import SwiftUI
+
+/// Controls the Super Clipboard floating `NSPanel` (`480pt` collapsed <-> `960pt` strict 1:1 split preview).
+/// Captures the previously active macOS application prior to presentation so `Enter` / `⇧+Enter` can cleanly
+/// re-activate and auto-paste (`FR-01` & `FR-02.6`).
+@MainActor
+final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
+    let viewModel: SuperClipboardViewModel
+    private unowned let coordinator: AppCoordinator
+
+    private var panel: NSPanel?
+    private var keyEventMonitor: Any?
+    private var previousFrontmostApp: NSRunningApplication?
+
+    init(coordinator: AppCoordinator) {
+        self.coordinator = coordinator
+        self.viewModel = SuperClipboardViewModel(coordinator: coordinator)
+        super.init()
+
+        viewModel.onDetailExpansionChanged = { [weak self] expanded in
+            self?.animateToggleDetailWidth(expanded: expanded)
+        }
+        viewModel.onWindowPinChanged = { [weak self] pinned in
+            self?.panel?.level = pinned ? .floating : .normal
+        }
+        viewModel.onRequestOpenSettingsClipboard = { [weak self] in
+            self?.coordinator.openSettings(tab: .clipboard)
+        }
+        viewModel.onHideWindowForPaste = { [weak self] in
+            self?.viewModel.isPanelVisible = false
+            self?.panel?.orderOut(nil)
+            FloatingDarkTooltipPresenter.shared.hideImmediately()
+        }
+        viewModel.onReactivatePreviousAppForPaste = { [weak self] in
+            await MainActor.run {
+                if let prev = self?.previousFrontmostApp, !prev.isTerminated {
+                    prev.activate(options: [])
+                }
+            }
+        }
+    }
+
+    func toggleOrPresent() {
+        if let existing = panel, existing.isVisible, NSApp.isActive, existing.isKeyWindow {
+            closeWindow()
+            return
+        }
+        present()
+    }
+
+    func present() {
+        // Record the external app that held focus BEFORE ScreenMind activates so `Enter` auto-paste targets it cleanly
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousFrontmostApp = front
+        }
+
+        let wasVisible = panel?.isVisible == true
+        viewModel.prepareForPresentation(resetInitialLayout: !wasVisible)
+        let win = ensurePanel()
+
+        let targetWidth = viewModel.isDetailExpanded
+            ? SuperClipboardLayoutMath.expandedWidth
+            : SuperClipboardLayoutMath.collapsedWidth
+        applyWindowWidthConstraints(for: targetWidth, on: win)
+
+        if !win.isVisible {
+            let visible = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })?.visibleFrame
+                ?? NSScreen.main?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let initial = SuperClipboardLayoutMath.initialFrame(
+                expanded: viewModel.isDetailExpanded,
+                visibleScreenFrame: visible,
+                preferredHeight: max(SuperClipboardLayoutMath.minHeight, win.frame.height)
+            )
+            win.setFrame(initial, display: true, animate: false)
+        } else if abs(win.frame.width - targetWidth) > 1 {
+            animateToggleDetailWidth(expanded: viewModel.isDetailExpanded)
+        }
+
+        win.level = viewModel.isWindowPinned ? .floating : .normal
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func closeWindow() {
+        viewModel.isPanelVisible = false
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
+        panel?.orderOut(nil)
+    }
+
+    func shutdown() {
+        removeKeyEventMonitor()
+        closeWindow()
+    }
+
+    // MARK: - Panel Setup & Zero-Jitter 480pt <-> 960pt Geometry
+
+    private func ensurePanel() -> NSPanel {
+        if let existing = panel {
+            return existing
+        }
+
+        let rootView = SuperClipboardRootView(
+            viewModel: viewModel,
+            settingsStore: coordinator.settingsStore
+        )
+        let hosting = NSHostingController(rootView: rootView)
+
+        let startWidth = viewModel.isDetailExpanded
+            ? SuperClipboardLayoutMath.expandedWidth
+            : SuperClipboardLayoutMath.collapsedWidth
+        let created = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: startWidth, height: SuperClipboardLayoutMath.defaultHeight),
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        created.title = "超级剪贴板"
+        created.titleVisibility = .hidden
+        created.titlebarAppearsTransparent = true
+        created.isMovableByWindowBackground = false
+        created.level = viewModel.isWindowPinned ? .floating : .normal
+        created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        created.hidesOnDeactivate = false
+        created.isReleasedWhenClosed = false
+        created.contentViewController = hosting
+        created.delegate = self
+        applyWindowWidthConstraints(for: startWidth, on: created)
+        self.panel = created
+
+        installLocalKeyboardShortcuts(for: created)
+        return created
+    }
+
+    private func applyWindowWidthConstraints(for width: CGFloat, on window: NSWindow) {
+        window.minSize = NSSize(width: width, height: SuperClipboardLayoutMath.minHeight)
+        window.maxSize = NSSize(width: width, height: 1100)
+    }
+
+    private func animateToggleDetailWidth(expanded: Bool) {
+        guard let panel else { return }
+        let visible = panel.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let targetFrame = SuperClipboardLayoutMath.frameForToggle(
+            currentFrame: panel.frame,
+            expand: expanded,
+            visibleScreenFrame: visible
+        )
+        applyWindowWidthConstraints(for: targetFrame.width, on: panel)
+        panel.setFrame(targetFrame, display: true, animate: true)
+    }
+
+    // MARK: - Local Keyboard Shortcuts
+
+    private func installLocalKeyboardShortcuts(for targetWindow: NSWindow) {
+        guard keyEventMonitor == nil else { return }
+        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak targetWindow] event in
+            guard let self, let targetWindow, NSApp.keyWindow === targetWindow else { return event }
+            // Never hijack IME composition keys (Pinyin / Japanese / Korean) inside the search field
+            if let fieldEditor = targetWindow.firstResponder as? NSTextView, fieldEditor.hasMarkedText() {
+                return event
+            }
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+            // Escape: clear search first, then close window
+            if event.keyCode == 53 {
+                if !self.viewModel.searchQuery.isEmpty {
+                    self.viewModel.searchQuery = ""
+                } else {
+                    self.closeWindow()
+                }
+                return nil
+            }
+
+            // Up / Down arrows navigate items seamlessly even while search field holds focus
+            if event.keyCode == 126 { // Up
+                self.viewModel.moveSelection(delta: -1)
+                return nil
+            }
+            if event.keyCode == 125 { // Down
+                self.viewModel.moveSelection(delta: 1)
+                return nil
+            }
+
+            // Enter / Shift+Enter -> Auto-paste (or plain-text paste)
+            if event.keyCode == 36 || event.keyCode == 76 {
+                let plainOnly = flags.contains(.shift)
+                self.viewModel.pasteSelected(plainTextOnly: plainOnly)
+                return nil
+            }
+
+            // ⌘I -> Toggle 480pt <-> 960pt detail pane
+            if flags == .command && chars == "i" {
+                self.viewModel.toggleDetailExpanded()
+                return nil
+            }
+
+            // ⌘, -> Open Clipboard Settings
+            if flags == .command && chars == "," {
+                self.coordinator.openSettings(tab: .clipboard)
+                return nil
+            }
+
+            // ⌥P -> First pinned item; ⌥1..⌥9 -> Top 9 regular items
+            if flags == .option {
+                if chars == "p" {
+                    self.viewModel.triggerPinnedQuickShortcut()
+                    return nil
+                }
+                if let digit = Int(chars), (1...9).contains(digit) {
+                    self.viewModel.triggerRegularQuickShortcut(oneBasedIndex: digit)
+                    return nil
+                }
+            }
+
+            return event
+        }
+    }
+
+    private func removeKeyEventMonitor() {
+        if let monitor = keyEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyEventMonitor = nil
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        viewModel.isPanelVisible = false
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
+    }
+}
+
+// MARK: - Root SwiftUI Shell (40pt Unified Titlebar + 480pt / 960pt Body)
+
+private struct SuperClipboardRootView: View {
+    @ObservedObject var viewModel: SuperClipboardViewModel
+    @ObservedObject var settingsStore: SettingsStore
+
+    private var palette: ThemePalette {
+        settingsStore.settings.theme.palette
+    }
+
+    private var lang: AppLanguage {
+        settingsStore.settings.language
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            unifiedTitlebar
+            Divider()
+
+            HStack(spacing: 0) {
+                SuperClipboardListView(viewModel: viewModel, settingsStore: settingsStore)
+
+                if viewModel.isDetailExpanded {
+                    SuperClipboardDetailView(viewModel: viewModel, settingsStore: settingsStore)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .background(Color(hex: palette.bgWindowHex))
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    private var unifiedTitlebar: some View {
+        HStack(spacing: 8) {
+            // Reserve 72pt for native macOS traffic lights
+            Spacer().frame(width: 72)
+
+            Text(L10n.text("超级剪贴板", "Super Clipboard", language: lang))
+                .font(.system(size: 13.2, weight: .semibold))
+                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+
+            // Green Privacy Protection Pill -> jumps directly to Settings -> Clipboard Blacklist (FR-01.2)
+            Button {
+                viewModel.onRequestOpenSettingsClipboard?()
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color(hex: palette.statusSuccessHex))
+                        .frame(width: 6, height: 6)
+                    Text(L10n.text("隐私保护", "Privacy Guard", language: lang))
+                        .font(.system(size: 10.6, weight: .medium))
+                        .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color(hex: palette.statusSuccessHex).opacity(0.11))
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .darkTooltip("已屏蔽密码管理器与 \(settingsStore.settings.ignoredBundleIDs.count) 个黑名单应用（点击管理）", edge: .bottom)
+
+            if viewModel.isWindowPinned {
+                HStack(spacing: 3) {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 9))
+                    Text("已置顶")
+                        .font(.system(size: 10.2, weight: .medium))
+                }
+                .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Color(hex: palette.accentSoftHex))
+                .clipShape(Capsule())
+            }
+
+            Spacer()
+
+            // Right macOS-native toolbar order: [◫] (⌘I) · divider · ⚙️ (⌘,) · 📌 (Pin)
+            HStack(spacing: 5) {
+                Button {
+                    viewModel.toggleDetailExpanded()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 13, weight: viewModel.isDetailExpanded ? .semibold : .regular))
+                        .foregroundStyle(
+                            viewModel.isDetailExpanded
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textPrimaryHex).opacity(0.82)
+                        )
+                        .frame(width: 26, height: 26)
+                        .background(viewModel.isDetailExpanded ? Color(hex: palette.accentSoftHex) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(
+                    viewModel.isDetailExpanded ? "收起右侧详情区至 480pt 单栏 (⌘I)" : "展开 1:1 等宽双栏详情预览 (⌘I)",
+                    edge: .bottom,
+                    alignment: .trailing
+                )
+
+                Rectangle()
+                    .fill(Color.black.opacity(0.10))
+                    .frame(width: 1, height: 15)
+                    .padding(.horizontal, 1)
+
+                Button {
+                    viewModel.onRequestOpenSettingsClipboard?()
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12.6, weight: .medium))
+                        .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.82))
+                        .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                .darkTooltip("偏好设置 · 剪贴板与隐私 (⌘,)", edge: .bottom, alignment: .trailing)
+
+                Button {
+                    viewModel.toggleWindowPinned()
+                } label: {
+                    Image(systemName: viewModel.isWindowPinned ? "pin.fill" : "pin")
+                        .font(.system(size: 12.2, weight: .medium))
+                        .foregroundStyle(
+                            viewModel.isWindowPinned
+                                ? Color(hex: palette.accentPrimaryHex)
+                                : Color(hex: palette.textPrimaryHex).opacity(0.82)
+                        )
+                        .frame(width: 26, height: 26)
+                        .background(viewModel.isWindowPinned ? Color(hex: palette.accentSoftHex) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(viewModel.isWindowPinned ? "取消窗口置顶" : "置顶悬浮于所有软件之上", edge: .bottom, alignment: .trailing)
+            }
+            .padding(.trailing, 10)
+        }
+        .frame(height: 40)
+        .background(Color(hex: palette.bgWindowHex))
+    }
+}

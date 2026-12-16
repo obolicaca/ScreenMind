@@ -2,6 +2,7 @@ import AIEngine
 import AppKit
 import AVFoundation
 import CaptureEngine
+import ClipboardEngine
 import Foundation
 import OCREngine
 import ScreenMindCore
@@ -23,9 +24,13 @@ enum SplitRightPaneMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     var title: String {
+        localizedTitle(for: .zhHans)
+    }
+
+    func localizedTitle(for language: AppLanguage) -> String {
         switch self {
-        case .aiChat: "AI 问答"
-        case .translation: "翻译对照"
+        case .aiChat: L10n.text("AI 问答", "AI Chat", language: language)
+        case .translation: L10n.text("翻译对照", "Translate", language: language)
         }
     }
 
@@ -141,6 +146,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     // MARK: - Window & Layout State
     @Published var splitRatio: Double = SplitPaneLayoutMath.defaultRatio
     @Published var rightMode: SplitRightPaneMode = .aiChat
+    @Published var isRightPaneVisible: Bool = true
     @Published var isWindowPinned: Bool = false
     @Published var isShowingInlineSettings: Bool = false
     @Published var composerFocusTrigger: Int = 0
@@ -158,7 +164,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         didSet { activeFindMatchIndex = 0 }
     }
     @Published var activeFindMatchIndex: Int = 0
-    @Published var showOriginalImageDrawer: Bool = false
+    @Published var showOriginalImageDrawer: Bool = true
     @Published var capturedAsset: CapturedImageAsset?
     @Published var capturedPNGData: Data?
     @Published var ocrEngineLabel: String = "Vision"
@@ -188,12 +194,18 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var conversations: [AIConversationRecord] = []
     @Published var messages: [ChatDisplayMessage] = []
     @Published var composerText: String = ""
-    @Published var attachedClipboardSnippets: [ClipboardReferenceSnippet] = []
+    @Published var inlineComposerReferences: [ComposerInlineReference] = []
+    @Published var pendingInlineInsertion: ComposerInsertionRequest?
     @Published var recentClipboardItems: [ClipboardReferenceSnippet] = []
     @Published var quickPrompts: [AIPromptTemplate] = []
+    @Published var taskQueue = AITaskQueue()
     @Published var isStreamingChat: Bool = false
     @Published var activeStatusHint: String?
     @Published var pendingApproval: PendingMCPApproval?
+
+    var queuedReferencesByTaskID: [UUID: [ComposerInlineReference]] = [:]
+    var chatTurnGeneration: UInt64 = 0
+    var activeStreamingAssistantID: UUID?
 
     // MARK: - Right Translation State
     @Published var translationEngine: TranslationEngineOption = .llmAccurate
@@ -205,6 +217,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var translationError: String?
 
     // MARK: - Active Streaming Tasks
+    let voiceSession = VoiceInputSession()
     var chatTask: Task<Void, Never>?
     var vlmTask: Task<Void, Never>?
     var translationTask: Task<Void, Never>?
@@ -213,6 +226,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     var onRequestOpenSuperClipboard: (() -> Void)?
     var onPinnedStateChanged: ((Bool) -> Void)?
     var onInlineSettingsToggled: ((Bool) -> Void)?
+    var onRightPaneVisibilityChanged: ((Bool) -> Void)?
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -291,7 +305,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         webSearchBackend = WebSearchBackend.from(settingValue: s.defaultAISearchBackend)
         mcpEnabledServers = Set(s.enabledMCPServerNames)
         translationSourceLanguage = s.defaultTranslateSourceLanguage
-        translationTargetLanguage = s.defaultTranslateTarget
+        translationTargetLanguage = SplitPaneLayoutMath.normalizedTranslationTarget(s.defaultTranslateTarget)
         translationStyle = TranslationStyle.from(settingValue: s.defaultTranslateStyle)
     }
 
@@ -322,7 +336,12 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         }
         self.capturedAsset = asset
         self.capturedPNGData = asset.pngData()
+        // Always show Original Screenshot above OCR text by default on capture/OCR open (Image 2)
+        self.showOriginalImageDrawer = true
         self.rightMode = initialRightMode
+        if initialRightMode == .translation || focusComposer || !(autoPrompt?.isEmpty ?? true) {
+            setRightPaneVisible(true)
+        }
         self.ocrErrorBanner = nil
         self.translationError = nil
         self.translatedText = ""
@@ -348,6 +367,45 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         }
     }
 
+    func loadTextContext(
+        text: String,
+        sourceLabel: String,
+        initialRightMode: SplitRightPaneMode = .aiChat,
+        autoTriggerTranslation: Bool = false,
+        focusComposer: Bool = false
+    ) {
+        stopAllTasks()
+        if isShowingInlineSettings {
+            setInlineSettings(false)
+        }
+        self.capturedAsset = nil
+        self.capturedPNGData = nil
+        self.showOriginalImageDrawer = false
+        self.rightMode = initialRightMode
+        if initialRightMode == .translation || focusComposer || autoTriggerTranslation {
+            setRightPaneVisible(true)
+        }
+        self.ocrErrorBanner = nil
+        self.translationError = nil
+        self.translatedText = ""
+        self.currentConversationID = nil
+        self.messages = []
+        self.ocrEngineLabel = sourceLabel
+        self.ocrDurationMs = 0
+        self.detectedLanguageTags = []
+        self.initialRawOCRText = text
+        self.ocrText = text
+        self.preMergeTextSnapshot = nil
+        self.isLineBreakMerged = false
+        self.isRunningLocalOCR = false
+
+        if autoTriggerTranslation && initialRightMode == .translation {
+            triggerTranslation()
+        } else if focusComposer {
+            composerFocusTrigger += 1
+        }
+    }
+
     // MARK: - Window Chrome Controls
 
     func persistSplitRatio(_ ratio: Double, windowWidth: CGFloat) {
@@ -361,6 +419,16 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     func toggleWindowPinned() {
         isWindowPinned.toggle()
         onPinnedStateChanged?(isWindowPinned)
+    }
+
+    func toggleRightPaneVisible() {
+        setRightPaneVisible(!isRightPaneVisible)
+    }
+
+    func setRightPaneVisible(_ visible: Bool) {
+        guard isRightPaneVisible != visible else { return }
+        isRightPaneVisible = visible
+        onRightPaneVisibilityChanged?(visible)
     }
 
     func toggleInlineSettings() {
@@ -391,9 +459,39 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         pending.resolveOnce(false)
     }
 
+    func toggleVoiceInput() {
+        let config = VoiceTranscriptionConfig.resolve(
+            settings: coordinator.settingsStore.settings,
+            keychain: coordinator.keychainStore
+        )
+        voiceSession.toggle(
+            existingDraft: composerText,
+            config: config,
+            onDraftUpdate: { [weak self] merged in
+                self?.composerText = merged
+            },
+            onFinalCommit: { [weak self] merged, shouldAutoSend in
+                guard let self else { return }
+                self.composerText = merged
+                self.composerFocusTrigger &+= 1
+                if shouldAutoSend {
+                    self.sendCurrentComposerMessage()
+                }
+            },
+            onCancelRestore: { [weak self] originalDraft in
+                self?.composerText = originalDraft
+            }
+        )
+    }
+
     func stopAllTasks() {
+        voiceSession.cancel()
+        chatTurnGeneration &+= 1
         chatTask?.cancel()
         chatTask = nil
+        activeStreamingAssistantID = nil
+        taskQueue.clear()
+        queuedReferencesByTaskID.removeAll()
         vlmTask?.cancel()
         vlmTask = nil
         translationTask?.cancel()
@@ -408,8 +506,9 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     }
 
     func copyTextToSystemPasteboard(_ text: String, showToast: Bool) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        Task { [clipboardService = coordinator.clipboardService] in
+            await clipboardService.copyTextMarkedInternal(text)
+        }
         if showToast {
             ToastHUD.shared.show("已复制到剪贴板", systemImage: "doc.on.doc", palette: palette)
         }

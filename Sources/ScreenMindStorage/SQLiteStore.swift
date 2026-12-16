@@ -25,7 +25,7 @@ private final class SQLiteConnectionHandle: @unchecked Sendable {
 /// All queries use parameterized statements and run inside actor isolation.
 public actor SQLiteStore: StorageManaging {
     public let databaseURL: URL
-    private let baseDirectoryURL: URL
+    let baseDirectoryURL: URL
     private var connection: SQLiteConnectionHandle?
     private var isInitialized = false
 
@@ -58,208 +58,6 @@ public actor SQLiteStore: StorageManaging {
             return ""
         }
         return columnString(stmt, index: 0) ?? ""
-    }
-
-    // MARK: - Clipboard CRUD & FTS5 Search
-
-    public func recentClipboard(limit: Int = 50) async throws -> [ClipboardRecord] {
-        let handle = try ensureReady()
-        let sql = """
-        SELECT id, content_type, content_hash, text_content, ocr_text, media_path, thumb_path,
-               source_app_id, source_app_name, meta_summary, is_pinned, copy_count, created_at, last_used_at
-        FROM clipboard_items
-        ORDER BY is_pinned DESC, last_used_at DESC
-        LIMIT ?;
-        """
-        var stmt: OpaquePointer?
-        try prepare(sql, on: handle, statement: &stmt)
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_int(stmt, 1, Int32(max(1, limit)))
-        return collectClipboardRecords(from: stmt)
-    }
-
-    public func searchClipboard(query: String, limit: Int = 100) async throws -> [ClipboardRecord] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return try await recentClipboard(limit: limit)
-        }
-
-        let handle = try ensureReady()
-        let effectiveLimit = Int32(max(1, limit))
-
-        // Trigram FTS5 requires >= 3 characters; short 1-2 char queries cleanly fall back to LIKE.
-        if trimmed.count < 3 {
-            let sql = """
-            SELECT id, content_type, content_hash, text_content, ocr_text, media_path, thumb_path,
-                   source_app_id, source_app_name, meta_summary, is_pinned, copy_count, created_at, last_used_at
-            FROM clipboard_items
-            WHERE text_content LIKE ? ESCAPE '\\'
-               OR ocr_text LIKE ? ESCAPE '\\'
-               OR source_app_name LIKE ? ESCAPE '\\'
-            ORDER BY is_pinned DESC, last_used_at DESC
-            LIMIT ?;
-            """
-            var stmt: OpaquePointer?
-            try prepare(sql, on: handle, statement: &stmt)
-            defer { sqlite3_finalize(stmt) }
-            let escaped = escapeLikePattern(trimmed)
-            let pattern = "%\(escaped)%"
-            bindText(stmt, index: 1, value: pattern)
-            bindText(stmt, index: 2, value: pattern)
-            bindText(stmt, index: 3, value: pattern)
-            sqlite3_bind_int(stmt, 4, effectiveLimit)
-            return collectClipboardRecords(from: stmt)
-        }
-
-        let sql = """
-        SELECT c.id, c.content_type, c.content_hash, c.text_content, c.ocr_text, c.media_path, c.thumb_path,
-               c.source_app_id, c.source_app_name, c.meta_summary, c.is_pinned, c.copy_count, c.created_at, c.last_used_at
-        FROM clipboard_items c
-        INNER JOIN clipboard_fts f ON f.rowid = c.rowid
-        WHERE clipboard_fts MATCH ?
-        ORDER BY c.is_pinned DESC, c.last_used_at DESC
-        LIMIT ?;
-        """
-        var stmt: OpaquePointer?
-        try prepare(sql, on: handle, statement: &stmt)
-        defer { sqlite3_finalize(stmt) }
-        let ftsQuery = "\"\(trimmed.replacingOccurrences(of: "\"", with: "\"\""))\""
-        bindText(stmt, index: 1, value: ftsQuery)
-        sqlite3_bind_int(stmt, 2, effectiveLimit)
-        return collectClipboardRecords(from: stmt)
-    }
-
-    public func upsertClipboard(_ record: ClipboardRecord) async throws {
-        let handle = try ensureReady()
-        let sql = """
-        INSERT INTO clipboard_items (
-            id, content_type, content_hash, text_content, ocr_text, media_path, thumb_path,
-            source_app_id, source_app_name, meta_summary, is_pinned, copy_count, created_at, last_used_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(content_hash) DO UPDATE SET
-            copy_count = clipboard_items.copy_count + 1,
-            last_used_at = excluded.last_used_at,
-            text_content = COALESCE(excluded.text_content, clipboard_items.text_content),
-            ocr_text = COALESCE(excluded.ocr_text, clipboard_items.ocr_text),
-            media_path = COALESCE(excluded.media_path, clipboard_items.media_path),
-            thumb_path = COALESCE(excluded.thumb_path, clipboard_items.thumb_path),
-            meta_summary = CASE WHEN excluded.meta_summary != '' THEN excluded.meta_summary ELSE clipboard_items.meta_summary END;
-        """
-        var stmt: OpaquePointer?
-        try prepare(sql, on: handle, statement: &stmt)
-        defer { sqlite3_finalize(stmt) }
-
-        bindText(stmt, index: 1, value: record.id.uuidString)
-        bindText(stmt, index: 2, value: record.contentType)
-        bindText(stmt, index: 3, value: record.contentHash)
-        bindOptionalText(stmt, index: 4, value: record.textContent)
-        bindOptionalText(stmt, index: 5, value: record.ocrText)
-        bindOptionalText(stmt, index: 6, value: record.mediaRelativePath)
-        bindOptionalText(stmt, index: 7, value: record.thumbRelativePath)
-        bindOptionalText(stmt, index: 8, value: record.sourceAppBundleID)
-        bindText(stmt, index: 9, value: record.sourceAppName)
-        bindText(stmt, index: 10, value: record.metaSummary)
-        sqlite3_bind_int(stmt, 11, record.isPinned ? 1 : 0)
-        sqlite3_bind_int(stmt, 12, Int32(max(1, record.copyCount)))
-        sqlite3_bind_int64(stmt, 13, Self.unixMillis(record.firstCopiedAt))
-        sqlite3_bind_int64(stmt, 14, Self.unixMillis(record.lastCopiedAt))
-
-        try stepDone(stmt, on: handle)
-    }
-
-    public func deleteClipboard(ids: [UUID]) async throws {
-        guard !ids.isEmpty else { return }
-        let handle = try ensureReady()
-        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-
-        let mediaPaths = queryClipboardMediaPaths(
-            sql: "SELECT media_path, thumb_path FROM clipboard_items WHERE id IN (\(placeholders));",
-            bind: { stmt in
-                for (idx, id) in ids.enumerated() {
-                    bindText(stmt, index: Int32(idx + 1), value: id.uuidString)
-                }
-            },
-            on: handle
-        )
-
-        let sql = "DELETE FROM clipboard_items WHERE id IN (\(placeholders));"
-        var stmt: OpaquePointer?
-        try prepare(sql, on: handle, statement: &stmt)
-        defer { sqlite3_finalize(stmt) }
-        for (idx, id) in ids.enumerated() {
-            bindText(stmt, index: Int32(idx + 1), value: id.uuidString)
-        }
-        try stepDone(stmt, on: handle)
-        removeMediaFiles(relativePaths: mediaPaths)
-    }
-
-    public func clearClipboard(includePinned: Bool) async throws {
-        let handle = try ensureReady()
-        let selectSQL = includePinned
-            ? "SELECT media_path, thumb_path FROM clipboard_items;"
-            : "SELECT media_path, thumb_path FROM clipboard_items WHERE is_pinned = 0;"
-        let mediaPaths = queryClipboardMediaPaths(sql: selectSQL, bind: { _ in }, on: handle)
-
-        let sql = includePinned
-            ? "DELETE FROM clipboard_items;"
-            : "DELETE FROM clipboard_items WHERE is_pinned = 0;"
-        try execute(sql, on: handle)
-        removeMediaFiles(relativePaths: mediaPaths)
-    }
-
-    public func pruneExpiredClipboard(retentionDays: Int, maxItems: Int) async throws -> Int {
-        let handle = try ensureReady()
-        let cutoffDate = Date().addingTimeInterval(-TimeInterval(max(1, retentionDays)) * 86_400)
-        let cutoffMs = Self.unixMillis(cutoffDate)
-
-        var deleted = 0
-        do {
-            let expiredMedia = queryClipboardMediaPaths(
-                sql: "SELECT media_path, thumb_path FROM clipboard_items WHERE is_pinned = 0 AND last_used_at < ?;",
-                bind: { sqlite3_bind_int64($0, 1, cutoffMs) },
-                on: handle
-            )
-            var stmt: OpaquePointer?
-            try prepare("DELETE FROM clipboard_items WHERE is_pinned = 0 AND last_used_at < ?;", on: handle, statement: &stmt)
-            defer { sqlite3_finalize(stmt) }
-            sqlite3_bind_int64(stmt, 1, cutoffMs)
-            try stepDone(stmt, on: handle)
-            deleted += Int(sqlite3_changes(handle))
-            removeMediaFiles(relativePaths: expiredMedia)
-        }
-
-        if maxItems > 0 {
-            let overflowMedia = queryClipboardMediaPaths(
-                sql: """
-                SELECT media_path, thumb_path FROM clipboard_items
-                WHERE id IN (
-                    SELECT id FROM clipboard_items
-                    WHERE is_pinned = 0
-                    ORDER BY last_used_at DESC
-                    LIMIT -1 OFFSET ?
-                );
-                """,
-                bind: { sqlite3_bind_int($0, 1, Int32(maxItems)) },
-                on: handle
-            )
-            let overflowSQL = """
-            DELETE FROM clipboard_items
-            WHERE id IN (
-                SELECT id FROM clipboard_items
-                WHERE is_pinned = 0
-                ORDER BY last_used_at DESC
-                LIMIT -1 OFFSET ?
-            );
-            """
-            var stmt: OpaquePointer?
-            try prepare(overflowSQL, on: handle, statement: &stmt)
-            defer { sqlite3_finalize(stmt) }
-            sqlite3_bind_int(stmt, 1, Int32(maxItems))
-            try stepDone(stmt, on: handle)
-            deleted += Int(sqlite3_changes(handle))
-            removeMediaFiles(relativePaths: overflowMedia)
-        }
-        return deleted
     }
 
     // MARK: - AI Conversations & Messages
@@ -510,7 +308,7 @@ public actor SQLiteStore: StorageManaging {
         return try Data(contentsOf: url)
     }
 
-    private func saveMedia(data: Data, subdirectory: String, fileExtension: String) throws -> String {
+    func saveMedia(data: Data, subdirectory: String, fileExtension: String) throws -> String {
         let dirURL = baseDirectoryURL.appendingPathComponent(subdirectory, isDirectory: true)
         try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
         let fileName = "\(UUID().uuidString).\(fileExtension)"
@@ -521,7 +319,7 @@ public actor SQLiteStore: StorageManaging {
 
     // MARK: - Low-Level SQLite Helpers
 
-    private func ensureReady() throws -> OpaquePointer {
+    func ensureReady() throws -> OpaquePointer {
         if let connection, isInitialized {
             return connection.pointer
         }
@@ -554,7 +352,7 @@ public actor SQLiteStore: StorageManaging {
         return handle
     }
 
-    private func queryClipboardMediaPaths(
+    func queryClipboardMediaPaths(
         sql: String,
         bind: (OpaquePointer?) -> Void,
         on handle: OpaquePointer
@@ -571,7 +369,7 @@ public actor SQLiteStore: StorageManaging {
         return paths
     }
 
-    private func removeMediaFiles(relativePaths: [String]) {
+    func removeMediaFiles(relativePaths: [String]) {
         let fm = FileManager.default
         for rel in relativePaths {
             let fileURL = baseDirectoryURL.appendingPathComponent(rel)
@@ -623,7 +421,7 @@ public actor SQLiteStore: StorageManaging {
         return Int(sqlite3_column_int(stmt, 0))
     }
 
-    private func execute(_ sql: String, on handle: OpaquePointer) throws {
+    func execute(_ sql: String, on handle: OpaquePointer) throws {
         var errMsg: UnsafeMutablePointer<CChar>?
         let code = sqlite3_exec(handle, sql, nil, nil, &errMsg)
         if code != SQLITE_OK {
@@ -633,7 +431,7 @@ public actor SQLiteStore: StorageManaging {
         }
     }
 
-    private func prepare(_ sql: String, on handle: OpaquePointer, statement: inout OpaquePointer?) throws {
+    func prepare(_ sql: String, on handle: OpaquePointer, statement: inout OpaquePointer?) throws {
         let code = sqlite3_prepare_v2(handle, sql, -1, &statement, nil)
         guard code == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(handle))
@@ -641,7 +439,7 @@ public actor SQLiteStore: StorageManaging {
         }
     }
 
-    private func stepDone(_ stmt: OpaquePointer?, on handle: OpaquePointer) throws {
+    func stepDone(_ stmt: OpaquePointer?, on handle: OpaquePointer) throws {
         let code = sqlite3_step(stmt)
         guard code == SQLITE_DONE || code == SQLITE_ROW else {
             let message = String(cString: sqlite3_errmsg(handle))
@@ -649,11 +447,11 @@ public actor SQLiteStore: StorageManaging {
         }
     }
 
-    private func bindText(_ stmt: OpaquePointer?, index: Int32, value: String) {
+    func bindText(_ stmt: OpaquePointer?, index: Int32, value: String) {
         sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
     }
 
-    private func bindOptionalText(_ stmt: OpaquePointer?, index: Int32, value: String?) {
+    func bindOptionalText(_ stmt: OpaquePointer?, index: Int32, value: String?) {
         if let value {
             sqlite3_bind_text(stmt, index, value, -1, sqliteTransient)
         } else {
@@ -661,12 +459,12 @@ public actor SQLiteStore: StorageManaging {
         }
     }
 
-    private func columnString(_ stmt: OpaquePointer?, index: Int32) -> String? {
+    func columnString(_ stmt: OpaquePointer?, index: Int32) -> String? {
         guard let cStr = sqlite3_column_text(stmt, index) else { return nil }
         return String(cString: cStr)
     }
 
-    private func collectClipboardRecords(from stmt: OpaquePointer?) -> [ClipboardRecord] {
+    func collectClipboardRecords(from stmt: OpaquePointer?) -> [ClipboardRecord] {
         var records: [ClipboardRecord] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             guard let idStr = columnString(stmt, index: 0), let id = UUID(uuidString: idStr) else { continue }
@@ -728,7 +526,7 @@ public actor SQLiteStore: StorageManaging {
         return decoded
     }
 
-    private func escapeLikePattern(_ query: String) -> String {
+    func escapeLikePattern(_ query: String) -> String {
         query
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
@@ -743,11 +541,11 @@ public actor SQLiteStore: StorageManaging {
         try? fm.copyItem(at: databaseURL, to: backupURL)
     }
 
-    private static func unixMillis(_ date: Date) -> Int64 {
+    static func unixMillis(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000.0).rounded())
     }
 
-    private static func date(fromUnixMillis ms: Int64) -> Date {
+    static func date(fromUnixMillis ms: Int64) -> Date {
         Date(timeIntervalSince1970: TimeInterval(ms) / 1000.0)
     }
 }

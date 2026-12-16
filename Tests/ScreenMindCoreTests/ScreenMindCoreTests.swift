@@ -47,11 +47,18 @@ struct ScreenMindCoreTests {
         #expect(decoded.splitWindowWidth == 1080)
         #expect(decoded.customSearchEngines.isEmpty)
         #expect(decoded.searxngBaseURL == "http://127.0.0.1:8080")
+        #expect(decoded.voiceInputEngine == .appleSpeech)
+        #expect(decoded.voiceInputLocaleID == "zh-CN")
+        #expect(decoded.voiceAutoSendAfterRecognition == false)
+        #expect(decoded.voiceAutoStopSilenceSeconds == 2.5)
+        #expect(decoded.voiceWhisperReuseAIProvider == true)
+        #expect(decoded.voiceWhisperModelName == "whisper-1")
     }
 
     @Test("Keychain secret key names isolate MCP tokens and per-variable env secrets")
     func secretKeyNamespaces() {
         #expect(SecretKey.aiProviderAPIKey(providerID: "openAICompatible").accountName == "ai.provider.openAICompatible")
+        #expect(SecretKey.voiceAPIKey.accountName == "voice.transcription.apiKey")
         #expect(SecretKey.mcpToken(serverName: "github").accountName == "mcp.server.github")
         #expect(SecretKey.mcpEnvSecret(serverName: "github", keyName: "GITHUB_TOKEN").accountName == "mcp.server.github.env.GITHUB_TOKEN")
     }
@@ -124,5 +131,212 @@ struct ScreenMindCoreTests {
 
         let none = PermissionSnapshot(screenRecording: false, accessibility: true, microphone: true)
         #expect(none.isCaptureReady == false)
+    }
+
+    @Test("FloatingTooltipLayoutMath centers on anchor, clamps at screen edges, and flips vertically when cramped")
+    func floatingTooltipPlacementAndClamping() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let tipSize = CGSize(width: 140, height: 26)
+
+        // Centered below top toolbar button
+        let topAnchor = CGRect(x: 700, y: 830, width: 28, height: 28)
+        let below = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: topAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(below.resolvedEdge == .bottom)
+        #expect(abs(below.frame.midX - topAnchor.midX) <= 1.0)
+        #expect(below.frame.maxY <= topAnchor.minY)
+
+        // Right-edge button with .trailing alignment aligns right edges flush and stays inside screen margin
+        let rightEdgeAnchor = CGRect(x: 1380, y: 830, width: 28, height: 28)
+        let trailingAligned = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: rightEdgeAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .bottom,
+            alignment: .trailing,
+            visibleScreenFrame: screen
+        )
+        #expect(abs(trailingAligned.frame.maxX - rightEdgeAnchor.maxX) <= 1.0)
+        #expect(trailingAligned.frame.maxX <= screen.maxX - FloatingTooltipLayoutMath.screenMargin)
+
+        // Bottom-edge button preferring .bottom must flip up to .top
+        let bottomAnchor = CGRect(x: 500, y: 12, width: 28, height: 28)
+        let flippedUp = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: bottomAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(flippedUp.resolvedEdge == .top)
+        #expect(flippedUp.frame.minY >= bottomAnchor.maxY)
+
+        // Top-edge button preferring .top must flip down to .bottom
+        let nearTopAnchor = CGRect(x: 500, y: 874, width: 28, height: 24)
+        let flippedDown = FloatingTooltipLayoutMath.placement(
+            anchorScreenRect: nearTopAnchor,
+            tooltipSize: tipSize,
+            preferredEdge: .top,
+            visibleScreenFrame: screen
+        )
+        #expect(flippedDown.resolvedEdge == .bottom)
+        #expect(flippedDown.frame.maxY <= nearTopAnchor.minY)
+    }
+
+    @Test("AnnotationToolbarContract guarantees parity between selection overlay and pin inline edit with zero shadows")
+    func annotationToolbarParityAndZeroShadowPolicy() {
+        let overlayActions = AnnotationToolbarContract.actionIDs(for: .selectionOverlay)
+        let pinActions = AnnotationToolbarContract.actionIDs(for: .pinInlineEdit)
+        #expect(overlayActions == pinActions)
+        #expect(pinActions == [.pin, .scrollCapture, .startRecording, .ocr, .askAI, .cancel, .save, .copyOnly, .complete])
+        #expect(AnnotationToolbarContract.usesWindowShadow == false)
+        #expect(AnnotationToolbarContract.usesCardDropShadow == false)
+    }
+
+    @Test("OCRTextContainerSpec never collapses to zero width in monospace code view even when initial SwiftUI bounds are zero")
+    func ocrTextContainerSpecMonospaceNonZeroBounds() {
+        let zeroInitMono = OCRTextContainerSpec.compute(viewportSize: .zero, isMonospace: true)
+        #expect(zeroInitMono.widthTracksTextView == false)
+        #expect(zeroInitMono.horizontallyResizable == true)
+        #expect(zeroInitMono.containerSize.width >= 1_000_000)
+        #expect(zeroInitMono.minimumTextViewSize.width >= 220)
+        #expect(zeroInitMono.minimumTextViewSize.height >= 120)
+
+        let plain = OCRTextContainerSpec.compute(viewportSize: CGSize(width: 460, height: 520), isMonospace: false)
+        #expect(plain.widthTracksTextView == true)
+        #expect(plain.horizontallyResizable == false)
+        #expect(plain.containerSize.width == 460)
+    }
+
+    @Test("SplitPaneLayoutMath right-pane collapse keeps left anchor steady and re-expands safely within screen")
+    func splitPaneRightCollapseAndExpandGeometry() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let expanded = CGRect(x: 180, y: 100, width: 1080, height: 700)
+
+        let collapsed = SplitPaneLayoutMath.frameForRightPaneToggle(
+            currentFrame: expanded,
+            expanding: false,
+            splitRatio: 0.50,
+            savedExpandedWidth: 1080,
+            visibleScreenFrame: screen
+        )
+        #expect(collapsed.origin.x == 180)
+        #expect(collapsed.width == 538)
+        #expect(collapsed.height == 700)
+
+        let reExpanded = SplitPaneLayoutMath.frameForRightPaneToggle(
+            currentFrame: collapsed,
+            expanding: true,
+            splitRatio: 0.50,
+            savedExpandedWidth: 1080,
+            visibleScreenFrame: screen
+        )
+        #expect(reExpanded.origin.x == 180)
+        #expect(reExpanded.width == 1080)
+
+        // Near right edge clamps back inside visible screen frame
+        let nearRightCollapsed = CGRect(x: 860, y: 100, width: 538, height: 700)
+        let clampedExpanded = SplitPaneLayoutMath.frameForRightPaneToggle(
+            currentFrame: nearRightCollapsed,
+            expanding: true,
+            splitRatio: 0.50,
+            savedExpandedWidth: 1080,
+            visibleScreenFrame: screen
+        )
+        #expect(clampedExpanded.width == 1080)
+        #expect(clampedExpanded.maxX <= screen.maxX - SplitPaneLayoutMath.screenEdgeMargin)
+    }
+
+    @Test("AppLanguage defaults to Simplified Chinese, switches live via L10n, and normalizes legacy translation targets")
+    func localizationAndTranslationTargetNormalization() throws {
+        let settings = AppSettings()
+        #expect(settings.language == .zhHans)
+        #expect(L10n.text("识别结果", "OCR Result", language: .zhHans) == "识别结果")
+        #expect(L10n.text("识别结果", "OCR Result", language: .en) == "OCR Result")
+
+        let legacyJSON = Data("{\"theme\":\"citrus_frost\"}".utf8)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        #expect(decoded.language == .zhHans)
+
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("英文") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("English") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("日语") == "日本語")
+        #expect(SplitPaneLayoutMath.normalizedTranslationTarget("未知语言") == "简体中文")
+    }
+
+    @Test("ComposerReturnKeyBehavior submits on plain Return, inserts newline on Cmd/Shift/Option+Return, and respects IME")
+    func composerReturnKeyContract() {
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .submit
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 76,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .submit
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: true,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .insertNewline
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: true,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .insertNewline
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: true,
+                hasControl: false,
+                hasMarkedText: false
+            ) == .insertNewline
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: false,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: true
+            ) == .passthrough
+        )
+        #expect(
+            ComposerReturnKeyBehavior.action(
+                keyCode: 36,
+                hasShift: false,
+                hasCommand: true,
+                hasOption: false,
+                hasControl: false,
+                hasMarkedText: true
+            ) == .passthrough
+        )
     }
 }
