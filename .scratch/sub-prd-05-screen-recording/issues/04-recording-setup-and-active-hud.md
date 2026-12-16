@@ -1,6 +1,6 @@
 # Ticket 04: 阶段一录前选区参数覆盖层与阶段二红框/悬浮 HUD/圈注/特效层
 
-Status: ready-for-agent
+Status: resolved
 Spec: .scratch/sub-prd-05-screen-recording/spec.md
 Blocked by: 02
 
