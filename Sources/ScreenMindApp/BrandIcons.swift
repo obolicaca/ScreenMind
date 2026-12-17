@@ -11,14 +11,24 @@ extension Color {
     }
 }
 
-/// Programmatic vector renderer for ScreenMind's locked brand icons:
-/// - Menu Bar 18pt template glyph (double-layer folded card + dual bars + solid corner fold)
-/// - Apple Monochrome Light App Icon (G1: Obsidian dark squircle + white layered folded card)
-/// - Citrus Frost App Icon (S3: Warm citrus coral gradient squircle + white layered folded card)
-/// - Liquid Glass & Frosted Series App Icon (G2: Ice crystal teal/sky squircle + frosted glass folded card)
+/// Programmatic vector renderer for ScreenMind's selectable flame brand logos across all 6 built-in themes:
+/// - `.sFlowFlame` (灵流 S 焰): plump 2-tone living flame with a calligraphic tapered S-wisp;
+///   18pt menu bar template glyph punches the S-wisp cleanly via even-odd winding.
+/// - `.captureFlame` (取景灵焰): plump 2-tone living flame framed by subtle diagonal rounded viewfinder brackets;
+///   18pt menu bar template glyph keeps only the pure central hollow-core flame silhouette (zero outer bracket lines).
 @MainActor
 enum BrandIcons {
-    static func menuBarTemplateImage() -> NSImage {
+    private struct ThemeIconSpec {
+        let isDarkIcon: Bool
+        let bgStops: [CGColor]
+        let outerFlameStops: [CGColor]
+        let innerFlameStops: [CGColor]
+        let frameStroke: CGColor
+        let rimColor: CGColor
+        let rimWidth: CGFloat
+    }
+
+    static func menuBarTemplateImage(style: AppLogoStyle = .sFlowFlame) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: true) { rect in
             let scale = rect.width / 24.0
@@ -26,59 +36,43 @@ enum BrandIcons {
             ctx.saveGState()
             ctx.scaleBy(x: scale, y: scale)
 
-            NSColor.labelColor.setStroke()
-            NSColor.labelColor.setFill()
+            let combined = CGMutablePath()
 
-            // Back stacked card top-right bracket
-            let backPath = NSBezierPath()
-            backPath.lineWidth = 1.65
-            backPath.lineCapStyle = .round
-            backPath.lineJoinStyle = .round
-            backPath.move(to: NSPoint(x: 9.0, y: 4.8))
-            backPath.line(to: NSPoint(x: 9.0, y: 4.2))
-            backPath.curve(to: NSPoint(x: 10.8, y: 2.5), controlPoint1: NSPoint(x: 9.0, y: 3.2), controlPoint2: NSPoint(x: 9.8, y: 2.5))
-            backPath.line(to: NSPoint(x: 18.4, y: 2.5))
-            backPath.curve(to: NSPoint(x: 20.2, y: 4.3), controlPoint1: NSPoint(x: 19.4, y: 2.5), controlPoint2: NSPoint(x: 20.2, y: 3.3))
-            backPath.line(to: NSPoint(x: 20.2, y: 11.9))
-            backPath.curve(to: NSPoint(x: 18.4, y: 13.7), controlPoint1: NSPoint(x: 20.2, y: 12.9), controlPoint2: NSPoint(x: 19.4, y: 13.7))
-            backPath.line(to: NSPoint(x: 17.9, y: 13.7))
-            NSColor.labelColor.withAlphaComponent(0.75).setStroke()
-            backPath.stroke()
+            // Shared plump outer flame silhouette (24x24 optical grid)
+            combined.move(to: CGPoint(x: 12.6, y: 2.8))
+            combined.addCurve(to: CGPoint(x: 19.1, y: 13.4), control1: CGPoint(x: 12.6, y: 2.8), control2: CGPoint(x: 18.6, y: 7.8))
+            combined.addCurve(to: CGPoint(x: 12.0, y: 21.2), control1: CGPoint(x: 19.5, y: 17.8), control2: CGPoint(x: 16.3, y: 21.2))
+            combined.addCurve(to: CGPoint(x: 4.8, y: 14.0), control1: CGPoint(x: 7.7, y: 21.2), control2: CGPoint(x: 4.8, y: 18.0))
+            combined.addCurve(to: CGPoint(x: 7.4, y: 7.5), control1: CGPoint(x: 4.8, y: 11.4), control2: CGPoint(x: 5.9, y: 9.1))
+            combined.addCurve(to: CGPoint(x: 8.9, y: 10.3), control1: CGPoint(x: 7.6, y: 8.9), control2: CGPoint(x: 8.1, y: 9.8))
+            combined.addCurve(to: CGPoint(x: 12.6, y: 2.8), control1: CGPoint(x: 8.7, y: 7.1), control2: CGPoint(x: 10.3, y: 4.5))
+            combined.closeSubpath()
 
-            // Front folded card outline
-            let frontPath = NSBezierPath()
-            frontPath.lineWidth = 1.85
-            frontPath.lineJoinStyle = .round
-            frontPath.move(to: NSPoint(x: 5.8, y: 5.8))
-            frontPath.line(to: NSPoint(x: 15.2, y: 5.8))
-            frontPath.curve(to: NSPoint(x: 17.4, y: 8.0), controlPoint1: NSPoint(x: 16.4, y: 5.8), controlPoint2: NSPoint(x: 17.4, y: 6.8))
-            frontPath.line(to: NSPoint(x: 17.4, y: 14.8))
-            frontPath.line(to: NSPoint(x: 11.8, y: 20.4))
-            frontPath.line(to: NSPoint(x: 5.8, y: 20.4))
-            frontPath.curve(to: NSPoint(x: 3.6, y: 18.2), controlPoint1: NSPoint(x: 4.6, y: 20.4), controlPoint2: NSPoint(x: 3.6, y: 19.4))
-            frontPath.line(to: NSPoint(x: 3.6, y: 8.0))
-            frontPath.curve(to: NSPoint(x: 5.8, y: 5.8), controlPoint1: NSPoint(x: 3.6, y: 6.8), controlPoint2: NSPoint(x: 4.6, y: 5.8))
-            frontPath.close()
-            NSColor.labelColor.setStroke()
-            frontPath.stroke()
+            switch style {
+            case .sFlowFlame:
+                // Calligraphic tapered S-wisp negative cutout
+                combined.move(to: CGPoint(x: 13.6, y: 9.4))
+                combined.addCurve(to: CGPoint(x: 11.4, y: 12.8), control1: CGPoint(x: 11.5, y: 10.2), control2: CGPoint(x: 10.4, y: 11.5))
+                combined.addCurve(to: CGPoint(x: 14.7, y: 16.5), control1: CGPoint(x: 12.4, y: 14.0), control2: CGPoint(x: 14.8, y: 14.3))
+                combined.addCurve(to: CGPoint(x: 10.3, y: 18.6), control1: CGPoint(x: 14.6, y: 18.1), control2: CGPoint(x: 12.7, y: 19.1))
+                combined.addCurve(to: CGPoint(x: 12.6, y: 16.2), control1: CGPoint(x: 11.8, y: 18.1), control2: CGPoint(x: 12.7, y: 17.2))
+                combined.addCurve(to: CGPoint(x: 9.5, y: 13.1), control1: CGPoint(x: 12.5, y: 15.1), control2: CGPoint(x: 10.2, y: 14.6))
+                combined.addCurve(to: CGPoint(x: 13.6, y: 9.4), control1: CGPoint(x: 8.8, y: 11.5), control2: CGPoint(x: 10.6, y: 9.5))
+                combined.closeSubpath()
 
-            // Dual crisp interior content bars
-            let bar1 = NSBezierPath(roundedRect: NSRect(x: 6.5, y: 9.0, width: 7.8, height: 2.0), xRadius: 1.0, yRadius: 1.0)
-            bar1.fill()
+            case .captureFlame:
+                // Pure central hollow-core flame silhouette (no outer corner brackets in menu bar)
+                combined.move(to: CGPoint(x: 12.1, y: 10.5))
+                combined.addCurve(to: CGPoint(x: 15.6, y: 16.0), control1: CGPoint(x: 12.1, y: 10.5), control2: CGPoint(x: 15.5, y: 13.3))
+                combined.addCurve(to: CGPoint(x: 12.0, y: 19.1), control1: CGPoint(x: 15.7, y: 18.0), control2: CGPoint(x: 14.2, y: 19.1))
+                combined.addCurve(to: CGPoint(x: 8.4, y: 16.1), control1: CGPoint(x: 9.8, y: 19.1), control2: CGPoint(x: 8.4, y: 18.0))
+                combined.addCurve(to: CGPoint(x: 12.1, y: 10.5), control1: CGPoint(x: 8.4, y: 14.0), control2: CGPoint(x: 10.2, y: 12.0))
+                combined.closeSubpath()
+            }
 
-            let bar2 = NSBezierPath(roundedRect: NSRect(x: 6.5, y: 12.6, width: 4.8, height: 1.9), xRadius: 0.95, yRadius: 0.95)
-            NSColor.labelColor.withAlphaComponent(0.84).setFill()
-            bar2.fill()
-
-            // Solid filled folded corner triangle
-            let fold = NSBezierPath()
-            fold.move(to: NSPoint(x: 11.6, y: 20.2))
-            fold.line(to: NSPoint(x: 11.6, y: 15.8))
-            fold.curve(to: NSPoint(x: 12.8, y: 14.6), controlPoint1: NSPoint(x: 11.6, y: 15.1), controlPoint2: NSPoint(x: 12.1, y: 14.6))
-            fold.line(to: NSPoint(x: 17.2, y: 14.6))
-            fold.close()
-            NSColor.labelColor.setFill()
-            fold.fill()
+            ctx.setFillColor(NSColor.labelColor.cgColor)
+            ctx.addPath(combined)
+            ctx.fillPath(using: .evenOdd)
 
             ctx.restoreGState()
             return true
@@ -87,176 +81,266 @@ enum BrandIcons {
         return image
     }
 
-    static func appIconImage(for theme: AppTheme, size: CGFloat = 128) -> NSImage {
+    static func appIconImage(
+        for theme: AppTheme,
+        style: AppLogoStyle = .sFlowFlame,
+        size: CGFloat = 128
+    ) -> NSImage {
         let imgSize = NSSize(width: size, height: size)
         let image = NSImage(size: imgSize, flipped: true) { rect in
             let scale = rect.width / 64.0
             guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let spec = iconSpec(for: theme)
+            let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
             ctx.saveGState()
             ctx.scaleBy(x: scale, y: scale)
 
-            // 1. Squircle background gradient
-            let bgPath = NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 64, height: 64), xRadius: 15, yRadius: 15)
-            bgPath.addClip()
+            // 1. Squircle clip & background gradient
+            let squircle = CGPath(roundedRect: CGRect(x: 0, y: 0, width: 64, height: 64), cornerWidth: 15, cornerHeight: 15, transform: nil)
+            ctx.addPath(squircle)
+            ctx.clip()
 
-            let bgColors: [NSColor] = switch theme {
-            case .appleMonochrome:
-                [NSColor(srgbRed: 0x2C / 255.0, green: 0x2C / 255.0, blue: 0x32 / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0x11 / 255.0, green: 0x11 / 255.0, blue: 0x15 / 255.0, alpha: 1)]
-            case .citrusFrost:
-                [NSColor(srgbRed: 0xFB / 255.0, green: 0x92 / 255.0, blue: 0x3C / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0xEA / 255.0, green: 0x58 / 255.0, blue: 0x0C / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0, alpha: 1)]
-            case .liquidCrystal:
-                [NSColor(srgbRed: 0x7A / 255.0, green: 0x9A / 255.0, blue: 0x92 / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0x3A / 255.0, green: 0x56 / 255.0, blue: 0x59 / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0x1F / 255.0, green: 0x33 / 255.0, blue: 0x3B / 255.0, alpha: 1)]
-            case .mistFrosted:
-                [NSColor(srgbRed: 0x60 / 255.0, green: 0xA5 / 255.0, blue: 0xFA / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0x03 / 255.0, green: 0x69 / 255.0, blue: 0xA1 / 255.0, alpha: 1)]
-            case .obsidianSmoked:
-                [NSColor(srgbRed: 0x24 / 255.0, green: 0x34 / 255.0, blue: 0x4C / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0x13 / 255.0, green: 0x1C / 255.0, blue: 0x2A / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0x0B / 255.0, green: 0x11 / 255.0, blue: 0x1B / 255.0, alpha: 1)]
-            case .sakuraMist:
-                [NSColor(srgbRed: 0xFF / 255.0, green: 0xC4 / 255.0, blue: 0xDA / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0xF2 / 255.0, green: 0x8B / 255.0, blue: 0xB0 / 255.0, alpha: 1),
-                 NSColor(srgbRed: 0xDF / 255.0, green: 0x67 / 255.0, blue: 0x95 / 255.0, alpha: 1)]
-            }
-            if let gradient = NSGradient(colors: bgColors) {
-                gradient.draw(in: bgPath, angle: 45)
+            if let bgGradient = CGGradient(colorsSpace: colorSpace, colors: spec.bgStops as CFArray, locations: [0.0, 0.55, 1.0]) {
+                ctx.drawLinearGradient(
+                    bgGradient,
+                    start: CGPoint(x: 10, y: 4),
+                    end: CGPoint(x: 54, y: 60),
+                    options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+                )
             }
 
-            // Inner specular rim
-            let rim = NSBezierPath(roundedRect: NSRect(x: 0.75, y: 0.75, width: 62.5, height: 62.5), xRadius: 14.25, yRadius: 14.25)
-            rim.lineWidth = theme == .liquidCrystal ? 1.85 : 1.5
-            let rimAlpha: CGFloat = switch theme {
-            case .liquidCrystal: 0.62
-            case .mistFrosted: 0.44
-            case .sakuraMist: 0.56
-            case .obsidianSmoked: 0.34
-            case .citrusFrost: 0.28
-            case .appleMonochrome: 0.16
+            // 2. Top studio glass sheen
+            ctx.saveGState()
+            let sheenPath = CGPath(ellipseIn: CGRect(x: -2, y: -10, width: 68, height: 32), transform: nil)
+            ctx.addPath(sheenPath)
+            ctx.clip()
+            let sheenColors: [CGColor] = [
+                srgb(0xFFFFFF, alpha: spec.isDarkIcon ? 0.28 : 0.55),
+                srgb(0xFFFFFF, alpha: 0.0)
+            ]
+            if let sheenGradient = CGGradient(colorsSpace: colorSpace, colors: sheenColors as CFArray, locations: [0.0, 1.0]) {
+                ctx.drawLinearGradient(
+                    sheenGradient,
+                    start: CGPoint(x: 32, y: 0),
+                    end: CGPoint(x: 32, y: 26),
+                    options: []
+                )
             }
-            NSColor.white.withAlphaComponent(rimAlpha).setStroke()
-            rim.stroke()
+            ctx.restoreGState()
 
-            // 2. Back stacked translucent card
-            let backCard = NSBezierPath(roundedRect: NSRect(x: 21, y: 10, width: 32, height: 33.5), xRadius: 6.8, yRadius: 6.8)
-            NSColor.white.withAlphaComponent(theme.isGlass ? 0.24 : (theme == .citrusFrost ? 0.25 : 0.16)).setFill()
-            backCard.fill()
-            backCard.lineWidth = 1.35
-            NSColor.white.withAlphaComponent(theme.isGlass ? 0.56 : (theme == .citrusFrost ? 0.46 : 0.34)).setStroke()
-            backCard.stroke()
+            // 3. Logo mark body
+            switch style {
+            case .sFlowFlame:
+                drawDualToneFlame(ctx: ctx, spec: spec, colorSpace: colorSpace, innerAlpha: 0.68)
 
-            // 3. Foreground folded sheet
-            let page = NSBezierPath()
-            page.move(to: NSPoint(x: 16.5, y: 17))
-            page.line(to: NSPoint(x: 42, y: 17))
-            page.curve(to: NSPoint(x: 47.5, y: 22.5), controlPoint1: NSPoint(x: 45, y: 17), controlPoint2: NSPoint(x: 47.5, y: 19.5))
-            page.line(to: NSPoint(x: 47.5, y: 39))
-            page.line(to: NSPoint(x: 34.5, y: 52))
-            page.line(to: NSPoint(x: 16.5, y: 52))
-            page.curve(to: NSPoint(x: 11, y: 46.5), controlPoint1: NSPoint(x: 13.5, y: 52), controlPoint2: NSPoint(x: 11, y: 49.5))
-            page.line(to: NSPoint(x: 11, y: 22.5))
-            page.curve(to: NSPoint(x: 16.5, y: 17), controlPoint1: NSPoint(x: 11, y: 19.5), controlPoint2: NSPoint(x: 13.5, y: 17))
-            page.close()
-            if theme == .liquidCrystal {
-                NSColor(srgbRed: 0xF6 / 255.0, green: 0xFB / 255.0, blue: 0xF8 / 255.0, alpha: 0.94).setFill()
-            } else {
-                NSColor.white.setFill()
-            }
-            page.fill()
+                // Tapered calligraphic S-wisp rising organically inside the flame heart
+                let sWisp = makeSWispPath64()
+                ctx.saveGState()
+                ctx.setFillColor(srgb(0xFFFFFF, alpha: 0.96))
+                ctx.addPath(sWisp)
+                ctx.fillPath()
+                ctx.restoreGState()
 
-            // 4. Interior details
-            switch theme {
-            case .appleMonochrome:
-                let dotOpacities: [CGFloat] = [0.28, 0.20, 0.14]
-                for (idx, alpha) in dotOpacities.enumerated() {
-                    let cx = 17.0 + CGFloat(idx) * 5.0
-                    let dot = NSBezierPath(ovalIn: NSRect(x: cx - 1.6, y: 23 - 1.6, width: 3.2, height: 3.2))
-                    NSColor(srgbRed: 0x1D / 255.0, green: 0x1D / 255.0, blue: 0x1F / 255.0, alpha: alpha).setFill()
-                    dot.fill()
-                }
-                let sep = NSBezierPath()
-                sep.move(to: NSPoint(x: 11, y: 27.5))
-                sep.line(to: NSPoint(x: 47.5, y: 27.5))
-                sep.lineWidth = 1.1
-                NSColor.black.withAlphaComponent(0.08).setStroke()
-                sep.stroke()
+            case .captureFlame:
+                // Whisper-clean diagonal rounded viewfinder brackets
+                ctx.saveGState()
+                ctx.setAlpha(spec.isDarkIcon ? 0.72 : 0.42)
+                ctx.setStrokeColor(spec.frameStroke)
+                ctx.setLineWidth(3.6)
+                ctx.setLineCap(.round)
+                ctx.setLineJoin(.round)
 
-                NSColor(srgbRed: 0x1D / 255.0, green: 0x1D / 255.0, blue: 0x1F / 255.0, alpha: 0.74).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17, y: 32, width: 21, height: 3.3), xRadius: 1.65, yRadius: 1.65).fill()
-                NSColor(srgbRed: 0x1D / 255.0, green: 0x1D / 255.0, blue: 0x1F / 255.0, alpha: 0.26).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17, y: 38.5, width: 13, height: 3.3), xRadius: 1.65, yRadius: 1.65).fill()
+                let topLeft = CGMutablePath()
+                topLeft.move(to: CGPoint(x: 10.5, y: 23.5))
+                topLeft.addLine(to: CGPoint(x: 10.5, y: 15.8))
+                topLeft.addCurve(to: CGPoint(x: 15.8, y: 10.5), control1: CGPoint(x: 10.5, y: 12.87), control2: CGPoint(x: 12.87, y: 10.5))
+                topLeft.addLine(to: CGPoint(x: 23.5, y: 10.5))
+                ctx.addPath(topLeft)
+                ctx.strokePath()
 
-            case .citrusFrost:
-                NSColor(srgbRed: 0xEA / 255.0, green: 0x58 / 255.0, blue: 0x0C / 255.0, alpha: 0.90).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 26.5, width: 21, height: 4.2), xRadius: 2.1, yRadius: 2.1).fill()
-                NSColor(srgbRed: 0xFE / 255.0, green: 0xD7 / 255.0, blue: 0xAA / 255.0, alpha: 1.0).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 34.5, width: 13.5, height: 4.2), xRadius: 2.1, yRadius: 2.1).fill()
+                let bottomRight = CGMutablePath()
+                bottomRight.move(to: CGPoint(x: 53.5, y: 40.5))
+                bottomRight.addLine(to: CGPoint(x: 53.5, y: 48.2))
+                bottomRight.addCurve(to: CGPoint(x: 48.2, y: 53.5), control1: CGPoint(x: 53.5, y: 51.13), control2: CGPoint(x: 51.13, y: 53.5))
+                bottomRight.addLine(to: CGPoint(x: 40.5, y: 53.5))
+                ctx.addPath(bottomRight)
+                ctx.strokePath()
+                ctx.restoreGState()
 
-            case .liquidCrystal, .mistFrosted, .obsidianSmoked:
-                // G2 Ice Crystal interior: sky-blue crystalline bar + soft glacier bar
-                NSColor(srgbRed: 0x02 / 255.0, green: 0x84 / 255.0, blue: 0xC7 / 255.0, alpha: 0.88).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 26.5, width: 21, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
-                NSColor(srgbRed: 0x7D / 255.0, green: 0xD3 / 255.0, blue: 0xFC / 255.0, alpha: 0.92).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 34.5, width: 13.5, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
-
-            case .sakuraMist:
-                // G3 Sakura Fold interior: clean sakura-rose bar + soft petal blush bar
-                NSColor(srgbRed: 0xC8 / 255.0, green: 0x46 / 255.0, blue: 0x76 / 255.0, alpha: 0.88).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 26.5, width: 21, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
-                NSColor(srgbRed: 0xF2 / 255.0, green: 0x8B / 255.0, blue: 0xB0 / 255.0, alpha: 0.92).setFill()
-                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 34.5, width: 13.5, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
+                // Centered plump 2-tone living flame scaled cleanly inside brackets
+                ctx.saveGState()
+                ctx.translateBy(x: 32, y: 32)
+                ctx.scaleBy(x: 0.84, y: 0.84)
+                ctx.translateBy(x: -32, y: -32)
+                drawDualToneFlame(ctx: ctx, spec: spec, colorSpace: colorSpace, innerAlpha: 1.0)
+                ctx.restoreGState()
             }
 
-            // 5. Fold shadow + corner flap
-            let shadow = NSBezierPath()
-            shadow.move(to: NSPoint(x: 31.5, y: 52))
-            shadow.line(to: NSPoint(x: 34.5, y: 39))
-            shadow.line(to: NSPoint(x: 47.5, y: 39))
-            shadow.line(to: NSPoint(x: 34.5, y: 52))
-            shadow.close()
-            NSColor.black.withAlphaComponent(0.11).setFill()
-            shadow.fill()
-
-            let fold = NSBezierPath()
-            fold.move(to: NSPoint(x: 34.5, y: 52))
-            fold.line(to: NSPoint(x: 34.5, y: 42))
-            fold.curve(to: NSPoint(x: 37.5, y: 39), controlPoint1: NSPoint(x: 34.5, y: 40.3), controlPoint2: NSPoint(x: 35.8, y: 39))
-            fold.line(to: NSPoint(x: 47.5, y: 39))
-            fold.close()
-
-            switch theme {
-            case .citrusFrost:
-                let foldGrad = NSGradient(colors: [
-                    NSColor(srgbRed: 0xFE / 255.0, green: 0xF0 / 255.0, blue: 0x8A / 255.0, alpha: 1),
-                    NSColor(srgbRed: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0, alpha: 1)
-                ])
-                foldGrad?.draw(in: fold, angle: 45)
-            case .liquidCrystal, .mistFrosted, .obsidianSmoked:
-                let foldGrad = NSGradient(colors: [
-                    NSColor(srgbRed: 0xBA / 255.0, green: 0xE6 / 255.0, blue: 0xFD / 255.0, alpha: 1),
-                    NSColor(srgbRed: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0, alpha: 1)
-                ])
-                foldGrad?.draw(in: fold, angle: 45)
-            case .sakuraMist:
-                let foldGrad = NSGradient(colors: [
-                    NSColor(srgbRed: 0xFF / 255.0, green: 0xDF / 255.0, blue: 0xEB / 255.0, alpha: 1),
-                    NSColor(srgbRed: 0xF2 / 255.0, green: 0x8B / 255.0, blue: 0xB0 / 255.0, alpha: 1)
-                ])
-                foldGrad?.draw(in: fold, angle: 45)
-            case .appleMonochrome:
-                NSColor(srgbRed: 0x1D / 255.0, green: 0x1D / 255.0, blue: 0x1F / 255.0, alpha: 1.0).setFill()
-                fold.fill()
-            }
+            // 4. Specular inner bevel rim
+            let rim = CGPath(roundedRect: CGRect(x: 0.85, y: 0.85, width: 62.3, height: 62.3), cornerWidth: 14.15, cornerHeight: 14.15, transform: nil)
+            ctx.addPath(rim)
+            ctx.setStrokeColor(spec.rimColor)
+            ctx.setLineWidth(spec.rimWidth)
+            ctx.strokePath()
 
             ctx.restoreGState()
             return true
         }
         image.isTemplate = false
         return image
+    }
+
+    // MARK: - Shared Dual-Tone Flame Renderer
+
+    private static func drawDualToneFlame(
+        ctx: CGContext,
+        spec: ThemeIconSpec,
+        colorSpace: CGColorSpace,
+        innerAlpha: CGFloat
+    ) {
+        let outerFlame = makeOuterFlamePath64()
+        ctx.saveGState()
+        ctx.addPath(outerFlame)
+        ctx.clip()
+        if let outerGradient = CGGradient(colorsSpace: colorSpace, colors: spec.outerFlameStops as CFArray, locations: [0.0, 0.52, 1.0]) {
+            ctx.drawLinearGradient(
+                outerGradient,
+                start: CGPoint(x: 32, y: 9),
+                end: CGPoint(x: 32, y: 55),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        }
+        ctx.restoreGState()
+
+        let innerFlame = makeInnerFlamePath64()
+        ctx.saveGState()
+        ctx.setAlpha(innerAlpha)
+        ctx.addPath(innerFlame)
+        ctx.clip()
+        if let innerGradient = CGGradient(colorsSpace: colorSpace, colors: spec.innerFlameStops as CFArray, locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(
+                innerGradient,
+                start: CGPoint(x: 32, y: 24),
+                end: CGPoint(x: 32, y: 53),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        }
+        ctx.restoreGState()
+    }
+
+    // MARK: - Vector Paths (64x64 Logical Grid)
+
+    private static func makeOuterFlamePath64() -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 33.4, y: 9.5))
+        p.addCurve(to: CGPoint(x: 49.4, y: 35.6), control1: CGPoint(x: 33.4, y: 9.5), control2: CGPoint(x: 48.2, y: 21.8))
+        p.addCurve(to: CGPoint(x: 32.0, y: 54.6), control1: CGPoint(x: 50.3, y: 46.2), control2: CGPoint(x: 42.6, y: 54.6))
+        p.addCurve(to: CGPoint(x: 14.2, y: 37.0), control1: CGPoint(x: 21.4, y: 54.6), control2: CGPoint(x: 14.2, y: 46.8))
+        p.addCurve(to: CGPoint(x: 20.5, y: 21.1), control1: CGPoint(x: 14.2, y: 30.8), control2: CGPoint(x: 16.9, y: 25.0))
+        p.addCurve(to: CGPoint(x: 24.1, y: 28.0), control1: CGPoint(x: 21.0, y: 24.4), control2: CGPoint(x: 22.3, y: 26.8))
+        p.addCurve(to: CGPoint(x: 33.4, y: 9.5), control1: CGPoint(x: 23.6, y: 20.2), control2: CGPoint(x: 27.6, y: 13.8))
+        p.closeSubpath()
+        return p
+    }
+
+    private static func makeInnerFlamePath64() -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 32.6, y: 25.2))
+        p.addCurve(to: CGPoint(x: 42.8, y: 41.6), control1: CGPoint(x: 32.6, y: 25.2), control2: CGPoint(x: 42.4, y: 33.4))
+        p.addCurve(to: CGPoint(x: 32.1, y: 52.2), control1: CGPoint(x: 43.1, y: 47.9), control2: CGPoint(x: 38.4, y: 52.2))
+        p.addCurve(to: CGPoint(x: 21.6, y: 42.0), control1: CGPoint(x: 25.8, y: 52.2), control2: CGPoint(x: 21.6, y: 48.0))
+        p.addCurve(to: CGPoint(x: 32.6, y: 25.2), control1: CGPoint(x: 21.6, y: 35.8), control2: CGPoint(x: 26.8, y: 29.8))
+        p.closeSubpath()
+        return p
+    }
+
+    private static func makeSWispPath64() -> CGPath {
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: 36.6, y: 23.4))
+        p.addCurve(to: CGPoint(x: 30.8, y: 32.8), control1: CGPoint(x: 30.8, y: 25.6), control2: CGPoint(x: 28.2, y: 29.2))
+        p.addCurve(to: CGPoint(x: 39.8, y: 43.2), control1: CGPoint(x: 33.4, y: 36.2), control2: CGPoint(x: 40.2, y: 37.2))
+        p.addCurve(to: CGPoint(x: 26.8, y: 49.4), control1: CGPoint(x: 39.4, y: 47.8), control2: CGPoint(x: 33.8, y: 50.8))
+        p.addCurve(to: CGPoint(x: 33.6, y: 42.4), control1: CGPoint(x: 31.2, y: 47.8), control2: CGPoint(x: 33.8, y: 45.4))
+        p.addCurve(to: CGPoint(x: 24.8, y: 33.6), control1: CGPoint(x: 33.4, y: 39.2), control2: CGPoint(x: 26.6, y: 37.8))
+        p.addCurve(to: CGPoint(x: 36.6, y: 23.4), control1: CGPoint(x: 23.0, y: 29.2), control2: CGPoint(x: 28.2, y: 23.6))
+        p.closeSubpath()
+        return p
+    }
+
+    // MARK: - Six-Theme Material Specifications
+
+    private static func iconSpec(for theme: AppTheme) -> ThemeIconSpec {
+        switch theme {
+        case .citrusFrost:
+            return ThemeIconSpec(
+                isDarkIcon: false,
+                bgStops: [srgb(0xFFFFFF), srgb(0xFFFDFB), srgb(0xFFF5EE)],
+                outerFlameStops: [srgb(0xFF7B29), srgb(0xFF4D14), srgb(0xE02805)],
+                innerFlameStops: [srgb(0xFFBE7B), srgb(0xFF8E47)],
+                frameStroke: srgb(0xFF5A1F),
+                rimColor: srgb(0xEA580C, alpha: 0.14),
+                rimWidth: 1.25
+            )
+        case .appleMonochrome:
+            return ThemeIconSpec(
+                isDarkIcon: false,
+                bgStops: [srgb(0xFFFFFF), srgb(0xFAFAFC), srgb(0xF1F2F6)],
+                outerFlameStops: [srgb(0x3A3B42), srgb(0x1F2024), srgb(0x0E0F12)],
+                innerFlameStops: [srgb(0xB8BCC6), srgb(0x7A7F8C)],
+                frameStroke: srgb(0x1D1D1F),
+                rimColor: srgb(0x1D1D1F, alpha: 0.12),
+                rimWidth: 1.25
+            )
+        case .liquidCrystal:
+            return ThemeIconSpec(
+                isDarkIcon: true,
+                bgStops: [srgb(0x6B8D87), srgb(0x334E53), srgb(0x192B32)],
+                outerFlameStops: [srgb(0x67E8F9), srgb(0x0EA5E9), srgb(0x0369A1)],
+                innerFlameStops: [srgb(0xBAE6FD), srgb(0x38BDF8)],
+                frameStroke: srgb(0xE0F2FE),
+                rimColor: srgb(0xFFFFFF, alpha: 0.62),
+                rimWidth: 1.75
+            )
+        case .mistFrosted:
+            return ThemeIconSpec(
+                isDarkIcon: false,
+                bgStops: [srgb(0xFFFFFF), srgb(0xF5FAFF), srgb(0xE6F2FF)],
+                outerFlameStops: [srgb(0x47AEFF), srgb(0x0A84FF), srgb(0x0056CC)],
+                innerFlameStops: [srgb(0xC2E6FF), srgb(0x73C2FF)],
+                frameStroke: srgb(0x0A84FF),
+                rimColor: srgb(0x0A84FF, alpha: 0.16),
+                rimWidth: 1.3
+            )
+        case .obsidianSmoked:
+            return ThemeIconSpec(
+                isDarkIcon: true,
+                bgStops: [srgb(0x222F44), srgb(0x121A27), srgb(0x090D15)],
+                outerFlameStops: [srgb(0x60D5FA), srgb(0x0EA5E9), srgb(0x0369A1)],
+                innerFlameStops: [srgb(0xBAE6FD), srgb(0x38BDF8)],
+                frameStroke: srgb(0x7DD3FC),
+                rimColor: srgb(0x7DD3FC, alpha: 0.30),
+                rimWidth: 1.4
+            )
+        case .sakuraMist:
+            return ThemeIconSpec(
+                isDarkIcon: false,
+                bgStops: [srgb(0xFFFFFF), srgb(0xFFF6FA), srgb(0xFFE6F0)],
+                outerFlameStops: [srgb(0xFB98BE), srgb(0xEA5B93), srgb(0xC42E68)],
+                innerFlameStops: [srgb(0xFFE0EC), srgb(0xFBA8C8)],
+                frameStroke: srgb(0xEA5B93),
+                rimColor: srgb(0xE86A98, alpha: 0.20),
+                rimWidth: 1.35
+            )
+        }
+    }
+
+    private static func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> CGColor {
+        CGColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
+            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(hex & 0xFF) / 255.0,
+            alpha: alpha
+        )
     }
 }

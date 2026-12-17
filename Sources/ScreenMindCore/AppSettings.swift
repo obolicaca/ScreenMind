@@ -172,6 +172,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
     // 1. 外观与主题
     public var theme: AppTheme = .appleMonochrome
+    public var logoStyle: AppLogoStyle = .sFlowFlame
     public var liquidCrystalReadingMode: GlassReadingSurfaceMode = .pureGlass
     public var language: AppLanguage = .zhHans
     public var syncIconWithTheme: Bool = true
@@ -259,6 +260,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
 
         theme = try c.decodeIfPresent(AppTheme.self, forKey: .theme) ?? defaults.theme
+        logoStyle = try c.decodeIfPresent(AppLogoStyle.self, forKey: .logoStyle) ?? defaults.logoStyle
         liquidCrystalReadingMode = try c.decodeIfPresent(GlassReadingSurfaceMode.self, forKey: .liquidCrystalReadingMode) ?? defaults.liquidCrystalReadingMode
         language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? defaults.language
         syncIconWithTheme = try c.decodeIfPresent(Bool.self, forKey: .syncIconWithTheme) ?? defaults.syncIconWithTheme

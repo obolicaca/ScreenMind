@@ -49,6 +49,35 @@ public enum GlassReadingSurfaceMode: String, CaseIterable, Codable, Sendable, Id
     }
 }
 
+public enum AppLogoStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case sFlowFlame = "s_flow_flame"
+    case captureFlame = "capture_flame"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        localizedTitle(for: .zhHans)
+    }
+
+    public func localizedTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .sFlowFlame:
+            L10n.text("灵流 S 焰", "S-Flow Flame", language: language)
+        case .captureFlame:
+            L10n.text("取景灵焰", "Capture Flame", language: language)
+        }
+    }
+
+    public func localizedSubtitle(for language: AppLanguage) -> String {
+        switch self {
+        case .sFlowFlame:
+            L10n.text("焰心 S 光丝 · 菜单栏镂空 S 焰", "Tapered S-wisp · S-cutout bar icon", language: language)
+        case .captureFlame:
+            L10n.text("对角取景灵焰 · 菜单栏纯净火焰", "Framed flame · Pure flame bar icon", language: language)
+        }
+    }
+}
+
 public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     case appleMonochrome = "apple_monochrome"
     case citrusFrost = "citrus_frost"
@@ -102,12 +131,12 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public func localizedIconDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .appleMonochrome: L10n.text("叠层折角（G1）", "Layered Fold (G1)", language: language)
-        case .citrusFrost: L10n.text("柑橘双折（S3）", "Citrus Fold (S3)", language: language)
-        case .liquidCrystal, .mistFrosted, .obsidianSmoked:
-            L10n.text("冰晶折角（G2）", "Ice Crystal (G2)", language: language)
-        case .sakuraMist:
-            L10n.text("樱雾折角（G3）", "Sakura Fold (G3)", language: language)
+        case .appleMonochrome: L10n.text("墨炭灵流焰", "Graphite S-Flame", language: language)
+        case .citrusFrost: L10n.text("柑橘灵流焰", "Citrus S-Flame", language: language)
+        case .liquidCrystal: L10n.text("冰晶灵流焰", "Crystal S-Flame", language: language)
+        case .mistFrosted: L10n.text("云雾灵流焰", "Glacier S-Flame", language: language)
+        case .obsidianSmoked: L10n.text("曜石灵流焰", "Obsidian S-Flame", language: language)
+        case .sakuraMist: L10n.text("樱雾灵流焰", "Sakura S-Flame", language: language)
         }
     }
 
@@ -129,11 +158,11 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     public func localizedCardSubtitle(for language: AppLanguage) -> String {
         switch self {
         case .appleMonochrome:
-            L10n.text("无彩画廊风 · 图标 G1", "Gallery Mono · Icon G1", language: language)
+            L10n.text("无彩画廊风 · 墨炭灵焰", "Gallery Mono · Graphite", language: language)
         case .citrusFrost:
-            L10n.text("浅杏活力橙 · 图标 S3", "Warm Citrus · Icon S3", language: language)
+            L10n.text("浅杏活力橙 · 柑橘灵焰", "Warm Citrus · Flame", language: language)
         case .liquidCrystal:
-            L10n.text("烟雾折射亮边 · 图标 G2", "Refractive Rim · Icon G2", language: language)
+            L10n.text("烟雾折射亮边 · 冰晶灵焰", "Refractive Rim · Crystal", language: language)
         case .mistFrosted:
             L10n.text("瓷雾亮底 · 冰川蓝", "Porcelain Mist · Blue", language: language)
         case .obsidianSmoked:

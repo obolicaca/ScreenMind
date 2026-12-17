@@ -448,11 +448,12 @@ struct ScreenMindCoreTests {
 
     @Test("AppSettings persists all 6 themes and Liquid Crystal reading mode while staying compatible with legacy JSON")
     func sixThemesSettingsPersistenceAndLegacyDecode() throws {
-        // Legacy JSON missing `liquidCrystalReadingMode` defaults cleanly to `.pureGlass`
+        // Legacy JSON missing `liquidCrystalReadingMode` and `logoStyle` defaults cleanly
         let legacyJSON = Data("{\"theme\":\"apple_monochrome\"}".utf8)
         let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
         #expect(decodedLegacy.theme == .appleMonochrome)
         #expect(decodedLegacy.liquidCrystalReadingMode == .pureGlass)
+        #expect(decodedLegacy.logoStyle == .sFlowFlame)
         #expect(decodedLegacy.resolvedPalette == AppTheme.appleMonochrome.palette)
 
         // Round-trip all 6 themes & reading modes
@@ -468,6 +469,29 @@ struct ScreenMindCoreTests {
                 #expect(decoded.resolvedPalette == theme.palette(readingMode: mode))
             }
         }
+    }
+
+    @Test("AppLogoStyle exposes S-Flow Flame and Capture Flame with bilingual labels and lossless persistence")
+    @MainActor
+    func appLogoStylePersistenceAndLocalization() throws {
+        #expect(AppLogoStyle.allCases == [.sFlowFlame, .captureFlame])
+        for style in AppLogoStyle.allCases {
+            #expect(!style.localizedTitle(for: .zhHans).isEmpty)
+            #expect(!style.localizedTitle(for: .en).isEmpty)
+            #expect(style.localizedTitle(for: .zhHans) != style.localizedTitle(for: .en))
+            #expect(style.localizedSubtitle(for: .zhHans) != style.localizedSubtitle(for: .en))
+        }
+
+        let suiteName = "com.screenmind.tests.logo.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(userDefaults: defaults, storageKey: "settings.logo.test")
+        #expect(store.settings.logoStyle == .sFlowFlame)
+        store.settings.logoStyle = .captureFlame
+
+        let reloaded = SettingsStore(userDefaults: defaults, storageKey: "settings.logo.test")
+        #expect(reloaded.settings.logoStyle == .captureFlame)
     }
 
     @Test("SplitPaneLayoutMath.normalizedTranslationSource normalizes legacy, empty, and localized source strings")

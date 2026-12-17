@@ -180,6 +180,25 @@ struct SettingsWindowView: View {
             }
 
             SettingsSectionLabel(
+                text: L10n.text("应用 Logo 与菜单栏图标", "App Logo & Menu Bar Icon", language: lang),
+                palette: palette
+            )
+            HStack(spacing: 10) {
+                let previewTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
+                ForEach(AppLogoStyle.allCases) { logoOption in
+                    LogoStyleOptionCard(
+                        style: logoOption,
+                        previewTheme: previewTheme,
+                        isSelected: settingsStore.settings.logoStyle == logoOption,
+                        activePalette: palette,
+                        language: lang
+                    ) {
+                        coordinator.setLogoStyle(logoOption)
+                    }
+                }
+            }
+
+            SettingsSectionLabel(
                 text: L10n.text("界面语言 / Interface Language", "Interface Language / 界面语言", language: lang),
                 palette: palette
             )
@@ -610,7 +629,7 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 15) {
                 let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
-                Image(nsImage: BrandIcons.appIconImage(for: iconTheme, size: 116))
+                Image(nsImage: BrandIcons.appIconImage(for: iconTheme, style: settingsStore.settings.logoStyle, size: 116))
                     .resizable()
                     .frame(width: 58, height: 58)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -1078,6 +1097,94 @@ private struct SettingsSidebarRowButton: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             .animation(.easeOut(duration: 0.12), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct LogoStyleOptionCard: View {
+    let style: AppLogoStyle
+    let previewTheme: AppTheme
+    let isSelected: Bool
+    let activePalette: ThemePalette
+    let language: AppLanguage
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: 11) {
+                Image(nsImage: BrandIcons.appIconImage(for: previewTheme, style: style, size: 76))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 38, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .shadow(color: Color.black.opacity(0.08), radius: 3, x: 0, y: 1.5)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(style.localizedTitle(for: language))
+                            .font(.system(size: 12.2, weight: .semibold))
+                            .foregroundStyle(activePalette.textPrimaryColor)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        // Live 18pt Menu Bar monochrome glyph preview pill
+                        HStack(spacing: 3) {
+                            Image(nsImage: BrandIcons.menuBarTemplateImage(style: style))
+                                .renderingMode(.template)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: 13, height: 13)
+                                .foregroundStyle(activePalette.textPrimaryColor)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(activePalette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .stroke(activePalette.cardBorderColor, lineWidth: 0.7)
+                        )
+
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(activePalette.accentForegroundColor)
+                                .frame(width: 15, height: 15)
+                                .background(activePalette.accentPrimaryColor)
+                                .clipShape(Circle())
+                        }
+                    }
+
+                    Text(style.localizedSubtitle(for: language))
+                        .font(.system(size: 10.2))
+                        .foregroundStyle(activePalette.textTertiaryColor)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isHovered ? activePalette.cardHoverColor : activePalette.cardSurfaceColor)
+            .clipShape(shape)
+            .background(
+                shape.stroke(
+                    isSelected ? activePalette.accentSoftColor : Color.clear,
+                    lineWidth: isSelected ? 4.5 : 0
+                )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isSelected ? activePalette.accentPrimaryColor : activePalette.cardBorderColor,
+                    lineWidth: isSelected ? 1.8 : 1
+                )
+            )
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }

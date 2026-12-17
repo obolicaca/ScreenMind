@@ -74,11 +74,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private struct PopoverChromeState: Equatable {
         let theme: AppTheme
         let language: AppLanguage
+        let logoStyle: AppLogoStyle
     }
 
     private func observeThemeForPopover() {
         themeCancellable = coordinator.settingsStore.$settings
-            .map { PopoverChromeState(theme: $0.theme, language: $0.language) }
+            .map { PopoverChromeState(theme: $0.theme, language: $0.language, logoStyle: $0.logoStyle) }
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] state in
@@ -96,10 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            let lang = coordinator.settingsStore.settings.language
-            button.image = BrandIcons.menuBarTemplateImage()
+            let s = coordinator.settingsStore.settings
+            button.image = BrandIcons.menuBarTemplateImage(style: s.logoStyle)
             button.imagePosition = .imageOnly
-            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: lang))"
+            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: s.language))"
             button.target = self
             button.action = #selector(togglePopover(_:))
         }
@@ -145,10 +146,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.length = NSStatusItem.squareLength
             button.attributedTitle = NSAttributedString(string: "")
             button.title = ""
-            let lang = coordinator.settingsStore.settings.language
-            button.image = BrandIcons.menuBarTemplateImage()
+            let s = coordinator.settingsStore.settings
+            button.image = BrandIcons.menuBarTemplateImage(style: s.logoStyle)
             button.imagePosition = .imageOnly
-            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: lang))"
+            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: s.language))"
         }
     }
 
