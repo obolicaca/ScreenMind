@@ -197,6 +197,42 @@ extension ThemePalette {
     var accentControlColorScheme: ColorScheme {
         isAccentForegroundDark ? .light : .dark
     }
+
+    /// True when `selectionStrokeHex` is a dark ink (e.g. Apple Monochrome `#1D1D1F`) that needs a light halo on dark backdrops.
+    var isSelectionStrokeDark: Bool {
+        let r = Double((selectionStrokeHex >> 16) & 0xFF) / 255.0
+        let g = Double((selectionStrokeHex >> 8) & 0xFF) / 255.0
+        let b = Double(selectionStrokeHex & 0xFF) / 255.0
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 0.18
+    }
+
+    /// Theme-matched stroke color for capture/recording selection boxes, resize handles, and live recording borders.
+    var selectionStrokeColor: Color {
+        Color(hex: selectionStrokeHex)
+    }
+
+    var selectionStrokeNSColor: NSColor {
+        NSColor(hex: selectionStrokeHex)
+    }
+
+    /// Subtle outer contrast halo paired with `selectionStrokeColor` so frames stay crisp on both bright and dark wallpapers.
+    var selectionHaloColor: Color {
+        isSelectionStrokeDark ? Color.white.opacity(0.64) : Color.black.opacity(0.34)
+    }
+
+    var selectionHaloNSColor: NSColor {
+        isSelectionStrokeDark ? NSColor.white.withAlphaComponent(0.64) : NSColor.black.withAlphaComponent(0.34)
+    }
+
+    /// Live recording dot color visible on dark HUD pills (`● REC 00:xx`), keeping dark monochrome strokes legible.
+    var liveBadgeDotColor: Color {
+        isSelectionStrokeDark ? Color(hex: tooltipForegroundHex) : accentPrimaryColor
+    }
+
+    /// Menu bar status item tint during active recording; monochrome adapts automatically to light/dark menu bars.
+    var menuBarRecordingNSColor: NSColor {
+        isSelectionStrokeDark ? NSColor.labelColor : NSColor(hex: accentPrimaryHex)
+    }
 }
 
 // MARK: - Native macOS 14+ NSVisualEffectView Bridge

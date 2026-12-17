@@ -277,19 +277,19 @@ final class SelectionCanvasView: NSView {
     }
 
     private func drawSelectionFrame(rect: CGRect, isSnapPreview: Bool, in ctx: CGContext) {
-        let strokeColor: CGColor = (editorState.theme == .citrusFrost)
-            ? AnnotationRGBA(hex: editorState.palette.selectionStrokeHex).cgColor
-            : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.96)
+        let palette = editorState.palette
+        let strokeColor = palette.selectionStrokeNSColor.withAlphaComponent(0.96).cgColor
+        let haloColor = palette.selectionHaloNSColor.cgColor
 
         ctx.saveGState()
-        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.35))
-        ctx.setLineWidth(isSnapPreview ? 3.2 : 2.5)
+        ctx.setStrokeColor(haloColor)
+        ctx.setLineWidth(isSnapPreview ? 3.4 : 3.0)
         ctx.stroke(rect.insetBy(dx: -0.5, dy: -0.5))
 
         ctx.setStrokeColor(strokeColor)
-        ctx.setLineWidth(isSnapPreview ? 2.0 : 1.5)
-        if isSnapPreview || editorState.theme == .citrusFrost {
-            ctx.setLineDash(phase: 0, lengths: [5, 3])
+        ctx.setLineWidth(isSnapPreview ? 2.0 : 1.8)
+        if isSnapPreview {
+            ctx.setLineDash(phase: 0, lengths: [6, 3])
         }
         ctx.stroke(rect)
         ctx.restoreGState()

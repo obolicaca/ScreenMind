@@ -174,9 +174,9 @@ struct RightTranslationPaneView: View {
                     } label: {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.accentForegroundColor)
                             .frame(width: 26, height: 26)
-                            .background(palette.dangerButtonFillColor)
+                            .background(palette.accentPrimaryColor)
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)

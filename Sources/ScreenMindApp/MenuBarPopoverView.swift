@@ -77,7 +77,7 @@ struct MenuBarPopoverView: View {
             if coordinator.isRecordingActive {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(coordinator.isRecordingPaused ? palette.statusWarningColor : palette.statusDangerColor)
+                        .fill(coordinator.isRecordingPaused ? palette.statusWarningColor : palette.accentPrimaryColor)
                         .frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(
@@ -99,7 +99,7 @@ struct MenuBarPopoverView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(palette.textPrimaryColor)
                             .frame(width: 24, height: 24)
-                            .background(palette.cardSurfaceColor)
+                            .background(palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -116,10 +116,10 @@ struct MenuBarPopoverView: View {
                     } label: {
                         Text(L10n.text("停止并导出", "Stop", language: lang))
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.accentForegroundColor)
                             .padding(.horizontal, 9)
                             .frame(height: 24)
-                            .background(palette.dangerButtonFillColor)
+                            .background(palette.accentPrimaryColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -127,11 +127,16 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(palette.statusDangerColor.opacity(palette.isDarkSurface ? 0.16 : 0.08))
+                .background(palette.cardSurfaceColor)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(palette.statusDangerColor.opacity(0.32), lineWidth: 1)
+                        .stroke(
+                            coordinator.isRecordingPaused
+                                ? palette.statusWarningColor.opacity(0.45)
+                                : palette.accentPrimaryColor.opacity(0.48),
+                            lineWidth: 1
+                        )
                 )
             }
 

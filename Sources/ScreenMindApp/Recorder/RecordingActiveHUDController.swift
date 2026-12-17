@@ -29,7 +29,7 @@ final class RecordingActiveHUDState: ObservableObject {
 
 /// Manages Stage 2 (`FR-02`):
 /// 1. Optional 3-2-1 countdown overlay;
-/// 2. Excluded vivid red recording border + `● REC 00:xx` badge (never captured into video);
+/// 2. Excluded theme-matched recording border + `● REC 00:xx` badge (never captured into video);
 /// 3. Excluded shadow-free floating control HUD (timer, size, audio meter, pause, brush, discard, stop);
 /// 4. Captured live freehand annotation brush overlay;
 /// 5. Captured optional mouse click-ripple & keystroke bubble overlay.
@@ -166,7 +166,9 @@ final class RecordingActiveHUDController {
             ?? NSScreen.screens.first
         let screenFrame = screen?.frame ?? captureAppKitRect
 
-        // 1. Excluded Red Recording Border Panel + `● REC 00:xx` badge
+        let palette = settingsStore.settings.resolvedPalette
+
+        // 1. Excluded Theme-Matched Recording Border Panel + `● REC 00:xx` badge
         let borderFrame = captureAppKitRect
             .insetBy(dx: -3, dy: -3)
             .union(CGRect(x: captureAppKitRect.minX, y: captureAppKitRect.maxY, width: 124, height: 28))
@@ -174,6 +176,7 @@ final class RecordingActiveHUDController {
 
         let borderView = RecordingBorderOverlayView(
             state: hudState,
+            settingsStore: settingsStore,
             captureRectInPanel: CGRect(
                 x: captureAppKitRect.minX - borderFrame.minX,
                 y: borderFrame.maxY - captureAppKitRect.maxY,
@@ -204,7 +207,10 @@ final class RecordingActiveHUDController {
         self.borderPanel = bPanel
 
         // 2. Captured Temporary Brush Annotation Panel (NOT excluded -> strokes appear in video!)
-        let aCanvas = LiveRecordingBrushCanvas(frame: NSRect(origin: .zero, size: captureAppKitRect.size))
+        let aCanvas = LiveRecordingBrushCanvas(
+            frame: NSRect(origin: .zero, size: captureAppKitRect.size),
+            palette: palette
+        )
         aCanvas.onStrokesChanged = { [weak self] hasStrokes in
             self?.hudState.hasBrushStrokes = hasStrokes
         }
@@ -228,7 +234,10 @@ final class RecordingActiveHUDController {
 
         // 3. Captured Click-Ripple & Keystroke Bubble Panel (NOT excluded -> effects appear in video!)
         if options.showClickRipple || options.showKeystrokeHUD {
-            let eCanvas = LiveRecordingEffectsCanvas(frame: NSRect(origin: .zero, size: captureAppKitRect.size))
+            let eCanvas = LiveRecordingEffectsCanvas(
+                frame: NSRect(origin: .zero, size: captureAppKitRect.size),
+                palette: palette
+            )
             let ePanel = NSPanel(
                 contentRect: captureAppKitRect,
                 styleMask: [.borderless, .nonactivatingPanel],
@@ -410,31 +419,39 @@ private struct CountdownBadgeView: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color(hex: 0x18181B).opacity(0.88))
+                .fill(Color(hex: palette.tooltipBackgroundHex).opacity(0.90))
                 .overlay(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                        .stroke(
+                            palette.isSelectionStrokeDark
+                                ? Color(hex: palette.tooltipForegroundHex).opacity(0.22)
+                                : palette.accentPrimaryColor.opacity(0.55),
+                            lineWidth: 1.25
+                        )
                 )
             VStack(spacing: 2) {
                 Text("\(state.countdownNumber)")
                     .font(.system(size: 52, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color(hex: palette.tooltipForegroundHex))
                     .monospacedDigit()
                 Text(L10n.text("Esc 取消", "Esc to Cancel", language: lang))
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.70))
+                    .foregroundStyle(Color(hex: palette.tooltipForegroundHex).opacity(0.72))
             }
         }
         .frame(width: 112, height: 112)
     }
 }
 
-// MARK: - Excluded Red Border + REC Badge
+// MARK: - Excluded Theme-Matched Border + REC Badge
 
 private struct RecordingBorderOverlayView: View {
     @ObservedObject var state: RecordingActiveHUDState
+    @ObservedObject var settingsStore: SettingsStore
     let captureRectInPanel: CGRect
     let panelSize: CGSize
+
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
 
     var body: some View {
         let strokeInset: CGFloat = 1.5
@@ -449,11 +466,20 @@ private struct RecordingBorderOverlayView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
 
-            // Vivid red border cleanly visible even when recording full screen
+            // Subtle contrast halo under the theme-matched recording frame
             Rectangle()
                 .stroke(
-                    state.isPaused ? Color(hex: 0xF59E0B) : Color(hex: 0xEF4444),
-                    style: StrokeStyle(lineWidth: 2.5, dash: state.isPaused ? [6, 4] : [])
+                    palette.selectionHaloColor,
+                    style: StrokeStyle(lineWidth: 4.0, dash: state.isPaused ? [6, 4] : [])
+                )
+                .frame(width: max(4, boxW), height: max(4, boxH))
+                .offset(x: boxX, y: boxY)
+
+            // Crisp theme-matched recording border cleanly visible even when recording full screen
+            Rectangle()
+                .stroke(
+                    state.isPaused ? palette.statusWarningColor : palette.selectionStrokeColor,
+                    style: StrokeStyle(lineWidth: 2.4, dash: state.isPaused ? [6, 4] : [])
                 )
                 .frame(width: max(4, boxW), height: max(4, boxH))
                 .offset(x: boxX, y: boxY)
@@ -461,18 +487,22 @@ private struct RecordingBorderOverlayView: View {
             // Top-left `● REC 00:xx` badge
             HStack(spacing: 5) {
                 Circle()
-                    .fill(state.isPaused ? Color(hex: 0xF59E0B) : Color(hex: 0xEF4444))
+                    .fill(state.isPaused ? palette.statusWarningColor : palette.liveBadgeDotColor)
                     .frame(width: 7, height: 7)
                 Text(state.isPaused ? "PAUSED" : "REC")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color(hex: palette.tooltipForegroundHex))
                 Text(state.formattedElapsed)
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.92))
+                    .foregroundStyle(Color(hex: palette.tooltipForegroundHex).opacity(0.92))
             }
             .padding(.horizontal, 8)
             .frame(height: 22)
-            .background(Color(hex: 0x18181B).opacity(0.88))
+            .background(Color(hex: palette.tooltipBackgroundHex).opacity(0.90))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(Color(hex: palette.tooltipForegroundHex).opacity(0.16), lineWidth: 0.8)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .offset(x: badgeX, y: badgeY)
         }
@@ -500,7 +530,7 @@ private struct RecordingActiveHUDView: View {
             // Live indicator + timer + size
             HStack(spacing: 6) {
                 Circle()
-                    .fill(state.isPaused ? palette.statusWarningColor : palette.dangerButtonFillColor)
+                    .fill(state.isPaused ? palette.statusWarningColor : palette.accentPrimaryColor)
                     .frame(width: 8, height: 8)
                 Text(state.formattedElapsed)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
@@ -612,17 +642,17 @@ private struct RecordingActiveHUDView: View {
             Button(action: onStop) {
                 HStack(spacing: 5) {
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(Color.white)
+                        .fill(palette.accentForegroundColor)
                         .frame(width: 8, height: 8)
                     Text(L10n.text("停止并导出", "Stop & Edit", language: lang))
                         .font(.system(size: 11.8, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.accentForegroundColor)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.horizontal, 11)
                 .frame(height: 28)
-                .background(palette.dangerButtonFillColor)
+                .background(palette.accentPrimaryColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -664,25 +694,39 @@ private struct RecordingActiveHUDView: View {
 
 @MainActor
 private final class LiveRecordingBrushCanvas: NSView {
+    private let palette: ThemePalette
     private var strokes: [[CGPoint]] = []
     private var currentStroke: [CGPoint] = []
     var onStrokesChanged: ((Bool) -> Void)?
+
+    init(frame: NSRect, palette: ThemePalette) {
+        self.palette = palette
+        super.init(frame: frame)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         guard !strokes.isEmpty || !currentStroke.isEmpty else { return }
-        NSColor(calibratedRed: 0.96, green: 0.28, blue: 0.24, alpha: 0.92).setStroke()
         let all = strokes + (currentStroke.isEmpty ? [] : [currentStroke])
         for pts in all where pts.count >= 2 {
             let path = NSBezierPath()
-            path.lineWidth = 4.0
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
             path.move(to: pts[0])
             for p in pts.dropFirst() {
                 path.line(to: p)
             }
+            if palette.isSelectionStrokeDark {
+                path.lineWidth = 6.0
+                palette.selectionHaloNSColor.withAlphaComponent(0.55).setStroke()
+                path.stroke()
+            }
+            path.lineWidth = 4.0
+            palette.selectionStrokeNSColor.withAlphaComponent(0.94).setStroke()
             path.stroke()
         }
     }
@@ -748,10 +792,19 @@ private final class LiveRecordingEffectsCanvas: NSView {
         let createdAt: CFAbsoluteTime
     }
 
+    private let palette: ThemePalette
     private var ripples: [Ripple] = []
     private var activeKeystroke: (text: String, createdAt: CFAbsoluteTime)?
     private let timerBox = EffectsTimerBox()
     private var isTimerActive: Bool = false
+
+    init(frame: NSRect, palette: ThemePalette) {
+        self.palette = palette
+        super.init(frame: frame)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     deinit {
         timerBox.invalidate()
@@ -814,8 +867,13 @@ private final class LiveRecordingEffectsCanvas: NSView {
                 height: radius * 2
             )
             let path = NSBezierPath(ovalIn: rect)
+            if palette.isSelectionStrokeDark {
+                path.lineWidth = 4.0
+                NSColor.white.withAlphaComponent(alpha * 0.55).setStroke()
+                path.stroke()
+            }
             path.lineWidth = 2.5
-            NSColor(calibratedRed: 0.96, green: 0.36, blue: 0.24, alpha: alpha).setStroke()
+            palette.selectionStrokeNSColor.withAlphaComponent(alpha).setStroke()
             path.stroke()
         }
 
@@ -824,7 +882,7 @@ private final class LiveRecordingEffectsCanvas: NSView {
             let alpha: CGFloat = age > 0.85 ? CGFloat(max(0, 1.0 - (age - 0.85) / 0.30)) : 1.0
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedSystemFont(ofSize: 15, weight: .semibold),
-                .foregroundColor: NSColor.white.withAlphaComponent(alpha)
+                .foregroundColor: NSColor(hex: palette.tooltipForegroundHex, alpha: alpha)
             ]
             let nsStr = ks.text as NSString
             let textSize = nsStr.size(withAttributes: attrs)
@@ -837,7 +895,7 @@ private final class LiveRecordingEffectsCanvas: NSView {
                 height: h.rounded()
             )
             let bg = NSBezierPath(roundedRect: pillRect, xRadius: 8, yRadius: 8)
-            NSColor(calibratedWhite: 0.10, alpha: 0.84 * alpha).setFill()
+            NSColor(hex: palette.tooltipBackgroundHex, alpha: 0.86 * alpha).setFill()
             bg.fill()
             nsStr.draw(at: NSPoint(x: pillRect.minX + 12, y: pillRect.minY + 6), withAttributes: attrs)
         }

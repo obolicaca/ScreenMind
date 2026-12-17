@@ -488,6 +488,10 @@ struct ScreenMindCoreTests {
 
         for (label, palette) in palettes {
             #expect(palette.dangerButtonFillHex == 0xDC2626, "Unexpected danger fill for \(label)")
+            #expect(
+                palette.selectionStrokeHex == palette.accentPrimaryHex,
+                "Selection stroke must harmonize with theme accent for \(label)"
+            )
 
             let tooltipContrast = Self.contrastRatio(palette.tooltipForegroundHex, palette.tooltipBackgroundHex)
             #expect(tooltipContrast >= 7.0, "Tooltip contrast too low for \(label): \(tooltipContrast)")

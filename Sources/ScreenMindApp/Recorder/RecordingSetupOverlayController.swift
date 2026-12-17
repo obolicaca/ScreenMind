@@ -570,7 +570,7 @@ private final class RecordingRegionSetupCanvas: NSView {
             return
         }
 
-        // 3. Selected phase: crisp cutout, red recording border, guides & 8 handles
+        // 3. Selected phase: crisp cutout, theme-matched border, guides & 8 handles
         ctx.clear(rect)
         drawActiveSelectionChrome(
             rect: rect,
@@ -589,10 +589,10 @@ private final class RecordingRegionSetupCanvas: NSView {
     private func drawSnapPreviewFrame(rect: CGRect, in ctx: CGContext) {
         let inset = rect.insetBy(dx: 1, dy: 1)
         ctx.saveGState()
-        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.35).cgColor)
-        ctx.setLineWidth(3.0)
+        ctx.setStrokeColor(palette.selectionHaloNSColor.cgColor)
+        ctx.setLineWidth(3.2)
         ctx.stroke(inset)
-        ctx.setStrokeColor(NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 0.95).cgColor)
+        ctx.setStrokeColor(palette.selectionStrokeNSColor.withAlphaComponent(0.96).cgColor)
         ctx.setLineWidth(2.0)
         ctx.setLineDash(phase: 0, lengths: [6, 3])
         ctx.stroke(inset)
@@ -601,9 +601,14 @@ private final class RecordingRegionSetupCanvas: NSView {
 
     private func drawActiveSelectionChrome(rect: CGRect, showHandlesAndGuides: Bool) {
         let borderRect = rect.insetBy(dx: 1, dy: 1)
+        let haloPath = NSBezierPath(rect: borderRect)
+        haloPath.lineWidth = 3.4
+        palette.selectionHaloNSColor.setStroke()
+        haloPath.stroke()
+
         let borderPath = NSBezierPath(rect: borderRect)
         borderPath.lineWidth = 2.0
-        NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 0.95).setStroke()
+        palette.selectionStrokeNSColor.withAlphaComponent(0.96).setStroke()
         borderPath.stroke()
 
         if showHandlesAndGuides {
@@ -627,7 +632,7 @@ private final class RecordingRegionSetupCanvas: NSView {
                 let path = NSBezierPath(roundedRect: dot, xRadius: 2.5, yRadius: 2.5)
                 NSColor.white.setFill()
                 path.fill()
-                NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 1).setStroke()
+                palette.selectionStrokeNSColor.setStroke()
                 path.lineWidth = 1.5
                 path.stroke()
             }
@@ -1102,15 +1107,15 @@ private struct RecordingSetupToolbarView: View {
                 Button(action: onStart) {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(Color.white)
+                            .fill(palette.accentForegroundColor)
                             .frame(width: 7, height: 7)
                         Text(L10n.text("开始录制", "Start Recording", language: lang))
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.accentForegroundColor)
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 28)
-                    .background(palette.dangerButtonFillColor)
+                    .background(palette.accentPrimaryColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)

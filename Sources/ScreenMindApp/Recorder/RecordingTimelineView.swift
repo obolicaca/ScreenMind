@@ -3,7 +3,7 @@ import ScreenMindCore
 import SwiftUI
 
 /// Interactive multi-segment non-destructive stitching timeline (`FR-03.2`):
-/// - Click/drag playhead red line anywhere;
+/// - Click/drag playhead line anywhere;
 /// - Press `S` / click Split to divide segments (`① ② ③ …`);
 /// - Drag leading/trailing trim handles & any internal split boundary;
 /// - Double-click any segment or press `Backspace` to non-destructively exclude/restore;
@@ -40,7 +40,7 @@ struct RecordingTimelineView: View {
                         icon: "scissors",
                         title: L10n.text("分割", "Split", language: lang),
                         shortcut: "S",
-                        tooltip: L10n.text("在红线处分割片段 (S)", "Split at Playhead (S)", language: lang)
+                        tooltip: L10n.text("在播放头处分割片段 (S)", "Split at Playhead (S)", language: lang)
                     ) {
                         viewModel.splitAtPlayhead()
                     }
@@ -169,14 +169,14 @@ struct RecordingTimelineView: View {
                         }
                     }
 
-                    // Vivid red playhead indicator line
+                    // Theme-matched playhead indicator line
                     let playheadX = CGFloat(min(max(0, viewModel.currentSourceSeconds), total) / total) * width
                     VStack(spacing: 0) {
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(Color(hex: palette.statusDangerHex))
+                            .fill(palette.accentPrimaryColor)
                             .frame(width: 8, height: 6)
                         Rectangle()
-                            .fill(Color(hex: palette.statusDangerHex))
+                            .fill(palette.accentPrimaryColor)
                             .frame(width: 2, height: trackHeight)
                     }
                     .allowsHitTesting(false)
@@ -189,7 +189,7 @@ struct RecordingTimelineView: View {
             // Subtle interaction hint row
             HStack(spacing: 8) {
                 Text(L10n.text(
-                    "点击轨道定位红线 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复",
+                    "点击轨道定位播放头 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复",
                     "Click to scrub · S split · Double-click or ⌫ exclude/restore",
                     language: lang
                 ))

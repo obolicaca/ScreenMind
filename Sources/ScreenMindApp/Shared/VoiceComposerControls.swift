@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Minimal native macOS small-radius (`6pt`) voice toggle button sitting directly beside the single primary button.
 /// - Idle: understated ghost mic icon
-/// - Listening: solid red with 3 live reactive white audio bars; click once to stop & keep text
+/// - Listening: solid theme accent with 3 live reactive audio bars; click once to stop & keep text
 /// - Transcribing: subtle accent with mini spinner; click to cancel
 struct VoiceMicButton: View {
     @ObservedObject var session: VoiceInputSession
@@ -29,7 +29,7 @@ struct VoiceMicButton: View {
         Button(action: onToggle) {
             ZStack {
                 if isListening {
-                    InlineWhiteWaveformBars(level: session.audioLevel)
+                    InlineWaveformBars(level: session.audioLevel, color: palette.accentForegroundColor)
                 } else if isBusyNonListening {
                     ProgressView()
                         .controlSize(.mini)
@@ -60,7 +60,7 @@ struct VoiceMicButton: View {
 
     private var buttonBackground: Color {
         if isListening {
-            return palette.dangerButtonFillColor
+            return palette.accentPrimaryColor
         }
         if isBusyNonListening {
             return palette.accentPrimaryColor.opacity(0.85)
@@ -198,9 +198,10 @@ struct VoiceErrorNoticeView: View {
     }
 }
 
-/// Compact 3-bar white waveform animated inside the active red voice button.
-private struct InlineWhiteWaveformBars: View {
+/// Compact 3-bar reactive waveform animated inside the active theme-accented voice button.
+private struct InlineWaveformBars: View {
     let level: Float
+    let color: Color
 
     private let weights: [CGFloat] = [0.68, 1.0, 0.72]
 
@@ -210,7 +211,7 @@ private struct InlineWhiteWaveformBars: View {
                 let clamped = CGFloat(min(1.0, max(0.14, level)))
                 let height = max(4.2, 4.2 + clamped * 9.0 * weights[idx])
                 Capsule()
-                    .fill(Color.white)
+                    .fill(color)
                     .frame(width: 2.2, height: height)
                     .animation(.easeOut(duration: 0.085), value: height)
             }

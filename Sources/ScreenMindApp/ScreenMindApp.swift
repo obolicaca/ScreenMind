@@ -107,13 +107,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func observeRecordingStatusForMenuBar() {
-        recordingStatusCancellable = Publishers.CombineLatest3(
+        recordingStatusCancellable = Publishers.CombineLatest4(
             coordinator.$isRecordingActive,
             coordinator.$isRecordingPaused,
-            coordinator.$recordingElapsedText
+            coordinator.$recordingElapsedText,
+            coordinator.settingsStore.$settings.map(\.theme).removeDuplicates()
         )
         .receive(on: RunLoop.main)
-        .sink { [weak self] isActive, isPaused, elapsed in
+        .sink { [weak self] isActive, isPaused, elapsed, _ in
             self?.updateStatusItemAppearance(isRecording: isActive, isPaused: isPaused, elapsed: elapsed)
         }
     }
@@ -121,9 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItemAppearance(isRecording: Bool, isPaused: Bool, elapsed: String) {
         guard let item = statusItem, let button = item.button else { return }
         if isRecording {
+            let palette = coordinator.settingsStore.settings.resolvedPalette
+            let activeTint = isPaused ? NSColor.systemOrange : palette.menuBarRecordingNSColor
             item.length = NSStatusItem.variableLength
             let dotConfig = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
-                .applying(.init(paletteColors: [isPaused ? .systemOrange : .systemRed]))
+                .applying(.init(paletteColors: [activeTint]))
             let dotImage = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: "Recording")?
                 .withSymbolConfiguration(dotConfig)
             dotImage?.isTemplate = false
@@ -131,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.imagePosition = .imageLeading
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
-                .foregroundColor: isPaused ? NSColor.systemOrange : NSColor.systemRed
+                .foregroundColor: activeTint
             ]
             button.attributedTitle = NSAttributedString(string: " \(elapsed)", attributes: attrs)
             let lang = coordinator.settingsStore.settings.language

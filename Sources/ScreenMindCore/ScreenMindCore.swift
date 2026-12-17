@@ -227,7 +227,7 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 textSecondaryHex: 0x6B645C,
                 accentPrimaryHex: 0xEA580C,
                 accentSoftHex: 0xFDECE2,
-                selectionStrokeHex: 0xF84840,
+                selectionStrokeHex: 0xEA580C,
                 statusDangerHex: 0xDC2626,
                 statusSuccessHex: 0x248A3D,
                 isGlass: false,
