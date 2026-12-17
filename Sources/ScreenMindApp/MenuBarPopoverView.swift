@@ -168,69 +168,36 @@ struct MenuBarPopoverView: View {
             }
 
             // 3. Signature ScreenMind hero strip: capture frontmost active window -> AI
-            Button {
+            MenuBarHeroStripButton(
+                title: L10n.text("抓取当前窗口并问 AI", "Capture Window & Ask AI", language: lang),
+                subtitle: L10n.text("当前活动窗口：\(coordinator.frontmostAppName)", "Frontmost: \(coordinator.frontmostAppName)", language: lang),
+                shortcut: "⌥⌘A",
+                palette: palette
+            ) {
                 coordinator.trigger(.askActiveWindow)
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "macwindow")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(palette.accentForegroundColor)
-                        .frame(width: 26, height: 26)
-                        .background(palette.accentPrimaryColor)
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(L10n.text("抓取当前窗口并问 AI", "Capture Window & Ask AI", language: lang))
-                            .font(.system(size: 12.2, weight: .semibold))
-                            .foregroundStyle(palette.textPrimaryColor)
-                            .lineLimit(1)
-                        Text(L10n.text("当前活动窗口：\(coordinator.frontmostAppName)", "Frontmost: \(coordinator.frontmostAppName)", language: lang))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(palette.textSecondaryColor)
-                            .lineLimit(1)
-                    }
-
-                    Spacer()
-
-                    Text("⌥⌘A")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(palette.textSecondaryColor)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(palette.accentSoftColor)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(palette.accentPrimaryColor.opacity(palette.isGlass ? 0.42 : 0.22), lineWidth: 1)
-                )
             }
-            .buttonStyle(.plain)
 
             // 4. Three independent atomic utility pills
             HStack(spacing: 6) {
                 utilityPill(
-                    icon: "pin",
+                    icon: coordinator.pinsVisible ? "pin" : "pin.slash",
                     label: coordinator.pinsVisible
                         ? L10n.text("贴图显示 (\(coordinator.activePinCount))", "Pins On (\(coordinator.activePinCount))", language: lang)
-                        : L10n.text("贴图已隐藏 (\(coordinator.activePinCount))", "Pins Hidden (\(coordinator.activePinCount))", language: lang),
-                    isActive: coordinator.pinsVisible
+                        : L10n.text("贴图已隐藏 (\(coordinator.activePinCount))", "Pins Hidden (\(coordinator.activePinCount))", language: lang)
                 ) {
                     coordinator.trigger(.togglePins)
                 }
 
                 utilityPill(
                     icon: "arrow.counterclockwise",
-                    label: L10n.text("重复选区", "Repeat", language: lang),
-                    isActive: false
+                    label: L10n.text("重复选区", "Repeat", language: lang)
                 ) {
                     coordinator.trigger(.repeatLastCapture)
                 }
 
                 utilityPill(
                     icon: "eyedropper",
-                    label: L10n.text("屏幕取色", "Color", language: lang),
-                    isActive: false
+                    label: L10n.text("屏幕取色", "Color", language: lang)
                 ) {
                     coordinator.trigger(.colorPicker)
                 }
@@ -250,11 +217,15 @@ struct MenuBarPopoverView: View {
                             .font(.system(size: 10.5))
                             .foregroundStyle(palette.textSecondaryColor)
                     }
-                    .foregroundStyle(palette.accentPrimaryColor)
+                    .foregroundStyle(palette.textPrimaryColor)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(palette.accentSoftColor)
+                    .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(palette.cardBorderColor, lineWidth: 1)
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -337,16 +308,65 @@ struct MenuBarPopoverView: View {
     private func utilityPill(
         icon: String,
         label: String,
-        isActive: Bool,
         action: @escaping () -> Void
     ) -> some View {
         MenuBarUtilityPillButton(
             icon: icon,
             label: label,
-            isActive: isActive,
             palette: palette,
             action: action
         )
+    }
+}
+
+private struct MenuBarHeroStripButton: View {
+    let title: String
+    let subtitle: String
+    let shortcut: String
+    let palette: ThemePalette
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: "macwindow")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(isHovered ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                    .frame(width: 26, height: 26)
+                    .background(isHovered ? palette.accentSoftColor : palette.controlFillColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(title)
+                        .font(.system(size: 12.2, weight: .semibold))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.textSecondaryColor)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Text(shortcut)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(palette.textTertiaryColor)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(isHovered ? palette.strongBorderColor : palette.cardBorderColor, lineWidth: 1)
+            )
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }
 
@@ -402,7 +422,6 @@ private struct MenuBarWorkflowTileButton: View {
 private struct MenuBarUtilityPillButton: View {
     let icon: String
     let label: String
-    let isActive: Bool
     let palette: ThemePalette
     let action: () -> Void
 
@@ -417,23 +436,14 @@ private struct MenuBarUtilityPillButton: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(isActive ? palette.accentPrimaryColor : palette.textPrimaryColor)
+            .foregroundStyle(palette.textPrimaryColor)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .background(
-                isActive
-                    ? palette.accentSoftColor
-                    : (isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
-            )
+            .background(isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(
-                        isActive
-                            ? palette.accentPrimaryColor.opacity(palette.isGlass ? 0.45 : 0.28)
-                            : (isHovered ? palette.strongBorderColor : palette.cardBorderColor),
-                        lineWidth: 1
-                    )
+                    .stroke(isHovered ? palette.strongBorderColor : palette.cardBorderColor, lineWidth: 1)
             )
             .animation(.easeOut(duration: 0.12), value: isHovered)
         }

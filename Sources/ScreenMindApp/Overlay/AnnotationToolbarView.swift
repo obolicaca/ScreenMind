@@ -105,12 +105,28 @@ struct AnnotationToolbarView: View {
                 action: onCancel
             )
             dualModeSaveControl
-            actionButton(
-                symbol: "doc.on.doc",
-                help: mode == .pinInlineEdit
+            ToolbarHoverIconTile(
+                width: 28,
+                height: 28,
+                cornerRadius: 8,
+                isActive: false,
+                isDisabled: false,
+                activeFill: palette.accentPrimaryColor,
+                isDarkSurface: palette.isDarkSurface,
+                action: onCopyOnly
+            ) { _ in
+                ToolbarCopySquaresIcon()
+                    .stroke(
+                        palette.textPrimaryColor,
+                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+                    )
+                    .frame(width: 14.5, height: 14.5)
+            }
+            .darkTooltip(
+                mode == .pinInlineEdit
                     ? t("复制贴图到剪贴板 (⌘C)", "Copy Pin to Clipboard (⌘C)")
                     : t("仅复制到剪贴板并关闭 (⌘C)", "Copy to Clipboard & Close (⌘C)"),
-                action: onCopyOnly
+                edge: .top
             )
 
             Button(action: onComplete) {
@@ -177,9 +193,12 @@ struct AnnotationToolbarView: View {
                 isDarkSurface: palette.isDarkSurface,
                 action: { onSave(nil) }
             ) { _ in
-                Image(systemName: "square.and.arrow.down")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(palette.textPrimaryColor)
+                ToolbarSaveTrayIcon()
+                    .stroke(
+                        palette.textPrimaryColor,
+                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+                    )
+                    .frame(width: 14.5, height: 14.5)
             }
             .darkTooltip(t("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)", "Save (⌘S) · Folder: \(defaultSaveDisplayPath)"), edge: .top)
 
@@ -613,5 +632,59 @@ struct ToolbarHoverIconTile<Content: View>: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+/// Minimalist open-tray download icon matching the clean line-icon style of the annotation toolbar.
+private struct ToolbarSaveTrayIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let x: (CGFloat) -> CGFloat = { rect.minX + $0 * w }
+        let y: (CGFloat) -> CGFloat = { rect.minY + $0 * h }
+
+        var path = Path()
+        // Open U-shaped bottom tray
+        path.move(to: CGPoint(x: x(0.10), y: y(0.64)))
+        path.addLine(to: CGPoint(x: x(0.10), y: y(0.79)))
+        path.addQuadCurve(to: CGPoint(x: x(0.22), y: y(0.90)), control: CGPoint(x: x(0.10), y: y(0.90)))
+        path.addLine(to: CGPoint(x: x(0.78), y: y(0.90)))
+        path.addQuadCurve(to: CGPoint(x: x(0.90), y: y(0.79)), control: CGPoint(x: x(0.90), y: y(0.90)))
+        path.addLine(to: CGPoint(x: x(0.90), y: y(0.64)))
+
+        // Downward arrow shaft + chevron
+        path.move(to: CGPoint(x: x(0.50), y: y(0.12)))
+        path.addLine(to: CGPoint(x: x(0.50), y: y(0.67)))
+        path.move(to: CGPoint(x: x(0.29), y: y(0.46)))
+        path.addLine(to: CGPoint(x: x(0.50), y: y(0.68)))
+        path.addLine(to: CGPoint(x: x(0.71), y: y(0.46)))
+        return path
+    }
+}
+
+/// Minimalist overlapping rounded-squares copy icon matching the clean line-icon style of the annotation toolbar.
+private struct ToolbarCopySquaresIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let x: (CGFloat) -> CGFloat = { rect.minX + $0 * w }
+        let y: (CGFloat) -> CGFloat = { rect.minY + $0 * h }
+
+        var path = Path()
+        // Front rounded square (bottom-right)
+        let front = CGRect(x: x(0.36), y: y(0.36), width: 0.56 * w, height: 0.56 * h)
+        let corner = min(w, h) * 0.12
+        path.addRoundedRect(in: front, cornerSize: CGSize(width: corner, height: corner))
+
+        // Back peeking rounded square (top-left)
+        path.move(to: CGPoint(x: x(0.22), y: y(0.64)))
+        path.addLine(to: CGPoint(x: x(0.18), y: y(0.64)))
+        path.addQuadCurve(to: CGPoint(x: x(0.08), y: y(0.52)), control: CGPoint(x: x(0.08), y: y(0.64)))
+        path.addLine(to: CGPoint(x: x(0.08), y: y(0.20)))
+        path.addQuadCurve(to: CGPoint(x: x(0.20), y: y(0.08)), control: CGPoint(x: x(0.08), y: y(0.08)))
+        path.addLine(to: CGPoint(x: x(0.52), y: y(0.08)))
+        path.addQuadCurve(to: CGPoint(x: x(0.64), y: y(0.18)), control: CGPoint(x: x(0.64), y: y(0.08)))
+        path.addLine(to: CGPoint(x: x(0.64), y: y(0.22)))
+        return path
     }
 }
