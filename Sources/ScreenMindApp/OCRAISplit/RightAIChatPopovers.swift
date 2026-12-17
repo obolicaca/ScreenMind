@@ -48,7 +48,7 @@ struct RightAIChatWebSearchPopover: View {
                             if isSelected {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(palette.accentPrimaryColor)
+                                    .foregroundStyle(palette.accentInkColor)
                             }
                         }
                         .padding(.horizontal, 8)
@@ -86,7 +86,7 @@ struct RightAIChatMCPPopover: View {
                 } label: {
                     Text(L10n.text("管理 MCP…", "Manage MCP…", language: language))
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.accentPrimaryColor)
+                        .foregroundStyle(palette.accentInkColor)
                 }
                 .buttonStyle(.plain)
             }
@@ -112,7 +112,7 @@ struct RightAIChatMCPPopover: View {
                         HStack(spacing: 8) {
                             Image(systemName: enabled ? "checkmark.square.fill" : "square")
                                 .foregroundStyle(
-                                    enabled ? palette.accentPrimaryColor : palette.textSecondaryColor
+                                    enabled ? palette.accentInkColor : palette.textSecondaryColor
                                 )
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(cfg.name)
@@ -472,7 +472,7 @@ struct RightAIChatClipboardPopover: View {
                     Image(systemName: "arrow.up.right")
                         .font(.system(size: 10))
                 }
-                .foregroundStyle(palette.accentPrimaryColor)
+                .foregroundStyle(palette.accentInkColor)
             }
             .buttonStyle(.plain)
         }

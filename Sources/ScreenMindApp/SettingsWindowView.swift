@@ -4,7 +4,7 @@ import ScreenMindCore
 import SwiftUI
 
 /// Compact native macOS Preferences window (760pt default: 192pt grouped sidebar + resizable content).
-/// Supports all 5 built-in themes (2 Classic Solid + 3 Liquid Glass & Frosted Series)
+/// Supports all 6 built-in themes (2 Classic Solid + 4 Liquid Glass & Frosted Series)
 /// with compact 2x3 theme mini-cards and 100% live bilingual (`简体中文` / `English`) switching.
 struct SettingsWindowView: View {
     @ObservedObject var coordinator: AppCoordinator
@@ -125,14 +125,14 @@ struct SettingsWindowView: View {
                 icon: "sun.max",
                 title: L10n.text("外观、主题与界面语言", "Appearance & Language", language: lang),
                 subtitle: L10n.text(
-                    "点击下方小卡片即时切换 5 套内置主题（2 套经典纯色 + 3 套毛玻璃折射），并支持中英文实时切换。",
-                    "Click any compact card to switch across 5 built-in themes (2 solid + 3 liquid glass) and live language.",
+                    "点击下方小卡片即时切换 6 套内置主题（2 套经典纯色 + 4 套毛玻璃折射），并支持中英文实时切换。",
+                    "Click any compact card to switch across 6 built-in themes (2 solid + 4 liquid glass) and live language.",
                     language: lang
                 ),
                 palette: palette
             )
 
-            // Compact 2 rows x 3 columns mini theme card grid (Row 1: 3 cards, Row 2: 2 cards + clean empty 6th cell)
+            // Compact 2 rows x 3 columns mini theme card grid (full 6 themes: 3 per row)
             LazyVGrid(columns: gridColumns, spacing: 9) {
                 ForEach(AppTheme.allCases) { candidate in
                     ThemeMiniCard(
@@ -929,6 +929,12 @@ private struct ThemeMiniCard: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
+        case .sakuraMist:
+            LinearGradient(
+                colors: [Color(hex: 0xFFF1F6), Color(hex: 0xFFE0EC), Color(hex: 0xF9C8DC)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
         }
     }
 
@@ -939,6 +945,7 @@ private struct ThemeMiniCard: View {
         case .liquidCrystal: Color.white.opacity(0.84)
         case .mistFrosted: Color.white.opacity(0.90)
         case .obsidianSmoked: Color.white.opacity(0.26)
+        case .sakuraMist: Color.white.opacity(0.94)
         }
     }
 
@@ -949,6 +956,7 @@ private struct ThemeMiniCard: View {
         case .liquidCrystal: Color.white
         case .mistFrosted: Color(hex: 0x0A84FF)
         case .obsidianSmoked: Color(hex: 0x38BDF8)
+        case .sakuraMist: Color(hex: 0xA83862)
         }
     }
 
@@ -959,6 +967,7 @@ private struct ThemeMiniCard: View {
         case .liquidCrystal: Color.white.opacity(0.24)
         case .mistFrosted: Color(hex: 0x0A84FF, opacity: 0.14)
         case .obsidianSmoked: Color(hex: 0x38BDF8, opacity: 0.22)
+        case .sakuraMist: Color(hex: 0xF28BB0, opacity: 0.28)
         }
     }
 
@@ -1019,6 +1028,16 @@ private struct ThemeMiniCard: View {
                     .frame(width: 18)
             }
             .frame(height: 18)
+        case .sakuraMist:
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color.white.opacity(0.82))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(0.94), lineWidth: 0.8))
+                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    .fill(Color(hex: 0xF28BB0))
+                    .frame(width: 18)
+            }
+            .frame(height: 18)
         }
     }
 }
@@ -1038,7 +1057,7 @@ private struct SettingsSidebarRowButton: View {
                 Image(systemName: tab.symbolName)
                     .font(.system(size: 12.5, weight: .medium))
                     .frame(width: 16)
-                    .foregroundStyle(isSelected ? palette.accentPrimaryColor : (isHovered ? palette.textPrimaryColor : palette.textSecondaryColor))
+                    .foregroundStyle(isSelected ? palette.accentInkColor : (isHovered ? palette.textPrimaryColor : palette.textSecondaryColor))
                 Text(tab.localizedTitle(for: language))
                     .font(.system(size: 12.6, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected || isHovered ? palette.textPrimaryColor : palette.textSecondaryColor)

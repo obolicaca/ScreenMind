@@ -1166,7 +1166,7 @@ private struct RecordingSetupToolbarView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(
                     isOn.wrappedValue
-                        ? palette.accentPrimaryColor
+                        ? palette.accentInkColor
                         : palette.textSecondaryColor
                 )
                 .frame(width: 28, height: 26)

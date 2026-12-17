@@ -342,7 +342,7 @@ private struct SuperClipboardRootView: View {
                         .font(.system(size: 10.2, weight: .medium))
                         .lineLimit(1)
                 }
-                .foregroundStyle(palette.accentPrimaryColor)
+                .foregroundStyle(palette.accentInkColor)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
                 .background(palette.accentSoftColor)

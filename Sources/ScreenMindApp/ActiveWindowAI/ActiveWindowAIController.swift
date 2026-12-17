@@ -562,7 +562,7 @@ private struct ActiveWindowAIPanelView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "macwindow")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimaryColor)
+                        .foregroundStyle(palette.accentInkColor)
                     Text(viewModel.sourceAppName)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)

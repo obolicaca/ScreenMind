@@ -30,7 +30,7 @@ extension AppTheme {
             return .windowBackground
         case .liquidCrystal, .obsidianSmoked:
             return .hudWindow
-        case .mistFrosted:
+        case .mistFrosted, .sakuraMist:
             return .popover
         }
     }
@@ -41,7 +41,7 @@ extension AppTheme {
             return .popover
         case .liquidCrystal, .obsidianSmoked:
             return .hudWindow
-        case .mistFrosted:
+        case .mistFrosted, .sakuraMist:
             return .popover
         }
     }
@@ -128,6 +128,11 @@ extension ThemePalette {
 
     var accentPrimaryColor: Color {
         Color(hex: accentPrimaryHex)
+    }
+
+    /// High-contrast accent ink for foreground text, icons, checkmarks, and links on chrome & cards.
+    var accentInkColor: Color {
+        Color(hex: accentInkHex)
     }
 
     var accentForegroundColor: Color {
@@ -229,9 +234,21 @@ extension ThemePalette {
         isSelectionStrokeDark ? Color(hex: tooltipForegroundHex) : accentPrimaryColor
     }
 
-    /// Menu bar status item tint during active recording; monochrome adapts automatically to light/dark menu bars.
+    /// Menu bar status item tint during active recording; monochrome adapts to light/dark menu bars,
+    /// and light-pastel accents (e.g. Sakura Mist) switch to high-contrast ink on light menu bars.
     var menuBarRecordingNSColor: NSColor {
-        isSelectionStrokeDark ? NSColor.labelColor : NSColor(hex: accentPrimaryHex)
+        if isSelectionStrokeDark {
+            return NSColor.labelColor
+        }
+        if accentInkHex != accentPrimaryHex {
+            let lightTint = NSColor(hex: accentInkHex)
+            let darkTint = NSColor(hex: accentPrimaryHex)
+            return NSColor(name: nil) { appearance in
+                let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+                return match == .darkAqua ? darkTint : lightTint
+            }
+        }
+        return NSColor(hex: accentPrimaryHex)
     }
 }
 
@@ -325,6 +342,17 @@ struct ThemeWindowBackdrop: View {
                     .init(color: Color.white.opacity(0.10), location: 0.0),
                     .init(color: Color.white.opacity(0.02), location: 0.45),
                     .init(color: Color(hex: 0x7DD3FC, opacity: 0.05), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .sakuraMist:
+            LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(0.46), location: 0.0),
+                    .init(color: Color(hex: 0xFFEEF5, opacity: 0.12), location: 0.44),
+                    .init(color: Color(hex: 0xFFB2D0, opacity: 0.18), location: 0.78),
+                    .init(color: Color.white.opacity(0.32), location: 1.0)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -437,7 +465,7 @@ extension View {
         }
     }
 
-    /// Applies unified 5-theme popover backdrop, color scheme, and accent tint so SwiftUI popovers
+    /// Applies unified 6-theme popover backdrop, color scheme, and accent tint so SwiftUI popovers
     /// never suffer mismatched light/dark contrast or stray system-blue highlights.
     func themedPopoverChrome(palette: ThemePalette) -> some View {
         background(palette.isGlass ? palette.chromeTintColor : Color(hex: palette.bgWindowHex))
@@ -451,7 +479,7 @@ extension View {
     }
 }
 
-/// Reusable icon button with crisp, restrained 5-theme hover feedback for window toolbars & titlebars.
+/// Reusable icon button with crisp, restrained 6-theme hover feedback for window toolbars & titlebars.
 struct ThemedToolbarIconButton: View {
     let symbol: String
     let palette: ThemePalette
@@ -474,7 +502,7 @@ struct ThemedToolbarIconButton: View {
         if isDestructive {
             base = palette.statusDangerColor.opacity(effectiveHover ? 1.0 : 0.88)
         } else if isActive {
-            base = palette.accentPrimaryColor
+            base = palette.accentInkColor
         } else {
             base = effectiveHover ? palette.textPrimaryColor : palette.textPrimaryColor.opacity(0.84)
         }

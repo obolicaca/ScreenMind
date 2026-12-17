@@ -361,10 +361,10 @@ struct ScreenMindCoreTests {
         )
     }
 
-    @Test("Five built-in themes expose exact raw values, glass/polarity flags, and bilingual L10n strings")
-    func fiveBuiltInThemesAndLocalization() {
-        #expect(AppTheme.allCases == [.appleMonochrome, .citrusFrost, .liquidCrystal, .mistFrosted, .obsidianSmoked])
-        #expect(AppTheme.allCases.count == 5)
+    @Test("Six built-in themes expose exact raw values, glass/polarity flags, and bilingual L10n strings")
+    func sixBuiltInThemesAndLocalization() {
+        #expect(AppTheme.allCases == [.appleMonochrome, .citrusFrost, .liquidCrystal, .mistFrosted, .obsidianSmoked, .sakuraMist])
+        #expect(AppTheme.allCases.count == 6)
 
         // Classic solid vs Liquid Glass & Frosted classification
         #expect(AppTheme.appleMonochrome.isGlass == false)
@@ -383,6 +383,10 @@ struct ScreenMindCoreTests {
         #expect(AppTheme.obsidianSmoked.isGlass == true)
         #expect(AppTheme.obsidianSmoked.isDarkSurface == true)
         #expect(AppTheme.obsidianSmoked.supportsReadingSurfaceToggle == false)
+
+        #expect(AppTheme.sakuraMist.isGlass == true)
+        #expect(AppTheme.sakuraMist.isDarkSurface == false)
+        #expect(AppTheme.sakuraMist.supportsReadingSurfaceToggle == false)
 
         for theme in AppTheme.allCases {
             #expect(!theme.localizedDisplayName(for: .zhHans).isEmpty)
@@ -441,8 +445,8 @@ struct ScreenMindCoreTests {
         }
     }
 
-    @Test("AppSettings persists all 5 themes and Liquid Crystal reading mode while staying compatible with legacy JSON")
-    func fiveThemesSettingsPersistenceAndLegacyDecode() throws {
+    @Test("AppSettings persists all 6 themes and Liquid Crystal reading mode while staying compatible with legacy JSON")
+    func sixThemesSettingsPersistenceAndLegacyDecode() throws {
         // Legacy JSON missing `liquidCrystalReadingMode` defaults cleanly to `.pureGlass`
         let legacyJSON = Data("{\"theme\":\"apple_monochrome\"}".utf8)
         let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
@@ -450,7 +454,7 @@ struct ScreenMindCoreTests {
         #expect(decodedLegacy.liquidCrystalReadingMode == .pureGlass)
         #expect(decodedLegacy.resolvedPalette == AppTheme.appleMonochrome.palette)
 
-        // Round-trip all 5 themes & reading modes
+        // Round-trip all 6 themes & reading modes
         for theme in AppTheme.allCases {
             for mode in GlassReadingSurfaceMode.allCases {
                 var settings = AppSettings()
@@ -480,8 +484,8 @@ struct ScreenMindCoreTests {
         #expect(SplitPaneLayoutMath.normalizedTranslationSource("中文") == "简体中文")
     }
 
-    @Test("All 5 themes enforce dark tooltip AAA contrast, danger token, accent polarity, and obsidian smoked gray read surface")
-    func fiveThemesSemanticTokensAndPolarityInvariants() {
+    @Test("All 6 themes enforce dark tooltip AAA contrast, danger token, accent polarity, and Sakura Mist / Obsidian invariants")
+    func sixThemesSemanticTokensAndPolarityInvariants() {
         let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
             ($0.rawValue, $0.palette(readingMode: .pureGlass))
         } + [("liquid_crystal_ivory", AppTheme.liquidCrystal.palette(readingMode: .ivoryCard))]
@@ -501,10 +505,27 @@ struct ScreenMindCoreTests {
             #expect(palette.isAccentForegroundDark == (fgLuminance < 0.35), "Accent foreground polarity mismatch for \(label)")
         }
 
-        // Liquid Crystal uses dark ink on icy mint accent; classic/mist/obsidian use light ink on accent
+        // Liquid Crystal & Sakura Mist use dark ink on bright/pastel accent; classic & mist use light ink on accent
         #expect(AppTheme.liquidCrystal.palette.isAccentForegroundDark == true)
+        #expect(AppTheme.sakuraMist.palette.isAccentForegroundDark == true)
         #expect(AppTheme.appleMonochrome.palette.isAccentForegroundDark == false)
         #expect(AppTheme.citrusFrost.palette.isAccentForegroundDark == false)
+        #expect(AppTheme.mistFrosted.palette.isAccentForegroundDark == false)
+
+        // Sakura Mist frosted blush optics & high-contrast accentInk guard (prevents faint pink-on-light text)
+        let sakura = AppTheme.sakuraMist.palette
+        #expect(sakura.isGlass == true)
+        #expect(sakura.isDarkSurface == false)
+        #expect(sakura.isReadSurfaceDark == false)
+        #expect(sakura.windowTintAlpha <= 0.50)
+        #expect(sakura.paneAltTintAlpha <= 0.25)
+        #expect(sakura.accentPrimaryHex == 0xF28BB0)
+        #expect(sakura.accentForegroundHex == 0x3D1627)
+        #expect(sakura.accentInkHex == 0xB83264)
+        #expect(sakura.readAccentHex == 0xB83264)
+        #expect(Self.contrastRatio(sakura.accentForegroundHex, sakura.accentPrimaryHex) >= 6.5)
+        #expect(Self.contrastRatio(sakura.accentInkHex, sakura.bgWindowHex) >= 4.5)
+        #expect(Self.contrastRatio(sakura.accentInkHex, sakura.cardSurfaceHex) >= 5.0)
 
         // Obsidian Smoked uses dark gray smoked frosted read surface (never pure pitch black)
         let obsidian = AppTheme.obsidianSmoked.palette
@@ -513,7 +534,7 @@ struct ScreenMindCoreTests {
         #expect(obsidian.surfaceReadHex != 0x000000)
     }
 
-    @Test("Reading-surface accent and semantic status tokens satisfy WCAG AA (>= 4.5:1) across all 5 themes including Liquid Crystal ivoryCard")
+    @Test("Reading-surface accent and semantic status tokens satisfy WCAG AA (>= 4.5:1) across all 6 themes including Liquid Crystal ivoryCard")
     func readingSurfaceStatusAndAccentTokensMeetWCAGAA() {
         let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
             ($0.rawValue, $0.palette(readingMode: .pureGlass))

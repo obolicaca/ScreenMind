@@ -108,7 +108,7 @@ private struct CodexQueuedRowView: View {
                 }
                 .foregroundStyle(
                     isSteerHovered
-                        ? palette.accentPrimaryColor
+                        ? palette.accentInkColor
                         : palette.textSecondaryColor
                 )
                 .padding(.horizontal, 6)

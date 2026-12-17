@@ -44,7 +44,7 @@ struct SuperClipboardRowView: View {
                     Image(systemName: isChecked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 12.5))
                         .foregroundStyle(
-                            isChecked ? Color(hex: palette.accentPrimaryHex) : palette.textSecondaryColor
+                            isChecked ? palette.accentInkColor : palette.textSecondaryColor
                         )
                         .frame(width: 18, height: 18)
                 }
@@ -101,7 +101,7 @@ struct SuperClipboardRowView: View {
                         if record.copyCount > 1 {
                             Text("×\(record.copyCount)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                                .foregroundStyle(palette.accentInkColor)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
@@ -138,7 +138,7 @@ struct SuperClipboardRowView: View {
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(
                                     record.isPinned
-                                        ? Color(hex: palette.accentPrimaryHex)
+                                        ? palette.accentInkColor
                                         : palette.textSecondaryColor.opacity(0.75)
                                 )
                                 .frame(width: 20, height: 20)
@@ -282,7 +282,7 @@ struct SuperClipboardRowView: View {
     private func ocrBadge(text: String, highlighted: Bool) -> some View {
         Text(text)
             .font(.system(size: 9.2, weight: .semibold))
-            .foregroundStyle(highlighted ? palette.accentForegroundColor : palette.accentPrimaryColor)
+            .foregroundStyle(highlighted ? palette.accentForegroundColor : palette.accentInkColor)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
             .background(highlighted ? palette.accentPrimaryColor : palette.accentSoftColor)

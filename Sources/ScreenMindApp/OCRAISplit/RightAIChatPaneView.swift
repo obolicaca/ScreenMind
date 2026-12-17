@@ -229,7 +229,7 @@ struct RightAIChatPaneView: View {
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(
                             showModelPopover
-                                ? palette.accentPrimaryColor
+                                ? palette.accentInkColor
                                 : palette.textSecondaryColor
                         )
                         .rotationEffect(.degrees(showModelPopover ? 180 : 0))
@@ -369,7 +369,7 @@ struct RightAIChatPaneView: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(palette.accentPrimaryColor)
+                    .foregroundStyle(palette.accentInkColor)
                     .frame(width: 28, height: 28)
                     .background(palette.accentSoftColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -395,7 +395,7 @@ struct RightAIChatPaneView: View {
                             HStack(spacing: 7) {
                                 Image(systemName: prompt.icon)
                                     .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(palette.accentPrimaryColor)
+                                    .foregroundStyle(palette.accentInkColor)
                                 Text(prompt.localizedDisplayName(for: language))
                                     .font(.system(size: 12.2, weight: .medium))
                                     .foregroundStyle(palette.textPrimaryColor)

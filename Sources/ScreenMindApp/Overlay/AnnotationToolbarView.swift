@@ -520,7 +520,7 @@ private struct FloatingPopupMenuContentView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(isHovered ? palette.accentForegroundColor : palette.accentPrimaryColor)
+                            .foregroundStyle(isHovered ? palette.accentForegroundColor : palette.accentInkColor)
                             .opacity(entry.isSelected ? 1 : 0)
                             .frame(width: 12)
 

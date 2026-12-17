@@ -343,7 +343,7 @@ private struct MenuBarHeroStripButton: View {
             HStack(spacing: 9) {
                 Image(systemName: "macwindow")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(isHovered ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                    .foregroundStyle(isHovered ? palette.accentInkColor : palette.textPrimaryColor)
                     .frame(width: 26, height: 26)
                     .background(isHovered ? palette.accentSoftColor : palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -396,7 +396,7 @@ private struct MenuBarWorkflowTileButton: View {
                 HStack {
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isHovered ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                        .foregroundStyle(isHovered ? palette.accentInkColor : palette.textPrimaryColor)
                         .frame(width: 24, height: 24)
                         .background(isHovered ? palette.accentSoftColor : palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
@@ -445,7 +445,7 @@ private struct MenuBarUtilityPillButton: View {
                     .font(.system(size: 11.5, weight: (isHovered || isHighlighted) ? .semibold : .medium))
                     .foregroundStyle(
                         (isHighlighted || isHovered)
-                            ? palette.accentPrimaryColor
+                            ? palette.accentInkColor
                             : palette.textPrimaryColor
                     )
                     .frame(width: 22, height: 22)
@@ -457,7 +457,7 @@ private struct MenuBarUtilityPillButton: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Text(label)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(isHighlighted ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                    .foregroundStyle(isHighlighted ? palette.accentInkColor : palette.textPrimaryColor)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)

@@ -119,6 +119,10 @@ enum BrandIcons {
                 [NSColor(srgbRed: 0x24 / 255.0, green: 0x34 / 255.0, blue: 0x4C / 255.0, alpha: 1),
                  NSColor(srgbRed: 0x13 / 255.0, green: 0x1C / 255.0, blue: 0x2A / 255.0, alpha: 1),
                  NSColor(srgbRed: 0x0B / 255.0, green: 0x11 / 255.0, blue: 0x1B / 255.0, alpha: 1)]
+            case .sakuraMist:
+                [NSColor(srgbRed: 0xFF / 255.0, green: 0xC4 / 255.0, blue: 0xDA / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0xF2 / 255.0, green: 0x8B / 255.0, blue: 0xB0 / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0xDF / 255.0, green: 0x67 / 255.0, blue: 0x95 / 255.0, alpha: 1)]
             }
             if let gradient = NSGradient(colors: bgColors) {
                 gradient.draw(in: bgPath, angle: 45)
@@ -130,6 +134,7 @@ enum BrandIcons {
             let rimAlpha: CGFloat = switch theme {
             case .liquidCrystal: 0.62
             case .mistFrosted: 0.44
+            case .sakuraMist: 0.56
             case .obsidianSmoked: 0.34
             case .citrusFrost: 0.28
             case .appleMonochrome: 0.16
@@ -198,6 +203,13 @@ enum BrandIcons {
                 NSBezierPath(roundedRect: NSRect(x: 17.5, y: 26.5, width: 21, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
                 NSColor(srgbRed: 0x7D / 255.0, green: 0xD3 / 255.0, blue: 0xFC / 255.0, alpha: 0.92).setFill()
                 NSBezierPath(roundedRect: NSRect(x: 17.5, y: 34.5, width: 13.5, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
+
+            case .sakuraMist:
+                // G3 Sakura Fold interior: clean sakura-rose bar + soft petal blush bar
+                NSColor(srgbRed: 0xC8 / 255.0, green: 0x46 / 255.0, blue: 0x76 / 255.0, alpha: 0.88).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 26.5, width: 21, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
+                NSColor(srgbRed: 0xF2 / 255.0, green: 0x8B / 255.0, blue: 0xB0 / 255.0, alpha: 0.92).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 34.5, width: 13.5, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
             }
 
             // 5. Fold shadow + corner flap
@@ -228,6 +240,12 @@ enum BrandIcons {
                 let foldGrad = NSGradient(colors: [
                     NSColor(srgbRed: 0xBA / 255.0, green: 0xE6 / 255.0, blue: 0xFD / 255.0, alpha: 1),
                     NSColor(srgbRed: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0, alpha: 1)
+                ])
+                foldGrad?.draw(in: fold, angle: 45)
+            case .sakuraMist:
+                let foldGrad = NSGradient(colors: [
+                    NSColor(srgbRed: 0xFF / 255.0, green: 0xDF / 255.0, blue: 0xEB / 255.0, alpha: 1),
+                    NSColor(srgbRed: 0xF2 / 255.0, green: 0x8B / 255.0, blue: 0xB0 / 255.0, alpha: 1)
                 ])
                 foldGrad?.draw(in: fold, angle: 45)
             case .appleMonochrome:

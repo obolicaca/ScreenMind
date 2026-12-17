@@ -134,7 +134,7 @@ struct SettingsModelsPaneView: View {
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(
                                         showModelPopover
-                                            ? Color(hex: palette.accentPrimaryHex)
+                                            ? palette.accentInkColor
                                             : palette.textSecondaryColor
                                     )
                                     .rotationEffect(.degrees(showModelPopover ? 180 : 0))
