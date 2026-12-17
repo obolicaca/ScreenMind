@@ -1,4 +1,5 @@
 import AppKit
+import CaptureEngine
 import RecorderEngine
 import ScreenMindCore
 import SwiftUI
@@ -12,7 +13,8 @@ enum RecordingSetupOutcome: Sendable {
 @MainActor
 final class RecordingSetupState: ObservableObject {
     @Published var aspectPreset: RecordingAspectPreset = .freeform
-    @Published var selectionAppKitRect: CGRect
+    @Published var hasSelection: Bool = false
+    @Published var selectionAppKitRect: CGRect = .zero
     @Published var activeDisplayID: CGDirectDisplayID
     @Published var activeDisplayFrame: CGRect
     @Published var activeBackingScale: CGFloat
@@ -35,15 +37,9 @@ final class RecordingSetupState: ObservableObject {
         self.activeBackingScale = backingScale
         self.framesPerSecond = settings.defaultRecordingFPS == 30 ? 30 : 60
         self.captureSystemAudio = settings.captureSystemAudioByDefault
-
-        let initialW = (displayFrame.width * 0.64).rounded()
-        let initialH = (displayFrame.height * 0.62).rounded()
-        self.selectionAppKitRect = CGRect(
-            x: (displayFrame.midX - initialW / 2.0).rounded(),
-            y: (displayFrame.midY - initialH / 2.0).rounded(),
-            width: initialW,
-            height: initialH
-        )
+        // Start unselected so the user freely drags or clicks a window, matching Capture & Pin (⇧⌘A).
+        self.hasSelection = false
+        self.selectionAppKitRect = .zero
     }
 
     var pixelDimensionsText: String {
@@ -52,12 +48,14 @@ final class RecordingSetupState: ObservableObject {
     }
 
     var currentPixelSize: CGSize {
+        guard hasSelection else { return .zero }
         if aspectPreset == .fullScreen {
             return RecordingRegionGeometry.evenPixelSize(
                 for: activeDisplayFrame.size,
                 backingScaleFactor: activeBackingScale
             )
         }
+        guard selectionAppKitRect.width >= 2, selectionAppKitRect.height >= 2 else { return .zero }
         let crop = RecordingRegionGeometry.resolveCrop(
             appKitRect: selectionAppKitRect,
             displayAppKitFrame: activeDisplayFrame,
@@ -66,13 +64,21 @@ final class RecordingSetupState: ObservableObject {
         return crop.pixelSize
     }
 
+    func clearSelection() {
+        hasSelection = false
+        aspectPreset = .freeform
+        selectionAppKitRect = .zero
+    }
+
     func applyPreset(_ preset: RecordingAspectPreset) {
         aspectPreset = preset
         if preset == .fullScreen {
+            hasSelection = true
             selectionAppKitRect = activeDisplayFrame
             return
         }
         if let ratio = preset.aspectRatio {
+            hasSelection = true
             let maxW = activeDisplayFrame.width * 0.72
             let maxH = activeDisplayFrame.height * 0.74
             var w = maxW
@@ -90,9 +96,11 @@ final class RecordingSetupState: ObservableObject {
                 height: h
             )
         } else {
-            // Freeform: if currently full screen, shrink to comfortable centered frame
-            if abs(selectionAppKitRect.width - activeDisplayFrame.width) < 4
-                && abs(selectionAppKitRect.height - activeDisplayFrame.height) < 4 {
+            // Freeform: if currently full screen or empty, shrink to comfortable centered frame
+            if !hasSelection
+                || (abs(selectionAppKitRect.width - activeDisplayFrame.width) < 4
+                    && abs(selectionAppKitRect.height - activeDisplayFrame.height) < 4) {
+                hasSelection = true
                 let w = (activeDisplayFrame.width * 0.64).rounded()
                 let h = (activeDisplayFrame.height * 0.62).rounded()
                 selectionAppKitRect = CGRect(
@@ -162,6 +170,7 @@ final class RecordingSetupOverlayController {
         self.completion = onComplete
 
         let palette = settingsStore.settings.resolvedPalette
+        let visibleWindows = Self.snapshotVisibleWindows(screens: screens)
 
         for screen in screens {
             let dID = Self.displayID(for: screen)
@@ -172,12 +181,16 @@ final class RecordingSetupOverlayController {
                 displayID: dID,
                 displayFrame: screen.frame,
                 backingScale: screen.backingScaleFactor,
-                accentColor: NSColor(Color(hex: palette.accentPrimaryHex)),
+                palette: palette,
                 language: settingsStore.settings.language,
+                windows: visibleWindows,
                 state: setupState
             )
-            canvas.onRectMutated = { [weak self] in
-                self?.refreshAllCanvasesAndToolbar()
+            canvas.onRectMutated = { [weak self] isDragging in
+                self?.refreshAllCanvasesAndToolbar(hideToolbarWhileDragging: isDragging)
+            }
+            canvas.onSelectionCleared = { [weak self] in
+                self?.refreshAllCanvasesAndToolbar(hideToolbarWhileDragging: false)
             }
             canvas.onConfirmStart = { [weak self] in
                 self?.confirmStart()
@@ -193,16 +206,19 @@ final class RecordingSetupOverlayController {
         if let activeEntry = overlayPanels.first(where: { $0.displayID == initialID }) ?? overlayPanels.first {
             activeEntry.panel.makeKeyAndOrderFront(nil)
             activeEntry.panel.makeFirstResponder(activeEntry.canvas)
+            activeEntry.canvas.refreshHoverAtCurrentMouse()
         }
         NSApp.activate(ignoringOtherApps: true)
+        NSCursor.crosshair.set()
 
-        presentToolbarPanel(state: setupState, settingsStore: settingsStore)
+        prepareToolbarPanel(state: setupState, settingsStore: settingsStore)
         installKeyboardMonitor()
-        refreshAllCanvasesAndToolbar()
+        refreshAllCanvasesAndToolbar(hideToolbarWhileDragging: false)
     }
 
     func dismiss() {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        NSCursor.arrow.set()
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
@@ -218,7 +234,7 @@ final class RecordingSetupOverlayController {
     }
 
     private func confirmStart() {
-        guard let state else { return }
+        guard let state, state.hasSelection else { return }
         let options = state.makeRecordingOptions()
         let cb = completion
         dismiss()
@@ -231,13 +247,13 @@ final class RecordingSetupOverlayController {
         cb?(.cancelled)
     }
 
-    private func presentToolbarPanel(state: RecordingSetupState, settingsStore: SettingsStore) {
+    private func prepareToolbarPanel(state: RecordingSetupState, settingsStore: SettingsStore) {
         let view = RecordingSetupToolbarView(
             state: state,
             settingsStore: settingsStore,
             onPresetChanged: { [weak self] preset in
                 state.applyPreset(preset)
-                self?.refreshAllCanvasesAndToolbar()
+                self?.refreshAllCanvasesAndToolbar(hideToolbarWhileDragging: false)
             },
             onCancel: { [weak self] in
                 self?.cancel()
@@ -264,17 +280,20 @@ final class RecordingSetupOverlayController {
         panel.hidesOnDeactivate = false
         panel.contentViewController = hosting
         toolbarPanel = panel
-
-        repositionToolbar(for: state)
-        panel.orderFrontRegardless()
+        // Keep hidden until the user finishes dragging or clicks a window / presses Space.
     }
 
-    private func refreshAllCanvasesAndToolbar() {
+    private func refreshAllCanvasesAndToolbar(hideToolbarWhileDragging: Bool) {
         for entry in overlayPanels {
             entry.canvas.needsDisplay = true
         }
-        if let state {
+        guard let state, let panel = toolbarPanel else { return }
+        if !state.hasSelection || hideToolbarWhileDragging {
+            FloatingDarkTooltipPresenter.shared.hideImmediately()
+            panel.orderOut(nil)
+        } else {
             repositionToolbar(for: state)
+            panel.orderFrontRegardless()
         }
     }
 
@@ -326,11 +345,64 @@ final class RecordingSetupOverlayController {
                 self.cancel()
                 return nil
             }
+            if event.keyCode == 49 { // Space -> quick Full Screen selection on cursor display
+                if let state = self.state, !state.hasSelection {
+                    let mouse = NSEvent.mouseLocation
+                    if let targetScreen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) {
+                        state.activeDisplayID = Self.displayID(for: targetScreen)
+                        state.activeDisplayFrame = targetScreen.frame
+                        state.activeBackingScale = targetScreen.backingScaleFactor
+                    }
+                    state.applyPreset(.fullScreen)
+                    self.refreshAllCanvasesAndToolbar(hideToolbarWhileDragging: false)
+                    return nil
+                }
+            }
             if event.keyCode == 36 || event.keyCode == 76 { // Return / Enter
+                guard let state = self.state, state.hasSelection else { return nil }
                 self.confirmStart()
                 return nil
             }
             return event
+        }
+    }
+
+    private static func snapshotVisibleWindows(screens: [NSScreen]) -> [DetectedWindowInfo] {
+        guard let primaryHeight = screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? screens.first?.frame.height else {
+            return []
+        }
+        guard let rawList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return []
+        }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        return rawList.compactMap { entry -> DetectedWindowInfo? in
+            guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  let windowID = entry[kCGWindowNumber as String] as? UInt32,
+                  let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let quartzRect = CGRect(dictionaryRepresentation: boundsDict) else {
+                return nil
+            }
+            let appKitFrame = CoordinateMapper.quartzToAppKit(quartzRect, primaryScreenHeight: primaryHeight)
+            guard appKitFrame.width >= WindowHitDetector.minimumWindowDimension,
+                  appKitFrame.height >= WindowHitDetector.minimumWindowDimension else {
+                return nil
+            }
+            let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? ""
+            let title = (entry[kCGWindowName as String] as? String) ?? ""
+            let center = CGPoint(x: appKitFrame.midX, y: appKitFrame.midY)
+            let matchedScreen = screens.first(where: { $0.frame.contains(center) }) ?? screens[0]
+            return DetectedWindowInfo(
+                id: windowID,
+                ownerName: ownerName,
+                title: title,
+                appKitFrame: appKitFrame,
+                displayID: Self.displayID(for: matchedScreen)
+            )
         }
     }
 
@@ -346,7 +418,7 @@ final class RecordingSetupOverlayController {
 private final class RecordingRegionSetupCanvas: NSView {
     private enum DragMode {
         case none
-        case creating(origin: CGPoint)
+        case creating(origin: CGPoint, didMove: Bool)
         case moving(offset: CGPoint)
         case resizing(handle: Handle)
     }
@@ -358,12 +430,19 @@ private final class RecordingRegionSetupCanvas: NSView {
     private let displayID: CGDirectDisplayID
     private let displayFrame: CGRect
     private let backingScale: CGFloat
-    private let accentColor: NSColor
+    private let palette: ThemePalette
     private let language: AppLanguage
+    private let windows: [DetectedWindowInfo]
     private let state: RecordingSetupState
 
     private var dragMode: DragMode = .none
-    var onRectMutated: (() -> Void)?
+    private var hoveredWindow: DetectedWindowInfo?
+    private var hoveredWindowLocalRect: CGRect?
+    private var draftCreatingRect: CGRect?
+    private var trackingArea: NSTrackingArea?
+
+    var onRectMutated: ((Bool) -> Void)?
+    var onSelectionCleared: (() -> Void)?
     var onConfirmStart: (() -> Void)?
     var onCancel: (() -> Void)?
 
@@ -372,15 +451,17 @@ private final class RecordingRegionSetupCanvas: NSView {
         displayID: CGDirectDisplayID,
         displayFrame: CGRect,
         backingScale: CGFloat,
-        accentColor: NSColor,
+        palette: ThemePalette,
         language: AppLanguage,
+        windows: [DetectedWindowInfo],
         state: RecordingSetupState
     ) {
         self.displayID = displayID
         self.displayFrame = displayFrame
         self.backingScale = backingScale
-        self.accentColor = accentColor
+        self.palette = palette
         self.language = language
+        self.windows = windows
         self.state = state
         super.init(frame: frame)
         wantsLayer = true
@@ -392,12 +473,44 @@ private final class RecordingRegionSetupCanvas: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    func refreshHoverAtCurrentMouse() {
+        guard !state.hasSelection else {
+            hoveredWindow = nil
+            hoveredWindowLocalRect = nil
+            return
+        }
+        let global = NSEvent.mouseLocation
+        guard displayFrame.contains(global) else {
+            hoveredWindow = nil
+            hoveredWindowLocalRect = nil
+            needsDisplay = true
+            return
+        }
+        updateWindowHover(atGlobalPoint: global)
+        needsDisplay = true
+    }
+
     private var isActiveDisplay: Bool {
         state.activeDisplayID == displayID
     }
 
     private var localSelectionRect: CGRect {
-        guard isActiveDisplay else { return .zero }
+        guard isActiveDisplay, state.hasSelection else { return .zero }
         let global = state.selectionAppKitRect
         return CGRect(
             x: global.origin.x - displayFrame.origin.x,
@@ -412,8 +525,39 @@ private final class RecordingRegionSetupCanvas: NSView {
         ctx.saveGState()
 
         // Dim scrim outside selection
-        ctx.setFillColor(NSColor.black.withAlphaComponent(0.36).cgColor)
+        ctx.setFillColor(NSColor.black.withAlphaComponent(state.hasSelection || draftCreatingRect != nil ? 0.40 : 0.34).cgColor)
         ctx.fill(bounds)
+
+        // 1. Live drag creation preview before mouseUp
+        if let draft = draftCreatingRect?.intersection(bounds), draft.width >= 4, draft.height >= 4 {
+            ctx.clear(draft)
+            drawActiveSelectionChrome(rect: draft, showHandlesAndGuides: false)
+            let pxSize = RecordingRegionGeometry.evenPixelSize(for: draft.size, backingScaleFactor: backingScale)
+            drawResolutionBadge(text: "\(Int(pxSize.width)) × \(Int(pxSize.height)) px", selectionRect: draft)
+            ctx.restoreGState()
+            return
+        }
+
+        // 2. Unselected phase: smart window snap preview + minimal top instruction pill (identical to Capture & Pin)
+        if !state.hasSelection {
+            if let snapRect = hoveredWindowLocalRect?.intersection(bounds), snapRect.width >= 8, snapRect.height >= 8 {
+                ctx.clear(snapRect)
+                drawSnapPreviewFrame(rect: snapRect, in: ctx)
+                if let win = hoveredWindow {
+                    let title = win.title.isEmpty ? win.ownerName : "\(win.ownerName) · \(win.title)"
+                    let pxSize = RecordingRegionGeometry.evenPixelSize(for: snapRect.size, backingScaleFactor: backingScale)
+                    let label = title.isEmpty
+                        ? "\(Int(pxSize.width)) × \(Int(pxSize.height)) px"
+                        : "\(Int(pxSize.width)) × \(Int(pxSize.height)) · \(title)"
+                    drawResolutionBadge(text: label, selectionRect: snapRect)
+                }
+            }
+            if displayFrame.contains(NSEvent.mouseLocation) || isActiveDisplay {
+                drawTopHintPill()
+            }
+            ctx.restoreGState()
+            return
+        }
 
         guard isActiveDisplay else {
             ctx.restoreGState()
@@ -426,18 +570,43 @@ private final class RecordingRegionSetupCanvas: NSView {
             return
         }
 
-        // Clear cutout so target area stays crisp & un-dimmed
+        // 3. Selected phase: crisp cutout, red recording border, guides & 8 handles
         ctx.clear(rect)
+        drawActiveSelectionChrome(
+            rect: rect,
+            showHandlesAndGuides: state.aspectPreset != .fullScreen && rect.width > 120 && rect.height > 90
+        )
 
-        // Vivid recording selection border
+        let fullPrefix = L10n.text("全屏 · ", "Full Screen · ", language: language)
+        let badgeText = state.aspectPreset == .fullScreen
+            ? "\(fullPrefix)\(state.pixelDimensionsText) px"
+            : "\(state.pixelDimensionsText) px"
+        drawResolutionBadge(text: badgeText, selectionRect: rect)
+
+        ctx.restoreGState()
+    }
+
+    private func drawSnapPreviewFrame(rect: CGRect, in ctx: CGContext) {
+        let inset = rect.insetBy(dx: 1, dy: 1)
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.35).cgColor)
+        ctx.setLineWidth(3.0)
+        ctx.stroke(inset)
+        ctx.setStrokeColor(NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 0.95).cgColor)
+        ctx.setLineWidth(2.0)
+        ctx.setLineDash(phase: 0, lengths: [6, 3])
+        ctx.stroke(inset)
+        ctx.restoreGState()
+    }
+
+    private func drawActiveSelectionChrome(rect: CGRect, showHandlesAndGuides: Bool) {
         let borderRect = rect.insetBy(dx: 1, dy: 1)
         let borderPath = NSBezierPath(rect: borderRect)
         borderPath.lineWidth = 2.0
         NSColor(calibratedRed: 0.94, green: 0.27, blue: 0.27, alpha: 0.95).setStroke()
         borderPath.stroke()
 
-        // Rule-of-thirds subtle inner guides when not full screen
-        if state.aspectPreset != .fullScreen && rect.width > 120 && rect.height > 90 {
+        if showHandlesAndGuides {
             let guideColor = NSColor.white.withAlphaComponent(0.22)
             guideColor.setStroke()
             let guides = NSBezierPath()
@@ -452,7 +621,6 @@ private final class RecordingRegionSetupCanvas: NSView {
             }
             guides.stroke()
 
-            // 8 resize handles
             for handle in Handle.allCases {
                 let center = handlePoint(handle, in: rect)
                 let dot = NSRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
@@ -464,27 +632,48 @@ private final class RecordingRegionSetupCanvas: NSView {
                 path.stroke()
             }
         }
+    }
 
-        // Resolution badge at top-left of selection
-        let fullPrefix = L10n.text("全屏 · ", "Full Screen · ", language: language)
-        let badgeText = state.aspectPreset == .fullScreen
-            ? "\(fullPrefix)\(state.pixelDimensionsText) px"
-            : "\(state.pixelDimensionsText) px"
-        drawResolutionBadge(text: badgeText, selectionRect: rect)
+    private func drawTopHintPill() {
+        let text = L10n.text(
+            "拖拽框选录制区域 · 单击选中窗口 · 空格全屏 · Esc 取消",
+            "Drag to select area · Click window · Space for Full Screen · Esc to cancel",
+            language: language
+        )
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .foregroundColor: NSColor(hex: palette.tooltipForegroundHex)
+        ]
+        let nsStr = text as NSString
+        let textSize = nsStr.size(withAttributes: attrs)
+        let padH: CGFloat = 14
+        let padV: CGFloat = 7
+        let w = min(bounds.width - 32, textSize.width + padH * 2)
+        let h = textSize.height + padV * 2
+        let x = ((bounds.width - w) / 2.0).rounded()
+        let y = (bounds.maxY - h - 42).rounded()
 
-        ctx.restoreGState()
+        let pillRect = NSRect(x: x, y: y, width: w.rounded(), height: h.rounded())
+        let bgPath = NSBezierPath(roundedRect: pillRect, xRadius: h / 2.0, yRadius: h / 2.0)
+        NSColor(hex: palette.tooltipBackgroundHex, alpha: 0.88).setFill()
+        bgPath.fill()
+        NSColor(hex: palette.tooltipForegroundHex, alpha: 0.18).setStroke()
+        bgPath.lineWidth = 0.8
+        bgPath.stroke()
+
+        nsStr.draw(at: NSPoint(x: pillRect.minX + padH, y: pillRect.minY + padV), withAttributes: attrs)
     }
 
     private func drawResolutionBadge(text: String, selectionRect: CGRect) {
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold),
-            .foregroundColor: NSColor.white
+            .foregroundColor: NSColor(hex: palette.tooltipForegroundHex)
         ]
         let nsStr = text as NSString
         let textSize = nsStr.size(withAttributes: attrs)
         let padH: CGFloat = 9
         let padV: CGFloat = 4
-        let badgeW = textSize.width + padH * 2
+        let badgeW = min(bounds.width - 20, textSize.width + padH * 2)
         let badgeH = textSize.height + padV * 2
 
         let bx = min(max(selectionRect.minX, 10), bounds.maxX - badgeW - 10)
@@ -495,23 +684,103 @@ private final class RecordingRegionSetupCanvas: NSView {
 
         let badgeRect = NSRect(x: bx.rounded(), y: by.rounded(), width: badgeW.rounded(), height: badgeH.rounded())
         let bgPath = NSBezierPath(roundedRect: badgeRect, xRadius: 6, yRadius: 6)
-        NSColor(calibratedWhite: 0.10, alpha: 0.88).setFill()
+        NSColor(hex: palette.tooltipBackgroundHex, alpha: 0.88).setFill()
         bgPath.fill()
+        NSColor(hex: palette.tooltipForegroundHex, alpha: 0.16).setStroke()
+        bgPath.lineWidth = 0.8
+        bgPath.stroke()
 
-        nsStr.draw(at: NSPoint(x: badgeRect.minX + padH, y: badgeRect.minY + padV), withAttributes: attrs)
+        nsStr.draw(
+            in: NSRect(x: badgeRect.minX + padH, y: badgeRect.minY + padV, width: badgeW - padH * 2, height: textSize.height),
+            withAttributes: attrs
+        )
+    }
+
+    private func updateWindowHover(atGlobalPoint globalPoint: CGPoint) {
+        hoveredWindow = WindowHitDetector.hitTest(
+            globalPoint: globalPoint,
+            windowsFrontToBack: windows,
+            displayFrame: displayFrame
+        )
+        if let win = hoveredWindow {
+            hoveredWindowLocalRect = CoordinateMapper.globalToDisplayLocal(win.appKitFrame, displayAppKitFrame: displayFrame)
+        } else {
+            hoveredWindowLocalRect = nil
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if !state.hasSelection {
+            hoveredWindow = nil
+            hoveredWindowLocalRect = nil
+            needsDisplay = true
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+
+        if !state.hasSelection {
+            NSCursor.crosshair.set()
+            updateWindowHover(atGlobalPoint: NSEvent.mouseLocation)
+            needsDisplay = true
+            return
+        }
+
+        if isActiveDisplay && state.aspectPreset != .fullScreen {
+            let rect = localSelectionRect
+            for handle in Handle.allCases {
+                let hp = handlePoint(handle, in: rect)
+                if hypot(pt.x - hp.x, pt.y - hp.y) <= 10 {
+                    cursor(for: handle).set()
+                    return
+                }
+            }
+            if rect.contains(pt) {
+                NSCursor.openHand.set()
+                return
+            }
+        }
+        NSCursor.crosshair.set()
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if state.hasSelection {
+            state.clearSelection()
+            draftCreatingRect = nil
+            dragMode = .none
+            NSCursor.crosshair.set()
+            updateWindowHover(atGlobalPoint: NSEvent.mouseLocation)
+            onSelectionCleared?()
+        } else {
+            onCancel?()
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
+        window?.makeKeyAndOrderFront(nil)
+        window?.makeFirstResponder(self)
         let pt = convert(event.locationInWindow, from: nil)
 
-        // Switching displays by clicking another screen
+        // When unselected: start drag-to-select (or single-click snap to hovered window on mouseUp)
+        if !state.hasSelection {
+            state.activeDisplayID = displayID
+            state.activeDisplayFrame = displayFrame
+            state.activeBackingScale = backingScale
+            dragMode = .creating(origin: pt, didMove: false)
+            draftCreatingRect = nil
+            needsDisplay = true
+            return
+        }
+
+        // Switching displays by clicking another screen while selected
         if !isActiveDisplay {
             state.activeDisplayID = displayID
             state.activeDisplayFrame = displayFrame
             state.activeBackingScale = backingScale
             if state.aspectPreset == .fullScreen {
                 state.selectionAppKitRect = displayFrame
-                onRectMutated?()
+                onRectMutated?(false)
                 return
             }
         }
@@ -522,20 +791,25 @@ private final class RecordingRegionSetupCanvas: NSView {
                 let hp = handlePoint(handle, in: rect)
                 if hypot(pt.x - hp.x, pt.y - hp.y) <= 10 {
                     dragMode = .resizing(handle: handle)
+                    onRectMutated?(true)
                     return
                 }
             }
             if rect.contains(pt) {
+                NSCursor.closedHand.set()
                 dragMode = .moving(offset: CGPoint(x: pt.x - rect.origin.x, y: pt.y - rect.origin.y))
+                onRectMutated?(true)
                 return
             }
         }
 
-        // Start creating a fresh custom selection
+        // Dragging outside existing selection starts a fresh freeform selection
         if state.aspectPreset == .fullScreen {
             state.aspectPreset = .freeform
         }
-        dragMode = .creating(origin: pt)
+        dragMode = .creating(origin: pt, didMove: false)
+        draftCreatingRect = nil
+        onRectMutated?(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -545,22 +819,29 @@ private final class RecordingRegionSetupCanvas: NSView {
         case .none:
             return
 
-        case let .creating(origin):
-            let w = abs(pt.x - origin.x)
-            var h = abs(pt.y - origin.y)
+        case let .creating(origin, _):
+            let dx = abs(pt.x - origin.x)
+            let dy = abs(pt.y - origin.y)
+            guard dx >= 4 || dy >= 4 else { return }
+            dragMode = .creating(origin: origin, didMove: true)
+            let w = dx
+            var h = dy
             if let ratio = state.aspectPreset.aspectRatio {
-                h = max(24, w / ratio)
+                h = max(12, w / ratio)
             }
             let x = pt.x >= origin.x ? origin.x : origin.x - w
             let y = pt.y >= origin.y ? origin.y : origin.y - h
-            let local = clampLocalRect(CGRect(x: x, y: y, width: max(32, w), height: max(32, h)))
-            applyLocalRect(local)
+            let rawLocal = CGRect(x: x, y: y, width: w, height: h).intersection(bounds)
+            draftCreatingRect = rawLocal
+            hoveredWindow = nil
+            hoveredWindowLocalRect = nil
+            needsDisplay = true
 
         case let .moving(offset):
             let current = localSelectionRect
             let nx = min(max(0, pt.x - offset.x), bounds.width - current.width)
             let ny = min(max(0, pt.y - offset.y), bounds.height - current.height)
-            applyLocalRect(CGRect(x: nx.rounded(), y: ny.rounded(), width: current.width, height: current.height))
+            applyLocalRect(CGRect(x: nx.rounded(), y: ny.rounded(), width: current.width, height: current.height), isDragging: true)
 
         case let .resizing(handle):
             var r = localSelectionRect
@@ -598,25 +879,61 @@ private final class RecordingRegionSetupCanvas: NSView {
                     r.size.height = max(minSide, (r.size.width / ratio).rounded())
                 }
             }
-            applyLocalRect(clampLocalRect(r))
+            applyLocalRect(clampLocalRect(r), isDragging: true)
         }
     }
 
     override func mouseUp(with event: NSEvent) {
+        let mode = dragMode
         dragMode = .none
+
+        switch mode {
+        case let .creating(_, didMove):
+            if didMove, let draft = draftCreatingRect, draft.width >= 16, draft.height >= 16 {
+                draftCreatingRect = nil
+                applyLocalRect(clampLocalRect(draft), isDragging: false)
+            } else {
+                draftCreatingRect = nil
+                if !state.hasSelection, let snap = hoveredWindowLocalRect, snap.width >= 24, snap.height >= 24 {
+                    applyLocalRect(clampLocalRect(snap), isDragging: false)
+                } else {
+                    onRectMutated?(false)
+                }
+            }
+
+        case .moving, .resizing:
+            if state.hasSelection {
+                NSCursor.openHand.set()
+            }
+            onRectMutated?(false)
+
+        case .none:
+            break
+        }
     }
 
-    private func applyLocalRect(_ local: CGRect) {
+    private func applyLocalRect(_ local: CGRect, isDragging: Bool) {
         state.activeDisplayID = displayID
         state.activeDisplayFrame = displayFrame
         state.activeBackingScale = backingScale
+        state.hasSelection = true
         state.selectionAppKitRect = CGRect(
             x: (displayFrame.origin.x + local.origin.x).rounded(),
             y: (displayFrame.origin.y + local.origin.y).rounded(),
             width: max(80, local.width.rounded()),
             height: max(60, local.height.rounded())
         )
-        onRectMutated?()
+        hoveredWindow = nil
+        hoveredWindowLocalRect = nil
+        onRectMutated?(isDragging)
+    }
+
+    private func cursor(for handle: Handle) -> NSCursor {
+        switch handle {
+        case .left, .right: .resizeLeftRight
+        case .top, .bottom: .resizeUpDown
+        case .topLeft, .topRight, .bottomLeft, .bottomRight: .crosshair
+        }
     }
 
     private func clampedPoint(_ p: CGPoint) -> CGPoint {
