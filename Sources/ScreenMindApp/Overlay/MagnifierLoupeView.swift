@@ -18,6 +18,9 @@ final class MagnifierLoupeView: NSView {
     var palette: ThemePalette = AppTheme.appleMonochrome.palette {
         didSet { needsDisplay = true }
     }
+    var language: AppLanguage = .zhHans {
+        didSet { needsDisplay = true }
+    }
 
     override var isFlipped: Bool { true }
 
@@ -37,14 +40,17 @@ final class MagnifierLoupeView: NSView {
         let cardCorner: CGFloat = 10
         let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cardCorner, cornerHeight: cardCorner, transform: nil)
 
-        // 1. Clean frosted-white card with subtle soft elevation
+        // 1. Theme-adaptive loupe card with subtle soft elevation
         ctx.saveGState()
         ctx.setShadow(
             offset: CGSize(width: 0, height: -3),
             blur: 10,
-            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.16)
+            color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: palette.isDarkSurface ? 0.32 : 0.16)
         )
-        ctx.setFillColor(CGColor(srgbRed: 0.99, green: 0.99, blue: 0.995, alpha: 0.97))
+        let cardFill = palette.isDarkSurface
+            ? NSColor(hex: palette.chromeTintHex, alpha: 0.94).cgColor
+            : CGColor(srgbRed: 0.99, green: 0.99, blue: 0.995, alpha: 0.97)
+        ctx.setFillColor(cardFill)
         ctx.addPath(cardPath)
         ctx.fillPath()
         ctx.restoreGState()
@@ -115,30 +121,34 @@ final class MagnifierLoupeView: NSView {
         ctx.stroke(centerCell)
         ctx.restoreGState()
 
-        // Horizontal divider between pixel viewport and white metadata footer
-        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08))
+        // Horizontal divider between pixel viewport and metadata footer
+        ctx.setStrokeColor(palette.isDarkSurface ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16) : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08))
         ctx.setLineWidth(1)
         let divY = gridRect.maxY + 0.5
         ctx.move(to: CGPoint(x: cardRect.minX, y: divY))
         ctx.addLine(to: CGPoint(x: cardRect.maxX, y: divY))
         ctx.strokePath()
 
-        // 3. Clean 3-row light metadata footer (matching prototype Image 2)
+        // 3. Clean 3-row metadata footer
         let center = patch.centerColor
         let leftX = cardRect.minX + 10
         let rightEdge = cardRect.maxX - 10
 
+        let keyColor = palette.isDarkSurface ? NSColor(hex: palette.textSecondaryHex, alpha: 0.85) : NSColor(calibratedWhite: 0.44, alpha: 1.0)
+        let valueColor = palette.isDarkSurface ? NSColor(hex: palette.textPrimaryHex, alpha: 1.0) : NSColor(calibratedWhite: 0.12, alpha: 1.0)
+        let hintColor = palette.isDarkSurface ? NSColor(hex: palette.textTertiaryHex, alpha: 0.82) : NSColor(calibratedWhite: 0.54, alpha: 1.0)
+
         let keyAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 10.0, weight: .regular),
-            .foregroundColor: NSColor(calibratedWhite: 0.44, alpha: 1.0)
+            .foregroundColor: keyColor
         ]
         let valueAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: 10.2, weight: .semibold),
-            .foregroundColor: NSColor(calibratedWhite: 0.12, alpha: 1.0)
+            .foregroundColor: valueColor
         ]
         let hintAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 9.2, weight: .regular),
-            .foregroundColor: NSColor(calibratedWhite: 0.54, alpha: 1.0)
+            .foregroundColor: hintColor
         ]
 
         // Row 1: POS  |  351, 34
@@ -189,12 +199,13 @@ final class MagnifierLoupeView: NSView {
 
         // Row 3: Centered subtle footer hint
         let row3Y = gridRect.maxY + 46
-        let hintStr = NSAttributedString(string: "按 C 复制色值 · Tab 切格式", attributes: hintAttrs)
+        let hintText = L10n.text("按 C 复制色值 · Tab 切格式", "C to copy · Tab to toggle", language: language)
+        let hintStr = NSAttributedString(string: hintText, attributes: hintAttrs)
         let hintSize = hintStr.size()
         hintStr.draw(at: CGPoint(x: cardRect.midX - hintSize.width / 2.0, y: row3Y))
 
         // Outer crisp 1px border around entire card
-        ctx.setStrokeColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
+        ctx.setStrokeColor(palette.isDarkSurface ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.34) : CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14))
         ctx.setLineWidth(1)
         ctx.addPath(cardPath)
         ctx.strokePath()

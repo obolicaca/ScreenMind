@@ -19,6 +19,7 @@ struct SuperClipboardRowView: View {
     let sourceAppIcon: NSImage?
     let thumbnail: NSImage?
     let palette: ThemePalette
+    var language: AppLanguage = .zhHans
 
     let onSingleClick: (Bool) -> Void
     let onDoubleClick: () -> Void
@@ -43,12 +44,17 @@ struct SuperClipboardRowView: View {
                     Image(systemName: isChecked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 12.5))
                         .foregroundStyle(
-                            isChecked ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textSecondaryHex)
+                            isChecked ? Color(hex: palette.accentPrimaryHex) : palette.textSecondaryColor
                         )
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)
-                .darkTooltip(isChecked ? "取消勾选" : "勾选用于批量清理或多选送入 AI", edge: .top)
+                .darkTooltip(
+                    isChecked
+                        ? L10n.text("取消勾选", "Deselect item", language: language)
+                        : L10n.text("勾选用于批量清理或多选送入 AI", "Select for batch delete or Send to AI", language: language),
+                    edge: .top
+                )
             }
 
             // Main interactive body: cleanly owns single-click and double-click without colliding with Checkbox / Pin buttons
@@ -67,7 +73,7 @@ struct SuperClipboardRowView: View {
 
                         if isImage {
                             if didMatchOCR {
-                                ocrBadge(text: "OCR 命中", highlighted: true)
+                                ocrBadge(text: L10n.text("OCR 命中", "OCR Match", language: language), highlighted: true)
                             } else if !(record.ocrText?.isEmpty ?? true) {
                                 ocrBadge(text: "OCR", highlighted: false)
                             }
@@ -75,23 +81,28 @@ struct SuperClipboardRowView: View {
                     }
 
                     HStack(spacing: 5) {
-                        Text(record.sourceAppName.isEmpty ? "系统" : record.sourceAppName)
+                        Text(record.sourceAppName.isEmpty ? L10n.text("系统", "System", language: language) : record.sourceAppName)
                             .font(.system(size: 10.4, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         if !record.metaSummary.isEmpty {
                             Text("· \(record.metaSummary)")
                                 .font(.system(size: 10.2, design: .monospaced))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.85))
+                                .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
                                 .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt))")
+                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt, language: language))")
                             .font(.system(size: 10.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         if record.copyCount > 1 {
                             Text("×\(record.copyCount)")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                     }
                 }
@@ -111,7 +122,7 @@ struct SuperClipboardRowView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9.5, weight: .bold))
-                    Text("已复制")
+                    Text(L10n.text("已复制", "Copied", language: language))
                         .font(.system(size: 10.5, weight: .semibold))
                 }
                 .foregroundStyle(Color(hex: palette.statusSuccessHex))
@@ -128,22 +139,29 @@ struct SuperClipboardRowView: View {
                                 .foregroundStyle(
                                     record.isPinned
                                         ? Color(hex: palette.accentPrimaryHex)
-                                        : Color(hex: palette.textSecondaryHex).opacity(0.75)
+                                        : palette.textSecondaryColor.opacity(0.75)
                                 )
                                 .frame(width: 20, height: 20)
                         }
                         .buttonStyle(.plain)
-                        .darkTooltip(record.isPinned ? "取消置顶收藏" : "置顶收藏（免受自动清理）", edge: .top)
+                        .darkTooltip(
+                            record.isPinned
+                                ? L10n.text("取消置顶收藏", "Unpin item", language: language)
+                                : L10n.text("置顶收藏（免受自动清理）", "Pin item (exempt from auto-cleanup)", language: language),
+                            edge: .top
+                        )
                     }
 
                     if let shortcutLabel {
                         Text(shortcutLabel)
                             .font(.system(size: 10, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.8))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(0.85))
+                            .lineLimit(1)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(Color(hex: palette.bgCanvasHex))
+                            .background(palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
@@ -155,32 +173,41 @@ struct SuperClipboardRowView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .stroke(
-                    isSelected ? Color(hex: palette.accentPrimaryHex).opacity(0.55) : Color.black.opacity(isHovered ? 0.08 : 0.04),
-                    lineWidth: isSelected ? 1.2 : 0.8
+                    isSelected
+                        ? palette.accentPrimaryColor.opacity(0.60)
+                        : (isHovered ? palette.cardBorderColor : palette.subtleBorderColor),
+                    lineWidth: isSelected ? 1.2 : 0.85
                 )
         )
         .onHover { hovering in
             isHovered = hovering
         }
         .contextMenu {
-            Button("复制到剪贴板") { onCopy() }
-            Button("复制纯文本") { onCopyPlainText() }
-            Button("直接粘贴至前一个应用 (↵)") { onPaste() }
+            Button(L10n.text("复制到剪贴板", "Copy to Clipboard", language: language)) { onCopy() }
+            Button(L10n.text("复制纯文本", "Copy as Plain Text", language: language)) { onCopyPlainText() }
+            Button(L10n.text("直接粘贴至前一个应用 (↵)", "Paste into Previous App (↵)", language: language)) { onPaste() }
             Divider()
-            Button(record.isPinned ? "取消置顶收藏" : "置顶收藏") { onTogglePin() }
+            Button(
+                record.isPinned
+                    ? L10n.text("取消置顶收藏", "Unpin Item", language: language)
+                    : L10n.text("置顶收藏", "Pin Item", language: language)
+            ) { onTogglePin() }
             if isImage {
-                Button("贴图置顶到桌面 (Pin)") { onPinImage() }
+                Button(L10n.text("贴图置顶到桌面 (Pin)", "Pin Image to Desktop", language: language)) { onPinImage() }
             }
-            Button("送入双栏 OCR / 翻译") { onOCRorTranslate() }
-            Button("送入双栏 AI 问答") { onSendToAI() }
+            Button(L10n.text("送入双栏 OCR / 翻译", "Send to OCR / Translate", language: language)) { onOCRorTranslate() }
+            Button(L10n.text("送入双栏 AI 问答", "Send to AI Chat", language: language)) { onSendToAI() }
             Divider()
-            Button("删除此条记录", role: .destructive) { onDelete() }
+            Button(L10n.text("删除此条记录", "Delete Entry", language: language), role: .destructive) { onDelete() }
         }
     }
 
     private var rowBackgroundColor: Color {
         if isSelected {
-            return Color(hex: palette.accentSoftHex).opacity(0.75)
+            return palette.accentSoftColor
+        }
+        if palette.isGlass {
+            return isHovered ? palette.cardHoverColor : palette.cardSurfaceColor
         }
         return isHovered ? Color(hex: palette.bgWindowHex) : Color(hex: palette.bgWindowHex).opacity(0.72)
     }
@@ -196,9 +223,9 @@ struct SuperClipboardRowView: View {
             } else {
                 Image(systemName: record.contentKind.symbolName)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .frame(width: 20, height: 20)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
             }
         }
@@ -214,16 +241,16 @@ struct SuperClipboardRowView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(Color.black.opacity(0.10), lineWidth: 0.7)
+                            .stroke(palette.cardBorderColor, lineWidth: 0.7)
                     )
             } else {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(Color(hex: palette.bgCanvasHex))
+                    .fill(palette.controlFillColor)
                     .frame(width: 44, height: 28)
                     .overlay(
                         Image(systemName: "photo")
                             .font(.system(size: 11))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.6))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(0.6))
                     )
             }
         }
@@ -235,12 +262,12 @@ struct SuperClipboardRowView: View {
                 if let ocr = record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines), !ocr.isEmpty {
                     return ocr.replacingOccurrences(of: "\n", with: " ")
                 }
-                return "图片截图 · \(record.metaSummary)"
+                return L10n.text("图片截图 · \(record.metaSummary)", "Screenshot · \(record.metaSummary)", language: language)
             }
             let raw = (record.textContent ?? record.ocrText ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\n", with: " ")
-            return raw.isEmpty ? "（空内容）" : raw
+            return raw.isEmpty ? L10n.text("（空内容）", "(Empty)", language: language) : raw
         }()
 
         let font: Font = record.contentKind == .code
@@ -255,10 +282,10 @@ struct SuperClipboardRowView: View {
     private func ocrBadge(text: String, highlighted: Bool) -> some View {
         Text(text)
             .font(.system(size: 9.2, weight: .semibold))
-            .foregroundStyle(highlighted ? .white : Color(hex: palette.accentPrimaryHex))
+            .foregroundStyle(highlighted ? palette.accentForegroundColor : palette.accentPrimaryColor)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(highlighted ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.accentSoftHex))
+            .background(highlighted ? palette.accentPrimaryColor : palette.accentSoftColor)
             .clipShape(Capsule())
     }
 }

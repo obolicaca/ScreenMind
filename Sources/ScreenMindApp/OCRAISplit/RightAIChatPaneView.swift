@@ -18,11 +18,15 @@ struct RightAIChatPaneView: View {
     @State private var showClipboardPopover = false
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var language: AppLanguage {
         settingsStore.settings.language
+    }
+
+    private func t(_ zh: String, _ en: String) -> String {
+        L10n.text(zh, en, language: language)
     }
 
     var body: some View {
@@ -35,7 +39,7 @@ struct RightAIChatPaneView: View {
         .padding(.bottom, 12)
         .padding(.leading, 8)
         .padding(.trailing, 12)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
         .onDisappear {
             viewModel.voiceSession.cancel()
         }
@@ -50,7 +54,7 @@ struct RightAIChatPaneView: View {
             item: $viewModel.pendingApproval,
             onDismiss: { viewModel.cancelPendingApproval() }
         ) { approval in
-            MCPWriteApprovalSheet(approval: approval, palette: palette)
+            MCPWriteApprovalSheet(approval: approval, palette: palette, language: language)
         }
     }
 
@@ -67,8 +71,8 @@ struct RightAIChatPaneView: View {
                     toolbarIconButton(
                         symbol: "globe",
                         tooltip: viewModel.webSearchEnabled
-                            ? "AI 联网融合搜索：已开启（\(viewModel.webSearchBackend.displayName)）"
-                            : "AI 联网融合搜索（点击配置与开关）",
+                            ? t("AI 联网融合搜索：已开启（\(viewModel.webSearchBackend.localizedDisplayName(for: language))）", "AI Web Search: On (\(viewModel.webSearchBackend.localizedDisplayName(for: language)))")
+                            : t("AI 联网融合搜索（点击配置与开关）", "AI Web Search (Click to Toggle & Configure)"),
                         active: viewModel.webSearchEnabled
                     ) {
                         showWebSearchPopover.toggle()
@@ -82,11 +86,12 @@ struct RightAIChatPaneView: View {
                     toolbarDivider
 
                     ForEach(viewModel.quickPrompts.prefix(4)) { prompt in
+                        let promptTitle = prompt.localizedDisplayName(for: language)
                         toolbarIconButton(
                             symbol: prompt.icon,
                             tooltip: viewModel.isStreamingChat
-                                ? "快捷指令：\(prompt.name)（点击加入排队）"
-                                : "快捷指令：\(prompt.name)",
+                                ? t("快捷指令：\(promptTitle)（点击加入排队）", "Quick Prompt: \(promptTitle) (Queue)")
+                                : t("快捷指令：\(promptTitle)", "Quick Prompt: \(promptTitle)"),
                             active: false
                         ) {
                             viewModel.sendQuickPrompt(prompt)
@@ -95,13 +100,13 @@ struct RightAIChatPaneView: View {
 
                     toolbarIconButton(
                         symbol: "plus.circle",
-                        tooltip: "管理自定义快捷指令",
+                        tooltip: t("管理自定义快捷指令", "Manage Quick Prompts"),
                         active: showPromptManagerPopover
                     ) {
                         showPromptManagerPopover.toggle()
                     }
                     .popover(isPresented: $showPromptManagerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                        RightAIChatPromptManagerPopover(viewModel: viewModel, palette: palette)
+                        RightAIChatPromptManagerPopover(viewModel: viewModel, palette: palette, language: language)
                     }
                 }
                 .padding(.vertical, 2)
@@ -112,74 +117,84 @@ struct RightAIChatPaneView: View {
             HStack(spacing: 2) {
                 toolbarIconButton(
                     symbol: "clock.arrow.circlepath",
-                    tooltip: "历史 AI 会话（SQLite 本地持久化）",
+                    tooltip: L10n.text("历史 AI 会话（SQLite 本地持久化）", "Conversation History", language: language),
                     active: showHistoryPopover
                 ) {
                     showHistoryPopover.toggle()
                 }
                 .popover(isPresented: $showHistoryPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    RightAIChatHistoryPopover(viewModel: viewModel, palette: palette) {
+                    RightAIChatHistoryPopover(viewModel: viewModel, palette: palette, language: language) {
                         showHistoryPopover = false
                     }
                 }
 
-                toolbarIconButton(symbol: "doc.on.doc", tooltip: "复制最新回答", active: false) {
+                toolbarIconButton(symbol: "doc.on.doc", tooltip: t("复制最新回答", "Copy Latest Reply"), active: false) {
                     viewModel.copyLatestAssistantReply()
                 }
 
-                toolbarIconButton(symbol: "arrow.clockwise", tooltip: "重新生成最新回答", active: false) {
+                toolbarIconButton(
+                    symbol: "arrow.clockwise",
+                    tooltip: t("重新生成最新回答", "Regenerate Latest Reply"),
+                    active: false,
+                    disabled: viewModel.isStreamingChat || viewModel.messages.isEmpty
+                ) {
                     viewModel.regenerateLastReply()
                 }
-                .disabled(viewModel.isStreamingChat || viewModel.messages.isEmpty)
 
-                toolbarIconButton(symbol: "trash", tooltip: "清空当前对话", active: false) {
+                toolbarIconButton(
+                    symbol: "trash",
+                    tooltip: t("清空当前对话", "Clear Conversation"),
+                    active: false,
+                    disabled: viewModel.messages.isEmpty
+                ) {
                     viewModel.clearConversation()
                 }
-                .disabled(viewModel.messages.isEmpty)
             }
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
     private var mcpToolbarButton: some View {
-        Button {
-            Task { await viewModel.refreshMCPServers() }
-            showMCPPopover.toggle()
-        } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 12.2, weight: !viewModel.mcpEnabledServers.isEmpty ? .semibold : .regular))
-                    .foregroundStyle(
-                        !viewModel.mcpEnabledServers.isEmpty
-                            ? Color(hex: palette.accentPrimaryHex)
-                            : Color(hex: palette.textPrimaryHex).opacity(0.84)
-                    )
-                    .frame(width: 24, height: 24)
-                    .background(!viewModel.mcpEnabledServers.isEmpty ? Color(hex: palette.accentSoftHex) : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+        ZStack(alignment: .topTrailing) {
+            ThemedToolbarIconButton(
+                symbol: "point.3.connected.trianglepath.dotted",
+                palette: palette,
+                isActive: !viewModel.mcpEnabledServers.isEmpty,
+                size: 24,
+                iconFontSize: 12.2
+            ) {
+                Task { await viewModel.refreshMCPServers() }
+                showMCPPopover.toggle()
+            }
 
-                if !viewModel.mcpEnabledServers.isEmpty {
-                    Text("\(viewModel.mcpEnabledServers.count)")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3)
-                        .background(Color(hex: palette.accentPrimaryHex))
-                        .clipShape(Capsule())
-                        .offset(x: 3, y: -2)
-                }
+            if !viewModel.mcpEnabledServers.isEmpty {
+                Text("\(viewModel.mcpEnabledServers.count)")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(palette.accentForegroundColor)
+                    .padding(.horizontal, 3)
+                    .background(palette.accentPrimaryColor)
+                    .clipShape(Capsule())
+                    .offset(x: 3, y: -2)
+                    .allowsHitTesting(false)
             }
         }
-        .buttonStyle(.plain)
-        .darkTooltip("MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）", edge: .bottom)
+        .darkTooltip(
+            L10n.text(
+                "MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）",
+                "MCP Tools (\(viewModel.mcpEnabledServers.count) enabled)",
+                language: language
+            ),
+            edge: .bottom
+        )
         .popover(isPresented: $showMCPPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-            RightAIChatMCPPopover(viewModel: viewModel, palette: palette) {
+            RightAIChatMCPPopover(viewModel: viewModel, palette: palette, language: language) {
                 showMCPPopover = false
             }
         }
@@ -214,8 +229,8 @@ struct RightAIChatPaneView: View {
                         .font(.system(size: 8.5, weight: .semibold))
                         .foregroundStyle(
                             showModelPopover
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
+                                ? palette.accentPrimaryColor
+                                : palette.textSecondaryColor
                         )
                         .rotationEffect(.degrees(showModelPopover ? 180 : 0))
                         .animation(.easeInOut(duration: 0.16), value: showModelPopover)
@@ -226,16 +241,16 @@ struct RightAIChatPaneView: View {
             .frame(maxWidth: 162, alignment: .leading)
             .background(
                 showModelPopover
-                    ? Color(hex: palette.accentSoftHex).opacity(0.68)
-                    : Color(hex: palette.bgCanvasHex)
+                    ? palette.accentSoftColor
+                    : palette.controlFillColor
             )
             .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 7.5, style: .continuous)
                     .stroke(
                         showModelPopover
-                            ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
-                            : Color.black.opacity(0.09),
+                            ? palette.accentPrimaryColor.opacity(0.55)
+                            : palette.cardBorderColor,
                         lineWidth: 1
                     )
             )
@@ -273,7 +288,7 @@ struct RightAIChatPaneView: View {
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.08))
+            .fill(palette.subtleBorderColor)
             .frame(width: 1, height: 16)
             .padding(.horizontal, 1)
     }
@@ -282,19 +297,18 @@ struct RightAIChatPaneView: View {
         symbol: String,
         tooltip: String,
         active: Bool,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.2, weight: active ? .semibold : .regular))
-                .foregroundStyle(
-                    active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex).opacity(0.84)
-                )
-                .frame(width: 24, height: 24)
-                .background(active ? Color(hex: palette.accentSoftHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        ThemedToolbarIconButton(
+            symbol: symbol,
+            palette: palette,
+            isActive: active,
+            isDisabled: disabled,
+            size: 24,
+            iconFontSize: 12.2,
+            action: action
+        )
         .darkTooltip(tooltip, edge: .bottom)
     }
 
@@ -311,6 +325,7 @@ struct RightAIChatPaneView: View {
                             ChatBubbleView(
                                 message: msg,
                                 palette: palette,
+                                language: language,
                                 onOpenModelSettings: { viewModel.openInlineSettings(tab: .models) }
                             )
                             .id(msg.id)
@@ -322,7 +337,7 @@ struct RightAIChatPaneView: View {
                             ProgressView().controlSize(.small).scaleEffect(0.7)
                             Text(statusHint)
                                 .font(.system(size: 11.2))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                         }
                         .padding(.horizontal, 4)
                     }
@@ -341,11 +356,11 @@ struct RightAIChatPaneView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -354,17 +369,20 @@ struct RightAIChatPaneView: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(palette.accentPrimaryColor)
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.accentSoftHex))
+                    .background(palette.accentSoftColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("所捕获即所问答")
+                    Text(t("所捕获即所问答", "Ask Anything You Capture"))
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    Text("提问将自动携带左侧最新 OCR 原文与多模态截图（若模型支持视觉），支持流式思考、联网引用与 MCP 工具。")
+                        .foregroundStyle(palette.textPrimaryColor)
+                    Text(t(
+                        "提问将自动携带左侧最新 OCR 原文与多模态截图（若模型支持视觉），支持流式思考、联网引用与 MCP 工具。",
+                        "Questions automatically include your OCR text and screenshot (for vision models), with streaming reasoning, web citations, and MCP tools."
+                    ))
                         .font(.system(size: 11.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
             }
 
@@ -377,19 +395,20 @@ struct RightAIChatPaneView: View {
                             HStack(spacing: 7) {
                                 Image(systemName: prompt.icon)
                                     .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
-                                Text(prompt.name)
+                                    .foregroundStyle(palette.accentPrimaryColor)
+                                Text(prompt.localizedDisplayName(for: language))
                                     .font(.system(size: 12.2, weight: .medium))
-                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                    .foregroundStyle(palette.textPrimaryColor)
+                                    .lineLimit(1)
                                 Spacer()
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
-                            .background(Color(hex: palette.bgPaneAltHex))
+                            .background(palette.isGlass ? palette.controlFillColor : Color(hex: palette.bgPaneAltHex))
                             .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                                    .stroke(palette.cardBorderColor, lineWidth: 1)
                             )
                         }
                         .buttonStyle(.plain)
@@ -453,25 +472,20 @@ struct RightAIChatPaneView: View {
                 HStack(spacing: 6) {
                     Spacer(minLength: 4)
 
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: "clipboard",
+                        palette: palette,
+                        isActive: showClipboardPopover,
+                        size: 28,
+                        iconFontSize: 13.5,
+                        cornerRadius: 6
+                    ) {
                         Task { await viewModel.refreshRecentClipboardItems() }
                         showClipboardPopover.toggle()
-                    } label: {
-                        Image(systemName: "clipboard")
-                            .font(.system(size: 13.5, weight: .regular))
-                            .foregroundStyle(
-                                showClipboardPopover
-                                    ? Color(hex: palette.accentPrimaryHex)
-                                    : Color(hex: palette.textSecondaryHex)
-                            )
-                            .frame(width: 28, height: 28)
-                            .background(showClipboardPopover ? Color(hex: palette.bgCanvasHex) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(L10n.text("引用剪贴板历史（点击插入行内标签）", "Insert clipboard reference inline", language: language), edge: .top)
                     .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-                        RightAIChatClipboardPopover(viewModel: viewModel, palette: palette) {
+                        RightAIChatClipboardPopover(viewModel: viewModel, palette: palette, language: language) {
                             showClipboardPopover = false
                         }
                     }
@@ -504,13 +518,13 @@ struct RightAIChatPaneView: View {
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
             }
-            .background(Color(hex: palette.bgWindowHex))
+            .background(palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.035), radius: 5, x: 0, y: 1)
+            .shadow(color: palette.isDarkSurface ? Color.clear : Color.black.opacity(0.035), radius: 5, x: 0, y: 1)
             .zIndex(2)
         }
         .animation(.easeInOut(duration: 0.16), value: viewModel.taskQueue.count)

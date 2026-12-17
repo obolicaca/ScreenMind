@@ -94,6 +94,19 @@ public actor PasteboardPoller {
         guard let snapshot = await reader.readSnapshot() else {
             return nil
         }
+        // If another write occurred between currentChangeCount() and readSnapshot(), advance
+        // lastSeenChangeCount to snapshot.changeCount so the next tick does not double-ingest it,
+        // and re-check self-write suppression against the snapshot's actual changeCount.
+        if snapshot.changeCount != currentCount {
+            if let last = lastSeenChangeCount {
+                lastSeenChangeCount = max(last, snapshot.changeCount)
+            } else {
+                lastSeenChangeCount = snapshot.changeCount
+            }
+            if ignoredChangeCounts.remove(snapshot.changeCount) != nil {
+                return nil
+            }
+        }
         if ClipboardPrivacyFilter.shouldIgnore(
             pasteboardTypes: snapshot.types,
             sourceAppBundleID: snapshot.sourceAppBundleID,

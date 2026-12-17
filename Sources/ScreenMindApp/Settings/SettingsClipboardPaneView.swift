@@ -15,7 +15,7 @@ struct SettingsClipboardPaneView: View {
     @State private var isCleaningUp: Bool = false
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -70,7 +70,7 @@ struct SettingsClipboardPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("折叠态 480pt 轻盈秒走，展开态严格 1:1 等宽双栏预览", "Compact 480pt list for speed or 960pt 1:1 split detail preview", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -85,7 +85,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 SettingsToggleRow(
                     title: L10n.text("左键单击条目即刻复制到剪贴板", "Single-Click Row to Copy Immediately", language: lang),
@@ -94,7 +94,7 @@ struct SettingsClipboardPaneView: View {
                     isOn: $settingsStore.settings.clipboardSingleClickCopies
                 )
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 SettingsToggleRow(
                     title: L10n.text("复制图片后后台自动 Vision OCR 索引", "Automatic Background Vision OCR for Images", language: lang),
@@ -125,7 +125,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     Text(L10n.text("非置顶最大保留条数", "Max Unpinned Items", language: lang))
@@ -143,7 +143,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -153,7 +153,7 @@ struct SettingsClipboardPaneView: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Text(L10n.text("点击右侧按钮可立即按上方策略清理并回收磁盘空间", "Run retention cleanup right now to reclaim disk space", language: lang))
                             .font(.system(size: 10.8))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -184,7 +184,7 @@ struct SettingsClipboardPaneView: View {
                         )
                     )
                     .font(.system(size: 11))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
 
@@ -201,7 +201,7 @@ struct SettingsClipboardPaneView: View {
                         }
                     }
 
-                    Divider().padding(.vertical, 2)
+                    SettingsCardDivider(palette: palette).padding(.vertical, 2)
 
                     HStack(spacing: 7) {
                         TextField(
@@ -276,7 +276,7 @@ struct SettingsClipboardPaneView: View {
                 }
                 Text(bundleID)
                     .font(.system(size: 10.8, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
 
             Spacer(minLength: 8)
@@ -286,15 +286,19 @@ struct SettingsClipboardPaneView: View {
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.75))
+                    .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
             }
             .buttonStyle(.plain)
             .darkTooltip(L10n.text("从隐私黑名单移除", "Remove from blocklist", language: lang), edge: .bottom)
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(palette.subtleBorderColor, lineWidth: 1)
+        )
     }
 
     private func addManualBundleID() {
@@ -315,6 +319,7 @@ struct SettingsClipboardPaneView: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let bundleID = Bundle(url: url)?.bundleIdentifier, !bundleID.isEmpty else {

@@ -1,0 +1,535 @@
+import AppKit
+import ScreenMindCore
+import SwiftUI
+
+// MARK: - AppKit Hex Color Helper
+
+extension NSColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
+        let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+        let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+        let b = CGFloat(hex & 0xFF) / 255.0
+        self.init(srgbRed: r, green: g, blue: b, alpha: alpha)
+    }
+}
+
+// MARK: - AppTheme AppKit & SwiftUI Extensions
+
+extension AppTheme {
+    var nsAppearance: NSAppearance? {
+        NSAppearance(named: isDarkSurface ? .darkAqua : .aqua)
+    }
+
+    var swiftUIColorScheme: ColorScheme {
+        isDarkSurface ? .dark : .light
+    }
+
+    var visualEffectMaterial: NSVisualEffectView.Material {
+        switch self {
+        case .appleMonochrome, .citrusFrost:
+            return .windowBackground
+        case .liquidCrystal, .obsidianSmoked:
+            return .hudWindow
+        case .mistFrosted:
+            return .popover
+        }
+    }
+
+    var floatingVisualEffectMaterial: NSVisualEffectView.Material {
+        switch self {
+        case .appleMonochrome, .citrusFrost:
+            return .popover
+        case .liquidCrystal, .obsidianSmoked:
+            return .hudWindow
+        case .mistFrosted:
+            return .popover
+        }
+    }
+}
+
+// MARK: - Semantic ThemePalette SwiftUI Color Accessors
+
+extension ThemePalette {
+    var windowTintColor: Color {
+        Color(hex: bgWindowHex, opacity: windowTintAlpha)
+    }
+
+    var paneAltTintColor: Color {
+        Color(hex: bgPaneAltHex, opacity: paneAltTintAlpha)
+    }
+
+    var chromeTintColor: Color {
+        Color(hex: chromeTintHex, opacity: chromeTintAlpha)
+    }
+
+    var cardSurfaceColor: Color {
+        Color(hex: cardSurfaceHex, opacity: cardSurfaceAlpha)
+    }
+
+    var cardHoverColor: Color {
+        Color(hex: cardHoverHex, opacity: cardHoverAlpha)
+    }
+
+    var controlFillColor: Color {
+        Color(hex: controlFillHex, opacity: controlFillAlpha)
+    }
+
+    var controlActiveColor: Color {
+        Color(hex: controlActiveHex, opacity: controlActiveAlpha)
+    }
+
+    var surfaceReadColor: Color {
+        Color(hex: surfaceReadHex, opacity: surfaceReadAlpha)
+    }
+
+    var surfaceReadBorderColor: Color {
+        Color(hex: surfaceReadBorderHex, opacity: surfaceReadBorderAlpha)
+    }
+
+    var readTextPrimaryColor: Color {
+        Color(hex: readTextPrimaryHex)
+    }
+
+    var readTextSecondaryColor: Color {
+        Color(hex: readTextSecondaryHex, opacity: readTextSecondaryAlpha)
+    }
+
+    var codeBlockColor: Color {
+        Color(hex: codeBlockHex, opacity: codeBlockAlpha)
+    }
+
+    var bubbleUserColor: Color {
+        Color(hex: bubbleUserHex, opacity: bubbleUserAlpha)
+    }
+
+    var bubbleUserTextColor: Color {
+        Color(hex: bubbleUserTextHex)
+    }
+
+    var bubbleAIColor: Color {
+        Color(hex: bubbleAIHex, opacity: bubbleAIAlpha)
+    }
+
+    var bubbleAITextColor: Color {
+        Color(hex: bubbleAITextHex)
+    }
+
+    var textPrimaryColor: Color {
+        Color(hex: textPrimaryHex)
+    }
+
+    var textSecondaryColor: Color {
+        Color(hex: textSecondaryHex, opacity: textSecondaryAlpha)
+    }
+
+    var textTertiaryColor: Color {
+        Color(hex: textTertiaryHex, opacity: textTertiaryAlpha)
+    }
+
+    var accentPrimaryColor: Color {
+        Color(hex: accentPrimaryHex)
+    }
+
+    var accentForegroundColor: Color {
+        Color(hex: accentForegroundHex)
+    }
+
+    var accentSoftColor: Color {
+        Color(hex: accentSoftHex, opacity: accentSoftAlpha)
+    }
+
+    var statusSuccessColor: Color {
+        Color(hex: statusSuccessHex)
+    }
+
+    var statusDangerColor: Color {
+        Color(hex: statusDangerHex)
+    }
+
+    var statusWarningColor: Color {
+        Color(hex: statusWarningHex)
+    }
+
+    var outerBorderColor: Color {
+        Color(hex: borderOuterHex, opacity: borderOuterAlpha)
+    }
+
+    var cardBorderColor: Color {
+        Color(hex: borderCardHex, opacity: borderCardAlpha)
+    }
+
+    var subtleBorderColor: Color {
+        Color(hex: borderSubtleHex, opacity: borderSubtleAlpha)
+    }
+
+    var strongBorderColor: Color {
+        Color(hex: borderStrongHex, opacity: borderStrongAlpha)
+    }
+
+    /// Crisp subtle stroke used inside reading sheets (e.g. code blocks, separators) matching read surface polarity.
+    var readSubtleBorderColor: Color {
+        isReadSurfaceDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
+    }
+
+    /// High-contrast solid danger button fill paired with pure white foreground across all 5 themes.
+    var dangerButtonFillColor: Color {
+        Color(hex: dangerButtonFillHex)
+    }
+
+    /// Accent and semantic status colors calibrated for reading sheets (`surfaceReadColor` / `bubbleAIColor` / `codeBlockColor`).
+    var readAccentColor: Color {
+        Color(hex: readAccentHex)
+    }
+
+    var readStatusSuccessColor: Color {
+        Color(hex: readStatusSuccessHex)
+    }
+
+    var readStatusWarningColor: Color {
+        Color(hex: readStatusWarningHex)
+    }
+
+    var readStatusDangerColor: Color {
+        Color(hex: readStatusDangerHex)
+    }
+
+    /// Spinner / control color scheme guaranteed to stay crisp when placed directly on `accentPrimaryColor`.
+    var accentControlColorScheme: ColorScheme {
+        isAccentForegroundDark ? .light : .dark
+    }
+}
+
+// MARK: - Native macOS 14+ NSVisualEffectView Bridge
+
+struct VisualEffectBackdropView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
+    var isEmphasized: Bool = false
+    var appearance: NSAppearance? = nil
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = blendingMode
+        view.state = .active
+        view.isEmphasized = isEmphasized
+        view.appearance = appearance
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != material {
+            nsView.material = material
+        }
+        if nsView.blendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
+        }
+        if nsView.state != .active {
+            nsView.state = .active
+        }
+        if nsView.isEmphasized != isEmphasized {
+            nsView.isEmphasized = isEmphasized
+        }
+        nsView.appearance = appearance
+    }
+}
+
+// MARK: - Window & Floating Surface Backdrops
+
+/// Full-window backdrop rendering native macOS `NSVisualEffectView` + calibrated optical tint/sheen
+/// for glass themes, or exact solid surfaces for classic monochrome/citrus themes.
+struct ThemeWindowBackdrop: View {
+    let theme: AppTheme
+    let palette: ThemePalette
+    var usePaneAltForSolid: Bool = false
+
+    var body: some View {
+        if palette.isGlass {
+            ZStack {
+                VisualEffectBackdropView(
+                    material: theme.visualEffectMaterial,
+                    blendingMode: .behindWindow,
+                    appearance: theme.nsAppearance
+                )
+                palette.windowTintColor
+                glassSheenOverlay
+            }
+        } else {
+            Color(hex: usePaneAltForSolid ? palette.bgPaneAltHex : palette.bgWindowHex)
+        }
+    }
+
+    @ViewBuilder
+    private var glassSheenOverlay: some View {
+        switch theme {
+        case .liquidCrystal:
+            LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(0.09), location: 0.0),
+                    .init(color: Color.white.opacity(0.01), location: 0.34),
+                    .init(color: Color(hex: 0x141C1A, opacity: 0.11), location: 0.74),
+                    .init(color: Color.white.opacity(0.06), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .mistFrosted:
+            LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(0.42), location: 0.0),
+                    .init(color: Color.white.opacity(0.08), location: 0.48),
+                    .init(color: Color.white.opacity(0.22), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .obsidianSmoked:
+            LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(0.10), location: 0.0),
+                    .init(color: Color.white.opacity(0.02), location: 0.45),
+                    .init(color: Color(hex: 0x7DD3FC, opacity: 0.05), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .appleMonochrome, .citrusFrost:
+            EmptyView()
+        }
+    }
+}
+
+/// Floating pill / toolbar / HUD surface backdrop preserving zero dirty drop-shadows
+/// while adding crisp 1.25pt optical refractive rims on Liquid Glass themes.
+struct ThemeFloatingSurface: View {
+    let theme: AppTheme
+    let palette: ThemePalette
+    var cornerRadius: CGFloat = 12
+    var solidHex: UInt32? = nil
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if palette.isGlass {
+            ZStack {
+                VisualEffectBackdropView(
+                    material: theme.floatingVisualEffectMaterial,
+                    blendingMode: .behindWindow,
+                    appearance: theme.nsAppearance
+                )
+                palette.chromeTintColor
+                if palette.hasLuminousRim {
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.14), Color.clear, Color.white.opacity(0.06)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    palette.hasLuminousRim
+                        ? LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.84),
+                                Color.white.opacity(0.32),
+                                Color.white.opacity(0.56)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        : LinearGradient(
+                            colors: [palette.outerBorderColor, palette.cardBorderColor],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                    lineWidth: palette.hasLuminousRim ? 1.25 : 1.0
+                )
+            )
+        } else {
+            shape
+                .fill(Color(hex: solidHex ?? palette.bgWindowHex))
+                .overlay(
+                    shape.strokeBorder(palette.outerBorderColor, lineWidth: 1)
+                )
+        }
+    }
+}
+
+/// Subtle luminous border overlay for rounded glass windows & panels.
+struct ThemeWindowRimOverlay: View {
+    let palette: ThemePalette
+    var cornerRadius: CGFloat = 12
+
+    var body: some View {
+        if palette.isGlass {
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            shape
+                .strokeBorder(
+                    palette.hasLuminousRim
+                        ? LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.76),
+                                Color.white.opacity(0.28),
+                                Color.white.opacity(0.48)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                        : LinearGradient(
+                            colors: [
+                                palette.outerBorderColor,
+                                palette.cardBorderColor
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                    lineWidth: palette.hasLuminousRim ? 1.25 : 1.0
+                )
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func glassTextShadow(_ palette: ThemePalette) -> some View {
+        if palette.usesGlassTextShadow {
+            shadow(color: Color(hex: 0x0A1210, opacity: 0.34), radius: 1.5, x: 0, y: 1)
+        } else {
+            self
+        }
+    }
+
+    /// Applies unified 5-theme popover backdrop, color scheme, and accent tint so SwiftUI popovers
+    /// never suffer mismatched light/dark contrast or stray system-blue highlights.
+    func themedPopoverChrome(palette: ThemePalette) -> some View {
+        background(palette.isGlass ? palette.chromeTintColor : Color(hex: palette.bgWindowHex))
+            .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
+            .tint(palette.accentPrimaryColor)
+    }
+
+        /// Safely pushes/pops `NSCursor.resizeLeftRight` on hover AND guarantees cleanup on view disappearance.
+    func hoverResizeLeftRightCursor() -> some View {
+        modifier(HoverResizeLeftRightCursorModifier())
+    }
+}
+
+/// Reusable icon button with crisp, restrained 5-theme hover feedback for window toolbars & titlebars.
+struct ThemedToolbarIconButton: View {
+    let symbol: String
+    let palette: ThemePalette
+    var isActive: Bool = false
+    var isDisabled: Bool = false
+    var isDestructive: Bool = false
+    var size: CGFloat = 24
+    var iconFontSize: CGFloat = 12.4
+    var cornerRadius: CGFloat = 6.5
+    let action: () -> Void
+
+    @State private var isHovered: Bool = false
+
+    private var effectiveHover: Bool {
+        isHovered && !isDisabled
+    }
+
+    private var foregroundColor: Color {
+        let base: Color
+        if isDestructive {
+            base = palette.statusDangerColor.opacity(effectiveHover ? 1.0 : 0.88)
+        } else if isActive {
+            base = palette.accentPrimaryColor
+        } else {
+            base = effectiveHover ? palette.textPrimaryColor : palette.textPrimaryColor.opacity(0.84)
+        }
+        return base.opacity(isDisabled ? 0.36 : 1.0)
+    }
+
+    private var backgroundColor: Color {
+        if isDestructive {
+            return (isActive || effectiveHover) ? palette.statusDangerColor.opacity(0.12) : Color.clear
+        }
+        if isActive {
+            return palette.accentSoftColor
+        }
+        return effectiveHover ? palette.cardHoverColor : Color.clear
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: iconFontSize, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(foregroundColor)
+                .frame(width: size, height: size)
+                .background(backgroundColor)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.10)) {
+                isHovered = hovering
+            }
+        }
+    }
+}
+
+private struct HoverResizeLeftRightCursorModifier: ViewModifier {
+    @State private var isPushed: Bool = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                if hovering && !isPushed {
+                    NSCursor.resizeLeftRight.push()
+                    isPushed = true
+                } else if !hovering && isPushed {
+                    NSCursor.pop()
+                    isPushed = false
+                }
+            }
+            .onDisappear {
+                if isPushed {
+                    NSCursor.pop()
+                    isPushed = false
+                }
+            }
+    }
+}
+
+// MARK: - Dynamic Window & Popover Styler
+
+@MainActor
+enum ThemeWindowStyler {
+    static func applyGlobalAppearance(for theme: AppTheme) {
+        if let app = NSApp {
+            app.appearance = theme.nsAppearance
+        }
+    }
+
+    static func apply(
+        theme: AppTheme,
+        palette: ThemePalette? = nil,
+        to window: NSWindow,
+        customTitlebar: Bool = false
+    ) {
+        let resolved = palette ?? theme.palette
+        window.appearance = theme.nsAppearance
+        if theme.isGlass {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.titlebarAppearsTransparent = true
+        } else {
+            window.isOpaque = true
+            window.backgroundColor = NSColor(hex: customTitlebar ? resolved.bgWindowHex : resolved.bgPaneAltHex)
+            window.titlebarAppearsTransparent = customTitlebar
+        }
+        SlimScrollbarStyler.apply(to: window, palette: resolved)
+        window.invalidateShadow()
+    }
+
+    static func apply(theme: AppTheme, to popover: NSPopover) {
+        popover.appearance = theme.nsAppearance
+    }
+}

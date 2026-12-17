@@ -32,14 +32,22 @@ extension OCRAISplitViewModel {
     }
 
     func refreshAvailableModelsSilently() async {
-        let baseURL = settings.resolvedBaseURL(for: activeProviderKind.rawValue)
-        guard !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || activeProviderKind != .openAICompatible else {
+        let targetProvider = activeProviderKind
+        let baseURL = settings.resolvedBaseURL(for: targetProvider.rawValue)
+        guard !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || targetProvider != .openAICompatible else {
             return
         }
+        modelRefreshGeneration &+= 1
+        let runGen = modelRefreshGeneration
         isFetchingModels = true
-        defer { isFetchingModels = false }
+        defer {
+            if modelRefreshGeneration == runGen {
+                isFetchingModels = false
+            }
+        }
         do {
-            let infos = try await coordinator.aiService.fetchModelInfos(provider: activeProviderKind, baseURL: baseURL)
+            let infos = try await coordinator.aiService.fetchModelInfos(provider: targetProvider, baseURL: baseURL)
+            guard modelRefreshGeneration == runGen, activeProviderKind == targetProvider else { return }
             if !infos.isEmpty {
                 availableModelInfos = infos
                 if activeModelName.isEmpty {
@@ -61,17 +69,36 @@ extension OCRAISplitViewModel {
     }
 
     func toggleMCPServerForSession(_ serverName: String) {
+        let lang = coordinator.settingsStore.settings.language
         if mcpEnabledServers.contains(serverName) {
             mcpEnabledServers.remove(serverName)
+            Task { [weak self] in
+                guard let self else { return }
+                await self.coordinator.aiService.mcpManager.disconnect(serverName: serverName)
+                self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
+            }
         } else {
             mcpEnabledServers.insert(serverName)
-            Task {
+            Task { [weak self] in
+                guard let self else { return }
                 do {
-                    _ = try await coordinator.aiService.mcpManager.connect(serverName: serverName)
-                    mcpConnectionStates = await coordinator.aiService.mcpManager.allConnectionStates()
+                    _ = try await self.coordinator.aiService.mcpManager.connect(serverName: serverName)
+                    // If the user toggled this server back OFF while connect() was in-flight, immediately disconnect.
+                    if !self.mcpEnabledServers.contains(serverName) {
+                        await self.coordinator.aiService.mcpManager.disconnect(serverName: serverName)
+                    }
+                    self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
+                } catch is CancellationError {
+                    self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
                 } catch {
-                    mcpConnectionStates = await coordinator.aiService.mcpManager.allConnectionStates()
-                    ToastHUD.shared.show("MCP 连接失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                    self.mcpConnectionStates = await self.coordinator.aiService.mcpManager.allConnectionStates()
+                    if self.mcpEnabledServers.contains(serverName) {
+                        ToastHUD.shared.show(
+                            L10n.text("MCP 连接失败：\(error.localizedDescription)", "MCP connection failed: \(error.localizedDescription)", language: lang),
+                            systemImage: "exclamationmark.triangle",
+                            palette: self.palette
+                        )
+                    }
                 }
             }
         }
@@ -90,7 +117,9 @@ extension OCRAISplitViewModel {
                     ClipboardReferenceSnippet(
                         id: record.id,
                         sourceAppBundleID: record.sourceAppBundleID,
-                        sourceAppName: record.sourceAppName.isEmpty ? "剪贴板" : record.sourceAppName,
+                        sourceAppName: record.sourceAppName.isEmpty
+                            ? L10n.text("剪贴板", "Clipboard", language: settings.language)
+                            : record.sourceAppName,
                         contentType: record.contentType,
                         previewText: String(full.replacingOccurrences(of: "\n", with: " ").prefix(84)),
                         fullText: full,
@@ -129,10 +158,11 @@ extension OCRAISplitViewModel {
 
     func sendQuickPrompt(_ prompt: AIPromptTemplate) {
         rightMode = .aiChat
+        let body = prompt.localizedPromptBody(for: settings.language)
         if isStreamingChat {
-            enqueueTask(prompt: prompt.promptBody, references: [])
+            enqueueTask(prompt: body, references: [])
         } else {
-            sendChatTurn(userPrompt: prompt.promptBody, clipboardSnippets: [])
+            sendChatTurn(userPrompt: body, clipboardSnippets: [])
         }
     }
 
@@ -143,7 +173,7 @@ extension OCRAISplitViewModel {
         guard !rawPrompt.isEmpty || !refs.isEmpty else { return }
 
         let prompt = rawPrompt.isEmpty
-            ? "请结合引用的剪贴板内容进行分析说明。"
+            ? L10n.text("请结合引用的剪贴板内容进行分析说明。", "Please analyze and explain the referenced clipboard content.", language: settings.language)
             : rawPrompt
 
         composerText = ""
@@ -176,7 +206,9 @@ extension OCRAISplitViewModel {
 
         let wasStreaming = isStreamingChat
         if wasStreaming {
-            freezeActiveStreamingAssistant(fallbackText: "（已被引导指令切入）")
+            freezeActiveStreamingAssistant(
+                fallbackText: L10n.text("（已被引导指令切入）", "(Steered to follow-up instruction)", language: settings.language)
+            )
             chatTurnGeneration &+= 1
             chatTask?.cancel()
             chatTask = nil
@@ -239,11 +271,20 @@ extension OCRAISplitViewModel {
 
         let config = currentProviderConfig()
         guard !config.modelName.isEmpty else {
+            let lang = settings.language
             let hint: String
             #if DEBUG
-            hint = "请先在右上角「偏好设置 → 大模型」配置默认模型（如 openai/gpt-4o）与 Base URL。"
+            hint = L10n.text(
+                "请先在右上角「偏好设置 → 大模型」配置默认模型（如 openai/gpt-4o）与 Base URL。",
+                "Configure a default model (e.g. openai/gpt-4o) and Base URL in Settings → AI Models.",
+                language: lang
+            )
             #else
-            hint = "请先在右上角「偏好设置 → 大模型」配置服务商、模型名称与 Keychain API Key。"
+            hint = L10n.text(
+                "请先在右上角「偏好设置 → 大模型」配置服务商、模型名称与 Keychain API Key。",
+                "Configure an AI provider, model name, and Keychain API key in Settings → AI Models.",
+                language: lang
+            )
             #endif
             messages.append(ChatDisplayMessage(role: .user, content: userPrompt))
             messages.append(ChatDisplayMessage(role: .assistant, content: "", errorMessage: hint))
@@ -281,15 +322,21 @@ extension OCRAISplitViewModel {
             confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool
         )
 
+        let shouldStream = settings.enableAIStreaming
+        let lang = settings.language
         isStreamingChat = true
         activeStatusHint = isSteering
-            ? "已切入引导指令，正在响应…"
-            : (webSearchEnabled ? "正在联网检索…" : "正在思考…")
+            ? L10n.text("已切入引导指令，正在响应…", "Steering applied, generating…", language: lang)
+            : (webSearchEnabled
+                ? L10n.text("正在联网检索…", "Searching the web…", language: lang)
+                : L10n.text("正在思考…", "Thinking…", language: lang))
 
         chatTask = Task { [weak self] in
             guard let self else { return }
             let conversationID = await self.ensurePersistedConversation(initialTitle: userPrompt, config: config)
+            guard self.chatTurnGeneration == runGen, !Task.isCancelled else { return }
             await self.persistUserMessage(conversationID: conversationID, content: userPrompt, includeImage: self.messages.count <= 2)
+            guard self.chatTurnGeneration == runGen, !Task.isCancelled else { return }
 
             for serverName in contextInput.enabledMCPServers {
                 guard self.chatTurnGeneration == runGen else { return }
@@ -328,6 +375,7 @@ extension OCRAISplitViewModel {
                         event,
                         assistantID: assistantID,
                         confirmWrite: contextInput.confirmBeforeWriteMCPTool,
+                        streamIncrementally: shouldStream,
                         finalText: &finalText,
                         finalReasoning: &finalReasoning,
                         finalCitations: &finalCitations
@@ -337,7 +385,12 @@ extension OCRAISplitViewModel {
                 guard self.chatTurnGeneration == runGen else { return }
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
-                    if msg.content.isEmpty && !finalText.isEmpty { msg.content = finalText }
+                    if !shouldStream {
+                        msg.content = finalText
+                        msg.reasoningContent = finalReasoning
+                    } else if msg.content.isEmpty && !finalText.isEmpty {
+                        msg.content = finalText
+                    }
                     msg.citations = finalCitations
                 }
                 self.activeStreamingAssistantID = nil
@@ -363,7 +416,9 @@ extension OCRAISplitViewModel {
                 guard self.chatTurnGeneration == runGen else { return }
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
-                    if msg.content.isEmpty { msg.content = "（已停止生成）" }
+                    if msg.content.isEmpty {
+                        msg.content = L10n.text("（已停止生成）", "(Generation stopped)", language: self.settings.language)
+                    }
                 }
                 self.activeStreamingAssistantID = nil
                 self.isStreamingChat = false
@@ -385,31 +440,47 @@ extension OCRAISplitViewModel {
         _ event: AgentEvent,
         assistantID: UUID,
         confirmWrite: Bool,
+        streamIncrementally: Bool,
         finalText: inout String,
         finalReasoning: inout String,
         finalCitations: inout [SearchCitation]
     ) {
+        let lang = settings.language
         switch event {
         case .agentStart, .turnEnd:
             break
         case let .turnStart(turn):
-            if turn > 1 { activeStatusHint = "正在汇总工具结果（第 \(turn) 轮）…" }
+            if turn > 1 {
+                activeStatusHint = L10n.text("正在汇总工具结果（第 \(turn) 轮）…", "Synthesizing tool results (turn \(turn))…", language: lang)
+            }
         case let .webSearchStart(_, backend):
-            activeStatusHint = "正在通过 \(backend.displayName) 检索…"
+            activeStatusHint = L10n.text("正在通过 \(backend.displayName) 检索…", "Searching via \(backend.displayName)…", language: lang)
         case let .webSearchCompleted(citations):
             finalCitations = citations
             updateAssistantMessage(id: assistantID) { $0.citations = citations }
-            activeStatusHint = citations.isEmpty ? "正在生成回答…" : "已检索 \(citations.count) 条参考来源…"
+            activeStatusHint = citations.isEmpty
+                ? L10n.text("正在生成回答…", "Generating response…", language: lang)
+                : L10n.text("已检索 \(citations.count) 条参考来源…", "Found \(citations.count) sources…", language: lang)
         case let .reasoningDelta(delta):
             finalReasoning += delta
-            activeStatusHint = "模型深度思考中…"
-            updateAssistantMessage(id: assistantID) { $0.reasoningContent += delta }
+            activeStatusHint = L10n.text("模型深度思考中…", "Reasoning…", language: lang)
+            if streamIncrementally {
+                updateAssistantMessage(id: assistantID) { $0.reasoningContent += delta }
+            }
         case let .textDelta(delta):
             finalText += delta
-            activeStatusHint = nil
-            updateAssistantMessage(id: assistantID) { $0.content += delta }
+            if streamIncrementally {
+                activeStatusHint = nil
+                updateAssistantMessage(id: assistantID) { $0.content += delta }
+            } else {
+                activeStatusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
+            }
         case let .toolCallRequested(serverName, toolCall, isMutating):
-            activeStatusHint = "调用 MCP 工具：\(serverName)/\(toolCall.name)…"
+            activeStatusHint = L10n.text(
+                "调用 MCP 工具：\(serverName)/\(toolCall.name)…",
+                "Calling MCP tool: \(serverName)/\(toolCall.name)…",
+                language: lang
+            )
             updateAssistantMessage(id: assistantID) { msg in
                 msg.toolCalls.append(
                     ChatDisplayToolCall(
@@ -422,7 +493,7 @@ extension OCRAISplitViewModel {
                 )
             }
         case .toolApprovalRequired:
-            activeStatusHint = "等待用户确认写入类 MCP 工具…"
+            activeStatusHint = L10n.text("等待用户确认写入类 MCP 工具…", "Awaiting approval for mutating MCP tool…", language: lang)
         case let .toolExecutionFinished(_, toolCallID, _, result):
             updateAssistantMessage(id: assistantID) { msg in
                 if let idx = msg.toolCalls.firstIndex(where: { $0.id == toolCallID }) {
@@ -446,7 +517,9 @@ extension OCRAISplitViewModel {
         chatTask?.cancel()
         chatTask = nil
         cancelPendingApproval()
-        freezeActiveStreamingAssistant(fallbackText: "（已停止生成）")
+        freezeActiveStreamingAssistant(
+            fallbackText: L10n.text("（已停止生成）", "(Generation stopped)", language: settings.language)
+        )
         isStreamingChat = false
         activeStatusHint = nil
     }
@@ -470,7 +543,11 @@ extension OCRAISplitViewModel {
 
     func copyLatestAssistantReply() {
         guard let latest = messages.last(where: { $0.role == .assistant && !$0.content.isEmpty }) else {
-            ToastHUD.shared.show("暂无可复制的 AI 回答", systemImage: "doc.on.doc", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("暂无可复制的 AI 回答", "No AI response to copy yet", language: settings.language),
+                systemImage: "doc.on.doc",
+                palette: palette
+            )
             return
         }
         copyTextToSystemPasteboard(latest.content, showToast: true)
@@ -480,9 +557,14 @@ extension OCRAISplitViewModel {
         stopStreamingChat()
         clearQueuedTasks()
         currentConversationID = conversation.id
-        Task {
+        conversationLoadGeneration &+= 1
+        let loadGen = conversationLoadGeneration
+        let targetID = conversation.id
+        Task { [weak self] in
+            guard let self else { return }
             do {
-                let stored = try await coordinator.storage.fetchMessages(conversationID: conversation.id)
+                let stored = try await self.coordinator.storage.fetchMessages(conversationID: targetID)
+                guard self.conversationLoadGeneration == loadGen, self.currentConversationID == targetID else { return }
                 self.messages = stored.map { rec in
                     let role = AIMessageRole(rawValue: rec.role) ?? .assistant
                     let citations = rec.citations.map {
@@ -499,8 +581,13 @@ extension OCRAISplitViewModel {
                     )
                 }
             } catch {
+                guard self.conversationLoadGeneration == loadGen else { return }
                 AppLogger.storage.error("Failed loading conversation messages: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("读取历史会话失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("读取历史会话失败：\(error.localizedDescription)", "Failed to load conversation: \(error.localizedDescription)", language: self.settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
             }
         }
     }
@@ -513,7 +600,11 @@ extension OCRAISplitViewModel {
                 conversations = try await coordinator.storage.listConversations(limit: 30)
             } catch {
                 AppLogger.storage.error("Failed deleting conversation: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("删除历史会话失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("删除历史会话失败：\(error.localizedDescription)", "Failed deleting conversation: \(error.localizedDescription)", language: settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
             }
         }
     }
@@ -525,7 +616,11 @@ extension OCRAISplitViewModel {
                 quickPrompts = try await coordinator.storage.listPrompts()
             } catch {
                 AppLogger.storage.error("Failed saving quick prompt: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("保存快捷指令失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("保存快捷指令失败：\(error.localizedDescription)", "Failed saving prompt: \(error.localizedDescription)", language: settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
             }
         }
     }
@@ -537,7 +632,11 @@ extension OCRAISplitViewModel {
                 quickPrompts = try await coordinator.storage.listPrompts()
             } catch {
                 AppLogger.storage.error("Failed deleting quick prompt: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("删除快捷指令失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("删除快捷指令失败：\(error.localizedDescription)", "Failed deleting prompt: \(error.localizedDescription)", language: settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
             }
         }
     }
@@ -556,11 +655,14 @@ extension OCRAISplitViewModel {
     }
 
     func triggerTranslation() {
+        let lang = settings.language
         let source = ocrText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !source.isEmpty else {
-            translationError = "左侧暂无可翻译原文。"
+            translationError = L10n.text("左侧暂无可翻译原文。", "No source text available to translate.", language: lang)
             return
         }
+        translationGeneration &+= 1
+        let runGen = translationGeneration
         translationTask?.cancel()
         translationError = nil
         translatedText = ""
@@ -569,16 +671,22 @@ extension OCRAISplitViewModel {
         let config = currentProviderConfig()
         guard !config.modelName.isEmpty else {
             isTranslating = false
-            translationError = "请先在「偏好设置 → 大模型」配置默认模型与 Base URL。"
+            translationError = L10n.text(
+                "请先在「偏好设置 → 大模型」配置默认模型与 Base URL。",
+                "Configure a default model and Base URL in Settings → AI Models.",
+                language: lang
+            )
             return
         }
 
         let effectiveStyle: TranslationStyle = (translationEngine == .fastLite) ? .technical : translationStyle
         let srcLang = translationSourceLanguage
         let dstLang = translationTargetLanguage
+        let shouldStream = settings.enableAIStreaming
 
         translationTask = Task { [weak self] in
             guard let self else { return }
+            var accumulated = ""
             do {
                 let stream = self.coordinator.aiService.streamTranslate(
                     text: source,
@@ -589,14 +697,25 @@ extension OCRAISplitViewModel {
                 )
                 for try await event in stream {
                     try Task.checkCancellation()
+                    guard self.translationGeneration == runGen else { return }
                     if case let .textDelta(delta) = event {
-                        self.translatedText += delta
+                        accumulated += delta
+                        if shouldStream {
+                            self.translatedText = accumulated
+                        }
                     }
+                }
+                guard self.translationGeneration == runGen else { return }
+                if !shouldStream {
+                    self.translatedText = accumulated
                 }
                 self.isTranslating = false
             } catch is CancellationError {
-                self.isTranslating = false
+                if self.translationGeneration == runGen {
+                    self.isTranslating = false
+                }
             } catch {
+                guard self.translationGeneration == runGen else { return }
                 self.isTranslating = false
                 self.translationError = error.localizedDescription
             }
@@ -604,6 +723,7 @@ extension OCRAISplitViewModel {
     }
 
     func stopTranslation() {
+        translationGeneration &+= 1
         translationTask?.cancel()
         translationTask = nil
         isTranslating = false
@@ -617,7 +737,9 @@ extension OCRAISplitViewModel {
     // MARK: - Persistence & Approval Helpers
 
     private func requestUserToolApproval(_ request: MCPToolApprovalRequest) async -> Bool {
-        await withCheckedContinuation { continuation in
+        if Task.isCancelled { return false }
+        cancelPendingApproval()
+        return await withCheckedContinuation { continuation in
             self.pendingApproval = PendingMCPApproval(request: request) { [weak self] allowed in
                 self?.pendingApproval = nil
                 continuation.resume(returning: allowed)
@@ -635,7 +757,7 @@ extension OCRAISplitViewModel {
         if let existing = currentConversationID { return existing }
         let title = String(initialTitle.replacingOccurrences(of: "\n", with: " ").prefix(42))
         let record = AIConversationRecord(
-            title: title.isEmpty ? "新对话" : title,
+            title: title.isEmpty ? L10n.text("新对话", "New Conversation", language: settings.language) : title,
             providerID: config.kind.rawValue,
             modelName: config.modelName
         )
@@ -658,7 +780,7 @@ extension OCRAISplitViewModel {
                     AIMessageAttachmentMetadata(
                         kind: "image",
                         mediaRelativePath: relPath,
-                        label: capturedAsset?.sourceTitle ?? "截图"
+                        label: capturedAsset?.sourceTitle ?? L10n.text("截图", "Screenshot", language: settings.language)
                     )
                 )
             } catch {

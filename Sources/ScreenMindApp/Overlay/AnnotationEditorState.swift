@@ -25,16 +25,23 @@ final class AnnotationEditorState: ObservableObject {
     @Published var cursorCanvasPoint: CGPoint?
     @Published var colorPopoverVisible: Bool = false
 
-    let theme: AppTheme
+    @Published var theme: AppTheme
+    @Published var palette: ThemePalette
+    @Published var language: AppLanguage
     var wheelFilter = WheelStepperFilter(preciseThreshold: 8.0)
     var onCanvasNeedsRedraw: (() -> Void)?
 
-    init(theme: AppTheme, defaultBlurStyle: MaskBlurStyle = .frostedGaussian) {
+    init(
+        theme: AppTheme,
+        palette: ThemePalette? = nil,
+        language: AppLanguage = .zhHans,
+        defaultBlurStyle: MaskBlurStyle = .frostedGaussian
+    ) {
         self.theme = theme
+        self.palette = palette ?? theme.palette
+        self.language = language
         self.style = AnnotationStyle(blurStyle: defaultBlurStyle)
     }
-
-    var palette: ThemePalette { theme.palette }
 
     var canUndo: Bool { document.canUndo }
     var canRedo: Bool { document.canRedo }

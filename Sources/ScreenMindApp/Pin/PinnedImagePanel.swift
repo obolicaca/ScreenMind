@@ -83,12 +83,25 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
         self.isReleasedWhenClosed = false
 
         canvasView.delegate = self
-        canvasView.palette = settingsProvider().theme.palette
+        canvasView.palette = settingsProvider().resolvedPalette
         self.contentView = canvasView
     }
 
     override var canBecomeKey: Bool { !transformState.isClickThrough }
     override var canBecomeMain: Bool { false }
+
+    func applyTheme(theme: AppTheme? = nil, palette: ThemePalette, language: AppLanguage? = nil) {
+        canvasView.palette = palette
+        if let editor = inlineEditorState {
+            if let theme { editor.theme = theme }
+            editor.palette = palette
+            if let language { editor.language = language }
+            canvasView.needsDisplay = true
+        }
+        if transformState.isClickThrough && isVisible {
+            presentClickThroughExitPill()
+        }
+    }
 
     func updateSavedFileURL(_ url: URL) {
         transformState.savedFileURL = url
@@ -111,6 +124,8 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
     }
 
     func closeAndCleanup() {
+        hudDismissTask?.cancel()
+        hudDismissTask = nil
         exitInlineEditing(commit: false)
         dismissClickThroughExitPill()
         orderOut(nil)
@@ -138,8 +153,13 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
 
     func enterInlineEditing() {
         guard !isInlineEditing else { return }
-        guard settingsProvider().enablePinSpaceInlineEdit else {
-            ToastHUD.shared.show("可在偏好设置中开启「贴图按 Space 原地二次标注」", systemImage: "info.circle", palette: settingsProvider().theme.palette)
+        let settings = settingsProvider()
+        guard settings.enablePinSpaceInlineEdit else {
+            ToastHUD.shared.show(
+                L10n.text("可在偏好设置中开启「贴图按 Space 原地二次标注」", "Enable “Space inline pin editing” in Settings", language: settings.language),
+                systemImage: "info.circle",
+                palette: settings.resolvedPalette
+            )
             return
         }
         if transformState.isClickThrough {
@@ -150,8 +170,12 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
             applyGeometryUpdate(keepCenter: true)
         }
 
-        let settings = settingsProvider()
-        let state = AnnotationEditorState(theme: settings.theme, defaultBlurStyle: settings.defaultMaskStyle)
+        let state = AnnotationEditorState(
+            theme: settings.theme,
+            palette: settings.resolvedPalette,
+            language: settings.language,
+            defaultBlurStyle: settings.defaultMaskStyle
+        )
         state.onCanvasNeedsRedraw = { [weak self] in
             self?.canvasView.needsDisplay = true
         }
@@ -165,7 +189,7 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
 
         self.inlineEditorState = state
         self.isInlineEditing = true
-        canvasView.palette = settings.theme.palette
+        canvasView.palette = settings.resolvedPalette
         canvasView.inlineEditorState = state
         canvasView.isInlineEditing = true
 
@@ -183,10 +207,11 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
             },
             onScrollCapture: { [weak self] in
                 guard let self else { return }
+                let s = self.settingsProvider()
                 ToastHUD.shared.show(
-                    "滚动长截图入口已预留，将在后续增强迭代中支持自动拼接",
+                    L10n.text("滚动长截图入口已预留，将在后续增强迭代中支持自动拼接", "Scrolling capture is planned for an upcoming release", language: s.language),
                     systemImage: "arrow.up.and.down.text.horizontal",
-                    palette: self.settingsProvider().theme.palette
+                    palette: s.resolvedPalette
                 )
             },
             onStartRecording: { [weak self] in
@@ -239,6 +264,8 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
     func exitInlineEditing(commit: Bool, showSavedToast: Bool = true) {
         guard isInlineEditing else { return }
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        ToolbarPopupMenuHelper.dismiss()
+        SystemColorPanelBridge.shared.unbind(closePanel: true)
         canvasView.commitInlineTextFieldIfNeeded()
 
         if commit, let editor = inlineEditorState, !editor.document.isEmpty {
@@ -269,11 +296,17 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
                 transformState.isGrayscale = false
                 canvasView.displayedImage = composited
                 if showSavedToast {
-                    ToastHUD.shared.show("已保存贴图新标注", systemImage: "checkmark.circle.fill", palette: settingsProvider().theme.palette)
+                    let s = settingsProvider()
+                    ToastHUD.shared.show(
+                        L10n.text("已保存贴图新标注", "Saved pin annotations", language: s.language),
+                        systemImage: "checkmark.circle.fill",
+                        palette: s.resolvedPalette
+                    )
                 }
             }
         }
 
+        canvasView.renderer.clearCache()
         inlineCancellables.removeAll()
         inlineToolbarPanel?.orderOut(nil)
         inlineToolbarPanel = nil
@@ -293,9 +326,10 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
             return asset.region?.displayID ?? CGMainDisplayID()
         }()
         let screenFrame = hostScreen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        // AppKit bottom-left display-local coordinates (matches CoordinateMapper & SelectionCanvasView)
         let localRect = CGRect(
             x: frame.minX - screenFrame.minX,
-            y: screenFrame.maxY - frame.maxY,
+            y: frame.minY - screenFrame.minY,
             width: frame.width,
             height: frame.height
         )
@@ -315,7 +349,12 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
         ignoresMouseEvents = enabled
         if enabled {
             presentClickThroughExitPill()
-            ToastHUD.shared.show("已开启鼠标穿透，点击胶囊或在菜单栏可随时恢复", systemImage: "cursorarrow.click.badge.clock", palette: settingsProvider().theme.palette)
+            let s = settingsProvider()
+            ToastHUD.shared.show(
+                L10n.text("已开启鼠标穿透，点击胶囊或在菜单栏可随时恢复", "Click-through enabled — click pill or use Menu Bar to restore", language: s.language),
+                systemImage: "cursorarrow.click.badge.clock",
+                palette: s.resolvedPalette
+            )
         } else {
             dismissClickThroughExitPill()
         }
@@ -395,7 +434,9 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
     func setOpacity(_ opacity: CGFloat) {
         transformState.opacity = min(1.0, max(0.25, opacity))
         alphaValue = transformState.opacity
-        showBriefHUD("透明度 \(Int((transformState.opacity * 100).rounded()))%")
+        let pct = Int((transformState.opacity * 100).rounded())
+        let lang = settingsProvider().language
+        showBriefHUD(L10n.text("透明度 \(pct)%", "Opacity \(pct)%", language: lang))
     }
 
     func rebuildTransformedImage(keepCenter: Bool = true) {
@@ -451,7 +492,8 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
 
     private func presentClickThroughExitPill() {
         dismissClickThroughExitPill()
-        let pill = ClickThroughExitPillView(palette: settingsProvider().theme.palette) { [weak self] in
+        let settings = settingsProvider()
+        let pill = ClickThroughExitPillView(palette: settings.resolvedPalette, language: settings.language) { [weak self] in
             self?.setClickThrough(false)
         }
         let hosting = NSHostingController(rootView: pill)
@@ -501,6 +543,7 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
 
 private struct ClickThroughExitPillView: View {
     let palette: ThemePalette
+    let language: AppLanguage
     let onExit: () -> Void
 
     var body: some View {
@@ -508,13 +551,13 @@ private struct ClickThroughExitPillView: View {
             HStack(spacing: 4) {
                 Image(systemName: "cursorarrow.click")
                     .font(.system(size: 10, weight: .semibold))
-                Text("退出穿透")
+                Text(L10n.text("退出穿透", "Exit Click-Through", language: language))
                     .font(.system(size: 10.5, weight: .medium))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(palette.accentForegroundColor)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(Color(hex: palette.accentPrimaryHex).opacity(0.92))
+            .background(palette.accentPrimaryColor.opacity(0.94))
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)

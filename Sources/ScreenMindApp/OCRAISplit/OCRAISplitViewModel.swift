@@ -3,6 +3,7 @@ import AppKit
 import AVFoundation
 import CaptureEngine
 import ClipboardEngine
+import Combine
 import Foundation
 import OCREngine
 import ScreenMindCore
@@ -205,6 +206,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
 
     var queuedReferencesByTaskID: [UUID: [ComposerInlineReference]] = [:]
     var chatTurnGeneration: UInt64 = 0
+    var localOCRGeneration: UInt64 = 0
+    var vlmGeneration: UInt64 = 0
+    var translationGeneration: UInt64 = 0
+    var modelRefreshGeneration: UInt64 = 0
+    var conversationLoadGeneration: UInt64 = 0
     var activeStreamingAssistantID: UUID?
 
     // MARK: - Right Translation State
@@ -218,9 +224,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
 
     // MARK: - Active Streaming Tasks
     let voiceSession = VoiceInputSession()
+    var localOCRTask: Task<Void, Never>?
     var chatTask: Task<Void, Never>?
     var vlmTask: Task<Void, Never>?
     var translationTask: Task<Void, Never>?
+    private var settingsSyncCancellable: AnyCancellable?
 
     var onRequestRecaptureOCR: (() -> Void)?
     var onRequestOpenSuperClipboard: (() -> Void)?
@@ -233,9 +241,75 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         super.init()
         self.speechSynthesizer.delegate = self
         syncDefaultsFromSettings()
+        observeSettingsSync()
         Task {
             await bootstrapStoredMetadata()
         }
+    }
+
+    private struct SyncedSettingsSignature: Equatable {
+        let providerID: String
+        let modelName: String
+        let webSearchEnabledByDefault: Bool
+        let searchBackend: String
+        let translateSource: String
+        let translateTarget: String
+        let translateStyle: String
+        let enabledMCPServers: [String]
+    }
+
+    private func observeSettingsSync() {
+        var lastSignature = SyncedSettingsSignature(
+            providerID: settings.defaultAIProviderID,
+            modelName: settings.resolvedModelName(for: settings.defaultAIProviderID),
+            webSearchEnabledByDefault: settings.aiWebSearchEnabledByDefault,
+            searchBackend: settings.defaultAISearchBackend,
+            translateSource: settings.defaultTranslateSourceLanguage,
+            translateTarget: settings.defaultTranslateTarget,
+            translateStyle: settings.defaultTranslateStyle,
+            enabledMCPServers: settings.enabledMCPServerNames
+        )
+        settingsSyncCancellable = coordinator.settingsStore.$settings
+            .dropFirst()
+            .sink { [weak self] updated in
+                guard let self else { return }
+                let sig = SyncedSettingsSignature(
+                    providerID: updated.defaultAIProviderID,
+                    modelName: updated.resolvedModelName(for: updated.defaultAIProviderID),
+                    webSearchEnabledByDefault: updated.aiWebSearchEnabledByDefault,
+                    searchBackend: updated.defaultAISearchBackend,
+                    translateSource: updated.defaultTranslateSourceLanguage,
+                    translateTarget: updated.defaultTranslateTarget,
+                    translateStyle: updated.defaultTranslateStyle,
+                    enabledMCPServers: updated.enabledMCPServerNames
+                )
+                guard sig != lastSignature else { return }
+                let providerChanged = sig.providerID != lastSignature.providerID
+                let webSearchDefaultChanged = sig.webSearchEnabledByDefault != lastSignature.webSearchEnabledByDefault
+                lastSignature = sig
+
+                if let provider = AIProviderKind(rawValue: sig.providerID), self.activeProviderKind != provider {
+                    self.activeProviderKind = provider
+                    self.availableModelInfos = []
+                }
+                if !sig.modelName.isEmpty && self.activeModelName != sig.modelName {
+                    self.activeModelName = sig.modelName
+                }
+                if webSearchDefaultChanged {
+                    self.webSearchEnabled = sig.webSearchEnabledByDefault
+                }
+                self.webSearchBackend = WebSearchBackend.from(settingValue: sig.searchBackend)
+                self.translationSourceLanguage = SplitPaneLayoutMath.normalizedTranslationSource(sig.translateSource)
+                self.translationTargetLanguage = SplitPaneLayoutMath.normalizedTranslationTarget(sig.translateTarget)
+                self.translationStyle = TranslationStyle.from(settingValue: sig.translateStyle)
+                self.mcpEnabledServers = Set(sig.enabledMCPServers)
+
+                if providerChanged {
+                    Task { [weak self] in
+                        await self?.refreshAvailableModelsSilently()
+                    }
+                }
+            }
     }
 
     var settings: AppSettings {
@@ -243,7 +317,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     }
 
     var palette: ThemePalette {
-        settings.theme.palette
+        settings.resolvedPalette
     }
 
     var availableModels: [String] {
@@ -288,7 +362,13 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         if !detectedLanguageTags.isEmpty {
             parts.append(detectedLanguageTags.joined(separator: " / "))
         }
-        parts.append("\(ocrCharacterCount) 字符 · \(ocrLineCount) 行")
+        let charUnit = ocrCharacterCount == 1 ? "char" : "chars"
+        let lineUnit = ocrLineCount == 1 ? "line" : "lines"
+        parts.append(L10n.text(
+            "\(ocrCharacterCount) 字符 · \(ocrLineCount) 行",
+            "\(ocrCharacterCount) \(charUnit) · \(ocrLineCount) \(lineUnit)",
+            language: settings.language
+        ))
         return parts.joined(separator: "  ·  ")
     }
 
@@ -304,7 +384,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         webSearchEnabled = s.aiWebSearchEnabledByDefault
         webSearchBackend = WebSearchBackend.from(settingValue: s.defaultAISearchBackend)
         mcpEnabledServers = Set(s.enabledMCPServerNames)
-        translationSourceLanguage = s.defaultTranslateSourceLanguage
+        translationSourceLanguage = SplitPaneLayoutMath.normalizedTranslationSource(s.defaultTranslateSourceLanguage)
         translationTargetLanguage = SplitPaneLayoutMath.normalizedTranslationTarget(s.defaultTranslateTarget)
         translationStyle = TranslationStyle.from(settingValue: s.defaultTranslateStyle)
     }
@@ -347,6 +427,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.translatedText = ""
         self.currentConversationID = nil
         self.messages = prefilledMessages ?? []
+        self.selectedOCRText = ""
+        self.findQuery = ""
+        self.activeStatusHint = nil
+        self.inlineComposerReferences.removeAll()
+        self.pendingInlineInsertion = nil
 
         if let ocrResult {
             applyOCRResult(ocrResult)
@@ -354,8 +439,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
             self.ocrText = ""
             self.initialRawOCRText = ""
             self.isRunningLocalOCR = true
-            Task {
-                await runLocalOCRForCurrentImage()
+            localOCRGeneration &+= 1
+            let ocrGen = localOCRGeneration
+            localOCRTask?.cancel()
+            localOCRTask = Task { [weak self] in
+                await self?.runLocalOCRForCurrentImage(generation: ocrGen)
             }
         }
 
@@ -390,6 +478,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.translatedText = ""
         self.currentConversationID = nil
         self.messages = []
+        self.selectedOCRText = ""
+        self.findQuery = ""
+        self.activeStatusHint = nil
+        self.inlineComposerReferences.removeAll()
+        self.pendingInlineInsertion = nil
         self.ocrEngineLabel = sourceLabel
         self.ocrDurationMs = 0
         self.detectedLanguageTags = []
@@ -486,20 +579,27 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
 
     func stopAllTasks() {
         voiceSession.cancel()
+        localOCRGeneration &+= 1
+        localOCRTask?.cancel()
+        localOCRTask = nil
         chatTurnGeneration &+= 1
         chatTask?.cancel()
         chatTask = nil
         activeStreamingAssistantID = nil
         taskQueue.clear()
         queuedReferencesByTaskID.removeAll()
+        vlmGeneration &+= 1
         vlmTask?.cancel()
         vlmTask = nil
+        translationGeneration &+= 1
         translationTask?.cancel()
         translationTask = nil
+        conversationLoadGeneration &+= 1
         cancelPendingApproval()
         speechSynthesizer.stopSpeaking(at: .immediate)
         isSpeakingLeft = false
         isSpeakingTranslation = false
+        isRunningLocalOCR = false
         isStreamingChat = false
         isRunningVLMOCR = false
         isTranslating = false
@@ -510,7 +610,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
             await clipboardService.copyTextMarkedInternal(text)
         }
         if showToast {
-            ToastHUD.shared.show("已复制到剪贴板", systemImage: "doc.on.doc", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("已复制到剪贴板", "Copied to clipboard", language: settings.language),
+                systemImage: "doc.on.doc",
+                palette: palette
+            )
         }
     }
 

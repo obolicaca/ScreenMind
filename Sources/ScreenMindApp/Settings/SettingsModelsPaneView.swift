@@ -10,6 +10,8 @@ struct SettingsModelsPaneView: View {
     @ObservedObject var settingsStore: SettingsStore
 
     @State private var apiKeyInput = ""
+    @State private var hasStoredAPIKey = false
+    @State private var hasLoadedPlaintextKey = false
     @State private var showAPIKey = false
     @State private var fetchedModelInfos: [AIModelInfo] = []
     @State private var showModelPopover = false
@@ -17,9 +19,11 @@ struct SettingsModelsPaneView: View {
     @State private var isTestingConnection = false
     @State private var statusMessage: String?
     @State private var isErrorStatus = false
+    @State private var fetchGeneration: UInt64 = 0
+    @State private var testGeneration: UInt64 = 0
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -34,6 +38,10 @@ struct SettingsModelsPaneView: View {
         Binding(
             get: { currentProviderKind },
             set: { newKind in
+                fetchGeneration &+= 1
+                testGeneration &+= 1
+                isFetchingModels = false
+                isTestingConnection = false
                 settingsStore.settings.switchActiveProvider(to: newKind.rawValue)
                 loadKeychainForCurrentProvider()
                 fetchedModelInfos = []
@@ -80,7 +88,7 @@ struct SettingsModelsPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("各服务商独立记住各自的 Base URL、模型与 Keychain 密钥", "Each provider remembers its own Base URL, model, and Keychain key", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -95,7 +103,7 @@ struct SettingsModelsPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -104,7 +112,7 @@ struct SettingsModelsPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(L10n.text("可手填模型 ID 或点击下方「自动获取模型」从端点选择", "Type a model ID or click \"Fetch Models\" below to search live", language: lang))
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -127,23 +135,23 @@ struct SettingsModelsPaneView: View {
                                     .foregroundStyle(
                                         showModelPopover
                                             ? Color(hex: palette.accentPrimaryHex)
-                                            : Color(hex: palette.textSecondaryHex)
+                                            : palette.textSecondaryColor
                                     )
                                     .rotationEffect(.degrees(showModelPopover ? 180 : 0))
                                     .animation(.easeInOut(duration: 0.16), value: showModelPopover)
                                     .frame(width: 26, height: 22)
                                     .background(
                                         showModelPopover
-                                            ? Color(hex: palette.accentSoftHex).opacity(0.75)
-                                            : Color(hex: palette.bgCanvasHex)
+                                            ? palette.accentSoftColor
+                                            : palette.controlFillColor
                                     )
                                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                                             .stroke(
                                                 showModelPopover
-                                                    ? Color(hex: palette.accentPrimaryHex).opacity(0.45)
-                                                    : Color.black.opacity(0.10),
+                                                    ? palette.accentPrimaryColor.opacity(0.55)
+                                                    : palette.cardBorderColor,
                                                 lineWidth: 1
                                             )
                                     )
@@ -178,44 +186,78 @@ struct SettingsModelsPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("API Key")
-                            .font(.system(size: 12.8))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("仅加密存储于 macOS 钥匙串（本地环回端点可留空）", "Stored encrypted in macOS Keychain (optional for localhost endpoints)", language: lang))
+                        HStack(spacing: 6) {
+                            Text("API Key")
+                                .font(.system(size: 12.8))
+                                .foregroundStyle(palette.textPrimaryColor)
+                            if hasStoredAPIKey {
+                                HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(palette.statusSuccessColor)
+                                        .frame(width: 5, height: 5)
+                                    Text(L10n.text("已存钥匙串", "Saved", language: lang))
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(palette.statusSuccessColor)
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.16 : 0.10))
+                                .clipShape(Capsule())
+                            }
+                        }
+                        Text(
+                            hasStoredAPIKey && apiKeyInput.isEmpty
+                                ? L10n.text("已安全存放在 macOS 钥匙串（留空保持不变，输入新密钥可覆盖）", "Stored securely in Keychain (leave blank to keep, or enter new key)", language: lang)
+                                : L10n.text("仅加密存储于 macOS 钥匙串（本地环回端点可留空）", "Stored encrypted in macOS Keychain (optional for localhost endpoints)", language: lang)
+                        )
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
+                        let placeholder = hasStoredAPIKey
+                            ? L10n.text("已存钥匙串（留空不变）", "Saved (blank to keep)", language: lang)
+                            : L10n.text("输入 API Key", "Enter API Key", language: lang)
                         Group {
                             if showAPIKey {
-                                TextField(L10n.text("输入 API Key", "Enter API Key", language: lang), text: $apiKeyInput)
+                                TextField(placeholder, text: $apiKeyInput)
                             } else {
-                                SecureField(L10n.text("输入 API Key", "Enter API Key", language: lang), text: $apiKeyInput)
+                                SecureField(placeholder, text: $apiKeyInput)
                             }
                         }
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        .frame(width: 188)
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .frame(width: hasStoredAPIKey ? 156 : 188)
 
                         SettingsSecondaryButton(palette: palette, action: {
-                            showAPIKey.toggle()
+                            toggleRevealAPIKey()
                         }) {
                             Image(systemName: showAPIKey ? "eye.slash" : "eye")
                                 .font(.system(size: 11.5))
                         }
                         .darkTooltip(showAPIKey ? L10n.text("隐藏密钥", "Hide Key", language: lang) : L10n.text("显示密钥", "Show Key", language: lang), edge: .bottom)
+
+                        if hasStoredAPIKey {
+                            ThemedToolbarIconButton(
+                                symbol: "trash",
+                                palette: palette,
+                                isDestructive: true
+                            ) {
+                                clearStoredAPIKey()
+                            }
+                            .darkTooltip(L10n.text("清除已存钥匙串密钥", "Clear Stored Keychain Key", language: lang), edge: .bottom)
+                        }
                     }
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -224,7 +266,7 @@ struct SettingsModelsPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(baseURLHint)
                             .font(.system(size: 11.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 8)
@@ -240,7 +282,7 @@ struct SettingsModelsPaneView: View {
                 .padding(.vertical, 6)
 
                 if let statusMessage {
-                    Divider()
+                    SettingsCardDivider(palette: palette)
                     HStack(spacing: 6) {
                         Image(systemName: isErrorStatus ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .foregroundStyle(isErrorStatus ? Color(hex: palette.statusDangerHex) : Color(hex: palette.statusSuccessHex))
@@ -252,7 +294,7 @@ struct SettingsModelsPaneView: View {
                     .padding(.vertical, 4)
                 }
 
-                Divider()
+                SettingsCardDivider(palette: palette)
 
                 HStack(spacing: 8) {
                     SettingsSecondaryButton(palette: palette, disabled: isFetchingModels, action: {
@@ -296,7 +338,7 @@ struct SettingsModelsPaneView: View {
                     palette: palette,
                     isOn: $settingsStore.settings.activeWindowAIOnlyFrontmost
                 )
-                Divider()
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("开启流式逐字输出（SSE）", "Enable Streaming Output (SSE)", language: lang),
                     subtitle: L10n.text("实时呈现思考过程与正文进度，支持随时中断生成", "Streams reasoning and reply tokens live with instant stop control", language: lang),
@@ -312,11 +354,58 @@ struct SettingsModelsPaneView: View {
 
     private func loadKeychainForCurrentProvider() {
         let providerID = settingsStore.settings.defaultAIProviderID
-        do {
-            apiKeyInput = try coordinator.keychainStore.read(for: .aiProviderAPIKey(providerID: providerID)) ?? ""
-        } catch {
-            AppLogger.core.error("Failed reading AI API key from Keychain: \(error.localizedDescription, privacy: .public)")
+        let secretKey = SecretKey.aiProviderAPIKey(providerID: providerID)
+        showAPIKey = false
+        if let cached = coordinator.keychainStore.readCachedOnly(for: secretKey) {
+            apiKeyInput = cached
+            hasStoredAPIKey = !cached.isEmpty
+            hasLoadedPlaintextKey = true
+        } else {
             apiKeyInput = ""
+            hasStoredAPIKey = coordinator.keychainStore.hasSecret(for: secretKey)
+            hasLoadedPlaintextKey = false
+        }
+    }
+
+    private func toggleRevealAPIKey() {
+        if showAPIKey {
+            showAPIKey = false
+            return
+        }
+        if hasStoredAPIKey && !hasLoadedPlaintextKey && apiKeyInput.isEmpty {
+            let providerID = settingsStore.settings.defaultAIProviderID
+            do {
+                apiKeyInput = try coordinator.keychainStore.read(for: .aiProviderAPIKey(providerID: providerID)) ?? ""
+                hasLoadedPlaintextKey = true
+                hasStoredAPIKey = !apiKeyInput.isEmpty
+            } catch {
+                AppLogger.core.error("Failed reading AI API key from Keychain: \(error.localizedDescription, privacy: .public)")
+                isErrorStatus = true
+                statusMessage = L10n.text("未能读取钥匙串密钥：\(error.localizedDescription)", "Could not read Keychain key: \(error.localizedDescription)", language: lang)
+                return
+            }
+        }
+        showAPIKey = true
+    }
+
+    private func clearStoredAPIKey() {
+        let providerID = settingsStore.settings.defaultAIProviderID
+        do {
+            try coordinator.keychainStore.delete(for: .aiProviderAPIKey(providerID: providerID))
+            apiKeyInput = ""
+            hasStoredAPIKey = false
+            hasLoadedPlaintextKey = false
+            showAPIKey = false
+            isErrorStatus = false
+            statusMessage = L10n.text(
+                "已清空该服务商的钥匙串密钥（本地端点可留空）。",
+                "Cleared Keychain key for this provider (optional for local endpoints).",
+                language: lang
+            )
+        } catch {
+            AppLogger.core.error("Failed clearing AI API key from Keychain: \(error.localizedDescription, privacy: .public)")
+            isErrorStatus = true
+            statusMessage = L10n.text("钥匙串清除失败：\(error.localizedDescription)", "Keychain clear failed: \(error.localizedDescription)", language: lang)
         }
     }
 
@@ -326,7 +415,20 @@ struct SettingsModelsPaneView: View {
         let trimmed = apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             if trimmed.isEmpty {
+                if hasStoredAPIKey && !hasLoadedPlaintextKey {
+                    if showStatus {
+                        isErrorStatus = false
+                        statusMessage = L10n.text(
+                            "当前钥匙串密钥保持不变（如需删除请点击输入框右侧清除按钮）。",
+                            "Existing Keychain key kept unchanged (use the trash button to remove it).",
+                            language: lang
+                        )
+                    }
+                    return true
+                }
                 try coordinator.keychainStore.delete(for: .aiProviderAPIKey(providerID: providerID))
+                hasStoredAPIKey = false
+                hasLoadedPlaintextKey = false
                 if showStatus {
                     isErrorStatus = false
                     statusMessage = L10n.text(
@@ -337,6 +439,8 @@ struct SettingsModelsPaneView: View {
                 }
             } else {
                 try coordinator.keychainStore.save(trimmed, for: .aiProviderAPIKey(providerID: providerID))
+                hasStoredAPIKey = true
+                hasLoadedPlaintextKey = true
                 if showStatus {
                     isErrorStatus = false
                     statusMessage = L10n.text(
@@ -359,6 +463,8 @@ struct SettingsModelsPaneView: View {
         if !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard saveKeyToKeychain(showStatus: false) else { return }
         }
+        fetchGeneration &+= 1
+        let runGen = fetchGeneration
         isFetchingModels = true
         statusMessage = nil
         let kind = currentProviderKind
@@ -366,9 +472,14 @@ struct SettingsModelsPaneView: View {
         let currentLang = lang
 
         Task {
-            defer { isFetchingModels = false }
+            defer {
+                if fetchGeneration == runGen {
+                    isFetchingModels = false
+                }
+            }
             do {
                 let modelInfos = try await coordinator.aiService.fetchModelInfos(provider: kind, baseURL: baseURL)
+                guard fetchGeneration == runGen, currentProviderKind == kind else { return }
                 fetchedModelInfos = modelInfos
                 if settingsStore.settings.defaultAIModelName.isEmpty, let first = modelInfos.first?.id {
                     settingsStore.settings.defaultAIModelName = first
@@ -381,6 +492,7 @@ struct SettingsModelsPaneView: View {
                     language: currentLang
                 )
             } catch {
+                guard fetchGeneration == runGen, currentProviderKind == kind else { return }
                 isErrorStatus = true
                 statusMessage = L10n.text("拉取模型失败：\(error.localizedDescription)", "Failed to fetch models: \(error.localizedDescription)", language: currentLang)
             }
@@ -391,6 +503,8 @@ struct SettingsModelsPaneView: View {
         if !apiKeyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard saveKeyToKeychain(showStatus: false) else { return }
         }
+        testGeneration &+= 1
+        let runGen = testGeneration
         isTestingConnection = true
         statusMessage = nil
         let kind = currentProviderKind
@@ -398,16 +512,22 @@ struct SettingsModelsPaneView: View {
         let model = settingsStore.settings.defaultAIModelName
 
         Task {
-            defer { isTestingConnection = false }
+            defer {
+                if testGeneration == runGen {
+                    isTestingConnection = false
+                }
+            }
             do {
                 let msg = try await coordinator.aiService.testConnection(
                     provider: kind,
                     baseURL: baseURL,
                     modelName: model
                 )
+                guard testGeneration == runGen, currentProviderKind == kind else { return }
                 isErrorStatus = false
                 statusMessage = msg
             } catch {
+                guard testGeneration == runGen, currentProviderKind == kind else { return }
                 isErrorStatus = true
                 statusMessage = error.localizedDescription
             }

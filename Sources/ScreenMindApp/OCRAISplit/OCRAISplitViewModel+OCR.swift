@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 
 extension OCRAISplitViewModel {
     func applyOCRResult(_ result: OCRResult) {
-        ocrEngineLabel = result.usedAIEnhancement ? "VLM 视觉增强" : "Vision"
+        ocrEngineLabel = result.usedAIEnhancement
+            ? L10n.text("VLM 视觉增强", "VLM Vision", language: settings.language)
+            : "Vision"
         ocrDurationMs = result.durationMilliseconds
         detectedLanguageTags = result.detectedLanguageDisplayTags
         initialRawOCRText = result.text
@@ -25,19 +27,31 @@ extension OCRAISplitViewModel {
         isRunningLocalOCR = false
     }
 
-    func runLocalOCRForCurrentImage() async {
+    func runLocalOCRForCurrentImage(generation expectedGen: UInt64? = nil) async {
+        let runGen = expectedGen ?? {
+            localOCRGeneration &+= 1
+            return localOCRGeneration
+        }()
         guard let pngData = capturedPNGData else {
-            isRunningLocalOCR = false
+            if localOCRGeneration == runGen {
+                isRunningLocalOCR = false
+            }
             return
         }
         do {
             let result = try await coordinator.ocrService.recognizeLocal(imageData: pngData)
+            guard !Task.isCancelled, localOCRGeneration == runGen else { return }
             applyOCRResult(result)
             if settings.autoCopyAfterOCR && !result.text.isEmpty {
                 copyTextToSystemPasteboard(ocrText, showToast: false)
                 await coordinator.clipboardService.ingestCapturedText(ocrText, sourceAppName: AppConstants.appName)
             }
+        } catch is CancellationError {
+            if localOCRGeneration == runGen {
+                isRunningLocalOCR = false
+            }
         } catch {
+            guard localOCRGeneration == runGen else { return }
             isRunningLocalOCR = false
             ocrErrorBanner = error.localizedDescription
         }
@@ -46,22 +60,23 @@ extension OCRAISplitViewModel {
     // MARK: - Left OCR Toolbar Actions
 
     func toggleMergeLineBreaks() {
+        let lang = settings.language
         if isLineBreakMerged, let snapshot = preMergeTextSnapshot {
             ocrText = snapshot
             preMergeTextSnapshot = nil
             isLineBreakMerged = false
-            ToastHUD.shared.show("已恢复原始换行", systemImage: "arrow.uturn.backward", palette: palette)
+            ToastHUD.shared.show(L10n.text("已恢复原始换行", "Restored original line breaks", language: lang), systemImage: "arrow.uturn.backward", palette: palette)
         } else {
             preMergeTextSnapshot = ocrText
             ocrText = OCRTextProcessor.mergeParagraphLineBreaks(ocrText)
             isLineBreakMerged = true
-            ToastHUD.shared.show("已智能合并段落断行", systemImage: "text.alignleft", palette: palette)
+            ToastHUD.shared.show(L10n.text("已智能合并段落断行", "Merged paragraph line breaks", language: lang), systemImage: "text.alignleft", palette: palette)
         }
     }
 
     func cleanExtraWhitespace() {
         ocrText = OCRTextProcessor.cleanExtraWhitespace(ocrText)
-        ToastHUD.shared.show("已清理多余空格", systemImage: "wand.and.rays", palette: palette)
+        ToastHUD.shared.show(L10n.text("已清理多余空格", "Cleaned extra whitespace", language: settings.language), systemImage: "wand.and.rays", palette: palette)
     }
 
     func cycleFontSize() {
@@ -114,7 +129,7 @@ extension OCRAISplitViewModel {
     func openBuiltInSearch(_ engine: BuiltInSearchEngine) {
         let query = currentSearchKeyword()
         guard let url = OCRTextProcessor.buildSearchURL(query: query, engine: engine) else {
-            ToastHUD.shared.show("无可搜索关键词", systemImage: "magnifyingglass", palette: palette)
+            ToastHUD.shared.show(L10n.text("无可搜索关键词", "No search keyword selected", language: settings.language), systemImage: "magnifyingglass", palette: palette)
             return
         }
         NSWorkspace.shared.open(url)
@@ -123,7 +138,7 @@ extension OCRAISplitViewModel {
     func openCustomSearch(_ template: CustomSearchEngineTemplate) {
         let query = currentSearchKeyword()
         guard let url = OCRTextProcessor.buildSearchURL(query: query, customEngine: template) else {
-            ToastHUD.shared.show("自定义搜索模板格式无效", systemImage: "exclamationmark.triangle", palette: palette)
+            ToastHUD.shared.show(L10n.text("自定义搜索模板格式无效", "Invalid custom search URL template", language: settings.language), systemImage: "exclamationmark.triangle", palette: palette)
             return
         }
         NSWorkspace.shared.open(url)
@@ -142,7 +157,7 @@ extension OCRAISplitViewModel {
         ocrText = initialRawOCRText
         isLineBreakMerged = false
         preMergeTextSnapshot = nil
-        ToastHUD.shared.show("已还原初始识别原文", systemImage: "arrow.uturn.backward", palette: palette)
+        ToastHUD.shared.show(L10n.text("已还原初始识别原文", "Restored original OCR text", language: settings.language), systemImage: "arrow.uturn.backward", palette: palette)
     }
 
     func sendToRightTranslation() {
@@ -182,19 +197,34 @@ extension OCRAISplitViewModel {
                 return
             }
             try ocrText.write(to: targetURL, atomically: true, encoding: .utf8)
-            ToastHUD.shared.show("已导出 \(targetURL.lastPathComponent)", systemImage: "square.and.arrow.down", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("已导出 \(targetURL.lastPathComponent)", "Exported \(targetURL.lastPathComponent)", language: settings.language),
+                systemImage: "square.and.arrow.down",
+                palette: palette
+            )
         } catch {
-            ToastHUD.shared.show("导出失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", language: settings.language),
+                systemImage: "exclamationmark.triangle",
+                palette: palette
+            )
         }
     }
 
     // MARK: - VLM Visual Enhancement
 
     func runVLMVisualEnhance() {
+        let lang = settings.language
         guard let pngData = capturedPNGData else {
-            ToastHUD.shared.show("当前无原始截图可供 VLM 精校", systemImage: "photo", palette: palette)
+            ToastHUD.shared.show(
+                L10n.text("当前无原始截图可供 VLM 精校", "No source screenshot available for VLM enhancement", language: lang),
+                systemImage: "photo",
+                palette: palette
+            )
             return
         }
+        vlmGeneration &+= 1
+        let runGen = vlmGeneration
         vlmTask?.cancel()
         ocrErrorBanner = nil
         isRunningVLMOCR = true
@@ -211,10 +241,15 @@ extension OCRAISplitViewModel {
         let config = currentProviderConfig(overrideModel: vlmModel)
         guard !config.modelName.isEmpty else {
             isRunningVLMOCR = false
-            ocrErrorBanner = "请先在「偏好设置 → 大模型」配置支持视觉的多模态模型后再使用 AI 增强识别。"
+            ocrErrorBanner = L10n.text(
+                "请先在「偏好设置 → 大模型」配置支持视觉的多模态模型后再使用 AI 增强识别。",
+                "Configure a vision-capable model in Settings → AI Models before using AI visual enhancement.",
+                language: lang
+            )
             return
         }
 
+        let shouldStream = settings.enableAIStreaming
         vlmTask = Task { [weak self] in
             guard let self else { return }
             var accumulated = ""
@@ -222,10 +257,17 @@ extension OCRAISplitViewModel {
                 let stream = coordinator.aiService.streamVLMOCR(imagePNGData: pngData, config: config)
                 for try await event in stream {
                     try Task.checkCancellation()
+                    guard self.vlmGeneration == runGen else { return }
                     if case let .textDelta(delta) = event {
                         accumulated += delta
-                        self.ocrText = accumulated
+                        if shouldStream {
+                            self.ocrText = accumulated
+                        }
                     }
+                }
+                guard self.vlmGeneration == runGen else { return }
+                if !shouldStream {
+                    self.ocrText = accumulated
                 }
                 let elapsedMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
                 self.ocrEngineLabel = "VLM · \(vlmModel)"
@@ -236,10 +278,17 @@ extension OCRAISplitViewModel {
                     self.copyTextToSystemPasteboard(accumulated, showToast: false)
                     await self.coordinator.clipboardService.ingestCapturedText(accumulated, sourceAppName: AppConstants.appName)
                 }
-                ToastHUD.shared.show("VLM 视觉增强识别完成", systemImage: "sparkles", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("VLM 视觉增强识别完成", "VLM visual enhancement finished", language: lang),
+                    systemImage: "sparkles",
+                    palette: self.palette
+                )
             } catch is CancellationError {
-                self.isRunningVLMOCR = false
+                if self.vlmGeneration == runGen {
+                    self.isRunningVLMOCR = false
+                }
             } catch {
+                guard self.vlmGeneration == runGen else { return }
                 self.isRunningVLMOCR = false
                 self.ocrErrorBanner = error.localizedDescription
             }

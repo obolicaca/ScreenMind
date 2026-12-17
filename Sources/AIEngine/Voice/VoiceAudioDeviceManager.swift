@@ -167,6 +167,57 @@ public enum VoiceAudioTapFactory {
     }
 }
 
+/// Thread-safe holder so `@MainActor` `MicrophoneLevelMonitor.deinit` can always stop an active engine cleanly.
+private final class MicMonitorResourceBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var audioEngine: AVAudioEngine?
+    private var startTask: Task<Void, Never>?
+
+    func setEngine(_ engine: AVAudioEngine?) {
+        lock.lock()
+        audioEngine = engine
+        lock.unlock()
+    }
+
+    func setStartTask(_ task: Task<Void, Never>?) {
+        lock.lock()
+        startTask = task
+        lock.unlock()
+    }
+
+    func hasStartTask() -> Bool {
+        lock.lock()
+        let active = startTask != nil
+        lock.unlock()
+        return active
+    }
+
+    func stopEngineOnly() {
+        lock.lock()
+        let engine = audioEngine
+        audioEngine = nil
+        lock.unlock()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+    }
+
+    func stopAll() {
+        lock.lock()
+        let task = startTask
+        startTask = nil
+        let engine = audioEngine
+        audioEngine = nil
+        lock.unlock()
+        task?.cancel()
+        if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+        }
+    }
+}
+
 /// Lightweight live microphone level monitor used in Preferences → Voice Input for testing mic pickup.
 @MainActor
 public final class MicrophoneLevelMonitor: ObservableObject {
@@ -174,24 +225,65 @@ public final class MicrophoneLevelMonitor: ObservableObject {
     @Published public private(set) var level: Float = 0
     @Published public private(set) var errorMessage: String?
 
-    private var audioEngine: AVAudioEngine?
+    private let resources = MicMonitorResourceBox()
+    private var monitorGeneration: UInt64 = 0
+    private let permissionRequester: @Sendable () async -> Bool
 
-    public init() {}
+    public init(permissionRequester: (@Sendable () async -> Bool)? = nil) {
+        self.permissionRequester = permissionRequester ?? Self.defaultRequestMicrophonePermission
+    }
+
+    deinit {
+        resources.stopAll()
+    }
+
+    public var isStarting: Bool {
+        resources.hasStartTask()
+    }
 
     public func toggle(preferredDeviceUID: String?) {
-        if isMonitoring {
+        if isMonitoring || resources.hasStartTask() {
             stop()
         } else {
-            Task { await start(preferredDeviceUID: preferredDeviceUID) }
+            monitorGeneration &+= 1
+            let runGen = monitorGeneration
+            let task = Task<Void, Never> { [weak self] in
+                guard let self else { return }
+                await self.startInternal(preferredDeviceUID: preferredDeviceUID, runGen: runGen)
+            }
+            resources.setStartTask(task)
         }
     }
 
     public func start(preferredDeviceUID: String?) async {
-        stop()
+        resources.stopAll()
+        monitorGeneration &+= 1
+        let runGen = monitorGeneration
+        await startInternal(preferredDeviceUID: preferredDeviceUID, runGen: runGen)
+    }
+
+    private func startInternal(preferredDeviceUID: String?, runGen: UInt64) async {
+        resources.stopEngineOnly()
+        isMonitoring = false
+        level = 0
         errorMessage = nil
 
-        let granted = await requestMicrophonePermission()
+        guard monitorGeneration == runGen, !Task.isCancelled else {
+            if monitorGeneration == runGen {
+                resources.setStartTask(nil)
+            }
+            return
+        }
+
+        let granted = await permissionRequester()
+        guard monitorGeneration == runGen, !Task.isCancelled else {
+            if monitorGeneration == runGen {
+                resources.setStartTask(nil)
+            }
+            return
+        }
         guard granted else {
+            resources.setStartTask(nil)
             errorMessage = ScreenMindError.permissionDenied(.microphone).localizedDescription
             return
         }
@@ -202,13 +294,14 @@ public final class MicrophoneLevelMonitor: ObservableObject {
         let inputNode = engine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
+            resources.setStartTask(nil)
             errorMessage = "当前麦克风未就绪，请检查音频输入设备。"
             return
         }
 
         let tapBlock = VoiceAudioTapFactory.makeLevelTapBlock { [weak self] sampleLevel in
             Task { @MainActor [weak self] in
-                guard let self, self.isMonitoring else { return }
+                guard let self, self.isMonitoring, self.monitorGeneration == runGen else { return }
                 self.level = self.level * 0.45 + sampleLevel * 0.55
             }
         }
@@ -217,25 +310,32 @@ public final class MicrophoneLevelMonitor: ObservableObject {
         do {
             engine.prepare()
             try engine.start()
-            self.audioEngine = engine
+            guard monitorGeneration == runGen, !Task.isCancelled else {
+                inputNode.removeTap(onBus: 0)
+                engine.stop()
+                if monitorGeneration == runGen {
+                    resources.setStartTask(nil)
+                }
+                return
+            }
+            resources.setEngine(engine)
             self.isMonitoring = true
+            resources.setStartTask(nil)
         } catch {
             inputNode.removeTap(onBus: 0)
+            resources.setStartTask(nil)
             errorMessage = "启动麦克风测试失败：\(error.localizedDescription)"
         }
     }
 
     public func stop() {
-        if let engine = audioEngine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            audioEngine = nil
-        }
+        monitorGeneration &+= 1
+        resources.stopAll()
         isMonitoring = false
         level = 0
     }
 
-    private func requestMicrophonePermission() async -> Bool {
+    private static func defaultRequestMicrophonePermission() async -> Bool {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized:
             return true

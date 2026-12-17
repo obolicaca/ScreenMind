@@ -10,13 +10,27 @@ import ScreenMindCore
 /// 2. All blur patches + vector strokes + partial erasers (`CGBlendMode.clear`) render on an isolated transparent layer
 ///    before compositing onto `baseImage` — guaranteeing partial erasing NEVER damages the underlying screenshot.
 public final class AnnotationRenderer: @unchecked Sendable {
+    private struct BlurCacheEntry {
+        let sourceImage: CGImage
+        let blurStyle: MaskBlurStyle
+        let roundedRadius: Int
+        let blurredImage: CGImage
+    }
+
     private let ciContext: CIContext
     private let cacheLock = NSLock()
-    private var blurCacheKey: String?
-    private var cachedBlurImage: CGImage?
+    private var blurCache: [BlurCacheEntry] = []
+    private static let maxBlurCacheEntries = 4
 
     public init() {
         self.ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    }
+
+    /// Releases cached blurred images (e.g. when a capture/pin session ends).
+    public func clearCache() {
+        cacheLock.lock()
+        blurCache.removeAll()
+        cacheLock.unlock()
     }
 
     /// Renders `baseImage` + all annotations in `document` into a crisp Backing-Scale-accurate `CGImage`.
@@ -223,17 +237,27 @@ public final class AnnotationRenderer: @unchecked Sendable {
 
         case let .stepCounter(number, center, radius):
             let circleRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+            let luminance = 0.2126 * element.color.red + 0.7152 * element.color.green + 0.0722 * element.color.blue
+            let isLightBadge = luminance > 0.62
+
             ctx.setFillColor(strokeColor)
             ctx.fillEllipse(in: circleRect)
-            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9))
+            ctx.setStrokeColor(
+                isLightBadge
+                    ? CGColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 0.36)
+                    : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.9)
+            )
             ctx.setLineWidth(1.5)
             ctx.strokeEllipse(in: circleRect)
 
             let text = "\(number)"
             let font = NSFont.systemFont(ofSize: radius * 1.15, weight: .bold)
+            let digitColor: NSColor = isLightBadge
+                ? NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1.0)
+                : NSColor.white
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.white
+                .foregroundColor: digitColor
             ]
             let attrStr = NSAttributedString(string: text, attributes: attrs)
             let size = attrStr.size()
@@ -360,11 +384,16 @@ public final class AnnotationRenderer: @unchecked Sendable {
         blurStyle: MaskBlurStyle
     ) -> CGImage? {
         let roundedRadius = Int(radius.rounded())
-        let key = "\(ObjectIdentifier(baseImage).hashValue)-\(baseImage.width)x\(baseImage.height)-\(blurStyle.rawValue)-\(roundedRadius)"
         cacheLock.lock()
-        if key == blurCacheKey, let cached = cachedBlurImage {
+        if let idx = blurCache.firstIndex(where: {
+            $0.sourceImage === baseImage &&
+            $0.blurStyle == blurStyle &&
+            $0.roundedRadius == roundedRadius
+        }) {
+            let entry = blurCache.remove(at: idx)
+            blurCache.append(entry)
             cacheLock.unlock()
-            return cached
+            return entry.blurredImage
         }
         cacheLock.unlock()
 
@@ -393,8 +422,18 @@ public final class AnnotationRenderer: @unchecked Sendable {
         }
 
         cacheLock.lock()
-        blurCacheKey = key
-        cachedBlurImage = rendered
+        // Drop entries referencing a different base image so memory never accumulates across captures.
+        blurCache.removeAll { $0.sourceImage !== baseImage }
+        blurCache.removeAll { $0.blurStyle == blurStyle && $0.roundedRadius == roundedRadius }
+        blurCache.append(BlurCacheEntry(
+            sourceImage: baseImage,
+            blurStyle: blurStyle,
+            roundedRadius: roundedRadius,
+            blurredImage: rendered
+        ))
+        if blurCache.count > Self.maxBlurCacheEntries {
+            blurCache.removeFirst(blurCache.count - Self.maxBlurCacheEntries)
+        }
         cacheLock.unlock()
         return rendered
     }

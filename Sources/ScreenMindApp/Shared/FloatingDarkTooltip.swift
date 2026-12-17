@@ -9,6 +9,9 @@ import SwiftUI
 final class FloatingDarkTooltipPresenter {
     static let shared = FloatingDarkTooltipPresenter()
 
+    /// Synced from `AppCoordinator` on theme changes so dark tooltip backgrounds/foregrounds match the active theme token.
+    var activePalette: ThemePalette = AppTheme.appleMonochrome.palette
+
     private var panel: NSPanel?
     private var hostingController: NSHostingController<DarkTooltipPillView>?
     private var activeToken: UUID?
@@ -17,8 +20,19 @@ final class FloatingDarkTooltipPresenter {
     private var activeAlignment: FloatingTooltipAlignment = .center
     private var showTask: DispatchWorkItem?
     private var dismissMonitor: Any?
+    private var resignActiveObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        resignActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.hideImmediately()
+            }
+        }
+    }
 
     func scheduleShow(
         text: String,
@@ -94,7 +108,7 @@ final class FloatingDarkTooltipPresenter {
         let anchorScreenRect = hostWindow.convertToScreen(rectInWindow)
         guard anchorScreenRect.width > 0, anchorScreenRect.height > 0 else { return }
 
-        let palette = AppTheme.appleMonochrome.palette
+        let palette = activePalette
         let pillView = DarkTooltipPillView(text: text, palette: palette)
         let targetPanel: NSPanel
         let hosting: NSHostingController<DarkTooltipPillView>
@@ -177,7 +191,9 @@ private struct DarkTooltipPillView: View {
             .font(.system(size: 11.5, weight: .medium))
             .foregroundStyle(Color(hex: palette.tooltipForegroundHex).opacity(0.96))
             .lineLimit(2)
-            .fixedSize(horizontal: true, vertical: true)
+            .truncationMode(.middle)
+            .frame(maxWidth: 360, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(Color(hex: palette.tooltipBackgroundHex).opacity(0.94))

@@ -470,6 +470,124 @@ struct AnnotationEngineTests {
         )
         #expect(rendered != nil)
     }
+
+    @Test("AnnotationRenderer blur cache checks image identity across same-sized images and supports multi-blur + clearCache")
+    func blurCacheIdentityIsolationAndMultiBlur() {
+        let redBase = makeSyntheticTestImage(width: 80, height: 80) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [1, 0, 0, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+        }
+        let blueBase = makeSyntheticTestImage(width: 80, height: 80) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [0, 0, 1, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+        }
+
+        var doc = AnnotationDocument()
+        doc.addElement(
+            AnnotationElement(
+                payload: .blur(rect: CGRect(x: 8, y: 8, width: 28, height: 28), radius: 10, blurStyle: .frostedGaussian)
+            )
+        )
+        doc.addElement(
+            AnnotationElement(
+                payload: .blur(rect: CGRect(x: 44, y: 44, width: 28, height: 28), radius: 14, blurStyle: .pixelMosaic)
+            )
+        )
+
+        let renderer = AnnotationRenderer()
+        let renderedRed = renderer.renderComposite(
+            baseImage: redBase,
+            logicalSize: CGSize(width: 80, height: 80),
+            document: doc
+        )!
+        let renderedBlue = renderer.renderComposite(
+            baseImage: blueBase,
+            logicalSize: CGSize(width: 80, height: 80),
+            document: doc
+        )!
+
+        // Red blur must remain red-dominant and NEVER bleed into the identically sized blue base image
+        let redSample1 = PixelColorSampler.sampleColor(in: renderedRed, atPixel: CGPoint(x: 20, y: 20))!
+        let redSample2 = PixelColorSampler.sampleColor(in: renderedRed, atPixel: CGPoint(x: 56, y: 56))!
+        let blueSample1 = PixelColorSampler.sampleColor(in: renderedBlue, atPixel: CGPoint(x: 20, y: 20))!
+        let blueSample2 = PixelColorSampler.sampleColor(in: renderedBlue, atPixel: CGPoint(x: 56, y: 56))!
+
+        #expect(redSample1.red > 200 && redSample1.blue < 40)
+        #expect(redSample2.red > 200 && redSample2.blue < 40)
+        #expect(blueSample1.blue > 200 && blueSample1.red < 40)
+        #expect(blueSample2.blue > 200 && blueSample2.red < 40)
+
+        renderer.clearCache()
+        let afterClear = renderer.renderComposite(
+            baseImage: blueBase,
+            logicalSize: CGSize(width: 80, height: 80),
+            document: doc
+        )!
+        let blueAfterClear = PixelColorSampler.sampleColor(in: afterClear, atPixel: CGPoint(x: 20, y: 20))!
+        #expect(blueAfterClear.blue > 200 && blueAfterClear.red < 40)
+    }
+
+    @Test("AnnotationRenderer renders dark legible digits on bright white/yellow step counters and white digits on dark badges")
+    func stepCounterDigitContrastAdaptsToBadgeLuminance() {
+        let base = makeSyntheticTestImage(width: 120, height: 60) { ctx in
+            let space = CGColorSpace(name: CGColorSpace.sRGB)!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [0.5, 0.5, 0.5, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 120, height: 60))
+        }
+
+        var doc = AnnotationDocument()
+        // Bright white badge at (30, 30) with digit "8" (dense glyph strokes near center)
+        doc.addElement(
+            AnnotationElement(
+                payload: .stepCounter(number: 8, center: CGPoint(x: 30, y: 30), radius: 18),
+                color: AnnotationRGBA(hex: 0xFFFFFF)
+            )
+        )
+        // Dark obsidian badge at (90, 30) with digit "8"
+        doc.addElement(
+            AnnotationElement(
+                payload: .stepCounter(number: 8, center: CGPoint(x: 90, y: 30), radius: 18),
+                color: AnnotationRGBA(hex: 0x1D1D1F)
+            )
+        )
+
+        let renderer = AnnotationRenderer()
+        let rendered = renderer.renderComposite(
+            baseImage: base,
+            logicalSize: CGSize(width: 120, height: 60),
+            document: doc
+        )!
+
+        // Scan interior of white badge (x: 22..38, y: 20..40) — must contain dark ink pixels (< 90)
+        var foundDarkDigitOnWhiteBadge = false
+        for y in 20...40 {
+            for x in 22...38 {
+                if let px = PixelColorSampler.sampleColor(in: rendered, atPixel: CGPoint(x: x, y: y)),
+                   px.red < 90 && px.green < 90 && px.blue < 90 {
+                    foundDarkDigitOnWhiteBadge = true
+                    break
+                }
+            }
+            if foundDarkDigitOnWhiteBadge { break }
+        }
+        #expect(foundDarkDigitOnWhiteBadge == true)
+
+        // Scan interior of dark badge (x: 82..98, y: 20..40) — must contain bright white ink pixels (> 200)
+        var foundWhiteDigitOnDarkBadge = false
+        for y in 20...40 {
+            for x in 82...98 {
+                if let px = PixelColorSampler.sampleColor(in: rendered, atPixel: CGPoint(x: x, y: y)),
+                   px.red > 200 && px.green > 200 && px.blue > 200 {
+                    foundWhiteDigitOnDarkBadge = true
+                    break
+                }
+            }
+            if foundWhiteDigitOnDarkBadge { break }
+        }
+        #expect(foundWhiteDigitOnDarkBadge == true)
+    }
 }
 
 // MARK: - T6: Pin Image Transforms (Rotation, Flip, Grayscale & Thumbnail Sizing)
@@ -579,6 +697,32 @@ struct PinImageTransformerTests {
         guard case .captureFailed = mappedOther else {
             Issue.record("Expected captureFailed for non-TCC SCStreamError, got \(mappedOther)")
             return
+        }
+    }
+
+    @Test("AnnotationStyle.nearestStepBadgeFontSize always resolves to a single preset without dual highlight at default 16pt")
+    func stepBadgeSizePresetSingleSelection() {
+        let presets = [14, 18, 23]
+        for pt in 10 ... 72 {
+            let resolved = AnnotationStyle.nearestStepBadgeFontSize(for: CGFloat(pt))
+            let matches = presets.filter { $0 == resolved }
+            #expect(matches.count == 1)
+        }
+        // Default AnnotationStyle fontSize (16pt) sits halfway between 14 and 18 and must deterministically select medium (18pt).
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: AnnotationStyle().fontSize) == 18)
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: 14) == 14)
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: 15) == 14)
+        #expect(AnnotationStyle.nearestStepBadgeFontSize(for: 23) == 23)
+    }
+
+    @Test("AnnotationFontFamily provides clean English labels without leaking CJK defaults")
+    func annotationFontFamilyBilingualLabels() {
+        #expect(AnnotationFontFamily.system.localizedDisplayName(for: .zhHans) == "系统默认")
+        #expect(AnnotationFontFamily.system.localizedDisplayName(for: .en) == "System")
+        for family in AnnotationFontFamily.allCases {
+            let en = family.localizedDisplayName(for: .en)
+            #expect(!en.isEmpty)
+            #expect(en.unicodeScalars.allSatisfy { $0.isASCII })
         }
     }
 }

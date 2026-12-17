@@ -7,6 +7,7 @@ import SwiftUI
 struct ColorPalettePopoverView: View {
     let selectedColor: AnnotationRGBA
     let palette: ThemePalette
+    var language: AppLanguage = .zhHans
     let onSelect: (AnnotationRGBA) -> Void
     let onDismiss: () -> Void
 
@@ -17,9 +18,9 @@ struct ColorPalettePopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("调色板")
+                Text(L10n.text("调色板", "Palette", language: language))
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                 Spacer()
                 Button {
                     openSystemColorPanel()
@@ -27,14 +28,15 @@ struct ColorPalettePopoverView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "eyedropper.halffull")
                             .font(.system(size: 10.5))
-                        Text("系统取色")
+                        Text(L10n.text("系统取色", "System Picker", language: language))
                             .font(.system(size: 10.5, weight: .medium))
                     }
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }
@@ -51,7 +53,7 @@ struct ColorPalettePopoverView: View {
                             .frame(width: 18, height: 18)
                             .overlay(
                                 Circle().stroke(
-                                    isSelected ? Color(hex: palette.accentPrimaryHex) : Color.black.opacity(0.16),
+                                    isSelected ? palette.accentPrimaryColor : palette.strongBorderColor,
                                     lineWidth: isSelected ? 2 : 1
                                 )
                             )
@@ -64,33 +66,38 @@ struct ColorPalettePopoverView: View {
             HStack(spacing: 6) {
                 Text("HEX")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
 
                 TextField("#E30000", text: $hexInput)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
                     .font(.system(size: 11, design: .monospaced))
-                    .frame(width: 82)
+                    .foregroundStyle(palette.textPrimaryColor)
+                    .padding(.horizontal, 6)
+                    .frame(width: 78, height: 22)
+                    .background(palette.controlFillColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
                     .onSubmit {
                         applyHexInput()
                     }
 
-                Button("应用") {
+                Button {
                     applyHexInput()
+                } label: {
+                    Text(L10n.text("应用", "Apply", language: language))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.accentForegroundColor)
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .background(palette.accentPrimaryColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                .font(.system(size: 10.5, weight: .medium))
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
             }
         }
         .padding(10)
-        .frame(width: 176)
-        .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.12), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        .frame(width: 198)
+        .themedPopoverChrome(palette: palette)
         .onAppear {
             hexInput = selectedColor.hexString
         }
@@ -123,7 +130,7 @@ struct ColorPalettePopoverView: View {
 }
 
 @MainActor
-private final class SystemColorPanelBridge: NSObject {
+final class SystemColorPanelBridge: NSObject {
     static let shared = SystemColorPanelBridge()
     private var handler: ((NSColor) -> Void)?
 
@@ -132,6 +139,17 @@ private final class SystemColorPanelBridge: NSObject {
         let panel = NSColorPanel.shared
         panel.setTarget(self)
         panel.setAction(#selector(colorDidChange(_:)))
+    }
+
+    func unbind(closePanel: Bool = false) {
+        handler = nil
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        panel.level = .floating
+        if closePanel {
+            panel.orderOut(nil)
+        }
     }
 
     @objc private func colorDidChange(_ sender: NSColorPanel) {

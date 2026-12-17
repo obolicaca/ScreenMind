@@ -92,6 +92,46 @@ struct ScreenMindStorageTests {
         #expect(loadedAfterDelete == nil)
     }
 
+    @Test("Built-in AI prompt templates localize cleanly in English while preserving user-edited & custom prompts")
+    func builtinPromptLocalizationAndUserEditPreservation() async throws {
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        let seeded = try await store.listPrompts()
+        #expect(seeded.count == 4)
+
+        // Chinese mode returns original seeded names & bodies
+        #expect(seeded.map { $0.localizedDisplayName(for: .zhHans) } == ["总结要点", "解释代码", "诊断报错", "提取表格"])
+
+        // English mode returns crisp ASCII names & English prompt instructions (zero CJK leakage)
+        let enNames = seeded.map { $0.localizedDisplayName(for: .en) }
+        #expect(enNames == ["Summarize", "Explain Code", "Diagnose Error", "Extract Table"])
+        for prompt in seeded {
+            let enBody = prompt.localizedPromptBody(for: .en)
+            #expect(enBody != prompt.promptBody)
+            #expect(enBody.allSatisfy { $0.isASCII })
+        }
+
+        // User-customized built-in prompt (renamed or edited body) is preserved untouched
+        var editedBuiltin = seeded[0]
+        editedBuiltin.name = "我的自定义总结"
+        editedBuiltin.promptBody = "Custom user body"
+        #expect(editedBuiltin.localizedDisplayName(for: .en) == "我的自定义总结")
+        #expect(editedBuiltin.localizedPromptBody(for: .en) == "Custom user body")
+
+        // Non-builtin custom prompt is never altered
+        let custom = AIPromptTemplate(
+            name: "总结要点",
+            icon: "sparkles",
+            promptBody: "用户自建同名模板",
+            sortOrder: 99,
+            isBuiltin: false
+        )
+        #expect(custom.localizedDisplayName(for: .en) == "总结要点")
+        #expect(custom.localizedPromptBody(for: .en) == "用户自建同名模板")
+    }
+
     @Test("Custom AI prompts support upsert and deletion")
     func customPromptCrud() async throws {
         let (store, dir) = try makeTempStore()
@@ -337,5 +377,45 @@ struct ScreenMindStorageTests {
         #expect((try? await store.loadMediaData(relativePath: orphanMedia.mediaRelativePath)) == nil)
         #expect((try? await store.loadMediaData(relativePath: orphanMedia.thumbRelativePath!)) == nil)
         #expect(try await store.loadMediaData(relativePath: savedPinned.mediaRelativePath) == png)
+    }
+
+    @Test("deleteClipboard(ids:) chunks >1,000 IDs cleanly inside a transaction without hitting SQLite bind limits")
+    func bulkDeleteClipboardExceedingSQLiteBindLimit() async throws {
+        let (store, dir) = try makeTempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try await store.initializeSchema()
+
+        var idsToDelete: [UUID] = []
+        idsToDelete.reserveCapacity(1150)
+        for index in 0 ..< 1150 {
+            let rec = ClipboardRecord(
+                contentType: "text",
+                contentHash: "bulk-del-\(index)",
+                textContent: "Bulk delete record #\(index)",
+                sourceAppName: "BatchTest"
+            )
+            idsToDelete.append(rec.id)
+            try await store.upsertClipboard(rec)
+        }
+
+        var keptIDs: Set<UUID> = []
+        for index in 0 ..< 5 {
+            let rec = ClipboardRecord(
+                contentType: "text",
+                contentHash: "bulk-keep-\(index)",
+                textContent: "Survivor record #\(index)",
+                sourceAppName: "BatchTest"
+            )
+            keptIDs.insert(rec.id)
+            try await store.upsertClipboard(rec)
+        }
+
+        try await store.deleteClipboard(ids: idsToDelete)
+
+        let remaining = try await store.recentClipboard(limit: 50)
+        #expect(remaining.count == 5)
+        #expect(Set(remaining.map(\.id)) == keptIDs)
+        let deletedLookup = try await store.fetchClipboardItem(id: idsToDelete[1000])
+        #expect(deletedLookup == nil)
     }
 }

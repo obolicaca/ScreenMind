@@ -161,7 +161,7 @@ final class RecordingSetupOverlayController {
         self.state = setupState
         self.completion = onComplete
 
-        let palette = settingsStore.settings.theme.palette
+        let palette = settingsStore.settings.resolvedPalette
 
         for screen in screens {
             let dID = Self.displayID(for: screen)
@@ -280,6 +280,7 @@ final class RecordingSetupOverlayController {
 
     private func repositionToolbar(for state: RecordingSetupState) {
         guard let panel = toolbarPanel, let contentView = panel.contentView else { return }
+        contentView.layoutSubtreeIfNeeded()
         let fitting = contentView.fittingSize
         let width = max(480, min(660, fitting.width.rounded(.up)))
         let height = max(76, fitting.height.rounded(.up))
@@ -359,7 +360,7 @@ private final class RecordingRegionSetupCanvas: NSView {
     private let backingScale: CGFloat
     private let accentColor: NSColor
     private let language: AppLanguage
-    private unowned let state: RecordingSetupState
+    private let state: RecordingSetupState
 
     private var dragMode: DragMode = .none
     var onRectMutated: (() -> Void)?
@@ -389,6 +390,7 @@ private final class RecordingRegionSetupCanvas: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var isActiveDisplay: Bool {
         state.activeDisplayID == displayID
@@ -652,7 +654,7 @@ private struct RecordingSetupToolbarView: View {
     let onCancel: () -> Void
     let onStart: () -> Void
 
-    private var palette: ThemePalette { settingsStore.settings.theme.palette }
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
     var body: some View {
@@ -666,10 +668,10 @@ private struct RecordingSetupToolbarView: View {
                     } label: {
                         Text(preset.localizedTitle(for: lang))
                             .font(.system(size: 11.2, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? Color.white : Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor)
                             .padding(.horizontal, 8)
                             .frame(height: 24)
-                            .background(active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                            .background(active ? palette.accentPrimaryColor : palette.controlFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .fixedSize(horizontal: true, vertical: false)
                     }
@@ -680,15 +682,15 @@ private struct RecordingSetupToolbarView: View {
 
                 Text(state.pixelDimensionsText + " px")
                     .font(.system(size: 10.8, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .padding(.horizontal, 7)
                     .frame(height: 24)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .fixedSize(horizontal: true, vertical: false)
             }
 
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
             // Row 2: Audio & interaction toggles + FPS + Cancel / Record
             HStack(spacing: 6) {
@@ -715,7 +717,7 @@ private struct RecordingSetupToolbarView: View {
                 )
 
                 Rectangle()
-                    .fill(Color.black.opacity(0.10))
+                    .fill(palette.subtleBorderColor)
                     .frame(width: 1, height: 16)
                     .padding(.horizontal, 1)
 
@@ -757,10 +759,10 @@ private struct RecordingSetupToolbarView: View {
                 } label: {
                     Text("\(state.framesPerSecond) fps")
                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                         .padding(.horizontal, 8)
                         .frame(height: 26)
-                        .background(Color(hex: palette.bgCanvasHex))
+                        .background(palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -771,10 +773,10 @@ private struct RecordingSetupToolbarView: View {
                 Button(action: onCancel) {
                     Text(L10n.text("取消", "Cancel", language: lang))
                         .font(.system(size: 11.8, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .padding(.horizontal, 10)
                         .frame(height: 28)
-                        .background(Color(hex: palette.bgCanvasHex))
+                        .background(palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -791,7 +793,7 @@ private struct RecordingSetupToolbarView: View {
                     }
                     .padding(.horizontal, 12)
                     .frame(height: 28)
-                    .background(Color(hex: palette.statusDangerHex))
+                    .background(palette.dangerButtonFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
                 .buttonStyle(.plain)
@@ -801,12 +803,32 @@ private struct RecordingSetupToolbarView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .fixedSize(horizontal: true, vertical: true)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(
+            Group {
+                if palette.isGlass {
+                    ZStack {
+                        VisualEffectBackdropView(
+                            material: palette.isDarkSurface ? .hudWindow : .popover,
+                            blendingMode: .behindWindow,
+                            appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                        )
+                        palette.chromeTintColor
+                    }
+                } else {
+                    Color(hex: palette.bgWindowHex)
+                }
+            }
+        )
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                .strokeBorder(
+                    palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
+                    lineWidth: palette.hasLuminousRim ? 1.25 : 1
+                )
         )
+        .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
     }
 
     private func iconToggle(
@@ -822,11 +844,11 @@ private struct RecordingSetupToolbarView: View {
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(
                     isOn.wrappedValue
-                        ? Color(hex: palette.accentPrimaryHex)
-                        : Color(hex: palette.textSecondaryHex)
+                        ? palette.accentPrimaryColor
+                        : palette.textSecondaryColor
                 )
                 .frame(width: 28, height: 26)
-                .background(isOn.wrappedValue ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgCanvasHex))
+                .background(isOn.wrappedValue ? palette.accentSoftColor : palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)

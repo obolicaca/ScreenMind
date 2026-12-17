@@ -102,7 +102,12 @@ final class RecordingActiveHUDController {
         self.countdownPanel = panel
 
         final class CancelFlag: @unchecked Sendable {
-            var isCancelled = false
+            private let lock = NSLock()
+            private var value = false
+            var isCancelled: Bool {
+                get { lock.lock(); defer { lock.unlock() }; return value }
+                set { lock.lock(); value = newValue; lock.unlock() }
+            }
         }
         let flag = CancelFlag()
 
@@ -262,20 +267,8 @@ final class RecordingActiveHUDController {
         hudHosting.view.wantsLayer = true
         hudHosting.view.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let fitting = hudHosting.view.fittingSize
-        let hudW: CGFloat = max(516, fitting.width.rounded(.up))
-        let hudH: CGFloat = 44
-        let hudX = min(
-            max(captureAppKitRect.midX - hudW / 2.0, screenFrame.minX + 14),
-            screenFrame.maxX - hudW - 14
-        )
-        let preferredBelow = captureAppKitRect.minY - hudH - 12
-        let hudY = preferredBelow >= screenFrame.minY + 14
-            ? preferredBelow
-            : (screenFrame.minY + 24)
-
         let hPanel = NSPanel(
-            contentRect: NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW, height: hudH),
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 42),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -288,6 +281,23 @@ final class RecordingActiveHUDController {
         hPanel.isMovableByWindowBackground = true
         hPanel.hidesOnDeactivate = false
         hPanel.contentViewController = hudHosting
+
+        hudHosting.view.layoutSubtreeIfNeeded()
+        let fitting = hudHosting.view.fittingSize
+        let hudW: CGFloat = fitting.width > 100 ? fitting.width.rounded(.up) : 440
+        let hudH: CGFloat = fitting.height >= 36 ? fitting.height.rounded(.up) : 42
+        let hudX = min(
+            max(captureAppKitRect.midX - hudW / 2.0, screenFrame.minX + 14),
+            screenFrame.maxX - hudW - 14
+        )
+        let preferredBelow = captureAppKitRect.minY - hudH - 12
+        let hudY = preferredBelow >= screenFrame.minY + 14
+            ? preferredBelow
+            : (screenFrame.minY + 24)
+        hPanel.setFrame(
+            NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW, height: hudH),
+            display: true
+        )
         hPanel.orderFrontRegardless()
         self.hudPanel = hPanel
     }
@@ -482,7 +492,7 @@ private struct RecordingActiveHUDView: View {
     let onDiscard: () -> Void
     let onStop: () -> Void
 
-    private var palette: ThemePalette { settingsStore.settings.theme.palette }
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
     var body: some View {
@@ -490,16 +500,16 @@ private struct RecordingActiveHUDView: View {
             // Live indicator + timer + size
             HStack(spacing: 6) {
                 Circle()
-                    .fill(state.isPaused ? Color(hex: 0xF59E0B) : Color(hex: palette.statusDangerHex))
+                    .fill(state.isPaused ? palette.statusWarningColor : palette.dangerButtonFillColor)
                     .frame(width: 8, height: 8)
                 Text(state.formattedElapsed)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 Text(state.formattedSize)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: 56, alignment: .leading)
@@ -511,7 +521,9 @@ private struct RecordingActiveHUDView: View {
                     let threshold = Float(idx + 1) / 5.0
                     let active = !state.isPaused && state.audioLevel >= threshold * 0.65
                     let barHeight: CGFloat = 5.0 + CGFloat(idx) * 2.5
-                    let barColor: Color = active ? Color(hex: palette.statusSuccessHex) : Color.black.opacity(0.14)
+                    let barColor: Color = active
+                        ? palette.statusSuccessColor
+                        : (palette.isDarkSurface ? Color.white.opacity(0.20) : Color.black.opacity(0.14))
                     RoundedRectangle(cornerRadius: 1)
                         .fill(barColor)
                         .frame(width: 2.5, height: barHeight)
@@ -521,16 +533,20 @@ private struct RecordingActiveHUDView: View {
             .padding(.horizontal, 2)
 
             Rectangle()
-                .fill(Color.black.opacity(0.10))
+                .fill(palette.subtleBorderColor)
                 .frame(width: 1, height: 18)
 
             // Pause / Resume
             Button(action: onTogglePause) {
                 Image(systemName: state.isPaused ? "play.fill" : "pause.fill")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(state.isPaused ? Color(hex: 0xD97706) : Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(state.isPaused ? palette.statusWarningColor : palette.textPrimaryColor)
                     .frame(width: 28, height: 28)
-                    .background(state.isPaused ? Color(hex: 0xFEF3C7) : Color(hex: palette.bgCanvasHex))
+                    .background(
+                        state.isPaused
+                            ? palette.statusWarningColor.opacity(palette.isDarkSurface ? 0.22 : 0.16)
+                            : palette.controlFillColor
+                    )
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -545,9 +561,9 @@ private struct RecordingActiveHUDView: View {
             Button(action: onToggleBrush) {
                 Image(systemName: state.isBrushActive ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                     .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(state.isBrushActive ? Color.white : Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(state.isBrushActive ? palette.accentForegroundColor : palette.textPrimaryColor)
                     .frame(width: 28, height: 28)
-                    .background(state.isBrushActive ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
+                    .background(state.isBrushActive ? palette.accentPrimaryColor : palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -564,11 +580,11 @@ private struct RecordingActiveHUDView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(
                         state.hasBrushStrokes
-                            ? Color(hex: palette.textPrimaryHex)
-                            : Color(hex: palette.textSecondaryHex).opacity(0.45)
+                            ? palette.textPrimaryColor
+                            : palette.textSecondaryColor.opacity(0.45)
                     )
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -584,9 +600,9 @@ private struct RecordingActiveHUDView: View {
             Button(action: onDiscard) {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.bgCanvasHex))
+                    .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -606,7 +622,7 @@ private struct RecordingActiveHUDView: View {
                 }
                 .padding(.horizontal, 11)
                 .frame(height: 28)
-                .background(Color(hex: palette.statusDangerHex))
+                .background(palette.dangerButtonFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -614,12 +630,33 @@ private struct RecordingActiveHUDView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 42)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(
+            Group {
+                if palette.isGlass {
+                    ZStack {
+                        VisualEffectBackdropView(
+                            material: palette.isDarkSurface ? .hudWindow : .popover,
+                            blendingMode: .behindWindow,
+                            appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                        )
+                        palette.chromeTintColor
+                    }
+                } else {
+                    Color(hex: palette.bgWindowHex)
+                }
+            }
+        )
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                .strokeBorder(
+                    palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
+                    lineWidth: palette.hasLuminousRim ? 1.25 : 1
+                )
         )
+        .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
+        .fixedSize()
     }
 }
 
@@ -630,6 +667,8 @@ private final class LiveRecordingBrushCanvas: NSView {
     private var strokes: [[CGPoint]] = []
     private var currentStroke: [CGPoint] = []
     var onStrokesChanged: ((Bool) -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         guard !strokes.isEmpty || !currentStroke.isEmpty else { return }
@@ -679,6 +718,29 @@ private final class LiveRecordingBrushCanvas: NSView {
 
 // MARK: - Captured Click-Ripple & Keystroke Bubble Canvas
 
+private final class EffectsTimerBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var timer: Timer?
+
+    func set(_ newTimer: Timer?) {
+        lock.withLock { timer = newTimer }
+    }
+
+    func invalidate() {
+        let active = lock.withLock { () -> Timer? in
+            let current = timer
+            timer = nil
+            return current
+        }
+        guard let active else { return }
+        if Thread.isMainThread {
+            active.invalidate()
+        } else {
+            DispatchQueue.main.async { active.invalidate() }
+        }
+    }
+}
+
 @MainActor
 private final class LiveRecordingEffectsCanvas: NSView {
     private struct Ripple {
@@ -688,7 +750,12 @@ private final class LiveRecordingEffectsCanvas: NSView {
 
     private var ripples: [Ripple] = []
     private var activeKeystroke: (text: String, createdAt: CFAbsoluteTime)?
-    private var animationTimer: Timer?
+    private let timerBox = EffectsTimerBox()
+    private var isTimerActive: Bool = false
+
+    deinit {
+        timerBox.invalidate()
+    }
 
     func addRipple(at point: CGPoint) {
         ripples.append(Ripple(center: point, createdAt: CFAbsoluteTimeGetCurrent()))
@@ -703,19 +770,21 @@ private final class LiveRecordingEffectsCanvas: NSView {
     }
 
     func stopAnimations() {
-        animationTimer?.invalidate()
-        animationTimer = nil
+        timerBox.invalidate()
+        isTimerActive = false
         ripples.removeAll()
         activeKeystroke = nil
     }
 
     private func ensureTimerRunning() {
-        guard animationTimer == nil else { return }
-        animationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+        guard !isTimerActive else { return }
+        isTimerActive = true
+        let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.tick()
             }
         }
+        timerBox.set(timer)
     }
 
     private func tick() {
@@ -725,8 +794,8 @@ private final class LiveRecordingEffectsCanvas: NSView {
             activeKeystroke = nil
         }
         if ripples.isEmpty && activeKeystroke == nil {
-            animationTimer?.invalidate()
-            animationTimer = nil
+            timerBox.invalidate()
+            isTimerActive = false
         }
         needsDisplay = true
     }

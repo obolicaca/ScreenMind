@@ -360,4 +360,277 @@ struct ScreenMindCoreTests {
             ) == .passthrough
         )
     }
+
+    @Test("Five built-in themes expose exact raw values, glass/polarity flags, and bilingual L10n strings")
+    func fiveBuiltInThemesAndLocalization() {
+        #expect(AppTheme.allCases == [.appleMonochrome, .citrusFrost, .liquidCrystal, .mistFrosted, .obsidianSmoked])
+        #expect(AppTheme.allCases.count == 5)
+
+        // Classic solid vs Liquid Glass & Frosted classification
+        #expect(AppTheme.appleMonochrome.isGlass == false)
+        #expect(AppTheme.appleMonochrome.isDarkSurface == false)
+        #expect(AppTheme.citrusFrost.isGlass == false)
+        #expect(AppTheme.citrusFrost.isDarkSurface == false)
+
+        #expect(AppTheme.liquidCrystal.isGlass == true)
+        #expect(AppTheme.liquidCrystal.isDarkSurface == true)
+        #expect(AppTheme.liquidCrystal.supportsReadingSurfaceToggle == true)
+
+        #expect(AppTheme.mistFrosted.isGlass == true)
+        #expect(AppTheme.mistFrosted.isDarkSurface == false)
+        #expect(AppTheme.mistFrosted.supportsReadingSurfaceToggle == false)
+
+        #expect(AppTheme.obsidianSmoked.isGlass == true)
+        #expect(AppTheme.obsidianSmoked.isDarkSurface == true)
+        #expect(AppTheme.obsidianSmoked.supportsReadingSurfaceToggle == false)
+
+        for theme in AppTheme.allCases {
+            #expect(!theme.localizedDisplayName(for: .zhHans).isEmpty)
+            #expect(!theme.localizedDisplayName(for: .en).isEmpty)
+            #expect(theme.localizedDisplayName(for: .zhHans) != theme.localizedDisplayName(for: .en))
+            #expect(theme.localizedIconDisplayName(for: .zhHans) != theme.localizedIconDisplayName(for: .en))
+            #expect(theme.localizedKindTag(for: .zhHans) != theme.localizedKindTag(for: .en))
+            #expect(theme.localizedCardSubtitle(for: .zhHans) != theme.localizedCardSubtitle(for: .en))
+            #expect(theme.localizedSummary(for: .zhHans) != theme.localizedSummary(for: .en))
+        }
+
+        #expect(GlassReadingSurfaceMode.allCases == [.pureGlass, .ivoryCard])
+        for mode in GlassReadingSurfaceMode.allCases {
+            #expect(mode.localizedTitle(for: .zhHans) != mode.localizedTitle(for: .en))
+            #expect(mode.localizedDescription(for: .zhHans) != mode.localizedDescription(for: .en))
+        }
+    }
+
+    @Test("Liquid Crystal reading surface toggle switches between frosted glass white ink (default) and soft white dark ink cleanly")
+    func liquidCrystalReadingSurfaceModesAndContrast() {
+        let pureGlassPalette = AppTheme.liquidCrystal.palette(readingMode: .pureGlass)
+        #expect(pureGlassPalette.isGlass == true)
+        #expect(pureGlassPalette.isDarkSurface == true)
+        #expect(pureGlassPalette.isReadSurfaceDark == true)
+        #expect(pureGlassPalette.hasLuminousRim == true)
+        #expect(pureGlassPalette.readTextPrimaryHex == 0xFFFFFF)
+        #expect(pureGlassPalette.surfaceReadHex == 0x1A2321)
+        #expect(AppTheme.liquidCrystal.palette == pureGlassPalette)
+
+        let ivoryPalette = AppTheme.liquidCrystal.palette(readingMode: .ivoryCard)
+        #expect(ivoryPalette.isGlass == true)
+        #expect(ivoryPalette.isDarkSurface == true)
+        #expect(ivoryPalette.isReadSurfaceDark == false)
+        #expect(ivoryPalette.hasLuminousRim == true)
+        #expect(ivoryPalette.readTextPrimaryHex == 0x141A1F)
+        #expect(ivoryPalette.surfaceReadHex == 0xF8FAFC)
+        #expect(ivoryPalette.surfaceReadAlpha >= 0.90)
+
+        // Contrast guard across all 5 themes & both Liquid Crystal reading modes
+        // (UI accent buttons >= 3.5:1; reading & window body text >= 7.0:1 WCAG AAA)
+        let palettes: [ThemePalette] = AppTheme.allCases.map { $0.palette(readingMode: .pureGlass) } + [ivoryPalette]
+        for palette in palettes {
+            let accentContrast = Self.contrastRatio(palette.accentForegroundHex, palette.accentPrimaryHex)
+            #expect(accentContrast >= 3.5, "Accent foreground/background contrast too low: \(accentContrast)")
+
+            let effectiveReadBg = Self.alphaComposite(
+                foreground: palette.surfaceReadHex,
+                alpha: palette.surfaceReadAlpha,
+                over: palette.bgWindowHex
+            )
+            let readContrast = Self.contrastRatio(palette.readTextPrimaryHex, effectiveReadBg)
+            #expect(readContrast >= 7.0, "Reading surface text contrast too low: \(readContrast)")
+
+            let shellContrast = Self.contrastRatio(palette.textPrimaryHex, palette.bgWindowHex)
+            #expect(shellContrast >= 7.0, "Window shell text contrast too low: \(shellContrast)")
+        }
+    }
+
+    @Test("AppSettings persists all 5 themes and Liquid Crystal reading mode while staying compatible with legacy JSON")
+    func fiveThemesSettingsPersistenceAndLegacyDecode() throws {
+        // Legacy JSON missing `liquidCrystalReadingMode` defaults cleanly to `.pureGlass`
+        let legacyJSON = Data("{\"theme\":\"apple_monochrome\"}".utf8)
+        let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
+        #expect(decodedLegacy.theme == .appleMonochrome)
+        #expect(decodedLegacy.liquidCrystalReadingMode == .pureGlass)
+        #expect(decodedLegacy.resolvedPalette == AppTheme.appleMonochrome.palette)
+
+        // Round-trip all 5 themes & reading modes
+        for theme in AppTheme.allCases {
+            for mode in GlassReadingSurfaceMode.allCases {
+                var settings = AppSettings()
+                settings.theme = theme
+                settings.liquidCrystalReadingMode = mode
+                let encoded = try JSONEncoder().encode(settings)
+                let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+                #expect(decoded.theme == theme)
+                #expect(decoded.liquidCrystalReadingMode == mode)
+                #expect(decoded.resolvedPalette == theme.palette(readingMode: mode))
+            }
+        }
+    }
+
+    @Test("SplitPaneLayoutMath.normalizedTranslationSource normalizes legacy, empty, and localized source strings")
+    func translationSourceNormalization() {
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("   ") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("Auto Detect") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("自动识别") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("自动检测") == "自动检测")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("英文") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("English") == "English")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("Japanese") == "日本語")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("韩语") == "한국어")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("Traditional Chinese") == "繁體中文")
+        #expect(SplitPaneLayoutMath.normalizedTranslationSource("中文") == "简体中文")
+    }
+
+    @Test("All 5 themes enforce dark tooltip AAA contrast, danger token, accent polarity, and obsidian smoked gray read surface")
+    func fiveThemesSemanticTokensAndPolarityInvariants() {
+        let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
+            ($0.rawValue, $0.palette(readingMode: .pureGlass))
+        } + [("liquid_crystal_ivory", AppTheme.liquidCrystal.palette(readingMode: .ivoryCard))]
+
+        for (label, palette) in palettes {
+            #expect(palette.dangerButtonFillHex == 0xDC2626, "Unexpected danger fill for \(label)")
+
+            let tooltipContrast = Self.contrastRatio(palette.tooltipForegroundHex, palette.tooltipBackgroundHex)
+            #expect(tooltipContrast >= 7.0, "Tooltip contrast too low for \(label): \(tooltipContrast)")
+            #expect(Self.relativeLuminance(palette.tooltipBackgroundHex) < 0.12, "Tooltip bg must stay dark for \(label)")
+
+            let fgLuminance = Self.relativeLuminance(palette.accentForegroundHex)
+            #expect(palette.isAccentForegroundDark == (fgLuminance < 0.35), "Accent foreground polarity mismatch for \(label)")
+        }
+
+        // Liquid Crystal uses dark ink on icy mint accent; classic/mist/obsidian use light ink on accent
+        #expect(AppTheme.liquidCrystal.palette.isAccentForegroundDark == true)
+        #expect(AppTheme.appleMonochrome.palette.isAccentForegroundDark == false)
+        #expect(AppTheme.citrusFrost.palette.isAccentForegroundDark == false)
+
+        // Obsidian Smoked uses dark gray smoked frosted read surface (never pure pitch black)
+        let obsidian = AppTheme.obsidianSmoked.palette
+        #expect(obsidian.isDarkSurface == true)
+        #expect(obsidian.isReadSurfaceDark == true)
+        #expect(obsidian.surfaceReadHex != 0x000000)
+    }
+
+    @Test("Reading-surface accent and semantic status tokens satisfy WCAG AA (>= 4.5:1) across all 5 themes including Liquid Crystal ivoryCard")
+    func readingSurfaceStatusAndAccentTokensMeetWCAGAA() {
+        let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
+            ($0.rawValue, $0.palette(readingMode: .pureGlass))
+        } + [("liquid_crystal_ivory", AppTheme.liquidCrystal.palette(readingMode: .ivoryCard))]
+
+        for (label, palette) in palettes {
+            let effectiveReadBg = Self.alphaComposite(
+                foreground: palette.surfaceReadHex,
+                alpha: palette.surfaceReadAlpha,
+                over: palette.bgWindowHex
+            )
+
+            let accentRatio = Self.contrastRatio(palette.readAccentHex, effectiveReadBg)
+            let successRatio = Self.contrastRatio(palette.readStatusSuccessHex, effectiveReadBg)
+            let warningRatio = Self.contrastRatio(palette.readStatusWarningHex, effectiveReadBg)
+            let dangerRatio = Self.contrastRatio(palette.readStatusDangerHex, effectiveReadBg)
+
+            #expect(accentRatio >= 4.5, "readAccentHex contrast too low for \(label): \(accentRatio)")
+            #expect(successRatio >= 4.5, "readStatusSuccessHex contrast too low for \(label): \(successRatio)")
+            #expect(warningRatio >= 4.5, "readStatusWarningHex contrast too low for \(label): \(warningRatio)")
+            #expect(dangerRatio >= 4.5, "readStatusDangerHex contrast too low for \(label): \(dangerRatio)")
+        }
+    }
+
+    @Test("RecordingStudio titlebar segmented center never overlaps 322pt left title cluster at 960pt minWidth")
+    func recordingStudioTitlebarMinWidthNoOverlap() {
+        let minWidth: CGFloat = 960
+        let leftReserved: CGFloat = 322
+        let rightReserved: CGFloat = 104
+
+        for segmentedWidth in [CGFloat(296), CGFloat(316)] {
+            let centerX = SplitPaneLayoutMath.segmentedCenterX(
+                totalWidth: minWidth,
+                ratio: 0.50,
+                segmentedWidth: segmentedWidth,
+                leftReservedWidth: leftReserved,
+                rightReservedWidth: rightReserved
+            )
+            let segMinX = centerX - segmentedWidth / 2
+            let segMaxX = centerX + segmentedWidth / 2
+            #expect(segMinX >= leftReserved, "Segmented control (\(segMinX)) overlaps left titlebar (\(leftReserved)) for width \(segmentedWidth)")
+            #expect(segMaxX <= minWidth - rightReserved, "Segmented control (\(segMaxX)) overlaps right toolbar for width \(segmentedWidth)")
+        }
+    }
+
+    @Test("KeychainStore caches reads in session RAM, checks existence via metadata-only hasSecret, and replaces cleanly on save/delete")
+    func keychainStoreSessionCacheAndMetadataHasSecret() throws {
+        let store = KeychainStore(service: "com.screenmind.tests.keychain.\(UUID().uuidString)")
+        let key = SecretKey.aiProviderAPIKey(providerID: "openAICompatible")
+        defer {
+            try? store.delete(for: key)
+            store.clearSessionCache()
+        }
+
+        #expect(store.readCachedOnly(for: key) == nil)
+        #expect(store.hasSecret(for: key) == false)
+
+        try store.save("sk-first-value", for: key)
+        #expect(store.readCachedOnly(for: key) == "sk-first-value")
+        #expect(store.hasSecret(for: key) == true)
+
+        // Clear RAM cache and verify metadata-only hasSecret still sees the persisted item without priming plaintext cache
+        store.clearSessionCache()
+        #expect(store.readCachedOnly(for: key) == nil)
+        #expect(store.hasSecret(for: key) == true)
+        #expect(store.readCachedOnly(for: key) == nil)
+
+        // Reading primes the RAM cache
+        #expect(try store.read(for: key) == "sk-first-value")
+        #expect(store.readCachedOnly(for: key) == "sk-first-value")
+
+        // Overwrite replaces item and updates cache
+        try store.save("sk-second-value", for: key)
+        #expect(store.readCachedOnly(for: key) == "sk-second-value")
+        store.clearSessionCache()
+        #expect(try store.read(for: key) == "sk-second-value")
+
+        // Delete removes both persisted item and RAM cache
+        try store.delete(for: key)
+        #expect(store.readCachedOnly(for: key) == nil)
+        #expect(store.hasSecret(for: key) == false)
+        #expect(try store.read(for: key) == nil)
+    }
+
+    @Test("HotKeyManager.teardown() is idempotent and safely clears registrations on MainActor")
+    @MainActor
+    func hotKeyManagerTeardownIdempotency() {
+        let manager = HotKeyManager()
+        manager.teardown()
+        manager.unregisterAll()
+        manager.teardown()
+    }
+
+    private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
+        let a = min(max(alpha, 0), 1)
+        func blend(_ fg: UInt32, _ bg: UInt32) -> UInt32 {
+            let v = Double(fg) * a + Double(bg) * (1.0 - a)
+            return UInt32(min(255, max(0, Int(v.rounded()))))
+        }
+        let r = blend((foreground >> 16) & 0xFF, (background >> 16) & 0xFF)
+        let g = blend((foreground >> 8) & 0xFF, (background >> 8) & 0xFF)
+        let b = blend(foreground & 0xFF, background & 0xFF)
+        return (r << 16) | (g << 8) | b
+    }
+
+    private static func relativeLuminance(_ hex: UInt32) -> Double {
+        func linearize(_ channel: UInt32) -> Double {
+            let c = Double(channel & 0xFF) / 255.0
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let r = linearize(hex >> 16)
+        let g = linearize(hex >> 8)
+        let b = linearize(hex)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    private static func contrastRatio(_ fgHex: UInt32, _ bgHex: UInt32) -> Double {
+        let l1 = relativeLuminance(fgHex)
+        let l2 = relativeLuminance(bgHex)
+        let lighter = max(l1, l2)
+        let darker = min(l1, l2)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
 }

@@ -33,6 +33,33 @@ public enum KeychainError: Error, LocalizedError, Sendable {
     }
 }
 
+/// Process-local in-memory secret cache preventing repeated Login Keychain IPC queries
+/// across tab switches or back-to-back AI requests. Secrets are never persisted outside Keychain.
+private final class KeychainSessionCache: @unchecked Sendable {
+    static let shared = KeychainSessionCache()
+
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+
+    func get(_ cacheKey: String) -> String? {
+        lock.withLock { values[cacheKey] }
+    }
+
+    func set(_ value: String, for cacheKey: String) {
+        lock.withLock { values[cacheKey] = value }
+    }
+
+    func remove(_ cacheKey: String) {
+        lock.withLock { _ = values.removeValue(forKey: cacheKey) }
+    }
+
+    func removeAll(servicePrefix: String) {
+        lock.withLock {
+            values = values.filter { !$0.key.hasPrefix(servicePrefix) }
+        }
+    }
+}
+
 /// Deep module wrapping macOS Security.framework Keychain APIs.
 /// All ScreenMind secrets (API keys, search keys, MCP tokens) live exclusively here.
 public struct KeychainStore: Sendable {
@@ -42,6 +69,12 @@ public struct KeychainStore: Sendable {
         self.service = service
     }
 
+    private func cacheKey(for key: SecretKey) -> String {
+        "\(service)\u{0000}\(key.accountName)"
+    }
+
+    /// Saves a secret by replacing the Keychain entry (`SecItemDelete` + `SecItemAdd`) so any stale
+    /// ACL from an older ad-hoc build is cleanly refreshed to the current stably signed app identity.
     public func save(_ secret: String, for key: SecretKey) throws {
         guard let data = secret.data(using: .utf8) else {
             throw KeychainError.encodingFailed
@@ -53,30 +86,34 @@ public struct KeychainStore: Sendable {
             kSecAttrAccount as String: key.accountName
         ]
 
-        let attributesToUpdate: [String: Any] = [
-            kSecValueData as String: data
-        ]
-
-        let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributesToUpdate as CFDictionary)
-        if updateStatus == errSecSuccess {
-            return
+        let deleteStatus = SecItemDelete(baseQuery as CFDictionary)
+        guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else {
+            throw KeychainError.unexpectedStatus(deleteStatus)
         }
 
-        if updateStatus == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
-            addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-            guard addStatus == errSecSuccess else {
-                throw KeychainError.unexpectedStatus(addStatus)
-            }
-            return
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        guard addStatus == errSecSuccess else {
+            throw KeychainError.unexpectedStatus(addStatus)
         }
 
-        throw KeychainError.unexpectedStatus(updateStatus)
+        KeychainSessionCache.shared.set(secret, for: cacheKey(for: key))
+    }
+
+    /// Returns a secret only if it is already loaded in the current process RAM cache.
+    /// Never invokes Security.framework and never triggers a macOS Keychain password dialog.
+    public func readCachedOnly(for key: SecretKey) -> String? {
+        KeychainSessionCache.shared.get(cacheKey(for: key))
     }
 
     public func read(for key: SecretKey) throws -> String? {
+        let keyID = cacheKey(for: key)
+        if let cached = KeychainSessionCache.shared.get(keyID) {
+            return cached
+        }
+
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -96,6 +133,7 @@ public struct KeychainStore: Sendable {
         guard let data = item as? Data, let value = String(data: data, encoding: .utf8) else {
             return nil
         }
+        KeychainSessionCache.shared.set(value, for: keyID)
         return value
     }
 
@@ -109,9 +147,30 @@ public struct KeychainStore: Sendable {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainError.unexpectedStatus(status)
         }
+        KeychainSessionCache.shared.remove(cacheKey(for: key))
     }
 
+    /// Checks whether a secret entry exists using a metadata-only query (`kSecReturnAttributes`),
+    /// which never triggers macOS Login Keychain password prompts.
     public func hasSecret(for key: SecretKey) -> Bool {
-        (try? read(for: key)).map { !$0.isEmpty } ?? false
+        if let cached = KeychainSessionCache.shared.get(cacheKey(for: key)) {
+            return !cached.isEmpty
+        }
+
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key.accountName,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        return status == errSecSuccess && item != nil
+    }
+
+    /// Clears only this `KeychainStore.service`'s in-memory session cache (leaves Keychain intact).
+    public func clearSessionCache() {
+        KeychainSessionCache.shared.removeAll(servicePrefix: "\(service)\u{0000}")
     }
 }

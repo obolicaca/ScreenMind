@@ -91,7 +91,7 @@ final class SuperClipboardViewModel: ObservableObject {
     }
 
     var settings: AppSettings { coordinator.settingsStore.settings }
-    var palette: ThemePalette { settings.theme.palette }
+    var palette: ThemePalette { settings.resolvedPalette }
     var pinnedItems: [ClipboardRecord] { items.filter(\.isPinned) }
     var regularItems: [ClipboardRecord] { items.filter { !$0.isPinned } }
     var orderedItems: [ClipboardRecord] { pinnedItems + regularItems }
@@ -323,7 +323,11 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.flashCopiedFeedback(for: item.id)
             } catch {
                 AppLogger.clipboard.error("Copy item failed: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("复制失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("复制失败：\(error.localizedDescription)", "Copy failed: \(error.localizedDescription)", language: self.settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
             }
         }
     }
@@ -333,7 +337,11 @@ final class SuperClipboardViewModel: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             await self.coordinator.clipboardService.copyTextMarkedInternal(text)
-            ToastHUD.shared.show("已复制图内 OCR 全文", systemImage: "doc.on.doc", palette: self.palette)
+            ToastHUD.shared.show(
+                L10n.text("已复制图内 OCR 全文", "Copied image OCR text", language: self.settings.language),
+                systemImage: "doc.on.doc",
+                palette: self.palette
+            )
         }
     }
 
@@ -373,14 +381,22 @@ final class SuperClipboardViewModel: ObservableObject {
                 case .copiedFallbackRequiresAccessibility:
                     self.flashCopiedFeedback(for: item.id)
                     ToastHUD.shared.show(
-                        "已复制到剪贴板，请按 ⌘V 粘贴（授予辅助功能权限可直贴）",
+                        L10n.text(
+                            "已复制到剪贴板，请按 ⌘V 粘贴（授予辅助功能权限可直贴）",
+                            "Copied to clipboard — press ⌘V to paste (grant Accessibility for auto-paste)",
+                            language: self.settings.language
+                        ),
                         systemImage: "doc.on.doc",
                         palette: palette
                     )
                 }
             } catch {
                 AppLogger.clipboard.error("Auto-paste failed: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("粘贴失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: palette)
+                ToastHUD.shared.show(
+                    L10n.text("粘贴失败：\(error.localizedDescription)", "Paste failed: \(error.localizedDescription)", language: self.settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
             }
         }
     }
@@ -407,10 +423,18 @@ final class SuperClipboardViewModel: ObservableObject {
                 try await self.coordinator.clipboardService.delete(ids: ids)
                 self.multiSelectedIDs.subtract(ids)
                 self.reloadNow()
-                ToastHUD.shared.show("已删除 \(ids.count) 条剪贴板记录", systemImage: "trash", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("已删除 \(ids.count) 条剪贴板记录", "Deleted \(ids.count) clipboard item(s)", language: self.settings.language),
+                    systemImage: "trash",
+                    palette: self.palette
+                )
             } catch {
                 AppLogger.clipboard.error("Delete clipboard items failed: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("删除失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("删除失败：\(error.localizedDescription)", "Delete failed: \(error.localizedDescription)", language: self.settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
             }
         }
     }
@@ -427,14 +451,21 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.multiSelectedIDs.removeAll()
                 self.isMultiSelectMode = false
                 self.reloadNow()
+                let lang = self.settings.language
                 ToastHUD.shared.show(
-                    includePinned ? "已彻底清空全部剪贴板历史" : "已清空非置顶记录（保留置顶收藏）",
+                    includePinned
+                        ? L10n.text("已彻底清空全部剪贴板历史", "Erased all clipboard history", language: lang)
+                        : L10n.text("已清空非置顶记录（保留置顶收藏）", "Cleared unpinned history (kept pinned)", language: lang),
                     systemImage: "trash",
                     palette: self.palette
                 )
             } catch {
                 AppLogger.clipboard.error("Clear clipboard failed: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("清空失败：\(error.localizedDescription)", systemImage: "exclamationmark.triangle", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("清空失败：\(error.localizedDescription)", "Clear failed: \(error.localizedDescription)", language: self.settings.language),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
             }
         }
     }
@@ -445,8 +476,13 @@ final class SuperClipboardViewModel: ObservableObject {
         guard let item = selectedRecord, item.isImageRecord else { return }
         Task { [weak self] in
             guard let self else { return }
+            let lang = self.settings.language
             guard let path = item.mediaRelativePath else {
-                ToastHUD.shared.show("无法读取原图文件，无法贴图", systemImage: "exclamationmark.triangle", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("无法读取原图文件，无法贴图", "Original image file unavailable", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
                 return
             }
             do {
@@ -454,7 +490,11 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.onRequestPinImage?(item, data)
             } catch {
                 AppLogger.clipboard.error("Failed loading image for Pin: \(error.localizedDescription, privacy: .public)")
-                ToastHUD.shared.show("无法读取原图文件，无法贴图", systemImage: "exclamationmark.triangle", palette: self.palette)
+                ToastHUD.shared.show(
+                    L10n.text("无法读取原图文件，无法贴图", "Original image file unavailable", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
             }
         }
     }
@@ -514,13 +554,12 @@ final class SuperClipboardViewModel: ObservableObject {
 
     func sourceAppIcon(for record: ClipboardRecord) -> NSImage? {
         guard let bundleID = record.sourceAppBundleID, !bundleID.isEmpty else { return nil }
+        if bundleID == AppConstants.bundleIdentifier {
+            let iconTheme: AppTheme = settings.syncIconWithTheme ? settings.theme : .appleMonochrome
+            return BrandIcons.appIconImage(for: iconTheme, size: 32)
+        }
         if let cached = appIconCache[bundleID] {
             return cached
-        }
-        if bundleID == AppConstants.bundleIdentifier {
-            let icon = BrandIcons.appIconImage(for: settings.theme, size: 32)
-            appIconCache[bundleID] = icon
-            return icon
         }
         if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             let icon = NSWorkspace.shared.icon(forFile: appURL.path)
@@ -590,6 +629,7 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.selectedFullImageData = data
                 self.selectedFullImage = NSImage(data: data)
             } catch {
+                guard !Task.isCancelled, self.selectedID == targetID else { return }
                 AppLogger.clipboard.error("Full image load failed for \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 self.selectedFullImage = nil
                 self.selectedFullImageData = nil
@@ -624,27 +664,36 @@ final class SuperClipboardViewModel: ObservableObject {
         return f
     }()
 
-    static func formatMaccyTimestamp(_ date: Date) -> String {
-        chineseDateFormatter.string(from: date)
+    private static let englishDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MMM d, yyyy HH:mm"
+        return f
+    }()
+
+    static func formatMaccyTimestamp(_ date: Date, language: AppLanguage = .zhHans) -> String {
+        language == .en ? englishDateFormatter.string(from: date) : chineseDateFormatter.string(from: date)
     }
 
-    static func formatRelativeTime(_ date: Date) -> String {
+    static func formatRelativeTime(_ date: Date, language: AppLanguage = .zhHans) -> String {
         let delta = max(0, Int(Date().timeIntervalSince(date)))
-        if delta < 60 { return "刚刚" }
-        if delta < 3600 { return "\(delta / 60) 分钟前" }
-        if delta < 86_400 { return "\(delta / 3600) 小时前" }
-        return "\(delta / 86_400) 天前"
+        if delta < 60 { return L10n.text("刚刚", "Just now", language: language) }
+        if delta < 3600 { return L10n.text("\(delta / 60) 分钟前", "\(delta / 60)m ago", language: language) }
+        if delta < 86_400 { return L10n.text("\(delta / 3600) 小时前", "\(delta / 3600)h ago", language: language) }
+        return L10n.text("\(delta / 86_400) 天前", "\(delta / 86_400)d ago", language: language)
     }
 
     static func highlightedAttributedString(
         _ text: String,
         query: String,
-        palette: ThemePalette
+        palette: ThemePalette,
+        useReadingSurfaceColors: Bool = false
     ) -> AttributedString {
         var attributed = AttributedString(text)
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return attributed }
 
+        let fgHex = useReadingSurfaceColors ? palette.readTextPrimaryHex : palette.textPrimaryHex
         var searchStart = text.startIndex
         while searchStart < text.endIndex,
               let range = text.range(
@@ -654,7 +703,7 @@ final class SuperClipboardViewModel: ObservableObject {
               ) {
             if let attrRange = Range(range, in: attributed) {
                 attributed[attrRange].backgroundColor = Color(hex: palette.highlightActiveMatchHex).opacity(0.45)
-                attributed[attrRange].foregroundColor = Color(hex: palette.textPrimaryHex)
+                attributed[attrRange].foregroundColor = Color(hex: fgHex)
             }
             searchStart = range.upperBound
         }

@@ -31,7 +31,7 @@ struct RecordingTimelineView: View {
 
                 Text("· \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.stitchedDuration))")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
 
                 Spacer()
 
@@ -62,10 +62,12 @@ struct RecordingTimelineView: View {
                         } label: {
                             Text(L10n.text("重置", "Reset", language: lang))
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 7)
                                 .frame(height: 22)
-                                .background(Color(hex: palette.bgCanvasHex))
+                                .background(palette.controlFillColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -82,10 +84,10 @@ struct RecordingTimelineView: View {
                 ZStack(alignment: .leading) {
                     // Track rail backdrop
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color(hex: palette.bgCanvasHex))
+                        .fill(palette.controlFillColor)
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                                .stroke(palette.cardBorderColor, lineWidth: 1)
                         )
                         .contentShape(Rectangle())
                         .gesture(
@@ -185,31 +187,35 @@ struct RecordingTimelineView: View {
             .frame(height: trackHeight)
 
             // Subtle interaction hint row
-            HStack {
+            HStack(spacing: 8) {
                 Text(L10n.text(
-                    "点击轨道定位红线 · 按 S 分割 · 双击片段或按 Backspace 剔除/恢复",
-                    "Click to scrub · Press S to split · Double-click or Backspace to exclude/restore",
+                    "点击轨道定位红线 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复",
+                    "Click to scrub · S split · Double-click or ⌫ exclude/restore",
                     language: lang
                 ))
                 .font(.system(size: 10.2))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                Spacer()
+                .foregroundStyle(palette.textSecondaryColor)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                Spacer(minLength: 4)
                 Text(L10n.text(
                     "原始 \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.totalDuration))",
                     "Raw \(RecordingStudioViewModel.formatTimecode(viewModel.timeline.totalDuration))",
                     language: lang
                 ))
                 .font(.system(size: 10.2, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -227,11 +233,11 @@ struct RecordingTimelineView: View {
         totalDuration: Double
     ) -> some View {
         let fillColor: Color = segment.isKept
-            ? (isSelected ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgWindowHex))
-            : Color.black.opacity(0.05)
+            ? (isSelected ? palette.accentSoftColor : palette.controlActiveColor)
+            : (palette.isDarkSurface ? Color.white.opacity(0.05) : Color.black.opacity(0.05))
         let borderColor: Color = isSelected
-            ? Color(hex: palette.accentPrimaryHex)
-            : (segment.isKept ? Color.black.opacity(0.16) : Color.black.opacity(0.10))
+            ? palette.accentPrimaryColor
+            : (segment.isKept ? palette.strongBorderColor : palette.subtleBorderColor)
 
         return ZStack {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
@@ -252,12 +258,12 @@ struct RecordingTimelineView: View {
                         .foregroundStyle(
                             segment.isKept
                                 ? Color(hex: palette.textPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex).opacity(0.65)
+                                : palette.textSecondaryColor.opacity(0.65)
                         )
                     if width >= 54 {
                         Text(String(format: "%.1fs", segment.duration))
                             .font(.system(size: 9.5, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(segment.isKept ? 0.9 : 0.5))
+                            .foregroundStyle(palette.textSecondaryColor.opacity(segment.isKept ? 0.9 : 0.5))
                     }
                 }
             }
@@ -294,13 +300,7 @@ struct RecordingTimelineView: View {
         }
         .frame(width: handleHitWidth, height: trackHeight)
         .contentShape(Rectangle())
-        .onHover { hovering in
-            if hovering {
-                NSCursor.resizeLeftRight.push()
-            } else {
-                NSCursor.pop()
-            }
-        }
+        .hoverResizeLeftRightCursor()
     }
 
     private func timelineMiniButton(
@@ -316,14 +316,16 @@ struct RecordingTimelineView: View {
                     .font(.system(size: 10.5, weight: .medium))
                 Text(title)
                     .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
                 Text(shortcut)
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(Color(hex: palette.textPrimaryHex))
             .padding(.horizontal, 7)
             .frame(height: 22)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .buttonStyle(.plain)

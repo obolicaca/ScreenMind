@@ -13,8 +13,12 @@ struct MenuBarPopoverView: View {
         self.settingsStore = coordinator.settingsStore
     }
 
+    private var theme: AppTheme {
+        settingsStore.settings.theme
+    }
+
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -26,13 +30,15 @@ struct MenuBarPopoverView: View {
             // 1. Minimal brand header + live permission pill
             HStack {
                 HStack(spacing: 7) {
-                    Image(nsImage: BrandIcons.appIconImage(for: settingsStore.settings.theme, size: 40))
+                    let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? theme : .appleMonochrome
+                    Image(nsImage: BrandIcons.appIconImage(for: iconTheme, size: 40))
                         .resizable()
                         .frame(width: 20, height: 20)
                         .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
                     Text(AppConstants.appName)
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .glassTextShadow(palette)
                 }
 
                 Spacer()
@@ -41,10 +47,10 @@ struct MenuBarPopoverView: View {
                     coordinator.openSettings(tab: .permissions)
                 } label: {
                     let dotColor: Color = coordinator.permissions.isCoreReady
-                        ? Color(hex: palette.statusSuccessHex)
+                        ? palette.statusSuccessColor
                         : (coordinator.permissions.isCaptureReady
-                            ? Color(hex: palette.statusSuccessHex)
-                            : Color(hex: palette.statusDangerHex))
+                            ? palette.statusSuccessColor
+                            : palette.statusDangerColor)
                     let pillText: String = coordinator.permissions.isCoreReady
                         ? L10n.text("权限已就绪", "Ready", language: lang)
                         : (coordinator.permissions.isCaptureReady
@@ -56,13 +62,13 @@ struct MenuBarPopoverView: View {
                             .frame(width: 6.5, height: 6.5)
                         Text(pillText)
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 22)
-                    .background(Color(hex: palette.bgWindowHex))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
+                    .background(Capsule().fill(palette.cardSurfaceColor))
+                    .overlay(Capsule().strokeBorder(palette.cardBorderColor, lineWidth: 1))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -71,7 +77,7 @@ struct MenuBarPopoverView: View {
             if coordinator.isRecordingActive {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(coordinator.isRecordingPaused ? Color(hex: 0xF59E0B) : Color(hex: palette.statusDangerHex))
+                        .fill(coordinator.isRecordingPaused ? palette.statusWarningColor : palette.statusDangerColor)
                         .frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(
@@ -80,10 +86,10 @@ struct MenuBarPopoverView: View {
                                 : L10n.text("正在录屏中", "Recording Active", language: lang)
                         )
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                         Text(coordinator.recordingElapsedText)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     Spacer()
                     Button {
@@ -91,9 +97,9 @@ struct MenuBarPopoverView: View {
                     } label: {
                         Image(systemName: coordinator.isRecordingPaused ? "play.fill" : "pause.fill")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.textPrimaryColor)
                             .frame(width: 24, height: 24)
-                            .background(Color(hex: palette.bgWindowHex))
+                            .background(palette.cardSurfaceColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -113,7 +119,7 @@ struct MenuBarPopoverView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 9)
                             .frame(height: 24)
-                            .background(Color(hex: palette.statusDangerHex))
+                            .background(palette.dangerButtonFillColor)
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -121,11 +127,11 @@ struct MenuBarPopoverView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
-                .background(Color(hex: palette.statusDangerHex).opacity(0.08))
+                .background(palette.statusDangerColor.opacity(palette.isDarkSurface ? 0.16 : 0.08))
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(Color(hex: palette.statusDangerHex).opacity(0.24), lineWidth: 1)
+                        .stroke(palette.statusDangerColor.opacity(0.32), lineWidth: 1)
                 )
             }
 
@@ -168,18 +174,19 @@ struct MenuBarPopoverView: View {
                 HStack(spacing: 9) {
                     Image(systemName: "macwindow")
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.accentForegroundColor)
                         .frame(width: 26, height: 26)
-                        .background(Color(hex: palette.accentPrimaryHex))
+                        .background(palette.accentPrimaryColor)
                         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 1.5) {
-                        Text(L10n.text("抓取当前窗口并问 AI", "Capture Active Window & Ask AI", language: lang))
+                        Text(L10n.text("抓取当前窗口并问 AI", "Capture Window & Ask AI", language: lang))
                             .font(.system(size: 12.2, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                            .foregroundStyle(palette.textPrimaryColor)
+                            .lineLimit(1)
                         Text(L10n.text("当前活动窗口：\(coordinator.frontmostAppName)", "Frontmost: \(coordinator.frontmostAppName)", language: lang))
                             .font(.system(size: 10.5))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                             .lineLimit(1)
                     }
 
@@ -187,15 +194,15 @@ struct MenuBarPopoverView: View {
 
                     Text("⌥⌘A")
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(Color(hex: palette.accentSoftHex))
+                .background(palette.accentSoftColor)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color(hex: palette.accentPrimaryHex).opacity(0.22), lineWidth: 1)
+                        .stroke(palette.accentPrimaryColor.opacity(palette.isGlass ? 0.42 : 0.22), lineWidth: 1)
                 )
             }
             .buttonStyle(.plain)
@@ -236,23 +243,25 @@ struct MenuBarPopoverView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "cursorarrow.click")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("恢复穿透中的贴图 (\(coordinator.clickThroughPinCount))")
+                        Text(L10n.text("恢复穿透中的贴图 (\(coordinator.clickThroughPinCount))", "Restore Click-Through Pins (\(coordinator.clickThroughPinCount))", language: lang))
                             .font(.system(size: 11.2, weight: .medium))
                         Spacer()
-                        Text("退出穿透")
+                        Text(L10n.text("退出穿透", "Exit", language: lang))
                             .font(.system(size: 10.5))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(palette.accentPrimaryColor)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Color(hex: palette.accentSoftHex))
+                    .background(palette.accentSoftColor)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
             }
 
-            Divider()
+            Rectangle()
+                .fill(palette.subtleBorderColor)
+                .frame(height: 1)
 
             // 5. Minimal footer
             HStack {
@@ -266,9 +275,9 @@ struct MenuBarPopoverView: View {
                             .font(.system(size: 11.8, weight: .medium))
                         Text("⌘,")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(palette.textTertiaryColor)
                     }
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                 }
                 .buttonStyle(.plain)
 
@@ -282,9 +291,9 @@ struct MenuBarPopoverView: View {
                             .font(.system(size: 11.8, weight: .medium))
                         Text("⌘Q")
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(palette.textTertiaryColor)
                     }
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                 }
                 .buttonStyle(.plain)
             }
@@ -292,7 +301,19 @@ struct MenuBarPopoverView: View {
         }
         .padding(11)
         .frame(width: 312)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(popoverBackground)
+        .preferredColorScheme(theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
+        .tint(palette.accentPrimaryColor)
+    }
+
+    @ViewBuilder
+    private var popoverBackground: some View {
+        if palette.isGlass {
+            ThemeWindowBackdrop(theme: theme, palette: palette)
+        } else {
+            Color(hex: palette.bgCanvasHex)
+        }
     }
 
     private func workflowTile(
@@ -302,41 +323,15 @@ struct MenuBarPopoverView: View {
         shortcut: String,
         action: HotkeyAction
     ) -> some View {
-        Button {
+        MenuBarWorkflowTileButton(
+            icon: icon,
+            title: title,
+            subtitle: subtitle,
+            shortcut: shortcut,
+            palette: palette
+        ) {
             coordinator.trigger(action)
-        } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Image(systemName: icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        .frame(width: 24, height: 24)
-                        .background(Color(hex: palette.bgCanvasHex))
-                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                    Spacer()
-                    Text(shortcut)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                }
-
-                Text(title)
-                    .font(.system(size: 12.2, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                Text(subtitle)
-                    .font(.system(size: 10.2))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .lineLimit(1)
-            }
-            .padding(9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(hex: palette.bgWindowHex))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
-            )
         }
-        .buttonStyle(.plain)
     }
 
     private func utilityPill(
@@ -345,6 +340,75 @@ struct MenuBarPopoverView: View {
         isActive: Bool,
         action: @escaping () -> Void
     ) -> some View {
+        MenuBarUtilityPillButton(
+            icon: icon,
+            label: label,
+            isActive: isActive,
+            palette: palette,
+            action: action
+        )
+    }
+}
+
+private struct MenuBarWorkflowTileButton: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+    let shortcut: String
+    let palette: ThemePalette
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isHovered ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                        .frame(width: 24, height: 24)
+                        .background(isHovered ? palette.accentSoftColor : palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    Spacer()
+                    Text(shortcut)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(palette.textTertiaryColor)
+                }
+
+                Text(title)
+                    .font(.system(size: 12.2, weight: .semibold))
+                    .foregroundStyle(palette.textPrimaryColor)
+                Text(subtitle)
+                    .font(.system(size: 10.2))
+                    .foregroundStyle(palette.textSecondaryColor)
+                    .lineLimit(1)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(isHovered ? palette.strongBorderColor : palette.cardBorderColor, lineWidth: 1)
+            )
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct MenuBarUtilityPillButton: View {
+    let icon: String
+    let label: String
+    let isActive: Bool
+    let palette: ThemePalette
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: icon)
@@ -353,19 +417,27 @@ struct MenuBarPopoverView: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(isActive ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex))
+            .foregroundStyle(isActive ? palette.accentPrimaryColor : palette.textPrimaryColor)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .background(isActive ? Color(hex: palette.accentSoftHex) : Color(hex: palette.bgWindowHex))
+            .background(
+                isActive
+                    ? palette.accentSoftColor
+                    : (isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(
-                        isActive ? Color(hex: palette.accentPrimaryHex).opacity(0.28) : Color.black.opacity(0.08),
+                        isActive
+                            ? palette.accentPrimaryColor.opacity(palette.isGlass ? 0.45 : 0.28)
+                            : (isHovered ? palette.strongBorderColor : palette.cardBorderColor),
                         lineWidth: 1
                     )
             )
+            .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

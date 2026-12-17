@@ -402,11 +402,23 @@ public actor ClipboardService: ClipboardManaging {
 
     public func delete(ids: [UUID]) async throws {
         guard !ids.isEmpty else { return }
+        await ocrQueue?.cancel(itemIDs: ids)
         try await storage.deleteClipboard(ids: ids)
         broadcast(.deleted(ids))
     }
 
     public func clear(includePinned: Bool) async throws {
+        if includePinned {
+            await ocrQueue?.cancelAll()
+        } else {
+            // Query pinned items to preserve their OCR jobs while cancelling ALL unpinned jobs regardless of total history size.
+            let pinned = try await storage.searchClipboard(
+                query: "",
+                filter: .pinned,
+                limit: 10_000
+            )
+            await ocrQueue?.cancelAll(except: Set(pinned.map(\.id)))
+        }
         try await storage.clearClipboard(includePinned: includePinned)
         broadcast(.cleared)
     }

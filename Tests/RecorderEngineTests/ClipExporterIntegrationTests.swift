@@ -277,4 +277,113 @@ struct ClipExporterIntegrationTests {
         #expect(beautified.width == 360)
         #expect(beautified.height == 220)
     }
+
+    @Test("ClipExporter and GIFEncoder cancel cooperatively and remove partial destination files")
+    func videoAndGIFExportCooperativeCancellation() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ScreenMindExportCancelTest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sourceURL = try await Self.makeSyntheticMovie(in: tempDir)
+        let service = RecorderService()
+        let timeline = TimelineDocument(totalDuration: 3.0)
+
+        // 1. Pre-cancelled video export throws CancellationError and leaves no partial .mp4 file
+        let cancelledVideoURL = tempDir.appendingPathComponent("cancelled.mp4")
+        let videoReq = ClipExportRequest(
+            sourceURL: sourceURL,
+            timeline: timeline,
+            mode: .video(VideoExportOptions(format: .mp4H264, quality: .standard, framesPerSecond: 30, includeAudio: false)),
+            destinationURL: cancelledVideoURL
+        )
+        let videoTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await service.exportClip(request: videoReq, onProgress: nil)
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await videoTask.value
+        }
+        #expect(!FileManager.default.fileExists(atPath: cancelledVideoURL.path))
+
+        // 2. Mid-flight video export cancellation (triggered on first encoding progress callback) cleans up partial file
+        let midFlightVideoURL = tempDir.appendingPathComponent("midflight-cancelled.mp4")
+        let midFlightReq = ClipExportRequest(
+            sourceURL: sourceURL,
+            timeline: timeline,
+            mode: .video(VideoExportOptions(
+                format: .mp4H264,
+                quality: .standard,
+                framesPerSecond: 30,
+                includeAudio: false,
+                beautify: FrameBeautifyOptions(backdrop: .softGray, padding: 24)
+            )),
+            destinationURL: midFlightVideoURL
+        )
+        let cancelBox = TaskHandleBox()
+        let midFlightTask = Task<ClipExportResult, Error> {
+            try await service.exportClip(request: midFlightReq) { progress in
+                if progress >= 0.05 {
+                    cancelBox.cancel()
+                }
+            }
+        }
+        cancelBox.store { midFlightTask.cancel() }
+        do {
+            _ = try await midFlightTask.value
+            // If hardware encoder beat the callback on a tiny synthetic clip, still fine; otherwise must throw CancellationError
+        } catch is CancellationError {
+            #expect(!FileManager.default.fileExists(atPath: midFlightVideoURL.path))
+        }
+
+        // 3. Pre-cancelled GIF export throws CancellationError and leaves no partial .gif file
+        let cancelledGifURL = tempDir.appendingPathComponent("cancelled.gif")
+        let gifReq = ClipExportRequest(
+            sourceURL: sourceURL,
+            timeline: timeline,
+            mode: .gif(GIFExportOptions(framesPerSecond: 12, scalePercent: 100, maxColors: 256, loopMode: .forever, deduplicateStaticFrames: false)),
+            destinationURL: cancelledGifURL
+        )
+        let gifTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await service.exportClip(request: gifReq, onProgress: nil)
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await gifTask.value
+        }
+        #expect(!FileManager.default.fileExists(atPath: cancelledGifURL.path))
+
+        // 4. discardCurrentRecording() when idle is safe and leaves state idle
+        await service.discardCurrentRecording()
+        #expect(await service.currentState() == .idle)
+    }
+}
+
+private final class TaskHandleBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var action: (() -> Void)?
+    private var pendingCancel = false
+
+    func store(_ action: @escaping () -> Void) {
+        let shouldFire: Bool = lock.withLock {
+            self.action = action
+            if pendingCancel {
+                pendingCancel = false
+                return true
+            }
+            return false
+        }
+        if shouldFire { action() }
+    }
+
+    func cancel() {
+        let actionToRun: (() -> Void)? = lock.withLock {
+            if let action {
+                return action
+            }
+            pendingCancel = true
+            return nil
+        }
+        actionToRun?()
+    }
 }

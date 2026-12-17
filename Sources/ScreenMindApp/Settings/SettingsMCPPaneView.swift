@@ -26,9 +26,10 @@ struct SettingsMCPPaneView: View {
     @State private var draftArgs = ""
     @State private var draftSecretKeyName = ""
     @State private var draftSecretValue = ""
+    @State private var draftValidationError: String?
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -110,18 +111,18 @@ struct SettingsMCPPaneView: View {
                             )
                         )
                         .font(.system(size: 11.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(20)
-                    .background(Color(hex: palette.bgWindowHex))
+                    .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.black.opacity(0.08), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
                 } else {
                     SettingsGroupedCard(palette: palette) {
                         ForEach(Array(servers.enumerated()), id: \.element.id) { idx, server in
-                            if idx > 0 { Divider() }
+                            if idx > 0 { SettingsCardDivider(palette: palette) }
                             serverRow(server)
                         }
                     }
@@ -165,13 +166,13 @@ struct SettingsMCPPaneView: View {
                 HStack(spacing: 6) {
                     Text(server.name)
                         .font(.system(size: 12.6, weight: .semibold))
-                        .foregroundStyle(server.isEnabled ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(server.isEnabled ? Color(hex: palette.textPrimaryHex) : palette.textSecondaryColor)
                     Text(server.transport == .stdio ? "STDIO" : "HTTP")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color(hex: palette.bgCanvasHex))
+                        .background(palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                     if !server.secretEnvKeys.isEmpty || !server.secretHeaderKeys.isEmpty {
                         Label("Keychain", systemImage: "lock.fill")
@@ -181,7 +182,7 @@ struct SettingsMCPPaneView: View {
                 }
                 Text(serverCommandSummary(server))
                     .font(.system(size: 10.6, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(stateDescription(state))
@@ -191,33 +192,42 @@ struct SettingsMCPPaneView: View {
 
             Spacer(minLength: 8)
 
-            SettingsSecondaryButton(palette: palette, action: {
+            let isConnecting: Bool = {
+                if case .connecting = state { return true }
+                return false
+            }()
+            SettingsSecondaryButton(palette: palette, disabled: isConnecting, action: {
                 toggleConnection(for: server, currentlyConnected: isConnected(state))
             }) {
-                Text(isConnected(state) ? L10n.text("断开", "Disconnect", language: lang) : L10n.text("连接", "Connect", language: lang))
-                    .font(.system(size: 11.2, weight: .medium))
+                Text(
+                    isConnecting
+                        ? L10n.text("连接中…", "Connecting…", language: lang)
+                        : (isConnected(state) ? L10n.text("断开", "Disconnect", language: lang) : L10n.text("连接", "Connect", language: lang))
+                )
+                .font(.system(size: 11.2, weight: .medium))
             }
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: "pencil",
+                palette: palette,
+                size: 24,
+                iconFontSize: 11.5,
+                cornerRadius: 6
+            ) {
                 openEditSheet(for: server)
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
             .darkTooltip(L10n.text("编辑此 MCP 服务器", "Edit MCP Server", language: lang), edge: .bottom)
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: "trash",
+                palette: palette,
+                isDestructive: true,
+                size: 24,
+                iconFontSize: 11.5,
+                cornerRadius: 6
+            ) {
                 deleteServer(server)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Color(hex: palette.statusDangerHex))
-                    .frame(width: 24, height: 24)
             }
-            .buttonStyle(.plain)
             .darkTooltip(L10n.text("删除此 MCP 服务器", "Delete MCP Server", language: lang), edge: .bottom)
         }
         .padding(.vertical, 6)
@@ -289,6 +299,13 @@ struct SettingsMCPPaneView: View {
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
             }
 
+            if let draftValidationError {
+                Text(draftValidationError)
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.statusDangerColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack(spacing: 8) {
                 Spacer()
                 SettingsSecondaryButton(palette: palette, action: {
@@ -310,8 +327,10 @@ struct SettingsMCPPaneView: View {
         }
         .padding(18)
         .frame(width: 440)
-        .background(Color(hex: palette.bgWindowHex))
-        .preferredColorScheme(.light)
+        .background(ThemeWindowBackdrop(theme: settingsStore.settings.theme, palette: palette))
+        .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
+        .tint(palette.accentPrimaryColor)
     }
 
     // MARK: - Actions
@@ -335,6 +354,7 @@ struct SettingsMCPPaneView: View {
         draftArgs = ""
         draftSecretKeyName = ""
         draftSecretValue = ""
+        draftValidationError = nil
         showServerSheet = true
     }
 
@@ -348,6 +368,7 @@ struct SettingsMCPPaneView: View {
             ? (server.secretEnvKeys.first ?? "")
             : (server.secretHeaderKeys.first ?? "")
         draftSecretValue = ""
+        draftValidationError = nil
         showServerSheet = true
     }
 
@@ -375,25 +396,35 @@ struct SettingsMCPPaneView: View {
 
     private func toggleConnection(for server: MCPServerConfig, currentlyConnected: Bool) {
         let currentLang = lang
+        if case .connecting = states[server.name] {
+            return
+        }
         Task {
             if currentlyConnected {
                 await coordinator.aiService.mcpManager.disconnect(serverName: server.name)
             } else {
+                states[server.name] = .connecting
                 do {
                     let tools = try await coordinator.aiService.mcpManager.connect(serverName: server.name)
-                    isErrorBanner = false
-                    statusBanner = L10n.text(
-                        "「\(server.name)」连接成功，发现 \(tools.count) 个工具。",
-                        "Connected to \"\(server.name)\" — discovered \(tools.count) tools.",
-                        language: currentLang
-                    )
+                    if servers.contains(where: { $0.name == server.name }) {
+                        isErrorBanner = false
+                        statusBanner = L10n.text(
+                            "「\(server.name)」连接成功，发现 \(tools.count) 个工具。",
+                            "Connected to \"\(server.name)\" — discovered \(tools.count) tools.",
+                            language: currentLang
+                        )
+                    }
+                } catch is CancellationError {
+                    // Disconnected or superseded while connecting; ignore silently
                 } catch {
-                    isErrorBanner = true
-                    statusBanner = L10n.text(
-                        "「\(server.name)」连接失败：\(error.localizedDescription)",
-                        "Connection to \"\(server.name)\" failed: \(error.localizedDescription)",
-                        language: currentLang
-                    )
+                    if servers.contains(where: { $0.name == server.name }) {
+                        isErrorBanner = true
+                        statusBanner = L10n.text(
+                            "「\(server.name)」连接失败：\(error.localizedDescription)",
+                            "Connection to \"\(server.name)\" failed: \(error.localizedDescription)",
+                            language: currentLang
+                        )
+                    }
                 }
             }
             states = await coordinator.aiService.mcpManager.allConnectionStates()
@@ -423,6 +454,21 @@ struct SettingsMCPPaneView: View {
         let parsedArgs = draftArgs.split(whereSeparator: { $0.isWhitespace }).map(String.init)
         let original = editingServerOriginal
         let currentLang = lang
+
+        if draftTransport == .streamableHTTP {
+            guard let parsedURL = URL(string: cmdOrURL),
+                  let scheme = parsedURL.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https"),
+                  !(parsedURL.host ?? "").isEmpty else {
+                draftValidationError = L10n.text(
+                    "请输入有效的 http:// 或 https:// MCP 服务地址。",
+                    "Please enter a valid http:// or https:// MCP endpoint URL.",
+                    language: currentLang
+                )
+                return
+            }
+        }
+        draftValidationError = nil
 
         var secretEnvKeys = original?.secretEnvKeys ?? []
         var secretHeaderKeys = original?.secretHeaderKeys ?? []
@@ -465,13 +511,25 @@ struct SettingsMCPPaneView: View {
         Task {
             do {
                 if let original, original.name != name {
-                    try await coordinator.aiService.mcpManager.removeServer(named: original.name)
+                    try await coordinator.aiService.mcpManager.renameServer(
+                        from: original.name,
+                        to: config,
+                        secretEnvValues: secretEnvValues,
+                        secretHeaderValues: secretHeaderValues
+                    )
+                    if let idx = settingsStore.settings.enabledMCPServerNames.firstIndex(of: original.name) {
+                        settingsStore.settings.enabledMCPServerNames[idx] = name
+                    }
+                } else {
+                    try await coordinator.aiService.mcpManager.upsertServer(
+                        config,
+                        secretEnvValues: secretEnvValues,
+                        secretHeaderValues: secretHeaderValues
+                    )
+                    if original == nil, config.isEnabled, !settingsStore.settings.enabledMCPServerNames.contains(name) {
+                        settingsStore.settings.enabledMCPServerNames.append(name)
+                    }
                 }
-                try await coordinator.aiService.mcpManager.upsertServer(
-                    config,
-                    secretEnvValues: secretEnvValues,
-                    secretHeaderValues: secretHeaderValues
-                )
                 await reloadServers()
                 isErrorBanner = false
                 statusBanner = original == nil
@@ -492,6 +550,7 @@ struct SettingsMCPPaneView: View {
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         Task {
@@ -527,7 +586,7 @@ struct SettingsMCPPaneView: View {
 
     private func stateColor(_ state: MCPServerConnectionState) -> Color {
         switch state {
-        case .disconnected: Color(hex: palette.textSecondaryHex).opacity(0.6)
+        case .disconnected: palette.textSecondaryColor.opacity(0.6)
         case .connecting: Color(hex: palette.statusWarningHex)
         case .connected: Color(hex: palette.statusSuccessHex)
         case .failed: Color(hex: palette.statusDangerHex)

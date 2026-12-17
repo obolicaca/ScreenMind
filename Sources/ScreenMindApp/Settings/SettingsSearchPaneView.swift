@@ -1,4 +1,5 @@
 import AIEngine
+import OCREngine
 import ScreenMindCore
 import SwiftUI
 
@@ -9,6 +10,8 @@ struct SettingsSearchPaneView: View {
     @ObservedObject var settingsStore: SettingsStore
 
     @State private var searchKeyInput = ""
+    @State private var hasStoredSearchKey = false
+    @State private var hasLoadedSearchKey = false
     @State private var searchKeyStatus: String?
     @State private var isSearchKeyError = false
     @State private var newEngineName = ""
@@ -16,7 +19,7 @@ struct SettingsSearchPaneView: View {
     @State private var templateValidationHint: String?
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -64,7 +67,7 @@ struct SettingsSearchPaneView: View {
                 .padding(.vertical, 6)
 
                 if normalizedBackendBinding.wrappedValue == .searxng {
-                    Divider()
+                    SettingsCardDivider(palette: palette)
                     HStack(spacing: 12) {
                         Text(L10n.text("SearXNG 实例地址", "SearXNG Instance URL", language: lang))
                             .font(.system(size: 12.8))
@@ -79,31 +82,60 @@ struct SettingsSearchPaneView: View {
                     .padding(.vertical, 6)
                 }
 
-                Divider()
+                SettingsCardDivider(palette: palette)
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("搜索 API Key（钥匙串存储）", "Search API Key (Keychain)", language: lang))
-                            .font(.system(size: 12.8))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        HStack(spacing: 6) {
+                            Text(L10n.text("搜索 API Key（钥匙串存储）", "Search API Key (Keychain)", language: lang))
+                                .font(.system(size: 12.8))
+                                .foregroundStyle(palette.textPrimaryColor)
+                            if hasStoredSearchKey {
+                                HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(palette.statusSuccessColor)
+                                        .frame(width: 5, height: 5)
+                                    Text(L10n.text("已存", "Saved", language: lang))
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(palette.statusSuccessColor)
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.16 : 0.10))
+                                .clipShape(Capsule())
+                            }
+                        }
                         if let searchKeyStatus {
                             Text(searchKeyStatus)
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(
                                     isSearchKeyError
-                                        ? Color(hex: palette.statusDangerHex)
-                                        : Color(hex: palette.statusSuccessHex)
+                                        ? palette.statusDangerColor
+                                        : palette.statusSuccessColor
                                 )
                         }
                     }
                     Spacer(minLength: 8)
                     SecureField(
-                        L10n.text("可选（SearXNG / MCP 无需）", "Optional (SearXNG/MCP)", language: lang),
+                        hasStoredSearchKey
+                            ? L10n.text("已存钥匙串（留空不变）", "Saved (blank to keep)", language: lang)
+                            : L10n.text("可选（SearXNG / MCP 无需）", "Optional (SearXNG/MCP)", language: lang),
                         text: $searchKeyInput
                     )
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    .frame(width: 184)
+                    .foregroundStyle(palette.textPrimaryColor)
+                    .frame(width: hasStoredSearchKey ? 154 : 184)
+
+                    if hasStoredSearchKey {
+                        ThemedToolbarIconButton(
+                            symbol: "trash",
+                            palette: palette,
+                            isDestructive: true
+                        ) {
+                            clearSearchKey()
+                        }
+                        .darkTooltip(L10n.text("清除已存搜索密钥", "Clear Stored Search Key", language: lang), edge: .bottom)
+                    }
 
                     SettingsSecondaryButton(palette: palette, action: {
                         saveSearchKey()
@@ -113,7 +145,15 @@ struct SettingsSearchPaneView: View {
                 }
                 .padding(.vertical, 6)
 
-                Divider()
+                SettingsCardDivider(palette: palette)
+                SettingsToggleRow(
+                    title: L10n.text("默认开启 AI 联网检索", "Enable AI Web Search by Default", language: lang),
+                    subtitle: L10n.text("新开双栏问答或 ⌥⌘A 抓窗口问答时自动附带实时网页检索", "Automatically enables live web retrieval in new Split AI and ⌥⌘A sessions", language: lang),
+                    palette: palette,
+                    isOn: $settingsStore.settings.aiWebSearchEnabledByDefault
+                )
+
+                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("回答末尾附上来源引用角标 [1][2]", "Append Citation Footnotes [1][2]", language: lang),
                     subtitle: L10n.text("便于一键溯源查证原始文档与网页", "Makes it easy to jump back and verify original docs and web sources", language: lang),
@@ -138,23 +178,24 @@ struct SettingsSearchPaneView: View {
                                     .foregroundStyle(Color(hex: palette.textPrimaryHex))
                                 Text(engine.urlTemplate)
                                     .font(.system(size: 10.5, design: .monospaced))
-                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                    .foregroundStyle(palette.textSecondaryColor)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
                             Spacer(minLength: 8)
-                            Button {
+                            ThemedToolbarIconButton(
+                                symbol: "trash",
+                                palette: palette,
+                                isDestructive: true,
+                                size: 24,
+                                iconFontSize: 11.2,
+                                cornerRadius: 6
+                            ) {
                                 settingsStore.settings.customSearchEngines.removeAll { $0.id == engine.id }
-                            } label: {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(Color(hex: palette.statusDangerHex))
-                                    .frame(width: 24, height: 24)
                             }
-                            .buttonStyle(.plain)
                             .darkTooltip(L10n.text("删除此搜索引擎", "Delete Search Engine", language: lang), edge: .bottom)
                         }
-                        Divider()
+                        SettingsCardDivider(palette: palette)
                     }
 
                     HStack(spacing: 8) {
@@ -197,6 +238,13 @@ struct SettingsSearchPaneView: View {
             templateValidationHint = L10n.text("URL 模板必须包含 {query} 占位符。", "URL template must include the {query} placeholder.", language: lang)
             return
         }
+        guard let testURL = OCRTextProcessor.buildSearchURL(query: "ScreenMind", template: tpl),
+              let scheme = testURL.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              !(testURL.host ?? "").isEmpty else {
+            templateValidationHint = L10n.text("请输入有效的 http(s):// 搜索 URL 模板。", "Enter a valid http(s):// URL template.", language: lang)
+            return
+        }
         templateValidationHint = nil
         settingsStore.settings.customSearchEngines.append(
             CustomSearchEngineTemplate(name: name, urlTemplate: tpl)
@@ -207,16 +255,39 @@ struct SettingsSearchPaneView: View {
 
     private func loadSearchKey() {
         let backend = WebSearchBackend.from(settingValue: settingsStore.settings.defaultAISearchBackend)
-        do {
-            searchKeyInput = try coordinator.keychainStore.read(for: .searchAPIKey(backendID: backend.rawValue))
-                ?? coordinator.keychainStore.read(for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))
-                ?? ""
-        } catch {
-            AppLogger.core.error("Failed reading search API key from Keychain: \(error.localizedDescription, privacy: .public)")
+        let primaryKey = SecretKey.searchAPIKey(backendID: backend.rawValue)
+        let legacyKey = SecretKey.searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend)
+
+        if let cached = coordinator.keychainStore.readCachedOnly(for: primaryKey)
+            ?? coordinator.keychainStore.readCachedOnly(for: legacyKey) {
+            searchKeyInput = cached
+            hasStoredSearchKey = !cached.isEmpty
+            hasLoadedSearchKey = true
+        } else {
             searchKeyInput = ""
+            hasStoredSearchKey = coordinator.keychainStore.hasSecret(for: primaryKey)
+                || coordinator.keychainStore.hasSecret(for: legacyKey)
+            hasLoadedSearchKey = false
         }
         searchKeyStatus = nil
         isSearchKeyError = false
+    }
+
+    private func clearSearchKey() {
+        let backend = WebSearchBackend.from(settingValue: settingsStore.settings.defaultAISearchBackend)
+        do {
+            try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: backend.rawValue))
+            try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))
+            searchKeyInput = ""
+            hasStoredSearchKey = false
+            hasLoadedSearchKey = false
+            isSearchKeyError = false
+            searchKeyStatus = L10n.text("已清空搜索 API Key", "Cleared Search API Key", language: lang)
+        } catch {
+            AppLogger.core.error("Failed clearing search API key from Keychain: \(error.localizedDescription, privacy: .public)")
+            isSearchKeyError = true
+            searchKeyStatus = L10n.text("钥匙串清除失败：\(error.localizedDescription)", "Keychain clear failed: \(error.localizedDescription)", language: lang)
+        }
     }
 
     private func saveSearchKey() {
@@ -224,13 +295,22 @@ struct SettingsSearchPaneView: View {
         let trimmed = searchKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             if trimmed.isEmpty {
+                if hasStoredSearchKey && !hasLoadedSearchKey {
+                    isSearchKeyError = false
+                    searchKeyStatus = L10n.text("当前搜索密钥保持不变", "Existing Search API Key kept unchanged", language: lang)
+                    return
+                }
                 try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: backend.rawValue))
                 try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))
+                hasStoredSearchKey = false
+                hasLoadedSearchKey = false
                 isSearchKeyError = false
                 searchKeyStatus = L10n.text("已清空搜索 API Key", "Cleared Search API Key", language: lang)
             } else {
                 try coordinator.keychainStore.save(trimmed, for: .searchAPIKey(backendID: backend.rawValue))
                 try coordinator.keychainStore.save(trimmed, for: .searchAPIKey(backendID: settingsStore.settings.defaultAISearchBackend))
+                hasStoredSearchKey = true
+                hasLoadedSearchKey = true
                 isSearchKeyError = false
                 searchKeyStatus = L10n.text("已加密保存至 Keychain", "Saved securely to Keychain", language: lang)
             }

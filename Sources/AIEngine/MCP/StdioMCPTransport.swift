@@ -193,6 +193,7 @@ public actor StdioMCPTransport: MCPTransport {
     private let processBox = ProcessHandleBox()
     private let stderrBox = StderrBufferBox()
     private var readerTask: Task<Void, Never>?
+    private var streamContinuation: AsyncStream<ReadEvent>.Continuation?
     private var nextRequestID: Int64 = 0
     private var pendingRequests: [JSONRPCID: CheckedContinuation<JSONValue, Error>] = [:]
     private var isConnected = false
@@ -254,6 +255,7 @@ public actor StdioMCPTransport: MCPTransport {
         _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
 
         let (stream, continuation) = AsyncStream<ReadEvent>.makeStream()
+        self.streamContinuation = continuation
         let lineBuffer = LineBufferBox()
         let stderrBuffer = stderrBox
 
@@ -368,6 +370,8 @@ public actor StdioMCPTransport: MCPTransport {
         isConnected = false
         readerTask?.cancel()
         readerTask = nil
+        streamContinuation?.finish()
+        streamContinuation = nil
 
         failAllPending(with: ScreenMindError.mcpConnectionFailed("MCP STDIO 连接已断开。"))
 

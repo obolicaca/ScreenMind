@@ -79,7 +79,7 @@ public enum RecordingStudioMode: String, CaseIterable, Sendable, Identifiable {
         case .gif:
             L10n.text("转为 GIF 动图", "Export GIF", language: language)
         case .video:
-            L10n.text("导出视频 (MP4 / MOV)", "Export Video (MP4 / MOV)", language: language)
+            L10n.text("导出视频 (MP4 / MOV)", "Video (MP4 / MOV)", language: language)
         }
     }
 }

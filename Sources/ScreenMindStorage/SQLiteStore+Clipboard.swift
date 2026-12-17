@@ -201,27 +201,44 @@ extension SQLiteStore {
     public func deleteClipboard(ids: [UUID]) async throws {
         guard !ids.isEmpty else { return }
         let handle = try ensureReady()
-        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+        let batchSize = 500
+        var collectedMediaPaths: [String] = []
 
-        let mediaPaths = queryClipboardMediaPaths(
-            sql: "SELECT media_path, thumb_path FROM clipboard_items WHERE id IN (\(placeholders));",
-            bind: { stmt in
-                for (idx, id) in ids.enumerated() {
+        try execute("BEGIN IMMEDIATE TRANSACTION;", on: handle)
+        do {
+            var offset = 0
+            while offset < ids.count {
+                let end = min(offset + batchSize, ids.count)
+                let batch = Array(ids[offset ..< end])
+                let placeholders = Array(repeating: "?", count: batch.count).joined(separator: ",")
+
+                let batchMedia = queryClipboardMediaPaths(
+                    sql: "SELECT media_path, thumb_path FROM clipboard_items WHERE id IN (\(placeholders));",
+                    bind: { stmt in
+                        for (idx, id) in batch.enumerated() {
+                            bindText(stmt, index: Int32(idx + 1), value: id.uuidString)
+                        }
+                    },
+                    on: handle
+                )
+                collectedMediaPaths.append(contentsOf: batchMedia)
+
+                let sql = "DELETE FROM clipboard_items WHERE id IN (\(placeholders));"
+                var stmt: OpaquePointer?
+                try prepare(sql, on: handle, statement: &stmt)
+                defer { sqlite3_finalize(stmt) }
+                for (idx, id) in batch.enumerated() {
                     bindText(stmt, index: Int32(idx + 1), value: id.uuidString)
                 }
-            },
-            on: handle
-        )
-
-        let sql = "DELETE FROM clipboard_items WHERE id IN (\(placeholders));"
-        var stmt: OpaquePointer?
-        try prepare(sql, on: handle, statement: &stmt)
-        defer { sqlite3_finalize(stmt) }
-        for (idx, id) in ids.enumerated() {
-            bindText(stmt, index: Int32(idx + 1), value: id.uuidString)
+                try stepDone(stmt, on: handle)
+                offset = end
+            }
+            try execute("COMMIT TRANSACTION;", on: handle)
+        } catch {
+            try? execute("ROLLBACK TRANSACTION;", on: handle)
+            throw error
         }
-        try stepDone(stmt, on: handle)
-        removeMediaFiles(relativePaths: mediaPaths)
+        removeMediaFiles(relativePaths: collectedMediaPaths)
     }
 
     public func clearClipboard(includePinned: Bool) async throws {

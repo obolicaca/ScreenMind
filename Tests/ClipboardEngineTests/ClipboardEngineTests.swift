@@ -216,4 +216,53 @@ struct ClipboardPrivacyClassifierPollerTests {
         let secret = await poller.pollOnce(ignoredBundleIDs: ignored)
         #expect(secret == nil)
     }
+
+    @Test("PasteboardPoller handles mid-poll changeCount jump without double-ingestion or missing self-write suppression")
+    func pollerHandlesMidPollChangeCountMutation() async {
+        actor RacingPasteboardReader: PasteboardReading {
+            private var reportedCount: Int = 20
+            private var snapshotToReturn: PasteboardSnapshot?
+
+            func configure(reportedCount: Int, snapshot: PasteboardSnapshot) {
+                self.reportedCount = reportedCount
+                self.snapshotToReturn = snapshot
+            }
+
+            func currentChangeCount() async -> Int { reportedCount }
+            func readSnapshot() async -> PasteboardSnapshot? { snapshotToReturn }
+        }
+
+        let reader = RacingPasteboardReader()
+        let poller = PasteboardPoller(reader: reader)
+
+        // Scenario 1: currentChangeCount() returns 20, but by readSnapshot() pasteboard moved to 21.
+        let snap21 = PasteboardSnapshot(
+            changeCount: 21,
+            types: ["public.utf8-plain-text"],
+            sourceAppBundleID: "com.apple.Notes",
+            sourceAppName: "Notes",
+            plainText: "Updated mid-poll"
+        )
+        await reader.configure(reportedCount: 20, snapshot: snap21)
+        let first = await poller.pollOnce(ignoredBundleIDs: [])
+        #expect(first?.changeCount == 21)
+
+        // Next tick sees changeCount == 21 -> must NOT double-ingest!
+        await reader.configure(reportedCount: 21, snapshot: snap21)
+        let second = await poller.pollOnce(ignoredBundleIDs: [])
+        #expect(second == nil)
+
+        // Scenario 2: currentChangeCount() returns 22, but readSnapshot() returns self-written changeCount 23.
+        await poller.markSelfWrite(changeCount: 23)
+        let selfSnap23 = PasteboardSnapshot(
+            changeCount: 23,
+            types: ["public.utf8-plain-text"],
+            sourceAppBundleID: AppConstants.bundleIdentifier,
+            sourceAppName: "ScreenMind",
+            plainText: "Internal self-write"
+        )
+        await reader.configure(reportedCount: 22, snapshot: selfSnap23)
+        let suppressed = await poller.pollOnce(ignoredBundleIDs: [])
+        #expect(suppressed == nil)
+    }
 }

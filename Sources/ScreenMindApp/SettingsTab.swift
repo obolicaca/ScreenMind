@@ -89,7 +89,7 @@ struct ModuleStubSheetView: View {
 
             Text(subtitle)
                 .font(.system(size: 12.5))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
 
             Spacer()
@@ -108,7 +108,7 @@ struct ModuleStubSheetView: View {
         }
         .padding(20)
         .frame(width: 420, height: 186)
-        .background(Color(hex: palette.bgWindowHex))
-        .preferredColorScheme(.light)
+        .background(palette.isGlass ? palette.windowTintColor : Color(hex: palette.bgWindowHex))
+        .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
     }
 }

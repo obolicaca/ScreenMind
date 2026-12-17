@@ -20,12 +20,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let popover = NSPopover()
     private let coordinator = AppCoordinator()
     private var recordingStatusCancellable: AnyCancellable?
+    private var themeCancellable: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         terminateOlderDuplicateInstances()
-        NSApp.appearance = NSAppearance(named: .aqua)
+        let currentTheme = coordinator.settingsStore.settings.theme
+        ThemeWindowStyler.applyGlobalAppearance(for: currentTheme)
         NSApp.setActivationPolicy(.accessory)
         configurePopover()
+        observeThemeForPopover()
         setupStatusBarItem()
         observeRecordingStatusForMenuBar()
         coordinator.onClosePopover = { [weak self] in
@@ -62,18 +65,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configurePopover() {
         popover.behavior = .transient
         popover.animates = true
-        popover.appearance = NSAppearance(named: .aqua)
+        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: popover)
         popover.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(coordinator: coordinator)
         )
     }
 
+    private struct PopoverChromeState: Equatable {
+        let theme: AppTheme
+        let language: AppLanguage
+    }
+
+    private func observeThemeForPopover() {
+        themeCancellable = coordinator.settingsStore.$settings
+            .map { PopoverChromeState(theme: $0.theme, language: $0.language) }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] state in
+                guard let self else { return }
+                ThemeWindowStyler.applyGlobalAppearance(for: state.theme)
+                ThemeWindowStyler.apply(theme: state.theme, to: self.popover)
+                self.updateStatusItemAppearance(
+                    isRecording: self.coordinator.isRecordingActive,
+                    isPaused: self.coordinator.isRecordingPaused,
+                    elapsed: self.coordinator.recordingElapsedText
+                )
+            }
+    }
+
     private func setupStatusBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
+            let lang = coordinator.settingsStore.settings.language
             button.image = BrandIcons.menuBarTemplateImage()
             button.imagePosition = .imageOnly
-            button.toolTip = "\(AppConstants.appName) — \(AppConstants.tagline)"
+            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: lang))"
             button.target = self
             button.action = #selector(togglePopover(_:))
         }
@@ -116,9 +142,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.length = NSStatusItem.squareLength
             button.attributedTitle = NSAttributedString(string: "")
             button.title = ""
+            let lang = coordinator.settingsStore.settings.language
             button.image = BrandIcons.menuBarTemplateImage()
             button.imagePosition = .imageOnly
-            button.toolTip = "\(AppConstants.appName) — \(AppConstants.tagline)"
+            button.toolTip = "\(AppConstants.appName) — \(AppConstants.localizedTagline(for: lang))"
         }
     }
 
@@ -137,10 +164,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         if showStartupToast {
+            let lang = coordinator.settingsStore.settings.language
             ToastHUD.shared.show(
-                "ScreenMind 已启动（顶部菜单栏）· 按 ⇧⌘A 截图",
+                L10n.text(
+                    "ScreenMind 已启动（顶部菜单栏）· 按 ⇧⌘A 截图",
+                    "ScreenMind is running in the menu bar · Press ⇧⌘A to capture",
+                    language: lang
+                ),
                 systemImage: "crop",
-                palette: coordinator.settingsStore.settings.theme.palette,
+                palette: coordinator.settingsStore.settings.resolvedPalette,
                 duration: 2.4
             )
         }

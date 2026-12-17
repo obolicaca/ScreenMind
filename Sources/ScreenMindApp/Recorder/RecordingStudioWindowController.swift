@@ -61,8 +61,9 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
         created.title = L10n.text("录屏回放与导出", "Recording Studio", language: coordinator.settingsStore.settings.language)
         created.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         created.titleVisibility = .hidden
-        created.titlebarAppearsTransparent = true
         created.isMovableByWindowBackground = false
+        let settings = coordinator.settingsStore.settings
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.setContentSize(NSSize(width: 1120, height: 680))
         created.minSize = NSSize(width: 960, height: 580)
         created.center()
@@ -72,6 +73,16 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
 
         installLocalKeyboardShortcuts(for: created)
         return created
+    }
+
+    func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
+        if let window {
+            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: window, customTitlebar: true)
+        }
+    }
+
+    func applyLanguage(_ language: AppLanguage) {
+        window?.title = L10n.text("录屏回放与导出", "Recording Studio", language: language)
     }
 
     private func installLocalKeyboardShortcuts(for targetWindow: NSWindow) {
@@ -146,6 +157,9 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        ToolbarPopupMenuHelper.dismiss()
+        removeKeyEventMonitor()
+        viewModel.cancelActiveExport()
         viewModel.stopPlayback()
     }
 }
@@ -157,7 +171,8 @@ private struct RecordingStudioRootView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
-    private var palette: ThemePalette { settingsStore.settings.theme.palette }
+    private var theme: AppTheme { settingsStore.settings.theme }
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
     var body: some View {
@@ -165,11 +180,15 @@ private struct RecordingStudioRootView: View {
             GeometryReader { geo in
                 VStack(spacing: 0) {
                     unifiedTitlebar(totalWidth: geo.size.width)
-                    Divider()
+                    Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
                     splitWorkspace(totalWidth: geo.size.width)
                 }
             }
-            .background(Color(hex: palette.bgWindowHex))
+            .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
+            .preferredColorScheme(theme.swiftUIColorScheme)
+            .environment(\.locale, lang.locale)
+            .tint(palette.accentPrimaryColor)
+            .themedWindowSlimScrollbars(palette: palette)
             .ignoresSafeArea(.container, edges: .top)
 
             if viewModel.isShowingFullscreenCinema {
@@ -184,61 +203,66 @@ private struct RecordingStudioRootView: View {
     }
 
     private func unifiedTitlebar(totalWidth: CGFloat) -> some View {
-        let segmentedWidth: CGFloat = 320
+        let segmentedWidth: CGFloat = lang == .en ? 296 : 316
         let centerX = SplitPaneLayoutMath.segmentedCenterX(
             totalWidth: totalWidth,
             ratio: viewModel.splitRatio,
             segmentedWidth: segmentedWidth,
-            leftReservedWidth: 255,
+            leftReservedWidth: 322,
             rightReservedWidth: 96
         )
+        let maxLeftContentWidth = max(120, centerX - segmentedWidth / 2.0 - 82)
 
         return ZStack {
-            Color(hex: palette.bgWindowHex)
+            (palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
 
             HStack(spacing: 8) {
                 Spacer().frame(width: 72)
 
-                Text(L10n.text("录屏回放与导出", "Recording Studio", language: lang))
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                HStack(spacing: 7) {
+                    Text(L10n.text("录屏回放与导出", "Recording Studio", language: lang))
+                        .font(.system(size: 13.2, weight: .semibold))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .glassTextShadow(palette)
 
-                if let clip = viewModel.clip {
-                    Text("\(Int(clip.pixelSize.width)) × \(Int(clip.pixelSize.height)) · \(clip.framesPerSecond)fps")
-                        .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    if let clip = viewModel.clip {
+                        let w = Int(clip.pixelSize.width)
+                        let h = Int(clip.pixelSize.height)
+                        Text(verbatim: "\(w)×\(h) · \(clip.framesPerSecond)fps")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
+                .frame(maxWidth: maxLeftContentWidth, alignment: .leading)
 
-                Spacer()
+                Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: "gearshape",
+                        palette: palette,
+                        size: 28,
+                        iconFontSize: 13,
+                        cornerRadius: 7
+                    ) {
                         viewModel.onRequestOpenSettings?()
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.8))
-                            .frame(width: 28, height: 28)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
 
-                    Button {
+                    ThemedToolbarIconButton(
+                        symbol: viewModel.isWindowPinned ? "pin.fill" : "pin",
+                        palette: palette,
+                        isActive: viewModel.isWindowPinned,
+                        size: 28,
+                        iconFontSize: 12.5,
+                        cornerRadius: 7
+                    ) {
                         viewModel.toggleWindowPinned()
-                    } label: {
-                        Image(systemName: viewModel.isWindowPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(
-                                viewModel.isWindowPinned
-                                    ? Color(hex: palette.accentPrimaryHex)
-                                    : Color(hex: palette.textPrimaryHex).opacity(0.8)
-                            )
-                            .frame(width: 28, height: 28)
-                            .background(viewModel.isWindowPinned ? Color(hex: palette.accentSoftHex) : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                     .darkTooltip(
                         viewModel.isWindowPinned
                             ? L10n.text("取消窗口置顶", "Unpin Window", language: lang)
@@ -275,30 +299,30 @@ private struct RecordingStudioRootView: View {
                     }
                     .foregroundStyle(
                         selected
-                            ? Color(hex: palette.textPrimaryHex)
-                            : Color(hex: palette.textSecondaryHex)
+                            ? palette.textPrimaryColor
+                            : palette.textSecondaryColor
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(
                         selected
-                            ? Color(hex: palette.bgWindowHex)
+                            ? palette.controlActiveColor
                             : Color.clear
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(selected ? Color.black.opacity(0.08) : Color.clear, lineWidth: 0.8)
+                            .stroke(selected ? palette.cardBorderColor : Color.clear, lineWidth: 0.8)
                     )
                 }
                 .buttonStyle(.plain)
                 .padding(2)
             }
         }
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -316,9 +340,9 @@ private struct RecordingStudioRootView: View {
             .frame(width: leftWidth)
 
             ZStack {
-                Color(hex: palette.bgCanvasHex)
+                palette.isGlass ? Color.clear : Color(hex: palette.bgCanvasHex)
                 Rectangle()
-                    .fill(Color.black.opacity(0.09))
+                    .fill(palette.subtleBorderColor)
                     .frame(width: 1)
             }
             .frame(width: SplitPaneLayoutMath.dividerWidth)

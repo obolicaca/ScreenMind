@@ -33,6 +33,7 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        SlimScrollbarStyler.apply(to: scrollView, palette: palette, useReadingSurfacePolarity: true)
 
         let initialSpec = OCRTextContainerSpec.compute(viewportSize: scrollView.contentSize, isMonospace: isMonospace)
         let textView = LocalizedOCRTextView(frame: NSRect(origin: .zero, size: initialSpec.minimumTextViewSize))
@@ -75,8 +76,13 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         textView.actionCoordinator = context.coordinator
         scrollView.isMonospaceMode = isMonospace
         scrollView.hasHorizontalScroller = isMonospace
+        SlimScrollbarStyler.apply(to: scrollView, palette: palette, useReadingSurfacePolarity: true)
         scrollView.syncTextContainerLayout()
 
+        // IME safety: never overwrite string or mutate textStorage while an input method is composing marked text.
+        guard !textView.hasMarkedText() else { return }
+
+        var textReplaced = false
         if textView.string != text {
             let previousSelection = textView.selectedRange()
             textView.string = text
@@ -84,11 +90,39 @@ struct OCRPlainTextEditor: NSViewRepresentable {
             let safeLoc = min(previousSelection.location, maxLoc)
             let safeLen = min(previousSelection.length, max(0, maxLoc - safeLoc))
             textView.setSelectedRange(NSRange(location: safeLoc, length: safeLen))
+            textReplaced = true
         }
 
-        applyStyling(to: textView)
-        applyFindHighlights(to: textView)
-        if let container = textView.textContainer {
+        let styleChanged =
+            context.coordinator.lastFontSize != fontSize ||
+            context.coordinator.lastIsMonospace != isMonospace ||
+            context.coordinator.lastReadTextPrimaryHex != palette.readTextPrimaryHex ||
+            context.coordinator.lastIsReadSurfaceDark != palette.isReadSurfaceDark ||
+            context.coordinator.lastAccentPrimaryHex != palette.accentPrimaryHex
+
+        if textReplaced || styleChanged {
+            applyStyling(to: textView)
+            context.coordinator.lastFontSize = fontSize
+            context.coordinator.lastIsMonospace = isMonospace
+            context.coordinator.lastReadTextPrimaryHex = palette.readTextPrimaryHex
+            context.coordinator.lastIsReadSurfaceDark = palette.isReadSurfaceDark
+            context.coordinator.lastAccentPrimaryHex = palette.accentPrimaryHex
+        }
+
+        let findChanged =
+            textReplaced ||
+            context.coordinator.lastFindQuery != findQuery ||
+            context.coordinator.lastActiveMatchIndex != activeMatchIndex ||
+            context.coordinator.lastHighlightHex != palette.highlightMatchHex
+
+        if findChanged {
+            applyFindHighlights(to: textView)
+            context.coordinator.lastFindQuery = findQuery
+            context.coordinator.lastActiveMatchIndex = activeMatchIndex
+            context.coordinator.lastHighlightHex = palette.highlightMatchHex
+        }
+
+        if (textReplaced || styleChanged), let container = textView.textContainer {
             textView.layoutManager?.ensureLayout(for: container)
         }
     }
@@ -97,14 +131,14 @@ struct OCRPlainTextEditor: NSViewRepresentable {
         let font: NSFont = isMonospace
             ? .monospacedSystemFont(ofSize: max(11.5, fontSize - 0.8), weight: .regular)
             : .systemFont(ofSize: fontSize, weight: .regular)
-        let color = NSColor(Color(hex: palette.textPrimaryHex))
+        let color = NSColor(hex: palette.readTextPrimaryHex)
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = isMonospace ? 3.5 : 5.0
 
         textView.font = font
         textView.textColor = color
-        textView.insertionPointColor = NSColor(Color(hex: palette.accentPrimaryHex))
+        textView.insertionPointColor = NSColor(hex: palette.isReadSurfaceDark ? palette.accentPrimaryHex : palette.readTextPrimaryHex)
         textView.defaultParagraphStyle = paragraph
         textView.typingAttributes = [
             .font: font,
@@ -154,9 +188,25 @@ struct OCRPlainTextEditor: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: OCRPlainTextEditor
+        var lastFontSize: CGFloat
+        var lastIsMonospace: Bool
+        var lastReadTextPrimaryHex: UInt32
+        var lastIsReadSurfaceDark: Bool
+        var lastAccentPrimaryHex: UInt32
+        var lastFindQuery: String
+        var lastActiveMatchIndex: Int
+        var lastHighlightHex: UInt32
 
         init(_ parent: OCRPlainTextEditor) {
             self.parent = parent
+            self.lastFontSize = parent.fontSize
+            self.lastIsMonospace = parent.isMonospace
+            self.lastReadTextPrimaryHex = parent.palette.readTextPrimaryHex
+            self.lastIsReadSurfaceDark = parent.palette.isReadSurfaceDark
+            self.lastAccentPrimaryHex = parent.palette.accentPrimaryHex
+            self.lastFindQuery = parent.findQuery
+            self.lastActiveMatchIndex = parent.activeMatchIndex
+            self.lastHighlightHex = parent.palette.highlightMatchHex
         }
 
         func textDidChange(_ notification: Notification) {
@@ -232,8 +282,8 @@ private final class LocalizedOCRTextView: NSTextView {
 
         menu.addItem(.separator())
 
-        addItem(zh: "撤销", en: "Undo", action: Selector(("undo:")), target: undoManager, key: "z", enabled: canUndo)
-        addItem(zh: "重做", en: "Redo", action: Selector(("redo:")), target: undoManager, key: "Z", enabled: canRedo)
+        addItem(zh: "撤销", en: "Undo", action: #selector(performUndo(_:)), target: self, key: "z", enabled: canUndo)
+        addItem(zh: "重做", en: "Redo", action: #selector(performRedo(_:)), target: self, key: "Z", enabled: canRedo)
 
         menu.addItem(.separator())
 
@@ -277,6 +327,14 @@ private final class LocalizedOCRTextView: NSTextView {
         )
 
         return menu
+    }
+
+    @objc private func performUndo(_ sender: Any?) {
+        undoManager?.undo()
+    }
+
+    @objc private func performRedo(_ sender: Any?) {
+        undoManager?.redo()
     }
 
     @objc private func copyAllText(_ sender: Any?) {

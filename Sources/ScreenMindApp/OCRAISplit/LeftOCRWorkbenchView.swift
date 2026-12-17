@@ -15,11 +15,15 @@ struct LeftOCRWorkbenchView: View {
     @State private var showExportPopover = false
 
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
         settingsStore.settings.language
+    }
+
+    private func t(_ zh: String, _ en: String) -> String {
+        L10n.text(zh, en, language: lang)
     }
 
     var body: some View {
@@ -44,7 +48,7 @@ struct LeftOCRWorkbenchView: View {
         .padding(.bottom, 12)
         .padding(.leading, 12)
         .padding(.trailing, 8)
-        .background(Color(hex: palette.bgPaneAltHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
     }
 
     // MARK: - Single-Row 38pt Rounded Icon Toolbar
@@ -56,21 +60,21 @@ struct LeftOCRWorkbenchView: View {
                     // 1. View modes
                     toolbarIconButton(
                         symbol: "text.alignleft",
-                        tooltip: "纯文本视图",
+                        tooltip: t("纯文本视图", "Plain Text View"),
                         active: viewModel.textViewMode == .plainText
                     ) {
                         viewModel.textViewMode = .plainText
                     }
                     toolbarIconButton(
                         symbol: "doc.richtext",
-                        tooltip: "Markdown 实时渲染视图",
+                        tooltip: t("Markdown 实时渲染视图", "Live Markdown View"),
                         active: viewModel.textViewMode == .markdown
                     ) {
                         viewModel.textViewMode = .markdown
                     }
                     toolbarIconButton(
                         symbol: "chevron.left.forwardslash.chevron.right",
-                        tooltip: "代码块等宽视图",
+                        tooltip: t("代码块等宽视图", "Monospace Code View"),
                         active: viewModel.textViewMode == .code
                     ) {
                         viewModel.textViewMode = .code
@@ -81,35 +85,39 @@ struct LeftOCRWorkbenchView: View {
                     // 2. Text cleaning & assist
                     toolbarIconButton(
                         symbol: "text.line.first.and.arrowtriangle.forward",
-                        tooltip: viewModel.isLineBreakMerged ? "恢复原始换行" : "智能合并段落断行",
+                        tooltip: viewModel.isLineBreakMerged
+                            ? t("恢复原始换行", "Restore Original Line Breaks")
+                            : t("智能合并段落断行", "Smart Merge Line Breaks"),
                         active: viewModel.isLineBreakMerged
                     ) {
                         viewModel.toggleMergeLineBreaks()
                     }
                     toolbarIconButton(
                         symbol: "wand.and.rays",
-                        tooltip: "智能清理多余空格",
+                        tooltip: t("智能清理多余空格", "Clean Extra Whitespace"),
                         active: false
                     ) {
                         viewModel.cleanExtraWhitespace()
                     }
                     toolbarIconButton(
                         symbol: "textformat.size",
-                        tooltip: "循环切换字号（当前 \(Int(viewModel.fontSize))pt）",
+                        tooltip: t("循环切换字号（当前 \(Int(viewModel.fontSize))pt）", "Cycle Font Size (\(Int(viewModel.fontSize))pt)"),
                         active: false
                     ) {
                         viewModel.cycleFontSize()
                     }
                     toolbarIconButton(
                         symbol: viewModel.isSpeakingLeft ? "speaker.slash.fill" : "speaker.wave.2",
-                        tooltip: viewModel.isSpeakingLeft ? "停止系统语音朗读" : "系统 TTS 语音朗读",
+                        tooltip: viewModel.isSpeakingLeft
+                            ? t("停止系统语音朗读", "Stop Speaking")
+                            : t("系统 TTS 语音朗读", "Speak Text"),
                         active: viewModel.isSpeakingLeft
                     ) {
                         viewModel.toggleSpeakLeftOCR()
                     }
                     toolbarIconButton(
                         symbol: "doc.text.magnifyingglass",
-                        tooltip: "页内查找 (⌘F)",
+                        tooltip: t("页内查找 (⌘F)", "Find in Text (⌘F)"),
                         active: viewModel.showFindDrawer
                     ) {
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -122,18 +130,18 @@ struct LeftOCRWorkbenchView: View {
                     // 3. Original image & re-capture
                     toolbarIconButton(
                         symbol: "photo",
-                        tooltip: "展开 / 折叠原始截图对照抽屉",
-                        active: viewModel.showOriginalImageDrawer
+                        tooltip: t("展开 / 折叠原始截图对照抽屉", "Toggle Original Screenshot Preview"),
+                        active: viewModel.showOriginalImageDrawer && viewModel.capturedAsset != nil,
+                        disabled: viewModel.capturedAsset == nil
                     ) {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             viewModel.showOriginalImageDrawer.toggle()
                         }
                     }
-                    .disabled(viewModel.capturedAsset == nil)
 
                     toolbarIconButton(
                         symbol: "viewfinder",
-                        tooltip: "重新框选识别 (⇧⌘O)",
+                        tooltip: t("重新框选识别 (⇧⌘O)", "Recapture & OCR (⇧⌘O)"),
                         active: false
                     ) {
                         viewModel.onRequestRecaptureOCR?()
@@ -144,7 +152,7 @@ struct LeftOCRWorkbenchView: View {
                     // 4. Selection multi-engine search
                     toolbarIconButton(
                         symbol: "magnifyingglass",
-                        tooltip: "划词多搜索引擎直达",
+                        tooltip: t("划词多搜索引擎直达", "Search Selection Across Engines"),
                         active: showSearchPopover
                     ) {
                         showSearchPopover.toggle()
@@ -156,21 +164,21 @@ struct LeftOCRWorkbenchView: View {
                     // 5. Output & handoff
                     toolbarIconButton(
                         symbol: "doc.on.doc",
-                        tooltip: "复制全部文字 (⌘C)",
+                        tooltip: t("复制全部文字 (⌘C)", "Copy All Text (⌘C)"),
                         active: false
                     ) {
                         viewModel.copyAllOCRText()
                     }
                     toolbarIconButton(
                         symbol: "character.book.closed",
-                        tooltip: "送去右侧翻译对照",
+                        tooltip: t("送去右侧翻译对照", "Translate in Right Pane"),
                         active: false
                     ) {
                         viewModel.sendToRightTranslation()
                     }
                     toolbarIconButton(
                         symbol: "bubble.left.and.text.bubble.right",
-                        tooltip: "送去右侧 AI 问答",
+                        tooltip: t("送去右侧 AI 问答", "Ask AI in Right Pane"),
                         active: false
                     ) {
                         viewModel.sendToRightAIChat()
@@ -198,6 +206,7 @@ struct LeftOCRWorkbenchView: View {
             }
 
             // 6. Primary VLM AI Visual Enhance button pinned at trailing edge
+            let vlmDisabled = viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil
             Button {
                 viewModel.runVLMVisualEnhance()
             } label: {
@@ -205,35 +214,42 @@ struct LeftOCRWorkbenchView: View {
                     if viewModel.isRunningVLMOCR {
                         ProgressView()
                             .controlSize(.small)
-                            .colorInvert()
                             .scaleEffect(0.72)
+                            .colorScheme(palette.accentControlColorScheme)
                     } else {
                         Image(systemName: "sparkles")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.accentForegroundColor)
                     }
                 }
                 .frame(width: 28, height: 26)
-                .background(Color(hex: palette.accentPrimaryHex))
+                .background(palette.accentPrimaryColor.opacity(vlmDisabled && !viewModel.isRunningVLMOCR ? 0.36 : 1.0))
                 .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(viewModel.isRunningVLMOCR || viewModel.capturedPNGData == nil)
-            .darkTooltip("AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）", edge: .bottom)
+            .disabled(vlmDisabled)
+            .darkTooltip(
+                L10n.text(
+                    "AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）",
+                    "AI Visual OCR (VLM restores formulas, tables & code as Markdown)",
+                    language: lang
+                ),
+                edge: .bottom
+            )
         }
         .padding(.horizontal, 8)
         .frame(height: 38)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.08))
+            .fill(palette.subtleBorderColor)
             .frame(width: 1, height: 16)
             .padding(.horizontal, 2)
     }
@@ -242,19 +258,18 @@ struct LeftOCRWorkbenchView: View {
         symbol: String,
         tooltip: String,
         active: Bool,
+        disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                .foregroundStyle(
-                    active ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex).opacity(0.84)
-                )
-                .frame(width: 24, height: 24)
-                .background(active ? Color(hex: palette.accentSoftHex) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        ThemedToolbarIconButton(
+            symbol: symbol,
+            palette: palette,
+            isActive: active,
+            isDisabled: disabled,
+            size: 24,
+            iconFontSize: 12.5,
+            action: action
+        )
         .darkTooltip(tooltip, edge: .bottom)
     }
 
@@ -266,15 +281,15 @@ struct LeftOCRWorkbenchView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                Text(keyword.isEmpty ? "暂无关键词" : "搜索：「\(String(keyword.prefix(26)))」")
+                    .foregroundStyle(palette.textSecondaryColor)
+                Text(keyword.isEmpty ? t("暂无关键词", "No keyword") : t("搜索：「\(String(keyword.prefix(26)))」", "Search: \"\(String(keyword.prefix(26)))\""))
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .lineLimit(1)
             }
             .padding(.horizontal, 6)
 
-            Divider()
+            SettingsCardDivider(palette: palette)
 
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(BuiltInSearchEngine.allCases) { engine in
@@ -285,11 +300,11 @@ struct LeftOCRWorkbenchView: View {
                         HStack {
                             Text(engine.displayName)
                                 .font(.system(size: 12.5))
-                                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                .foregroundStyle(palette.textPrimaryColor)
                             Spacer()
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 10))
-                                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                .foregroundStyle(palette.textSecondaryColor)
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
@@ -299,7 +314,7 @@ struct LeftOCRWorkbenchView: View {
                 }
 
                 if !settingsStore.settings.customSearchEngines.isEmpty {
-                    Divider().padding(.vertical, 4)
+                    Rectangle().fill(palette.subtleBorderColor).frame(height: 1).padding(.vertical, 4)
                     ForEach(settingsStore.settings.customSearchEngines) { custom in
                         Button {
                             showSearchPopover = false
@@ -308,11 +323,11 @@ struct LeftOCRWorkbenchView: View {
                             HStack {
                                 Text(custom.name)
                                     .font(.system(size: 12.5))
-                                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                                    .foregroundStyle(palette.textPrimaryColor)
                                 Spacer()
                                 Image(systemName: "arrow.up.right")
                                     .font(.system(size: 10))
-                                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                                    .foregroundStyle(palette.textSecondaryColor)
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 5)
@@ -325,44 +340,62 @@ struct LeftOCRWorkbenchView: View {
         }
         .padding(10)
         .frame(width: 224)
+        .themedPopoverChrome(palette: palette)
     }
 
     private var exportOptionsPopover: some View {
         let defaultPath = settingsStore.settings.displayPath(for: .ocrText)
         return VStack(alignment: .leading, spacing: 6) {
-            Text("导出 OCR 文本")
+            Text(L10n.text("导出 OCR 文本", "Export OCR Text", language: lang))
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
                 .padding(.horizontal, 6)
-            Text("默认目录：\(defaultPath)")
+            Text(L10n.text("默认目录：\(defaultPath)", "Default: \(defaultPath)", language: lang))
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .padding(.horizontal, 6)
 
-            Divider()
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
-            exportMenuRow(title: "一键保存为 Markdown (.md)", subtitle: "按全局导出方式保存", icon: "doc.richtext") {
+            exportMenuRow(
+                title: L10n.text("一键保存为 Markdown (.md)", "Quick Save as Markdown (.md)", language: lang),
+                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
+                icon: "doc.richtext"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "md", overrideMode: nil)
             }
-            exportMenuRow(title: "一键保存为纯文本 (.txt)", subtitle: "按全局导出方式保存", icon: "doc.plaintext") {
+            exportMenuRow(
+                title: L10n.text("一键保存为纯文本 (.txt)", "Quick Save as Plain Text (.txt)", language: lang),
+                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
+                icon: "doc.plaintext"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "txt", overrideMode: nil)
             }
-            Divider()
-            exportMenuRow(title: "另存为 .md（弹出路径窗口）…", subtitle: "自由选择本机目录", icon: "folder") {
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
+            exportMenuRow(
+                title: L10n.text("另存为 .md（弹出路径窗口）…", "Save As .md…", language: lang),
+                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
+                icon: "folder"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "md", overrideMode: .askEveryTime)
             }
-            exportMenuRow(title: "另存为 .txt（弹出路径窗口）…", subtitle: "自由选择本机目录", icon: "folder") {
+            exportMenuRow(
+                title: L10n.text("另存为 .txt（弹出路径窗口）…", "Save As .txt…", language: lang),
+                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
+                icon: "folder"
+            ) {
                 showExportPopover = false
                 viewModel.exportOCRText(fileExtension: "txt", overrideMode: .askEveryTime)
             }
         }
         .padding(10)
         .frame(width: 256)
+        .themedPopoverChrome(palette: palette)
     }
 
     private func exportMenuRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -371,14 +404,14 @@ struct LeftOCRWorkbenchView: View {
                 Image(systemName: icon)
                     .font(.system(size: 12))
                     .frame(width: 16)
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 12.2, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(palette.textPrimaryColor)
                     Text(subtitle)
                         .font(.system(size: 10.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
                 Spacer()
             }
@@ -406,7 +439,7 @@ struct LeftOCRWorkbenchView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
             .buttonStyle(.plain)
         }
@@ -420,32 +453,36 @@ struct LeftOCRWorkbenchView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11.5))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
-            TextField("在识别文本中查找…", text: $viewModel.findQuery)
+                .foregroundStyle(palette.textSecondaryColor)
+            TextField(t("在识别文本中查找…", "Find in recognized text…"), text: $viewModel.findQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.2))
 
             if !viewModel.findQuery.isEmpty {
                 let count = viewModel.findMatchCount
-                Text(count == 0 ? "0 匹配" : "\(viewModel.activeFindMatchIndex + 1) / \(count)")
+                Text(count == 0 ? t("0 匹配", "0 matches") : "\(viewModel.activeFindMatchIndex + 1) / \(count)")
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
-                Button {
+                    .foregroundStyle(palette.textSecondaryColor)
+                ThemedToolbarIconButton(
+                    symbol: "chevron.up",
+                    palette: palette,
+                    isDisabled: count == 0,
+                    size: 22,
+                    iconFontSize: 11,
+                    cornerRadius: 5
+                ) {
                     viewModel.navigateFindMatch(delta: -1)
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .disabled(count == 0)
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: "chevron.down",
+                    palette: palette,
+                    isDisabled: count == 0,
+                    size: 22,
+                    iconFontSize: 11,
+                    cornerRadius: 5
+                ) {
                     viewModel.navigateFindMatch(delta: 1)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.plain)
-                .disabled(count == 0)
             }
 
             Button {
@@ -456,29 +493,34 @@ struct LeftOCRWorkbenchView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
     private func originalImageDrawer(asset: CapturedImageAsset) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
+                let w = Int(asset.pixelSize.width)
+                let h = Int(asset.pixelSize.height)
                 Label(
-                    "原始截图对照（\(Int(asset.pixelSize.width)) × \(Int(asset.pixelSize.height)) px）",
+                    t(
+                        "原始截图对照（\(w) × \(h) px）",
+                        "Original Capture (\(w) × \(h) px)"
+                    ),
                     systemImage: "photo"
                 )
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 Spacer()
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
@@ -487,25 +529,25 @@ struct LeftOCRWorkbenchView: View {
                 } label: {
                     Image(systemName: "chevron.up")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
                 .buttonStyle(.plain)
-                .darkTooltip("折叠原图", edge: .bottom)
+                .darkTooltip(t("折叠原图", "Collapse Preview"), edge: .bottom)
             }
 
             Image(nsImage: asset.makeNSImage())
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(maxWidth: .infinity, maxHeight: 158)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .padding(9)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -548,7 +590,7 @@ struct LeftOCRWorkbenchView: View {
                         onSendToTranslation: { viewModel.sendToRightTranslation() },
                         onSendToAI: { viewModel.sendToRightAIChat() }
                     )
-                    .background(Color(hex: palette.bgCanvasHex).opacity(0.42))
+                    .background(palette.codeBlockColor)
 
                 case .markdown:
                     ScrollView {
@@ -558,27 +600,29 @@ struct LeftOCRWorkbenchView: View {
                             NativeMarkdownView(
                                 markdown: viewModel.ocrText,
                                 palette: palette,
-                                baseFontSize: viewModel.fontSize
+                                baseFontSize: viewModel.fontSize,
+                                language: lang
                             )
                             .padding(14)
                         }
                     }
+                    .themedReadingSlimScrollbar(palette: palette)
                 }
 
                 if viewModel.isRunningLocalOCR {
                     VStack(spacing: 8) {
                         ProgressView()
                             .controlSize(.regular)
-                        Text("Apple Vision 本地离线识别中…")
+                        Text(t("Apple Vision 本地离线识别中…", "Running offline Apple Vision OCR…"))
                             .font(.system(size: 12))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.readTextSecondaryColor)
                     }
                     .padding(16)
-                    .background(Color(hex: palette.bgWindowHex).opacity(0.95))
+                    .background(palette.surfaceReadColor)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                            .stroke(palette.readSubtleBorderColor, lineWidth: 1)
                     )
                 } else if viewModel.ocrText.isEmpty && viewModel.textViewMode != .markdown {
                     emptyTextPlaceholder
@@ -587,13 +631,15 @@ struct LeftOCRWorkbenchView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            Divider()
+            Rectangle()
+                .fill(palette.readSubtleBorderColor)
+                .frame(height: 1)
 
             // Bottom Minimal Status Bar
             HStack(spacing: 8) {
                 Text(viewModel.statusBarSummary)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.readTextSecondaryColor)
                     .lineLimit(1)
                 Spacer()
                 Button {
@@ -603,35 +649,36 @@ struct LeftOCRWorkbenchView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(
                             viewModel.canRestoreInitialOCRText
-                                ? Color(hex: palette.textPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex).opacity(0.45)
+                                ? palette.readTextPrimaryColor
+                                : palette.readTextSecondaryColor.opacity(0.45)
                         )
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
                 .disabled(!viewModel.canRestoreInitialOCRText)
-                .darkTooltip("还原初始识别原文", edge: .top)
+                .darkTooltip(t("还原初始识别原文", "Restore Initial OCR Text"), edge: .top)
             }
             .padding(.horizontal, 12)
             .frame(height: 30)
-            .background(Color(hex: palette.bgPaneAltHex))
+            .background(palette.isGlass ? (palette.isReadSurfaceDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03)) : Color(hex: palette.bgPaneAltHex))
         }
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.surfaceReadColor)
         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.surfaceReadBorderColor, lineWidth: 1)
         )
+        .environment(\.colorScheme, palette.isReadSurfaceDark ? .dark : .light)
     }
 
     private var emptyTextPlaceholder: some View {
         VStack(spacing: 6) {
             Image(systemName: "text.viewfinder")
                 .font(.system(size: 22))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex).opacity(0.5))
-            Text("暂未识别到文字，可点击上方 ✨ 使用 VLM 视觉增强或直接键入内容")
+                .foregroundStyle(palette.readTextSecondaryColor.opacity(0.55))
+            Text(t("暂未识别到文字，可点击上方 ✨ 使用 VLM 视觉增强或直接键入内容", "No text recognized yet. Click ✨ above for VLM Vision OCR or start typing."))
                 .font(.system(size: 12))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.readTextSecondaryColor)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
         }

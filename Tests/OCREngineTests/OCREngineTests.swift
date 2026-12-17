@@ -183,6 +183,34 @@ struct OCREngineTests {
         #expect(OCRResult.displayTag(for: "ja-JP") == "日")
         #expect(OCRResult.displayTag(for: "ko-KR") == "韩")
     }
+
+    @Test("OCRService.recognizeLocal respects cooperative Task cancellation and throws CancellationError")
+    func respectsCooperativeTaskCancellation() async {
+        let image = renderCrispTextImage(lines: [
+            "Cooperative Cancellation Test",
+            "ScreenMind Vision OCR"
+        ])
+        let service = OCRService()
+
+        let task = Task<OCRResult, Error> {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            return try await service.recognizeLocal(cgImage: image)
+        }
+        task.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await task.value
+        }
+
+        // Pre-cancelled Task executing recognizeLocal directly must also bail with CancellationError immediately
+        let immediateTask = Task<OCRResult, Error> {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await service.recognizeLocal(cgImage: image)
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await immediateTask.value
+        }
+    }
 }
 
 @Suite("OCRTextProcessor Paragraph Line Break Merging")

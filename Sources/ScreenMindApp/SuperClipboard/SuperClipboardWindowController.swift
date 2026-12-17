@@ -31,6 +31,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         }
         viewModel.onHideWindowForPaste = { [weak self] in
             self?.viewModel.isPanelVisible = false
+            self?.removeKeyEventMonitor()
             self?.panel?.orderOut(nil)
             FloatingDarkTooltipPresenter.shared.hideImmediately()
         }
@@ -61,6 +62,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         let wasVisible = panel?.isVisible == true
         viewModel.prepareForPresentation(resetInitialLayout: !wasVisible)
         let win = ensurePanel()
+        installLocalKeyboardShortcuts(for: win)
 
         let targetWidth = viewModel.isDetailExpanded
             ? SuperClipboardLayoutMath.expandedWidth
@@ -89,6 +91,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     func closeWindow() {
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        removeKeyEventMonitor()
         panel?.orderOut(nil)
     }
 
@@ -119,10 +122,11 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        created.title = "超级剪贴板"
+        let settings = coordinator.settingsStore.settings
+        created.title = L10n.text("超级剪贴板", "Super Clipboard", language: settings.language)
         created.titleVisibility = .hidden
-        created.titlebarAppearsTransparent = true
         created.isMovableByWindowBackground = false
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.level = viewModel.isWindowPinned ? .floating : .normal
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         created.hidesOnDeactivate = false
@@ -134,6 +138,16 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
 
         installLocalKeyboardShortcuts(for: created)
         return created
+    }
+
+    func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
+        if let panel {
+            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: panel, customTitlebar: true)
+        }
+    }
+
+    func applyLanguage(_ language: AppLanguage) {
+        panel?.title = L10n.text("超级剪贴板", "Super Clipboard", language: language)
     }
 
     private func applyWindowWidthConstraints(for width: CGFloat, on window: NSWindow) {
@@ -233,6 +247,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        removeKeyEventMonitor()
     }
 }
 
@@ -242,8 +257,12 @@ private struct SuperClipboardRootView: View {
     @ObservedObject var viewModel: SuperClipboardViewModel
     @ObservedObject var settingsStore: SettingsStore
 
+    private var theme: AppTheme {
+        settingsStore.settings.theme
+    }
+
     private var palette: ThemePalette {
-        settingsStore.settings.theme.palette
+        settingsStore.settings.resolvedPalette
     }
 
     private var lang: AppLanguage {
@@ -253,7 +272,9 @@ private struct SuperClipboardRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             unifiedTitlebar
-            Divider()
+            Rectangle()
+                .fill(palette.subtleBorderColor)
+                .frame(height: 1)
 
             HStack(spacing: 0) {
                 SuperClipboardListView(viewModel: viewModel, settingsStore: settingsStore)
@@ -264,7 +285,11 @@ private struct SuperClipboardRootView: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .background(Color(hex: palette.bgWindowHex))
+        .background(ThemeWindowBackdrop(theme: theme, palette: palette).ignoresSafeArea())
+        .preferredColorScheme(theme.swiftUIColorScheme)
+        .environment(\.locale, lang.locale)
+        .tint(palette.accentPrimaryColor)
+        .themedWindowSlimScrollbars(palette: palette, trigger: viewModel.isDetailExpanded ? 1 : 0)
         .ignoresSafeArea(.container, edges: .top)
     }
 
@@ -275,7 +300,10 @@ private struct SuperClipboardRootView: View {
 
             Text(L10n.text("超级剪贴板", "Super Clipboard", language: lang))
                 .font(.system(size: 13.2, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .glassTextShadow(palette)
 
             // Green Privacy Protection Pill -> jumps directly to Settings -> Clipboard Blacklist (FR-01.2)
             Button {
@@ -283,95 +311,102 @@ private struct SuperClipboardRootView: View {
             } label: {
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(Color(hex: palette.statusSuccessHex))
+                        .fill(palette.statusSuccessColor)
                         .frame(width: 6, height: 6)
                     Text(L10n.text("隐私保护", "Privacy Guard", language: lang))
                         .font(.system(size: 10.6, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                        .foregroundStyle(palette.statusSuccessColor)
+                        .lineLimit(1)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Color(hex: palette.statusSuccessHex).opacity(0.11))
+                .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.18 : 0.11))
                 .clipShape(Capsule())
+                .fixedSize(horizontal: true, vertical: false)
             }
             .buttonStyle(.plain)
-            .darkTooltip("已屏蔽密码管理器与 \(settingsStore.settings.ignoredBundleIDs.count) 个黑名单应用（点击管理）", edge: .bottom)
+            .darkTooltip(
+                L10n.text(
+                    "已屏蔽密码管理器与 \(settingsStore.settings.ignoredBundleIDs.count) 个黑名单应用（点击管理）",
+                    "Blocking password managers & \(settingsStore.settings.ignoredBundleIDs.count) ignored apps (Click to manage)",
+                    language: lang
+                ),
+                edge: .bottom
+            )
 
-            if viewModel.isWindowPinned {
+            if viewModel.isWindowPinned && viewModel.isDetailExpanded {
                 HStack(spacing: 3) {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 9))
-                    Text("已置顶")
+                    Text(L10n.text("已置顶", "Pinned", language: lang))
                         .font(.system(size: 10.2, weight: .medium))
+                        .lineLimit(1)
                 }
-                .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                .foregroundStyle(palette.accentPrimaryColor)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2.5)
-                .background(Color(hex: palette.accentSoftHex))
+                .background(palette.accentSoftColor)
                 .clipShape(Capsule())
+                .fixedSize(horizontal: true, vertical: false)
             }
 
             Spacer()
 
             // Right macOS-native toolbar order: [◫] (⌘I) · divider · ⚙️ (⌘,) · 📌 (Pin)
             HStack(spacing: 5) {
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: "sidebar.right",
+                    palette: palette,
+                    isActive: viewModel.isDetailExpanded,
+                    size: 26,
+                    iconFontSize: 13
+                ) {
                     viewModel.toggleDetailExpanded()
-                } label: {
-                    Image(systemName: "sidebar.right")
-                        .font(.system(size: 13, weight: viewModel.isDetailExpanded ? .semibold : .regular))
-                        .foregroundStyle(
-                            viewModel.isDetailExpanded
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textPrimaryHex).opacity(0.82)
-                        )
-                        .frame(width: 26, height: 26)
-                        .background(viewModel.isDetailExpanded ? Color(hex: palette.accentSoftHex) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
-                .buttonStyle(.plain)
                 .darkTooltip(
-                    viewModel.isDetailExpanded ? "收起右侧详情区至 480pt 单栏 (⌘I)" : "展开 1:1 等宽双栏详情预览 (⌘I)",
+                    viewModel.isDetailExpanded
+                        ? L10n.text("收起右侧详情区至 480pt 单栏 (⌘I)", "Collapse Detail Preview (⌘I)", language: lang)
+                        : L10n.text("展开 1:1 等宽双栏详情预览 (⌘I)", "Expand 1:1 Split Detail Preview (⌘I)", language: lang),
                     edge: .bottom,
                     alignment: .trailing
                 )
 
                 Rectangle()
-                    .fill(Color.black.opacity(0.10))
+                    .fill(palette.subtleBorderColor)
                     .frame(width: 1, height: 15)
                     .padding(.horizontal, 1)
 
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: "gearshape",
+                    palette: palette,
+                    isActive: false,
+                    size: 26,
+                    iconFontSize: 12.6
+                ) {
                     viewModel.onRequestOpenSettingsClipboard?()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 12.6, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex).opacity(0.82))
-                        .frame(width: 26, height: 26)
                 }
-                .buttonStyle(.plain)
-                .darkTooltip("偏好设置 · 剪贴板与隐私 (⌘,)", edge: .bottom, alignment: .trailing)
+                .darkTooltip(L10n.text("偏好设置 · 剪贴板与隐私 (⌘,)", "Preferences · Clipboard & Privacy (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
 
-                Button {
+                ThemedToolbarIconButton(
+                    symbol: viewModel.isWindowPinned ? "pin.fill" : "pin",
+                    palette: palette,
+                    isActive: viewModel.isWindowPinned,
+                    size: 26,
+                    iconFontSize: 12.2
+                ) {
                     viewModel.toggleWindowPinned()
-                } label: {
-                    Image(systemName: viewModel.isWindowPinned ? "pin.fill" : "pin")
-                        .font(.system(size: 12.2, weight: .medium))
-                        .foregroundStyle(
-                            viewModel.isWindowPinned
-                                ? Color(hex: palette.accentPrimaryHex)
-                                : Color(hex: palette.textPrimaryHex).opacity(0.82)
-                        )
-                        .frame(width: 26, height: 26)
-                        .background(viewModel.isWindowPinned ? Color(hex: palette.accentSoftHex) : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .darkTooltip(viewModel.isWindowPinned ? "取消窗口置顶" : "置顶悬浮于所有软件之上", edge: .bottom, alignment: .trailing)
+                .darkTooltip(
+                    viewModel.isWindowPinned
+                        ? L10n.text("取消窗口置顶", "Unpin Window", language: lang)
+                        : L10n.text("置顶悬浮于所有软件之上", "Keep Window on Top", language: lang),
+                    edge: .bottom,
+                    alignment: .trailing
+                )
             }
             .padding(.trailing, 10)
         }
         .frame(height: 40)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
     }
 }

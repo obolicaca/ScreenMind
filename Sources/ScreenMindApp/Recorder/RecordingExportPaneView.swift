@@ -12,7 +12,7 @@ struct RecordingExportPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
-    private var palette: ThemePalette { settingsStore.settings.theme.palette }
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
     var body: some View {
@@ -35,7 +35,7 @@ struct RecordingExportPaneView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     .buttonStyle(.plain)
                 }
@@ -58,7 +58,7 @@ struct RecordingExportPaneView: View {
             pinnedExportCard
         }
         .padding(12)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.isGlass ? Color.clear : Color(hex: palette.bgCanvasHex))
     }
 
     // MARK: - 1. Evenly Spaced Icon-Only Top Quick Toolbar
@@ -108,21 +108,17 @@ struct RecordingExportPaneView: View {
                 viewModel.openRecordingDirectoryInFinder()
             }
 
-            Button {
+            ThemedToolbarIconButton(
+                symbol: "trash.fill",
+                palette: palette,
+                isActive: viewModel.isShowingDeletePopover,
+                isDestructive: true,
+                size: 28,
+                iconFontSize: 12.5,
+                cornerRadius: 6
+            ) {
                 viewModel.isShowingDeletePopover.toggle()
-            } label: {
-                Image(systemName: "trash.fill")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Color(hex: palette.statusDangerHex))
-                    .frame(width: 28, height: 28)
-                    .background(
-                        viewModel.isShowingDeletePopover
-                            ? Color(hex: palette.statusDangerHex).opacity(0.10)
-                            : Color.clear
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
-            .buttonStyle(.plain)
             .darkTooltip(L10n.text("删除已导出文件或彻底删除本次录屏", "Delete Exported File or Entire Recording", language: lang), edge: .bottom)
             .popover(isPresented: $viewModel.isShowingDeletePopover, arrowEdge: .bottom) {
                 deleteConfirmationPopover
@@ -136,9 +132,9 @@ struct RecordingExportPaneView: View {
             } label: {
                 Image(systemName: "sparkle")
                     .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.accentForegroundColor)
                     .frame(width: 28, height: 28)
-                    .background(Color(hex: palette.accentPrimaryHex))
+                    .background(palette.accentPrimaryColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -150,11 +146,11 @@ struct RecordingExportPaneView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -170,23 +166,23 @@ struct RecordingExportPaneView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.badge.minus")
                         .font(.system(size: 13))
-                        .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.statusDangerHex) : Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.statusDangerHex) : palette.textSecondaryColor)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L10n.text("删除已导出的 GIF / 视频", "Trash Last Exported File", language: lang))
                             .font(.system(size: 11.8, weight: .medium))
-                            .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.textPrimaryHex) : Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.textPrimaryHex) : palette.textSecondaryColor)
                         Text(
                             viewModel.lastExportedURL?.lastPathComponent
                                 ?? L10n.text("本次会话尚未导出成品文件", "No exported file in this session yet", language: lang)
                         )
                         .font(.system(size: 10.2))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .lineLimit(1)
                     }
                     Spacer()
                 }
                 .padding(8)
-                .background(Color(hex: palette.bgCanvasHex))
+                .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .buttonStyle(.plain)
@@ -205,7 +201,7 @@ struct RecordingExportPaneView: View {
                             .foregroundStyle(Color(hex: palette.statusDangerHex))
                         Text(L10n.text("将原始录屏移入废纸篓并返回选区", "Move master clip to Trash & return to setup", language: lang))
                             .font(.system(size: 10.2))
-                            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                            .foregroundStyle(palette.textSecondaryColor)
                     }
                     Spacer()
                 }
@@ -217,6 +213,7 @@ struct RecordingExportPaneView: View {
         }
         .padding(12)
         .frame(width: 268)
+        .themedPopoverChrome(palette: palette)
     }
 
     // MARK: - 2. Encoding Parameters Card (Prototype Image 2)
@@ -238,7 +235,7 @@ struct RecordingExportPaneView: View {
                         : L10n.text("VideoToolbox 硬编", "VideoToolbox HW", language: lang)
                 )
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
             }
 
             if viewModel.studioMode == .gif {
@@ -249,11 +246,11 @@ struct RecordingExportPaneView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 13)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -378,7 +375,7 @@ struct RecordingExportPaneView: View {
                 Spacer()
                 Text(L10n.text("实时预览", "Live Preview", language: lang))
                     .font(.system(size: 11))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
             }
 
             // Row 1: 4 compact rounded backdrop swatches right-aligned (Prototype Image 2)
@@ -407,41 +404,47 @@ struct RecordingExportPaneView: View {
 
                     Text("\(Int(viewModel.beautifyOptions.effectivePadding))px")
                         .font(.system(size: 11.5, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 34, alignment: .trailing)
                 }
             }
 
-            // Row 3: `[波纹 开]` `[按键 开]` status pills (Prototype Image 2)
+            // Row 3: `[波纹 开]` `[按键 开]` captured-effects status pills (honestly reflects overlays baked during recording)
             prototypeRow(label: L10n.text("鼠标点击波纹 / 快捷键气泡", "Click Ripple / Keystroke HUD", language: lang)) {
                 HStack(spacing: 6) {
-                    effectTogglePill(
+                    capturedEffectStatusPill(
                         title: viewModel.showClickRippleOverlay
-                            ? L10n.text("波纹 开", "Ripple On", language: lang)
-                            : L10n.text("波纹 关", "Ripple Off", language: lang),
-                        isOn: viewModel.showClickRippleOverlay
-                    ) {
-                        viewModel.showClickRippleOverlay.toggle()
-                    }
+                            ? L10n.text("波纹 已录", "Ripple Captured", language: lang)
+                            : L10n.text("波纹 未开", "Ripple Off", language: lang),
+                        isOn: viewModel.showClickRippleOverlay,
+                        tooltip: L10n.text(
+                            "鼠标点击波纹在录制画面时实时叠加；如需修改请在开录前选区工具条切换。",
+                            "Click ripple is captured live during recording; toggle it in the pre-recording setup bar.",
+                            language: lang
+                        )
+                    )
 
-                    effectTogglePill(
+                    capturedEffectStatusPill(
                         title: viewModel.showKeystrokeOverlay
-                            ? L10n.text("按键 开", "Keys On", language: lang)
-                            : L10n.text("按键 关", "Keys Off", language: lang),
-                        isOn: viewModel.showKeystrokeOverlay
-                    ) {
-                        viewModel.showKeystrokeOverlay.toggle()
-                    }
+                            ? L10n.text("按键 已录", "Keys Captured", language: lang)
+                            : L10n.text("按键 未开", "Keys Off", language: lang),
+                        isOn: viewModel.showKeystrokeOverlay,
+                        tooltip: L10n.text(
+                            "快捷键气泡在录制画面时实时叠加；如需修改请在开录前选区工具条切换。",
+                            "Keystroke HUD is captured live during recording; toggle it in the pre-recording setup bar.",
+                            language: lang
+                        )
+                    )
                 }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 13)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -480,7 +483,7 @@ struct RecordingExportPaneView: View {
             .frame(width: 28, height: 22)
             .overlay(
                 RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                    .stroke(Color.black.opacity(0.14), lineWidth: 0.8)
+                    .stroke(palette.cardBorderColor, lineWidth: 0.8)
             )
             .padding(2)
             .overlay(
@@ -492,21 +495,19 @@ struct RecordingExportPaneView: View {
         .darkTooltip(backdrop.localizedTitle(for: lang), edge: .top)
     }
 
-    private func effectTogglePill(title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
-                .foregroundStyle(isOn ? Color.white : Color(hex: palette.textSecondaryHex))
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(isOn ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.bgCanvasHex))
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(isOn ? Color.clear : Color.black.opacity(0.08), lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
+    private func capturedEffectStatusPill(title: String, isOn: Bool, tooltip: String) -> some View {
+        Text(title)
+            .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
+            .foregroundStyle(isOn ? palette.accentPrimaryColor : palette.textSecondaryColor)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(isOn ? palette.accentSoftColor : palette.controlFillColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(isOn ? palette.accentPrimaryColor.opacity(0.32) : palette.cardBorderColor, lineWidth: 1)
+            )
+            .darkTooltip(tooltip, edge: .top, alignment: .trailing)
     }
 
     // MARK: - 4. Pinned Bottom Export Card (Prototype Image 1)
@@ -518,7 +519,8 @@ struct RecordingExportPaneView: View {
         let durationStr = String(format: "%.1fs", viewModel.timeline.stitchedDuration)
         let specsLine: String = {
             if viewModel.studioMode == .gif {
-                return "GIF · \(Int(outSize.width))×\(Int(outSize.height)) · \(viewModel.gifOptions.framesPerSecond)fps · \(viewModel.gifOptions.maxColors)色 · \(durationStr)"
+                let colorTag = L10n.text("\(viewModel.gifOptions.maxColors)色", "\(viewModel.gifOptions.maxColors) colors", language: lang)
+                return "GIF · \(Int(outSize.width))×\(Int(outSize.height)) · \(viewModel.gifOptions.framesPerSecond)fps · \(colorTag) · \(durationStr)"
             } else {
                 let audioTag = (viewModel.clip?.hasAudioTrack == true && viewModel.videoOptions.includeAudio)
                     ? L10n.text("含音轨", "Audio", language: lang)
@@ -533,44 +535,59 @@ struct RecordingExportPaneView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(L10n.text("实时预估输出体积", "Estimated Output Size", language: lang))
                         .font(.system(size: 11.8, weight: .medium))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                     Spacer()
                     Text(estimate.formattedString)
                         .font(.system(size: 16.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(estimate.isLargeWarning ? palette.statusWarningColor : palette.textPrimaryColor)
                 }
 
                 Text(specsLine)
                     .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
 
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.statusSuccessHex))
+                        .fill(estimate.isLargeWarning ? palette.statusWarningColor : palette.statusSuccessColor)
                         .frame(width: 6.5, height: 6.5)
                     if let summary = viewModel.lastExportSummary {
                         Text(L10n.text("已导出：\(summary)", "Exported: \(summary)", language: lang))
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.statusSuccessHex))
+                            .foregroundStyle(palette.statusSuccessColor)
                             .lineLimit(1)
                     } else if let hint = lang == .zhHans ? estimate.hintZh : estimate.hintEn {
                         Text(hint)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(estimate.isLargeWarning ? Color(hex: 0xD97706) : Color(hex: palette.statusSuccessHex))
+                            .foregroundStyle(estimate.isLargeWarning ? palette.statusWarningColor : palette.statusSuccessColor)
                             .lineLimit(1)
                     }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color(hex: palette.bgCanvasHex))
+            .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             if viewModel.isExporting {
-                ProgressView(value: viewModel.exportProgress)
-                    .progressViewStyle(.linear)
-                    .tint(Color(hex: palette.accentPrimaryHex))
+                HStack(spacing: 8) {
+                    ProgressView(value: viewModel.exportProgress)
+                        .progressViewStyle(.linear)
+                        .tint(palette.accentPrimaryColor)
+                    Button {
+                        viewModel.cancelActiveExport()
+                    } label: {
+                        Text(L10n.text("取消", "Cancel", language: lang))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(palette.statusDangerColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(palette.statusDangerColor.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .darkTooltip(L10n.text("中止当前导出任务", "Cancel active export", language: lang), edge: .top, alignment: .trailing)
+                }
             }
 
             // Dual Primary Action Buttons (`复制 MP4` + `[⬇ 导出 MP4 文件 | ⌄]`)
@@ -585,14 +602,14 @@ struct RecordingExportPaneView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)
                     }
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor.opacity(viewModel.isExporting ? 0.42 : 1.0))
                     .frame(maxWidth: .infinity)
                     .frame(height: 36)
-                    .background(Color(hex: palette.bgWindowHex))
+                    .background(palette.isGlass ? palette.controlFillColor : palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(Color.black.opacity(0.14), lineWidth: 1)
+                            .stroke(palette.strongBorderColor.opacity(viewModel.isExporting ? 0.55 : 1.0), lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
@@ -600,6 +617,7 @@ struct RecordingExportPaneView: View {
 
                 HStack(spacing: 0) {
                     Button {
+                        guard !viewModel.isExporting else { return }
                         viewModel.exportToDisk(overrideMode: nil)
                     } label: {
                         HStack(spacing: 6) {
@@ -613,18 +631,20 @@ struct RecordingExportPaneView: View {
                             .font(.system(size: 12.2, weight: .semibold))
                             .lineLimit(1)
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(palette.accentForegroundColor)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.isExporting)
+                    .allowsHitTesting(!viewModel.isExporting)
 
                     Rectangle()
-                        .fill(Color.white.opacity(0.22))
+                        .fill(palette.accentForegroundColor.opacity(0.24))
                         .frame(width: 1, height: 20)
 
                     Button {
+                        guard !viewModel.isExporting else { return }
                         ToolbarPopupMenuHelper.popUp(
                             items: [
                                 (L10n.text("一键存至默认路径", "Save to Default Folder", language: lang), {
@@ -640,21 +660,23 @@ struct RecordingExportPaneView: View {
                                     coordinator.openSettings(tab: .capture)
                                 })
                             ],
-                            separatorIndices: [2]
+                            separatorIndices: [2],
+                            menuID: "recordingExportMode",
+                            palette: palette
                         )
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.accentForegroundColor.opacity(viewModel.isExporting ? 0.50 : 1.0))
                             .frame(width: 30, height: 36)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(viewModel.isExporting)
+                    .allowsHitTesting(!viewModel.isExporting)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
-                .background(Color(hex: palette.accentPrimaryHex))
+                .background(palette.accentPrimaryColor.opacity(viewModel.isExporting ? 0.86 : 1.0))
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
@@ -662,7 +684,7 @@ struct RecordingExportPaneView: View {
             HStack(spacing: 6) {
                 Text(L10n.text("保存路径：", "Path: ", language: lang) + settingsStore.settings.displayPath(for: .recording))
                     .font(.system(size: 10.8, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
@@ -672,7 +694,7 @@ struct RecordingExportPaneView: View {
                     Text(L10n.text("更改", "Change", language: lang))
                         .font(.system(size: 10.8, weight: .medium))
                         .underline()
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                 }
                 .buttonStyle(.plain)
 
@@ -684,18 +706,18 @@ struct RecordingExportPaneView: View {
                     Text(L10n.text("另存到其他位置…", "Save As…", language: lang))
                         .font(.system(size: 10.8, weight: .medium))
                         .underline()
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor.opacity(viewModel.isExporting ? 0.45 : 1.0))
                 }
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
             }
         }
         .padding(12)
-        .background(Color(hex: palette.bgWindowHex))
+        .background(palette.cardSurfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 
@@ -703,7 +725,7 @@ struct RecordingExportPaneView: View {
 
     private var toolbarDivider: some View {
         Rectangle()
-            .fill(Color.black.opacity(0.10))
+            .fill(palette.subtleBorderColor)
             .frame(width: 1, height: 15)
     }
 
@@ -712,14 +734,14 @@ struct RecordingExportPaneView: View {
         tooltip: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12.5, weight: .medium))
-                .foregroundStyle(Color(hex: 0x09090B))
-                .frame(width: 28, height: 28)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
+        ThemedToolbarIconButton(
+            symbol: icon,
+            palette: palette,
+            size: 28,
+            iconFontSize: 12.5,
+            cornerRadius: 6,
+            action: action
+        )
         .darkTooltip(tooltip, edge: .bottom)
     }
 
@@ -727,7 +749,7 @@ struct RecordingExportPaneView: View {
         HStack(spacing: 10) {
             Text(label)
                 .font(.system(size: 12))
-                .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                .foregroundStyle(palette.textSecondaryColor)
                 .lineLimit(1)
             Spacer(minLength: 8)
             content()
@@ -739,7 +761,7 @@ struct RecordingExportPaneView: View {
             content()
         }
         .padding(2)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
@@ -747,10 +769,10 @@ struct RecordingExportPaneView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                .foregroundStyle(selected ? Color.white : Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(selected ? palette.accentForegroundColor : palette.textPrimaryColor)
                 .padding(.horizontal, 10)
                 .frame(height: 24)
-                .background(selected ? Color(hex: palette.accentPrimaryHex) : Color.clear)
+                .background(selected ? palette.accentPrimaryColor : Color.clear)
                 .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
         }
         .buttonStyle(.plain)

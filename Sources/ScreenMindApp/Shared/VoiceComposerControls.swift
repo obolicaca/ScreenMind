@@ -34,14 +34,14 @@ struct VoiceMicButton: View {
                     ProgressView()
                         .controlSize(.mini)
                         .scaleEffect(0.62)
-                        .colorScheme(.dark)
+                        .colorScheme(palette.accentControlColorScheme)
                 } else {
                     Image(systemName: "mic")
                         .font(.system(size: 13, weight: .regular))
                         .foregroundStyle(
                             isHovered
-                                ? Color(hex: palette.textPrimaryHex)
-                                : Color(hex: palette.textSecondaryHex)
+                                ? palette.textPrimaryColor
+                                : palette.textSecondaryColor
                         )
                 }
             }
@@ -60,13 +60,13 @@ struct VoiceMicButton: View {
 
     private var buttonBackground: Color {
         if isListening {
-            return Color(hex: palette.statusDangerHex)
+            return palette.dangerButtonFillColor
         }
         if isBusyNonListening {
-            return Color(hex: palette.accentPrimaryHex).opacity(0.85)
+            return palette.accentPrimaryColor.opacity(0.85)
         }
         if isHovered {
-            return Color(hex: palette.bgCanvasHex)
+            return palette.cardHoverColor
         }
         return Color.clear
     }
@@ -118,12 +118,12 @@ struct ComposerPrimaryActionButton: View {
                         .font(.system(size: 12.2, weight: .bold))
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(isDisabled ? palette.textSecondaryColor.opacity(0.65) : palette.accentForegroundColor)
             .frame(width: buttonSize, height: buttonSize)
             .background(
                 isDisabled
-                    ? Color(hex: palette.textSecondaryHex).opacity(0.24)
-                    : Color(hex: palette.accentPrimaryHex)
+                    ? palette.controlFillColor
+                    : palette.accentPrimaryColor
             )
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
@@ -179,7 +179,7 @@ struct VoiceErrorNoticeView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                        .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 18, height: 18)
                 }
                 .buttonStyle(.plain)

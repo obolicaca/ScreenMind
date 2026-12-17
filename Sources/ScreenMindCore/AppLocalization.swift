@@ -14,6 +14,15 @@ public enum AppLanguage: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
+    /// Matching `Locale` for SwiftUI `.environment(\.locale, ...)` so localized SF Symbols
+    /// (e.g. `textformat`, `textformat.size`) and formatters follow the in-app language immediately.
+    public var locale: Locale {
+        switch self {
+        case .zhHans: Locale(identifier: "zh_Hans")
+        case .en: Locale(identifier: "en_US")
+        }
+    }
+
     /// Updates macOS `AppleLanguages` UserDefault so standard system dialogs (`NSOpenPanel`/`NSSavePanel`)
     /// also align with the selected language on subsequent launches.
     public func syncSystemAppleLanguagesPreference(userDefaults: UserDefaults = .standard) {

@@ -1,8 +1,9 @@
 import ScreenMindCore
 import SwiftUI
 
-/// Shared visual design primitives for all 11 Preferences tabs, ensuring strict alignment with
-/// both `Apple Monochrome` (#1D1D1F) and `Citrus Frost` (#EA580C) themes with zero stray system blue.
+/// Shared visual design primitives for all 11 Preferences tabs, supporting all 5 built-in themes
+/// (Apple Monochrome, Citrus Frost, Liquid Crystal Glass, Mist Frosted Light, Obsidian Smoked Glass)
+/// with semantic glass tokens, high-contrast foregrounds, and zero stray system blue.
 
 struct SettingsPaneHeader: View {
     let icon: String
@@ -14,22 +15,23 @@ struct SettingsPaneHeader: View {
         HStack(alignment: .top, spacing: 11) {
             Image(systemName: icon)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                .foregroundStyle(palette.textPrimaryColor)
                 .frame(width: 32, height: 32)
-                .background(Color(hex: palette.bgWindowHex))
+                .background(palette.cardSurfaceColor)
                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(Color.black.opacity(0.10), lineWidth: 1)
+                        .stroke(palette.cardBorderColor, lineWidth: 1)
                 )
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 14.5, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
+                    .glassTextShadow(palette)
                 Text(subtitle)
                     .font(.system(size: 11.8))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -43,9 +45,20 @@ struct SettingsSectionLabel: View {
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(Color(hex: palette.textSecondaryHex))
+            .foregroundStyle(palette.textTertiaryColor)
             .padding(.leading, 4)
             .padding(.bottom, -6)
+    }
+}
+
+/// Crisp 1pt semantic hairline inside settings cards, replacing opaque system `Divider()` across all 5 themes.
+struct SettingsCardDivider: View {
+    let palette: ThemePalette
+
+    var body: some View {
+        Rectangle()
+            .fill(palette.subtleBorderColor)
+            .frame(height: 1)
     }
 }
 
@@ -54,17 +67,17 @@ struct SettingsGroupedCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         VStack(alignment: .leading, spacing: 4) {
             content()
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(hex: palette.bgWindowHex))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(palette.cardSurfaceColor)
+        .clipShape(shape)
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+            shape.stroke(palette.cardBorderColor, lineWidth: 1)
         )
     }
 }
@@ -80,26 +93,25 @@ struct SettingsToggleRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 12.8))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                    .foregroundStyle(palette.textPrimaryColor)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(subtitle)
                     .font(.system(size: 11.2))
-                    .foregroundStyle(Color(hex: palette.textSecondaryHex))
+                    .foregroundStyle(palette.textSecondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 8)
             Toggle("", isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .tint(Color(hex: palette.accentPrimaryHex))
+                .tint(palette.accentPrimaryColor)
         }
         .padding(.vertical, 5)
     }
 }
 
 /// Custom theme-aware segmented control replacing macOS system-blue `.pickerStyle(.segmented)`.
-/// Renders solid `palette.accentPrimaryHex` (#1D1D1F black in Apple Monochrome, #EA580C in Citrus Frost)
-/// with crisp white text for the active segment.
+/// Renders solid `palette.accentPrimaryColor` with high-contrast `palette.accentForegroundColor` text.
 struct SettingsSegmentedControl<Value: Hashable>: View {
     struct Option: Identifiable {
         let value: Value
@@ -126,7 +138,7 @@ struct SettingsSegmentedControl<Value: Hashable>: View {
                 } label: {
                     Text(option.title)
                         .font(.system(size: 11.8, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .white : Color(hex: palette.textPrimaryHex))
+                        .foregroundStyle(isSelected ? palette.accentForegroundColor : palette.textPrimaryColor)
                         .lineLimit(1)
                         .padding(.horizontal, 12)
                         .frame(height: 24)
@@ -135,8 +147,8 @@ struct SettingsSegmentedControl<Value: Hashable>: View {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(
                                     isSelected
-                                        ? Color(hex: palette.accentPrimaryHex)
-                                        : (isHovered ? Color.black.opacity(0.06) : Color.clear)
+                                        ? palette.accentPrimaryColor
+                                        : (isHovered ? palette.cardHoverColor : Color.clear)
                                 )
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -148,17 +160,17 @@ struct SettingsSegmentedControl<Value: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Color(hex: palette.bgCanvasHex))
+        .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .stroke(Color.black.opacity(0.09), lineWidth: 1)
+                .stroke(palette.cardBorderColor, lineWidth: 1)
         )
         .fixedSize(horizontal: !expandsFullWidth, vertical: true)
     }
 }
 
-/// Theme-aware primary pill button (solid `palette.accentPrimaryHex` + crisp white text).
+/// Theme-aware primary pill button (solid `palette.accentPrimaryColor` + high-contrast `accentForegroundColor`).
 struct SettingsPrimaryButton: View {
     let title: String
     let palette: ThemePalette
@@ -169,11 +181,11 @@ struct SettingsPrimaryButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.accentForegroundColor)
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .frame(height: 26)
-                .background(Color(hex: palette.accentPrimaryHex).opacity(disabled ? 0.40 : 1.0))
+                .background(palette.accentPrimaryColor.opacity(disabled ? 0.40 : 1.0))
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -181,7 +193,7 @@ struct SettingsPrimaryButton: View {
     }
 }
 
-/// Theme-aware secondary bordered button matching macOS Aqua monochrome aesthetics (zero system blue).
+/// Theme-aware secondary bordered button adapting cleanly across light, dark, and glass surfaces.
 struct SettingsSecondaryButton<Label: View>: View {
     let palette: ThemePalette
     var isDestructive: Bool = false
@@ -196,7 +208,7 @@ struct SettingsSecondaryButton<Label: View>: View {
             label()
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(
-                    (isDestructive ? Color(hex: palette.statusDangerHex) : Color(hex: palette.textPrimaryHex))
+                    (isDestructive ? palette.statusDangerColor : palette.textPrimaryColor)
                         .opacity(disabled ? 0.42 : 1.0)
                 )
                 .lineLimit(1)
@@ -204,16 +216,16 @@ struct SettingsSecondaryButton<Label: View>: View {
                 .frame(height: 26)
                 .background(
                     isHovered && !disabled
-                        ? Color(hex: palette.bgCanvasHex)
-                        : Color(hex: palette.bgWindowHex)
+                        ? palette.cardHoverColor
+                        : (palette.isGlass ? palette.controlFillColor : palette.cardSurfaceColor)
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(
                             isDestructive
-                                ? Color(hex: palette.statusDangerHex).opacity(0.35)
-                                : Color.black.opacity(0.14),
+                                ? palette.statusDangerColor.opacity(0.42)
+                                : palette.strongBorderColor,
                             lineWidth: 1
                         )
                 )
@@ -236,7 +248,7 @@ struct SettingsLinkButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.2, weight: .medium))
-                .foregroundStyle(Color(hex: palette.accentPrimaryHex).opacity(isHovered ? 0.72 : 1.0))
+                .foregroundStyle(palette.accentPrimaryColor.opacity(isHovered ? 0.72 : 1.0))
                 .underline(isHovered)
         }
         .buttonStyle(.plain)

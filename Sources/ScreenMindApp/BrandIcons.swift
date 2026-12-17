@@ -15,6 +15,7 @@ extension Color {
 /// - Menu Bar 18pt template glyph (double-layer folded card + dual bars + solid corner fold)
 /// - Apple Monochrome Light App Icon (G1: Obsidian dark squircle + white layered folded card)
 /// - Citrus Frost App Icon (S3: Warm citrus coral gradient squircle + white layered folded card)
+/// - Liquid Glass & Frosted Series App Icon (G2: Ice crystal teal/sky squircle + frosted glass folded card)
 @MainActor
 enum BrandIcons {
     static func menuBarTemplateImage() -> NSImage {
@@ -106,6 +107,18 @@ enum BrandIcons {
                 [NSColor(srgbRed: 0xFB / 255.0, green: 0x92 / 255.0, blue: 0x3C / 255.0, alpha: 1),
                  NSColor(srgbRed: 0xEA / 255.0, green: 0x58 / 255.0, blue: 0x0C / 255.0, alpha: 1),
                  NSColor(srgbRed: 0xDC / 255.0, green: 0x26 / 255.0, blue: 0x26 / 255.0, alpha: 1)]
+            case .liquidCrystal:
+                [NSColor(srgbRed: 0x7A / 255.0, green: 0x9A / 255.0, blue: 0x92 / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0x3A / 255.0, green: 0x56 / 255.0, blue: 0x59 / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0x1F / 255.0, green: 0x33 / 255.0, blue: 0x3B / 255.0, alpha: 1)]
+            case .mistFrosted:
+                [NSColor(srgbRed: 0x60 / 255.0, green: 0xA5 / 255.0, blue: 0xFA / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0x0A / 255.0, green: 0x84 / 255.0, blue: 0xFF / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0x03 / 255.0, green: 0x69 / 255.0, blue: 0xA1 / 255.0, alpha: 1)]
+            case .obsidianSmoked:
+                [NSColor(srgbRed: 0x24 / 255.0, green: 0x34 / 255.0, blue: 0x4C / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0x13 / 255.0, green: 0x1C / 255.0, blue: 0x2A / 255.0, alpha: 1),
+                 NSColor(srgbRed: 0x0B / 255.0, green: 0x11 / 255.0, blue: 0x1B / 255.0, alpha: 1)]
             }
             if let gradient = NSGradient(colors: bgColors) {
                 gradient.draw(in: bgPath, angle: 45)
@@ -113,19 +126,26 @@ enum BrandIcons {
 
             // Inner specular rim
             let rim = NSBezierPath(roundedRect: NSRect(x: 0.75, y: 0.75, width: 62.5, height: 62.5), xRadius: 14.25, yRadius: 14.25)
-            rim.lineWidth = 1.5
-            NSColor.white.withAlphaComponent(theme == .citrusFrost ? 0.28 : 0.16).setStroke()
+            rim.lineWidth = theme == .liquidCrystal ? 1.85 : 1.5
+            let rimAlpha: CGFloat = switch theme {
+            case .liquidCrystal: 0.62
+            case .mistFrosted: 0.44
+            case .obsidianSmoked: 0.34
+            case .citrusFrost: 0.28
+            case .appleMonochrome: 0.16
+            }
+            NSColor.white.withAlphaComponent(rimAlpha).setStroke()
             rim.stroke()
 
             // 2. Back stacked translucent card
             let backCard = NSBezierPath(roundedRect: NSRect(x: 21, y: 10, width: 32, height: 33.5), xRadius: 6.8, yRadius: 6.8)
-            NSColor.white.withAlphaComponent(theme == .citrusFrost ? 0.25 : 0.16).setFill()
+            NSColor.white.withAlphaComponent(theme.isGlass ? 0.24 : (theme == .citrusFrost ? 0.25 : 0.16)).setFill()
             backCard.fill()
             backCard.lineWidth = 1.35
-            NSColor.white.withAlphaComponent(theme == .citrusFrost ? 0.46 : 0.34).setStroke()
+            NSColor.white.withAlphaComponent(theme.isGlass ? 0.56 : (theme == .citrusFrost ? 0.46 : 0.34)).setStroke()
             backCard.stroke()
 
-            // 3. Foreground folded white sheet
+            // 3. Foreground folded sheet
             let page = NSBezierPath()
             page.move(to: NSPoint(x: 16.5, y: 17))
             page.line(to: NSPoint(x: 42, y: 17))
@@ -137,10 +157,14 @@ enum BrandIcons {
             page.line(to: NSPoint(x: 11, y: 22.5))
             page.curve(to: NSPoint(x: 16.5, y: 17), controlPoint1: NSPoint(x: 11, y: 19.5), controlPoint2: NSPoint(x: 13.5, y: 17))
             page.close()
-            NSColor.white.setFill()
+            if theme == .liquidCrystal {
+                NSColor(srgbRed: 0xF6 / 255.0, green: 0xFB / 255.0, blue: 0xF8 / 255.0, alpha: 0.94).setFill()
+            } else {
+                NSColor.white.setFill()
+            }
             page.fill()
 
-            // 4. Interior details (G1 has 3 micro window dots + hairline; S3 has vibrant orange & peach bars)
+            // 4. Interior details
             switch theme {
             case .appleMonochrome:
                 let dotOpacities: [CGFloat] = [0.28, 0.20, 0.14]
@@ -167,6 +191,13 @@ enum BrandIcons {
                 NSBezierPath(roundedRect: NSRect(x: 17.5, y: 26.5, width: 21, height: 4.2), xRadius: 2.1, yRadius: 2.1).fill()
                 NSColor(srgbRed: 0xFE / 255.0, green: 0xD7 / 255.0, blue: 0xAA / 255.0, alpha: 1.0).setFill()
                 NSBezierPath(roundedRect: NSRect(x: 17.5, y: 34.5, width: 13.5, height: 4.2), xRadius: 2.1, yRadius: 2.1).fill()
+
+            case .liquidCrystal, .mistFrosted, .obsidianSmoked:
+                // G2 Ice Crystal interior: sky-blue crystalline bar + soft glacier bar
+                NSColor(srgbRed: 0x02 / 255.0, green: 0x84 / 255.0, blue: 0xC7 / 255.0, alpha: 0.88).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 26.5, width: 21, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
+                NSColor(srgbRed: 0x7D / 255.0, green: 0xD3 / 255.0, blue: 0xFC / 255.0, alpha: 0.92).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 17.5, y: 34.5, width: 13.5, height: 4.0), xRadius: 2.0, yRadius: 2.0).fill()
             }
 
             // 5. Fold shadow + corner flap
@@ -186,13 +217,20 @@ enum BrandIcons {
             fold.line(to: NSPoint(x: 47.5, y: 39))
             fold.close()
 
-            if theme == .citrusFrost {
+            switch theme {
+            case .citrusFrost:
                 let foldGrad = NSGradient(colors: [
                     NSColor(srgbRed: 0xFE / 255.0, green: 0xF0 / 255.0, blue: 0x8A / 255.0, alpha: 1),
                     NSColor(srgbRed: 0xFB / 255.0, green: 0xBF / 255.0, blue: 0x24 / 255.0, alpha: 1)
                 ])
                 foldGrad?.draw(in: fold, angle: 45)
-            } else {
+            case .liquidCrystal, .mistFrosted, .obsidianSmoked:
+                let foldGrad = NSGradient(colors: [
+                    NSColor(srgbRed: 0xBA / 255.0, green: 0xE6 / 255.0, blue: 0xFD / 255.0, alpha: 1),
+                    NSColor(srgbRed: 0x38 / 255.0, green: 0xBD / 255.0, blue: 0xF8 / 255.0, alpha: 1)
+                ])
+                foldGrad?.draw(in: fold, angle: 45)
+            case .appleMonochrome:
                 NSColor(srgbRed: 0x1D / 255.0, green: 0x1D / 255.0, blue: 0x1F / 255.0, alpha: 1.0).setFill()
                 fold.fill()
             }
