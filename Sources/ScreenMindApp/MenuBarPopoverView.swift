@@ -183,21 +183,24 @@ struct MenuBarPopoverView: View {
                     icon: coordinator.pinsVisible ? "pin" : "pin.slash",
                     label: coordinator.pinsVisible
                         ? L10n.text("贴图显示 (\(coordinator.activePinCount))", "Pins On (\(coordinator.activePinCount))", language: lang)
-                        : L10n.text("贴图已隐藏 (\(coordinator.activePinCount))", "Pins Hidden (\(coordinator.activePinCount))", language: lang)
+                        : L10n.text("贴图已隐藏 (\(coordinator.activePinCount))", "Pins Hidden (\(coordinator.activePinCount))", language: lang),
+                    isHighlighted: coordinator.activePinCount > 0 && coordinator.pinsVisible
                 ) {
                     coordinator.trigger(.togglePins)
                 }
 
                 utilityPill(
                     icon: "arrow.counterclockwise",
-                    label: L10n.text("重复选区", "Repeat", language: lang)
+                    label: L10n.text("重复选区", "Repeat", language: lang),
+                    isHighlighted: false
                 ) {
                     coordinator.trigger(.repeatLastCapture)
                 }
 
                 utilityPill(
                     icon: "eyedropper",
-                    label: L10n.text("屏幕取色", "Color", language: lang)
+                    label: L10n.text("屏幕取色", "Color", language: lang),
+                    isHighlighted: false
                 ) {
                     coordinator.trigger(.colorPicker)
                 }
@@ -308,11 +311,13 @@ struct MenuBarPopoverView: View {
     private func utilityPill(
         icon: String,
         label: String,
+        isHighlighted: Bool,
         action: @escaping () -> Void
     ) -> some View {
         MenuBarUtilityPillButton(
             icon: icon,
             label: label,
+            isHighlighted: isHighlighted,
             palette: palette,
             action: action
         )
@@ -422,6 +427,7 @@ private struct MenuBarWorkflowTileButton: View {
 private struct MenuBarUtilityPillButton: View {
     let icon: String
     let label: String
+    let isHighlighted: Bool
     let palette: ThemePalette
     let action: () -> Void
 
@@ -436,14 +442,23 @@ private struct MenuBarUtilityPillButton: View {
                     .font(.system(size: 10.5, weight: .medium))
                     .lineLimit(1)
             }
-            .foregroundStyle(palette.textPrimaryColor)
+            .foregroundStyle(isHighlighted ? palette.accentPrimaryColor : palette.textPrimaryColor)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
-            .background(isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            .background(
+                isHighlighted
+                    ? palette.accentSoftColor
+                    : (isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            )
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isHovered ? palette.strongBorderColor : palette.cardBorderColor, lineWidth: 1)
+                    .stroke(
+                        isHighlighted
+                            ? palette.accentPrimaryColor.opacity(palette.isGlass ? 0.45 : 0.28)
+                            : (isHovered ? palette.strongBorderColor : palette.cardBorderColor),
+                        lineWidth: 1
+                    )
             )
             .animation(.easeOut(duration: 0.12), value: isHovered)
         }
