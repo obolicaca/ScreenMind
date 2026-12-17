@@ -555,6 +555,45 @@ struct ScreenMindCoreTests {
         }
     }
 
+    @Test("KeychainStore caches reads in session RAM, checks existence via metadata-only hasSecret, and replaces cleanly on save/delete")
+    func keychainStoreSessionCacheAndMetadataHasSecret() throws {
+        let store = KeychainStore(service: "com.screenmind.tests.keychain.\(UUID().uuidString)")
+        let key = SecretKey.aiProviderAPIKey(providerID: "openAICompatible")
+        defer {
+            try? store.delete(for: key)
+            store.clearSessionCache()
+        }
+
+        #expect(store.readCachedOnly(for: key) == nil)
+        #expect(store.hasSecret(for: key) == false)
+
+        try store.save("sk-first-value", for: key)
+        #expect(store.readCachedOnly(for: key) == "sk-first-value")
+        #expect(store.hasSecret(for: key) == true)
+
+        // Clear RAM cache and verify metadata-only hasSecret still sees the persisted item without priming plaintext cache
+        store.clearSessionCache()
+        #expect(store.readCachedOnly(for: key) == nil)
+        #expect(store.hasSecret(for: key) == true)
+        #expect(store.readCachedOnly(for: key) == nil)
+
+        // Reading primes the RAM cache
+        #expect(try store.read(for: key) == "sk-first-value")
+        #expect(store.readCachedOnly(for: key) == "sk-first-value")
+
+        // Overwrite replaces item and updates cache
+        try store.save("sk-second-value", for: key)
+        #expect(store.readCachedOnly(for: key) == "sk-second-value")
+        store.clearSessionCache()
+        #expect(try store.read(for: key) == "sk-second-value")
+
+        // Delete removes both persisted item and RAM cache
+        try store.delete(for: key)
+        #expect(store.readCachedOnly(for: key) == nil)
+        #expect(store.hasSecret(for: key) == false)
+        #expect(try store.read(for: key) == nil)
+    }
+
     @Test("HotKeyManager.teardown() is idempotent and safely clears registrations on MainActor")
     @MainActor
     func hotKeyManagerTeardownIdempotency() {

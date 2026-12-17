@@ -12,6 +12,8 @@ struct SettingsVoicePaneView: View {
     @StateObject private var micMonitor = MicrophoneLevelMonitor()
     @State private var inputDevices: [AudioInputDeviceInfo] = []
     @State private var voiceAPIKeyInput: String = ""
+    @State private var hasStoredVoiceAPIKey: Bool = false
+    @State private var hasLoadedVoiceAPIKey: Bool = false
     @State private var showVoiceAPIKey: Bool = false
     @State private var keychainStatusMessage: String?
     @State private var isKeychainError: Bool = false
@@ -412,9 +414,25 @@ struct SettingsVoicePaneView: View {
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("独立 Whisper API Key", "Dedicated Whisper API Key", language: lang))
-                            .font(.system(size: 12.8))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        HStack(spacing: 6) {
+                            Text(L10n.text("独立 Whisper API Key", "Dedicated Whisper API Key", language: lang))
+                                .font(.system(size: 12.8))
+                                .foregroundStyle(palette.textPrimaryColor)
+                            if hasStoredVoiceAPIKey {
+                                HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(palette.statusSuccessColor)
+                                        .frame(width: 5, height: 5)
+                                    Text(L10n.text("已存", "Saved", language: lang))
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(palette.statusSuccessColor)
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.16 : 0.10))
+                                .clipShape(Capsule())
+                            }
+                        }
                         Text(L10n.text("加密存储于 macOS 钥匙串（本地环回端点可留空）", "Stored exclusively in macOS Keychain (optional for localhost)", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
@@ -422,20 +440,23 @@ struct SettingsVoicePaneView: View {
                     }
                     Spacer(minLength: 8)
                     HStack(spacing: 6) {
+                        let voicePlaceholder = hasStoredVoiceAPIKey
+                            ? L10n.text("已存钥匙串（留空不变）", "Saved (blank to keep)", language: lang)
+                            : "sk-..."
                         Group {
                             if showVoiceAPIKey {
-                                TextField("sk-...", text: $voiceAPIKeyInput)
+                                TextField(voicePlaceholder, text: $voiceAPIKeyInput)
                             } else {
-                                SecureField("sk-...", text: $voiceAPIKeyInput)
+                                SecureField(voicePlaceholder, text: $voiceAPIKeyInput)
                             }
                         }
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        .frame(width: 150)
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .frame(width: hasStoredVoiceAPIKey ? 124 : 150)
 
                         SettingsSecondaryButton(palette: palette, action: {
-                            showVoiceAPIKey.toggle()
+                            toggleRevealVoiceAPIKey()
                         }) {
                             Image(systemName: showVoiceAPIKey ? "eye.slash" : "eye")
                                 .font(.system(size: 11.5))
@@ -446,6 +467,17 @@ struct SettingsVoicePaneView: View {
                                 : L10n.text("显示密钥", "Show API Key", language: lang),
                             edge: .bottom
                         )
+
+                        if hasStoredVoiceAPIKey {
+                            ThemedToolbarIconButton(
+                                symbol: "trash",
+                                palette: palette,
+                                isDestructive: true
+                            ) {
+                                clearVoiceKeyFromKeychain()
+                            }
+                            .darkTooltip(L10n.text("清除独立语音密钥", "Clear Stored Voice Key", language: lang), edge: .bottom)
+                        }
 
                         SettingsPrimaryButton(
                             title: L10n.text("保存", "Save", language: lang),
@@ -525,11 +557,51 @@ struct SettingsVoicePaneView: View {
     }
 
     private func loadVoiceKeyFromKeychain() {
-        do {
-            voiceAPIKeyInput = try coordinator.keychainStore.read(for: .voiceAPIKey) ?? ""
-        } catch {
-            AppLogger.core.error("Failed reading dedicated voice API key: \(error.localizedDescription, privacy: .public)")
+        showVoiceAPIKey = false
+        if let cached = coordinator.keychainStore.readCachedOnly(for: .voiceAPIKey) {
+            voiceAPIKeyInput = cached
+            hasStoredVoiceAPIKey = !cached.isEmpty
+            hasLoadedVoiceAPIKey = true
+        } else {
             voiceAPIKeyInput = ""
+            hasStoredVoiceAPIKey = coordinator.keychainStore.hasSecret(for: .voiceAPIKey)
+            hasLoadedVoiceAPIKey = false
+        }
+    }
+
+    private func toggleRevealVoiceAPIKey() {
+        if showVoiceAPIKey {
+            showVoiceAPIKey = false
+            return
+        }
+        if hasStoredVoiceAPIKey && !hasLoadedVoiceAPIKey && voiceAPIKeyInput.isEmpty {
+            do {
+                voiceAPIKeyInput = try coordinator.keychainStore.read(for: .voiceAPIKey) ?? ""
+                hasLoadedVoiceAPIKey = true
+                hasStoredVoiceAPIKey = !voiceAPIKeyInput.isEmpty
+            } catch {
+                AppLogger.core.error("Failed reading dedicated voice API key: \(error.localizedDescription, privacy: .public)")
+                isKeychainError = true
+                keychainStatusMessage = L10n.text("未能读取钥匙串密钥：\(error.localizedDescription)", "Could not read Keychain key: \(error.localizedDescription)", language: lang)
+                return
+            }
+        }
+        showVoiceAPIKey = true
+    }
+
+    private func clearVoiceKeyFromKeychain() {
+        do {
+            try coordinator.keychainStore.delete(for: .voiceAPIKey)
+            voiceAPIKeyInput = ""
+            hasStoredVoiceAPIKey = false
+            hasLoadedVoiceAPIKey = false
+            showVoiceAPIKey = false
+            isKeychainError = false
+            keychainStatusMessage = L10n.text("已清空独立语音转写密钥。", "Cleared dedicated Whisper API key.", language: lang)
+        } catch {
+            AppLogger.core.error("Failed clearing voice API key: \(error.localizedDescription, privacy: .public)")
+            isKeychainError = true
+            keychainStatusMessage = L10n.text("钥匙串清除失败：\(error.localizedDescription)", "Keychain clear failed: \(error.localizedDescription)", language: lang)
         }
     }
 
@@ -537,11 +609,20 @@ struct SettingsVoicePaneView: View {
         let trimmed = voiceAPIKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             if trimmed.isEmpty {
+                if hasStoredVoiceAPIKey && !hasLoadedVoiceAPIKey {
+                    isKeychainError = false
+                    keychainStatusMessage = L10n.text("当前独立语音密钥保持不变。", "Existing dedicated voice API key kept unchanged.", language: lang)
+                    return
+                }
                 try coordinator.keychainStore.delete(for: .voiceAPIKey)
+                hasStoredVoiceAPIKey = false
+                hasLoadedVoiceAPIKey = false
                 isKeychainError = false
                 keychainStatusMessage = L10n.text("已清空独立语音转写密钥。", "Cleared dedicated Whisper API key.", language: lang)
             } else {
                 try coordinator.keychainStore.save(trimmed, for: .voiceAPIKey)
+                hasStoredVoiceAPIKey = true
+                hasLoadedVoiceAPIKey = true
                 isKeychainError = false
                 keychainStatusMessage = L10n.text("已加密保存至 macOS 钥匙串。", "Saved securely to macOS Keychain.", language: lang)
             }
