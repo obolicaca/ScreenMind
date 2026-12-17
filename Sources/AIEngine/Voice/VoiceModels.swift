@@ -72,11 +72,15 @@ public struct VoiceTranscriptionConfig: Equatable, Sendable {
     }
 
     /// Resolves voice configuration from `AppSettings` and `KeychainStore` without ever persisting secrets to disk.
+    /// Offline Apple Speech never touches macOS Keychain.
     public static func resolve(settings: AppSettings, keychain: KeychainStore) -> VoiceTranscriptionConfig {
         let baseURL: String
         let apiKey: String?
 
-        if settings.voiceWhisperReuseAIProvider {
+        if settings.voiceInputEngine != .openAIWhisper {
+            baseURL = settings.voiceWhisperBaseURL
+            apiKey = nil
+        } else if settings.voiceWhisperReuseAIProvider {
             let providerID = settings.defaultAIProviderID
             let resolvedURL = settings.resolvedBaseURL(for: providerID)
             baseURL = resolvedURL.isEmpty ? settings.voiceWhisperBaseURL : resolvedURL

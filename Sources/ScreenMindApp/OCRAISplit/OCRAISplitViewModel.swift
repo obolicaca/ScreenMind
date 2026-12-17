@@ -305,8 +305,11 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
                 self.mcpEnabledServers = Set(sig.enabledMCPServers)
 
                 if providerChanged {
-                    Task { [weak self] in
-                        await self?.refreshAvailableModelsSilently()
+                    self.availableModelInfos = []
+                    if self.canRefreshModelsWithoutPromptingKeychain() {
+                        Task { [weak self] in
+                            await self?.refreshAvailableModelsSilently()
+                        }
                     }
                 }
             }
@@ -399,7 +402,16 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         }
         await refreshMCPServers()
         await refreshRecentClipboardItems()
-        await refreshAvailableModelsSilently()
+        // Never trigger unsolicited Keychain reads on OCR/Split window open; models are fetched
+        // lazily when the user opens the model selector or when the provider key is already in RAM.
+        if canRefreshModelsWithoutPromptingKeychain() {
+            await refreshAvailableModelsSilently()
+        }
+    }
+
+    private func canRefreshModelsWithoutPromptingKeychain() -> Bool {
+        let secretKey = SecretKey.aiProviderAPIKey(providerID: activeProviderKind.rawValue)
+        return coordinator.keychainStore.canReadSilently(for: secretKey)
     }
 
     func loadCaptureAndOCR(
@@ -541,7 +553,9 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
             syncDefaultsFromSettings()
             Task {
                 await refreshMCPServers()
-                await refreshAvailableModelsSilently()
+                if canRefreshModelsWithoutPromptingKeychain() {
+                    await refreshAvailableModelsSilently()
+                }
             }
         }
     }

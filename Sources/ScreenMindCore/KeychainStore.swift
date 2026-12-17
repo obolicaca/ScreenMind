@@ -73,6 +73,8 @@ public struct KeychainStore: Sendable {
         "\(service)\u{0000}\(key.accountName)"
     }
 
+    private static let aclMigratedComment = "screenmind.signed.v2"
+
     /// Saves a secret by replacing the Keychain entry (`SecItemDelete` + `SecItemAdd`) so any stale
     /// ACL from an older ad-hoc build is cleanly refreshed to the current stably signed app identity.
     public func save(_ secret: String, for key: SecretKey) throws {
@@ -94,6 +96,7 @@ public struct KeychainStore: Sendable {
         var addQuery = baseQuery
         addQuery[kSecValueData as String] = data
         addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        addQuery[kSecAttrComment as String] = Self.aclMigratedComment
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
             throw KeychainError.unexpectedStatus(addStatus)
@@ -119,6 +122,7 @@ public struct KeychainStore: Sendable {
             kSecAttrService as String: service,
             kSecAttrAccount as String: key.accountName,
             kSecReturnData as String: true,
+            kSecReturnAttributes as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
 
@@ -130,10 +134,23 @@ public struct KeychainStore: Sendable {
         guard status == errSecSuccess else {
             throw KeychainError.unexpectedStatus(status)
         }
-        guard let data = item as? Data, let value = String(data: data, encoding: .utf8) else {
+        let dict = item as? [String: Any]
+        guard let data = (dict?[kSecValueData as String] as? Data) ?? (item as? Data),
+              let value = String(data: data, encoding: .utf8) else {
             return nil
         }
+
         KeychainSessionCache.shared.set(value, for: keyID)
+
+        // If this entry was created by a legacy ad-hoc build (missing our v2 comment marker)
+        // and we are now running inside the stably-signed ScreenMind.app bundle, silently
+        // replace the entry once under the current stable signing identity so future rebuilds
+        // and restarts never re-trigger macOS Login Keychain password dialogs.
+        let existingComment = dict?[kSecAttrComment as String] as? String
+        if existingComment != Self.aclMigratedComment,
+           Bundle.main.bundleIdentifier == AppConstants.bundleIdentifier {
+            try? save(value, for: key)
+        }
         return value
     }
 
@@ -167,6 +184,36 @@ public struct KeychainStore: Sendable {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         return status == errSecSuccess && item != nil
+    }
+
+    /// Returns `true` when reading `key` is safe to perform in background UX (e.g. silent model-list
+    /// refresh on window open) without triggering a legacy ad-hoc Keychain password prompt:
+    /// - already cached in RAM, OR
+    /// - no entry exists in Keychain, OR
+    /// - entry carries our `v2` stable-signing migration marker (`kSecAttrComment`).
+    /// Uses a metadata-only query (`kSecReturnAttributes`) and never triggers a Keychain prompt itself.
+    public func canReadSilently(for key: SecretKey) -> Bool {
+        if KeychainSessionCache.shared.get(cacheKey(for: key)) != nil {
+            return true
+        }
+
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key.accountName,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound {
+            return true
+        }
+        guard status == errSecSuccess, let dict = item as? [String: Any] else {
+            return false
+        }
+        let comment = dict[kSecAttrComment as String] as? String
+        return comment == Self.aclMigratedComment
     }
 
     /// Clears only this `KeychainStore.service`'s in-memory session cache (leaves Keychain intact).

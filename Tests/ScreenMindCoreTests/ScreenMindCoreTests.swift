@@ -1,5 +1,6 @@
 import Foundation
 import ScreenMindCore
+import Security
 import Testing
 
 @Suite("ScreenMindCore Extensions & Settings")
@@ -591,15 +592,18 @@ struct ScreenMindCoreTests {
 
         #expect(store.readCachedOnly(for: key) == nil)
         #expect(store.hasSecret(for: key) == false)
+        #expect(store.canReadSilently(for: key) == true)
 
         try store.save("sk-first-value", for: key)
         #expect(store.readCachedOnly(for: key) == "sk-first-value")
         #expect(store.hasSecret(for: key) == true)
+        #expect(store.canReadSilently(for: key) == true)
 
-        // Clear RAM cache and verify metadata-only hasSecret still sees the persisted item without priming plaintext cache
+        // Clear RAM cache and verify metadata-only hasSecret & canReadSilently still recognize v2 item without priming plaintext cache
         store.clearSessionCache()
         #expect(store.readCachedOnly(for: key) == nil)
         #expect(store.hasSecret(for: key) == true)
+        #expect(store.canReadSilently(for: key) == true)
         #expect(store.readCachedOnly(for: key) == nil)
 
         // Reading primes the RAM cache
@@ -617,6 +621,36 @@ struct ScreenMindCoreTests {
         #expect(store.readCachedOnly(for: key) == nil)
         #expect(store.hasSecret(for: key) == false)
         #expect(try store.read(for: key) == nil)
+    }
+
+    @Test("KeychainStore.canReadSilently returns false for legacy items missing the v2 signing marker")
+    func keychainStoreDetectsLegacyUnmigratedItemWithoutPrompting() throws {
+        let testService = "com.screenmind.tests.legacy.\(UUID().uuidString)"
+        let store = KeychainStore(service: testService)
+        let key = SecretKey.aiProviderAPIKey(providerID: "openAICompatible")
+        defer {
+            try? store.delete(for: key)
+            store.clearSessionCache()
+        }
+
+        // Insert a legacy item without kSecAttrComment (simulating pre-certificate Dec 16 item)
+        let addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: testService,
+            kSecAttrAccount as String: key.accountName,
+            kSecValueData as String: Data("sk-legacy-value".utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+        #expect(SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess)
+
+        #expect(store.hasSecret(for: key) == true)
+        #expect(store.canReadSilently(for: key) == false)
+        #expect(store.readCachedOnly(for: key) == nil)
+
+        // Saving via KeychainStore upgrades the item to v2 so silent reads are permitted afterwards
+        try store.save("sk-legacy-value", for: key)
+        store.clearSessionCache()
+        #expect(store.canReadSilently(for: key) == true)
     }
 
     @Test("HotKeyManager.teardown() is idempotent and safely clears registrations on MainActor")
