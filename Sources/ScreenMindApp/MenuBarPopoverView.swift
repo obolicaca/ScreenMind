@@ -437,14 +437,26 @@ private struct MenuBarUtilityPillButton: View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .font(.system(size: 11.5, weight: (isHovered || isHighlighted) ? .semibold : .medium))
+                    .foregroundStyle(
+                        (isHighlighted || isHovered)
+                            ? palette.accentPrimaryColor
+                            : palette.textPrimaryColor
+                    )
+                    .frame(width: 22, height: 22)
+                    .background(
+                        (!isHighlighted && isHovered)
+                            ? palette.accentSoftColor
+                            : Color.clear
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Text(label)
                     .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(isHighlighted ? palette.accentPrimaryColor : palette.textPrimaryColor)
                     .lineLimit(1)
             }
-            .foregroundStyle(isHighlighted ? palette.accentPrimaryColor : palette.textPrimaryColor)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
+            .padding(.vertical, 5)
             .background(
                 isHighlighted
                     ? palette.accentSoftColor
