@@ -69,40 +69,56 @@ private final class CompactPopoverPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Unified 8pt small-radius card shell shared across all 6 themes and optional dark HUD popovers.
+/// Reusable 6-theme harmonized backdrop for all `CompactPopover` panels and `ToolbarPopupMenuHelper` menus.
+/// Glass themes layer a real `NSVisualEffectView` under a crisp theme-tinted wash so popovers match the active
+/// theme palette (instead of stark pure-white or pure-black) while staying completely legible over dense text.
+struct ThemedPopoverSurfaceBackdrop: View {
+    let palette: ThemePalette
+    var darkSurfaceOverride: Bool = false
+
+    var body: some View {
+        if darkSurfaceOverride {
+            Color(hex: 0x1B1B1D)
+        } else if palette.isGlass {
+            ZStack {
+                VisualEffectBackdropView(
+                    material: palette.isDarkSurface ? .hudWindow : .popover,
+                    blendingMode: .behindWindow,
+                    appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                )
+                Color(hex: palette.popoverSurfaceHex, opacity: palette.popoverSurfaceAlpha)
+            }
+        } else {
+            Color(hex: palette.popoverSurfaceHex, opacity: palette.popoverSurfaceAlpha)
+        }
+    }
+
+    var borderColor: Color {
+        if darkSurfaceOverride {
+            return Color.white.opacity(0.14)
+        }
+        return Color(hex: palette.popoverBorderHex, opacity: palette.popoverBorderAlpha)
+    }
+}
+
+/// Unified `10pt`-radius card shell shared across all 6 themes and optional dark HUD popovers.
 private struct CompactPopoverShellView<Content: View>: View {
     let palette: ThemePalette
     let darkSurfaceOverride: Bool
     let onContentSizeChange: (CGSize) -> Void
     let content: Content
 
-    private var surfaceFill: Color {
-        if darkSurfaceOverride {
-            return Color(hex: 0x1B1B1D)
-        }
-        if palette.isDarkSurface {
-            return Color(hex: palette.surfaceReadHex).opacity(0.97)
-        }
-        return Color(hex: palette.cardSurfaceHex).opacity(0.985)
-    }
-
-    private var borderStroke: Color {
-        if darkSurfaceOverride {
-            return Color.white.opacity(0.14)
-        }
-        if palette.isDarkSurface {
-            return Color.white.opacity(0.15)
-        }
-        return palette.cardBorderColor.opacity(0.95)
+    private var backdrop: ThemedPopoverSurfaceBackdrop {
+        ThemedPopoverSurfaceBackdrop(palette: palette, darkSurfaceOverride: darkSurfaceOverride)
     }
 
     var body: some View {
         content
-            .background(surfaceFill)
+            .background(backdrop)
             .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.cornerRadius, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: CompactPopoverTokens.cornerRadius, style: .continuous)
-                    .stroke(borderStroke, lineWidth: 1)
+                    .stroke(backdrop.borderColor, lineWidth: 1)
             )
             .background(
                 GeometryReader { proxy in

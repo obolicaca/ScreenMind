@@ -4,8 +4,8 @@ import Foundation
 /// Global visual tokens for all floating popovers and dropdown menus across ScreenMind.
 /// Replaces macOS system `NSPopover`'s oversized 14–16pt rounded shells with a crisp, restrained 8pt system.
 public enum CompactPopoverTokens {
-    public static let cornerRadius: CGFloat = 8.0
-    public static let itemCornerRadius: CGFloat = 5.5
+    public static let cornerRadius: CGFloat = 10.0
+    public static let itemCornerRadius: CGFloat = 6.5
     public static let anchorGap: CGFloat = 6.0
     public static let screenMargin: CGFloat = 10.0
 }

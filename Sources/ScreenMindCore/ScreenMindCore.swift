@@ -698,6 +698,46 @@ public struct ThemePalette: Equatable, Sendable {
         return luminance < 0.5
     }
 
+    /// Theme-harmonized floating popover/menu surface hex across all 6 built-in themes
+    /// (avoids stark pure-white or pure-black popovers that clash with tinted or glass themes).
+    public var popoverSurfaceHex: UInt32 {
+        if isDarkSurface {
+            return hasLuminousRim ? 0x2F3F44 : 0x1E293B
+        }
+        if accentPrimaryHex == 0xEA580C {
+            return 0xFFF6EE // Citrus Frost warm apricot cream
+        }
+        if accentPrimaryHex == 0x0A84FF {
+            return 0xEAF3FC // Mist Frosted cool glacier mist
+        }
+        if accentPrimaryHex == 0xF28BB0 {
+            return 0xFFECF4 // Sakura Mist soft blush pink
+        }
+        return 0xF5F5F7 // Apple Monochrome soft gallery stone
+    }
+
+    public var popoverSurfaceAlpha: Double {
+        if !isGlass { return 0.985 }
+        return isDarkSurface ? (hasLuminousRim ? 0.84 : 0.88) : 0.90
+    }
+
+    public var popoverBorderHex: UInt32 {
+        if isDarkSurface {
+            return hasLuminousRim ? 0xFFFFFF : 0x94A3B8
+        }
+        if accentPrimaryHex == 0xEA580C { return 0xEED0B8 }
+        if accentPrimaryHex == 0x0A84FF { return 0xB8D4F0 }
+        if accentPrimaryHex == 0xF28BB0 { return 0xF0B2CA }
+        return 0xD2D2D8
+    }
+
+    public var popoverBorderAlpha: Double {
+        if isDarkSurface {
+            return hasLuminousRim ? 0.26 : 0.30
+        }
+        return isGlass ? 0.80 : 0.92
+    }
+
     public init(
         bgCanvasHex: UInt32,
         bgWindowHex: UInt32,

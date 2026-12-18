@@ -722,10 +722,10 @@ struct LeftOCRWorkbenchView: View {
                 .fill(palette.readSubtleBorderColor)
                 .frame(height: 1)
 
-            // Bottom Minimal Status Bar
+            // Bottom Minimal Status Bar (compact 23pt height)
             HStack(spacing: 8) {
                 Text(viewModel.statusBarSummary)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(palette.readTextSecondaryColor)
                     .lineLimit(1)
                 Spacer()
@@ -733,20 +733,20 @@ struct LeftOCRWorkbenchView: View {
                     viewModel.restoreInitialOCRText()
                 } label: {
                     Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(
                             viewModel.canRestoreInitialOCRText
                                 ? palette.readTextPrimaryColor
                                 : palette.readTextSecondaryColor.opacity(0.45)
                         )
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
                 .disabled(!viewModel.canRestoreInitialOCRText)
                 .darkTooltip(t("还原初始识别原文", "Restore Initial OCR Text"), edge: .top)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
+            .padding(.horizontal, 11)
+            .frame(height: 23)
             .background(palette.isGlass ? (palette.isReadSurfaceDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03)) : Color(hex: palette.bgPaneAltHex))
         }
         .background(palette.surfaceReadColor)

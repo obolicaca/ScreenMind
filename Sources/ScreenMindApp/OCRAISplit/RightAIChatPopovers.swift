@@ -452,20 +452,25 @@ struct RightAIChatClipboardPopover: View {
                             HStack(spacing: 8) {
                                 sourceAppIconView(for: item)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    HStack {
+                                    HStack(spacing: 6) {
                                         Text(item.sourceAppName)
                                             .font(.system(size: 10.5, weight: .semibold))
                                             .foregroundStyle(isHovered ? palette.accentInkColor : palette.textSecondaryColor)
-                                        Spacer()
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
                                         Text(item.metaSummary)
                                             .font(.system(size: 9.8, design: .monospaced))
                                             .foregroundStyle(palette.textSecondaryColor)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     }
                                     Text(item.previewText)
                                         .font(.system(size: 11.8))
                                         .foregroundStyle(palette.textPrimaryColor)
                                         .lineLimit(1)
+                                        .truncationMode(.tail)
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.horizontal, 7)
                             .padding(.vertical, 5.5)
@@ -535,7 +540,7 @@ struct RightAIChatClipboardPopover: View {
             }
         }
         .padding(11)
-        .frame(width: 296)
+        .frame(width: 308)
         .themedPopoverChrome(palette: palette)
     }
 

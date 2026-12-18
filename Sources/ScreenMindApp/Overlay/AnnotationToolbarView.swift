@@ -551,15 +551,11 @@ private struct FloatingPopupMenuContentView: View {
             }
         }
         .padding(5)
-        .background(
-            palette.isDarkSurface
-                ? Color(hex: palette.surfaceReadHex).opacity(0.97)
-                : Color(hex: palette.cardSurfaceHex).opacity(0.985)
-        )
+        .background(ThemedPopoverSurfaceBackdrop(palette: palette))
         .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: CompactPopoverTokens.cornerRadius, style: .continuous)
-                .strokeBorder(palette.isDarkSurface ? Color.white.opacity(0.15) : palette.cardBorderColor.opacity(0.95), lineWidth: 1)
+                .strokeBorder(ThemedPopoverSurfaceBackdrop(palette: palette).borderColor, lineWidth: 1)
         )
         .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
         .fixedSize()

@@ -918,10 +918,19 @@ struct ScreenMindCoreTests {
         #expect(ChatTimestampFormatter.format(yesterdayDate, relativeTo: now, calendar: cal, language: .en) == "Yesterday 16:57")
     }
 
-    @Test("CompactPopoverLayoutMath enforces 8pt tokens, flips when clipped on preferred edge, and clamps inside multi-display screens")
+    @Test("CompactPopoverLayoutMath enforces 10pt tokens, 6-theme harmonized surfaces (no stark white/black), flips when clipped, and clamps inside multi-display screens")
     func compactPopoverLayoutMathAndTokens() {
-        #expect(CompactPopoverTokens.cornerRadius == 8.0)
-        #expect(CompactPopoverTokens.itemCornerRadius == 5.5)
+        #expect(CompactPopoverTokens.cornerRadius == 10.0)
+        #expect(CompactPopoverTokens.itemCornerRadius == 6.5)
+
+        // All 6 themes must have theme-harmonized popover surfaces (never stark pure white/black) with >= 7:1 text contrast
+        for theme in AppTheme.allCases {
+            let p = theme.palette
+            #expect(p.popoverSurfaceHex != 0xFFFFFF, "\(theme.rawValue) popover surface should be theme-tinted, not stark white")
+            #expect(p.popoverSurfaceHex != 0x000000, "\(theme.rawValue) popover surface should be theme-tinted, not pure black")
+            let ratio = Self.contrastRatio(p.textPrimaryHex, p.popoverSurfaceHex)
+            #expect(ratio >= 7.0, "\(theme.rawValue) popover primary text contrast too low: \(ratio)")
+        }
 
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let content = CGSize(width: 200, height: 140)
