@@ -1,6 +1,7 @@
 import AppKit
 import ScreenMindCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Lightweight payload stored inside an inline `NSTextAttachment` reference chip in the AI composer.
 struct ComposerInlineReference: Identifiable, Equatable {
@@ -68,6 +69,7 @@ struct ComposerMultilineTextView: View {
     let palette: ThemePalette
     let focusTrigger: Int
     let onConsumeInsertion: () -> Void
+    let onPasteImage: ((Data, CGSize, String?) -> Void)?
     let onSubmit: () -> Void
 
     @State private var measuredHeight: CGFloat = 24
@@ -83,6 +85,7 @@ struct ComposerMultilineTextView: View {
         palette: ThemePalette,
         focusTrigger: Int = 0,
         onConsumeInsertion: @escaping () -> Void = {},
+        onPasteImage: ((Data, CGSize, String?) -> Void)? = nil,
         onSubmit: @escaping () -> Void
     ) {
         self._text = text
@@ -95,6 +98,7 @@ struct ComposerMultilineTextView: View {
         self.palette = palette
         self.focusTrigger = focusTrigger
         self.onConsumeInsertion = onConsumeInsertion
+        self.onPasteImage = onPasteImage
         self.onSubmit = onSubmit
         self._measuredHeight = State(initialValue: minHeight)
     }
@@ -122,6 +126,7 @@ struct ComposerMultilineTextView: View {
                 palette: palette,
                 focusTrigger: focusTrigger,
                 onConsumeInsertion: onConsumeInsertion,
+                onPasteImage: onPasteImage,
                 onSubmit: onSubmit
             )
             .frame(height: min(max(minHeight, measuredHeight), maxHeight))
@@ -286,6 +291,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
     let palette: ThemePalette
     let focusTrigger: Int
     let onConsumeInsertion: () -> Void
+    let onPasteImage: ((Data, CGSize, String?) -> Void)?
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -330,6 +336,9 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onAttachmentsMutated = { [weak coordinator = context.coordinator] in
             coordinator?.syncFromTextView()
+        }
+        textView.onPasteImageAction = { [weak coordinator = context.coordinator] data, size, fileName in
+            coordinator?.parent.onPasteImage?(data, size, fileName)
         }
 
         context.coordinator.textView = textView
@@ -382,6 +391,9 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onAttachmentsMutated = { [weak coordinator = context.coordinator] in
             coordinator?.syncFromTextView()
+        }
+        textView.onPasteImageAction = { [weak coordinator = context.coordinator] data, size, fileName in
+            coordinator?.parent.onPasteImage?(data, size, fileName)
         }
 
         // 1. Handle explicit inline insertion request at current cursor position
@@ -609,6 +621,7 @@ private final class MultilineComposerNSTextView: NSTextView {
     var baseTextColor: NSColor = .labelColor
     var onSubmitAction: (() -> Void)?
     var onAttachmentsMutated: (() -> Void)?
+    var onPasteImageAction: ((Data, CGSize, String?) -> Void)?
 
     private weak var hoveredAttachment: InlineReferenceAttachment?
     private var hoverTrackingArea: NSTrackingArea?
@@ -691,13 +704,62 @@ private final class MultilineComposerNSTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
+        if let onPasteImageAction, let pasted = Self.extractImageFromPasteboard(.general) {
+            onPasteImageAction(pasted.pngData, pasted.pixelSize, pasted.fileName)
+            return
+        }
         // Force plain-text paste so styled HTML/RTF never pollutes the composer font/colors
         pasteAsPlainText(sender)
+    }
+
+    private static func extractImageFromPasteboard(_ pasteboard: NSPasteboard) -> (pngData: Data, pixelSize: CGSize, fileName: String?)? {
+        // 1. Direct PNG data (screenshots, ScreenMind copy, browser copy image)
+        if let pngData = pasteboard.data(forType: .png),
+           let rep = NSBitmapImageRep(data: pngData),
+           rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            return (pngData, CGSize(width: rep.pixelsWide, height: rep.pixelsHigh), nil)
+        }
+
+        // 2. Direct TIFF image data (Preview, macOS apps) -> encode to PNG
+        if let tiffData = pasteboard.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiffData),
+           rep.pixelsWide > 0, rep.pixelsHigh > 0,
+           let pngData = rep.representation(using: .png, properties: [:]) {
+            return (pngData, CGSize(width: rep.pixelsWide, height: rep.pixelsHigh), nil)
+        }
+
+        // 3. Copied image file URL from Finder (.png, .jpg, .webp, .heic, etc.)
+        if let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] {
+            for url in urls {
+                let ext = url.pathExtension
+                guard !ext.isEmpty,
+                      let utType = UTType(filenameExtension: ext),
+                      utType.conforms(to: .image),
+                      let image = NSImage(contentsOf: url),
+                      let tiff = image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      rep.pixelsWide > 0, rep.pixelsHigh > 0,
+                      let pngData = rep.representation(using: .png, properties: [:]) else {
+                    continue
+                }
+                return (pngData, CGSize(width: rep.pixelsWide, height: rep.pixelsHigh), url.lastPathComponent)
+            }
+        }
+
+        return nil
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self else {
             return super.performKeyEquivalent(with: event)
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+            paste(nil)
+            return true
         }
         let action = classify(event: event)
         switch action {

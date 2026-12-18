@@ -487,6 +487,9 @@ struct RightAIChatPaneView: View {
                     onConsumeInsertion: {
                         viewModel.pendingInlineInsertion = nil
                     },
+                    onPasteImage: { pngData, pixelSize, fileName in
+                        viewModel.attachPastedImage(pngData: pngData, pixelSize: pixelSize, fileName: fileName)
+                    },
                     onSubmit: {
                         viewModel.sendCurrentComposerMessage()
                     }

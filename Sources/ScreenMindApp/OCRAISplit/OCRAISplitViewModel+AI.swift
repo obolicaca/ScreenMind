@@ -215,6 +215,31 @@ extension OCRAISplitViewModel {
         }
     }
 
+    /// Attaches an image pasted directly via `⌘V` into the AI composer as an inline multimodal chip.
+    func attachPastedImage(pngData: Data, pixelSize: CGSize, fileName: String?) {
+        let lang = settings.language
+        let w = Int(pixelSize.width)
+        let h = Int(pixelSize.height)
+        let meta = "\(w)×\(h)"
+        let title: String
+        if let fileName, !fileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = String(fileName.prefix(26))
+        } else {
+            title = L10n.text("图片 · \(meta)", "Image · \(meta)", language: lang)
+        }
+        let ref = ComposerInlineReference(
+            title: title,
+            fullText: "",
+            sourceAppBundleID: nil,
+            sourceAppName: L10n.text("剪贴板", "Clipboard", language: lang),
+            contentType: "image",
+            metaSummary: meta,
+            mediaRelativePath: nil,
+            imagePNGData: pngData
+        )
+        pendingInlineInsertion = ComposerInsertionRequest(reference: ref)
+    }
+
     /// Loads any clipboard item (image / text / code / link / file) directly into the left OCR preview pane.
     func loadClipboardSnippetIntoLeftOCR(_ snippet: ClipboardReferenceSnippet) {
         let lang = settings.language
