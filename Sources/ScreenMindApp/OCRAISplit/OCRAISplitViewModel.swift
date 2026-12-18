@@ -122,6 +122,40 @@ struct ClipboardReferenceSnippet: Identifiable, Equatable {
     let previewText: String
     let fullText: String
     let metaSummary: String
+    let thumbnailData: Data?
+    let mediaRelativePath: String?
+    let isPinned: Bool
+    let hasOCRText: Bool
+
+    init(
+        id: UUID,
+        sourceAppBundleID: String?,
+        sourceAppName: String,
+        contentType: String,
+        previewText: String,
+        fullText: String,
+        metaSummary: String,
+        thumbnailData: Data? = nil,
+        mediaRelativePath: String? = nil,
+        isPinned: Bool = false,
+        hasOCRText: Bool = false
+    ) {
+        self.id = id
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
+        self.contentType = contentType
+        self.previewText = previewText
+        self.fullText = fullText
+        self.metaSummary = metaSummary
+        self.thumbnailData = thumbnailData
+        self.mediaRelativePath = mediaRelativePath
+        self.isPinned = isPinned
+        self.hasOCRText = hasOCRText
+    }
+
+    var isImage: Bool {
+        contentType == "image"
+    }
 }
 
 /// Idempotent continuation guard for MCP write-tool approval so dismissal/cancellation can never

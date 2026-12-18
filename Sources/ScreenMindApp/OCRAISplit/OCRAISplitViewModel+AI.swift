@@ -112,23 +112,57 @@ extension OCRAISplitViewModel {
 
     func refreshRecentClipboardItems() async {
         var snippets: [ClipboardReferenceSnippet] = []
+        let lang = settings.language
         do {
             // Read exclusively from privacy-filtered ClipboardService storage so concealed/blacklisted secrets never leak
-            let stored = try await coordinator.clipboardService.recentItems(limit: 5)
+            let stored = try await coordinator.clipboardService.recentItems(limit: 15)
             for record in stored {
-                let full = record.textContent ?? record.ocrText ?? record.metaSummary
-                guard !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let rawText = (record.textContent ?? record.ocrText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let isImage = record.isImageRecord
+                let hasOCR = isImage && !(record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+
+                let preview: String
+                let full: String
+                if isImage {
+                    if !rawText.isEmpty {
+                        preview = String(rawText.replacingOccurrences(of: "\n", with: " ").prefix(84))
+                        full = "[\(L10n.text("剪贴板图片 OCR", "Clipboard Image OCR", language: lang)) · \(record.metaSummary)]\n\(rawText)"
+                    } else {
+                        let fallbackTitle = L10n.text("图片截图 · \(record.metaSummary)", "Image · \(record.metaSummary)", language: lang)
+                        preview = fallbackTitle
+                        full = "[\(fallbackTitle)]"
+                    }
+                } else if record.contentType == "file" {
+                    let path = rawText.isEmpty ? record.metaSummary : rawText
+                    let fileName = URL(fileURLWithPath: path).lastPathComponent
+                    preview = fileName.isEmpty ? path : fileName
+                    full = "[\(L10n.text("剪贴板文件", "Clipboard File", language: lang)) · \(record.metaSummary)]\n\(path)"
+                } else {
+                    guard !rawText.isEmpty else { continue }
+                    preview = String(rawText.replacingOccurrences(of: "\n", with: " ").prefix(84))
+                    full = rawText
+                }
+
+                var thumbData: Data?
+                if isImage, let path = record.thumbRelativePath ?? record.mediaRelativePath {
+                    thumbData = try? await coordinator.clipboardService.loadMediaData(relativePath: path)
+                }
+
                 snippets.append(
                     ClipboardReferenceSnippet(
                         id: record.id,
                         sourceAppBundleID: record.sourceAppBundleID,
                         sourceAppName: record.sourceAppName.isEmpty
-                            ? L10n.text("剪贴板", "Clipboard", language: settings.language)
+                            ? L10n.text("剪贴板", "Clipboard", language: lang)
                             : record.sourceAppName,
                         contentType: record.contentType,
-                        previewText: String(full.replacingOccurrences(of: "\n", with: " ").prefix(84)),
+                        previewText: preview,
                         fullText: full,
-                        metaSummary: record.metaSummary
+                        metaSummary: record.metaSummary,
+                        thumbnailData: thumbData,
+                        mediaRelativePath: record.mediaRelativePath,
+                        isPinned: record.isPinned,
+                        hasOCRText: hasOCR
                     )
                 )
             }
@@ -136,15 +170,22 @@ extension OCRAISplitViewModel {
             AppLogger.storage.error("Failed querying recent clipboard items: \(error.localizedDescription, privacy: .public)")
         }
 
-        recentClipboardItems = Array(snippets.prefix(5))
+        recentClipboardItems = snippets
     }
 
     func attachClipboardSnippet(_ snippet: ClipboardReferenceSnippet) {
         guard !inlineComposerReferences.contains(where: { $0.id == snippet.id }) else { return }
         let cleanedPreview = snippet.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chipTitle = cleanedPreview.isEmpty
-            ? snippet.sourceAppName
-            : String(cleanedPreview.prefix(28))
+        let chipTitle: String
+        if snippet.isImage {
+            chipTitle = cleanedPreview.isEmpty
+                ? L10n.text("图片 · \(snippet.metaSummary)", "Image · \(snippet.metaSummary)", language: settings.language)
+                : String(cleanedPreview.prefix(24))
+        } else {
+            chipTitle = cleanedPreview.isEmpty
+                ? snippet.sourceAppName
+                : String(cleanedPreview.prefix(28))
+        }
         let ref = ComposerInlineReference(
             id: snippet.id,
             title: chipTitle,
@@ -152,9 +193,24 @@ extension OCRAISplitViewModel {
             sourceAppBundleID: snippet.sourceAppBundleID,
             sourceAppName: snippet.sourceAppName,
             contentType: snippet.contentType,
-            metaSummary: snippet.metaSummary
+            metaSummary: snippet.metaSummary,
+            mediaRelativePath: snippet.mediaRelativePath,
+            imagePNGData: nil
         )
         pendingInlineInsertion = ComposerInsertionRequest(reference: ref)
+
+        // Preload full-resolution PNG data asynchronously for image clips so sending to a Vision model includes the actual image.
+        if snippet.isImage, let mediaPath = snippet.mediaRelativePath {
+            let refID = snippet.id
+            Task { [weak self] in
+                guard let self else { return }
+                if let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: mediaPath) {
+                    if let idx = self.inlineComposerReferences.firstIndex(where: { $0.id == refID }) {
+                        self.inlineComposerReferences[idx].imagePNGData = data
+                    }
+                }
+            }
+        }
     }
 
     func removeInlineReference(_ id: UUID) {
@@ -181,14 +237,33 @@ extension OCRAISplitViewModel {
             ? L10n.text("请结合引用的剪贴板内容进行分析说明。", "Please analyze and explain the referenced clipboard content.", language: settings.language)
             : rawPrompt
 
+        let attachedImageData = refs.first(where: { $0.imagePNGData != nil })?.imagePNGData
+        let attachedMediaPath = attachedImageData == nil
+            ? refs.first(where: { $0.contentType == "image" && $0.mediaRelativePath != nil })?.mediaRelativePath
+            : nil
+
         composerText = ""
         inlineComposerReferences.removeAll()
         pendingInlineInsertion = nil
 
         if isStreamingChat {
             enqueueTask(prompt: prompt, references: refs)
+        } else if let attachedMediaPath {
+            Task { [weak self] in
+                guard let self else { return }
+                let loaded = try? await self.coordinator.clipboardService.loadMediaData(relativePath: attachedMediaPath)
+                self.sendChatTurn(
+                    userPrompt: prompt,
+                    clipboardSnippets: refs.map(\.fullText),
+                    attachedImagePNGData: loaded
+                )
+            }
         } else {
-            sendChatTurn(userPrompt: prompt, clipboardSnippets: refs.map(\.fullText))
+            sendChatTurn(
+                userPrompt: prompt,
+                clipboardSnippets: refs.map(\.fullText),
+                attachedImagePNGData: attachedImageData
+            )
         }
     }
 
@@ -268,7 +343,12 @@ extension OCRAISplitViewModel {
         activeStreamingAssistantID = nil
     }
 
-    func sendChatTurn(userPrompt: String, clipboardSnippets: [String] = [], isSteering: Bool = false) {
+    func sendChatTurn(
+        userPrompt: String,
+        clipboardSnippets: [String] = [],
+        attachedImagePNGData: Data? = nil,
+        isSteering: Bool = false
+    ) {
         chatTurnGeneration &+= 1
         let runGen = chatTurnGeneration
         chatTask?.cancel()
@@ -314,7 +394,7 @@ extension OCRAISplitViewModel {
             )
         }
 
-        let imagePayload: Data? = selectedModelSupportsVision ? capturedPNGData : nil
+        let imagePayload: Data? = selectedModelSupportsVision ? (attachedImagePNGData ?? capturedPNGData) : nil
         let contextInput = AgentContextInput(
             ocrText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ocrText,
             imagePNGData: imagePayload,

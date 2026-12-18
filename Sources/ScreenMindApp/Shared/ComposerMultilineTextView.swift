@@ -11,6 +11,8 @@ struct ComposerInlineReference: Identifiable, Equatable {
     let sourceAppName: String
     let contentType: String
     let metaSummary: String
+    let mediaRelativePath: String?
+    var imagePNGData: Data?
 
     init(
         id: UUID = UUID(),
@@ -19,7 +21,9 @@ struct ComposerInlineReference: Identifiable, Equatable {
         sourceAppBundleID: String? = nil,
         sourceAppName: String = "剪贴板",
         contentType: String = "text",
-        metaSummary: String = ""
+        metaSummary: String = "",
+        mediaRelativePath: String? = nil,
+        imagePNGData: Data? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,6 +32,8 @@ struct ComposerInlineReference: Identifiable, Equatable {
         self.sourceAppName = sourceAppName
         self.contentType = contentType
         self.metaSummary = metaSummary
+        self.mediaRelativePath = mediaRelativePath
+        self.imagePNGData = imagePNGData
     }
 }
 
@@ -222,8 +228,19 @@ private final class InlineReferenceAttachmentCell: NSTextAttachmentCell {
         (ownerAttachment.isHovered ? InlineChipMetrics.bgHover(isDark: isDark) : InlineChipMetrics.bgNormal(isDark: isDark)).setFill()
         path.fill()
 
-        // Leading icon: document icon normally, switches in-place to `×` when hovered
-        let symbolName = ownerAttachment.isHovered ? "xmark" : "doc.text"
+        // Leading icon: content-type symbol normally, switches in-place to `×` when hovered
+        let symbolName: String
+        if ownerAttachment.isHovered {
+            symbolName = "xmark"
+        } else {
+            switch ownerAttachment.reference.contentType {
+            case "image": symbolName = "photo"
+            case "code": symbolName = "chevron.left.forwardslash.chevron.right"
+            case "link": symbolName = "link"
+            case "file": symbolName = "doc"
+            default: symbolName = "doc.text"
+            }
+        }
         let weight: NSFont.Weight = ownerAttachment.isHovered ? .semibold : .regular
         let pointSize: CGFloat = ownerAttachment.isHovered ? 10.5 : 11.5
         if let baseSymbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
