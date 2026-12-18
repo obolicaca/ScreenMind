@@ -240,6 +240,27 @@ extension OCRAISplitViewModel {
         pendingInlineInsertion = ComposerInsertionRequest(reference: ref)
     }
 
+    /// Opens the shared zoomable `ImagePreviewLightboxController` when clicking an inline image chip in the composer.
+    func previewInlineImageReference(_ reference: ComposerInlineReference) {
+        let resolved = inlineComposerReferences.first(where: { $0.id == reference.id }) ?? reference
+        let title = resolved.title
+        if let pngData = resolved.imagePNGData,
+           let asset = coordinator.makeCapturedAsset(from: pngData, sourceTitle: title) {
+            onRequestPreviewOriginalImage?(asset)
+            return
+        }
+        if let mediaPath = resolved.mediaRelativePath {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: mediaPath),
+                      let asset = self.coordinator.makeCapturedAsset(from: data, sourceTitle: title) else {
+                    return
+                }
+                self.onRequestPreviewOriginalImage?(asset)
+            }
+        }
+    }
+
     /// Loads any clipboard item (image / text / code / link / file) directly into the left OCR preview pane.
     func loadClipboardSnippetIntoLeftOCR(_ snippet: ClipboardReferenceSnippet) {
         let lang = settings.language

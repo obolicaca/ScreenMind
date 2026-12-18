@@ -490,6 +490,9 @@ struct RightAIChatPaneView: View {
                     onPasteImage: { pngData, pixelSize, fileName in
                         viewModel.attachPastedImage(pngData: pngData, pixelSize: pixelSize, fileName: fileName)
                     },
+                    onPreviewReference: { reference in
+                        viewModel.previewInlineImageReference(reference)
+                    },
                     onSubmit: {
                         viewModel.sendCurrentComposerMessage()
                     }

@@ -70,6 +70,7 @@ struct ComposerMultilineTextView: View {
     let focusTrigger: Int
     let onConsumeInsertion: () -> Void
     let onPasteImage: ((Data, CGSize, String?) -> Void)?
+    let onPreviewReference: ((ComposerInlineReference) -> Void)?
     let onSubmit: () -> Void
 
     @State private var measuredHeight: CGFloat = 24
@@ -86,6 +87,7 @@ struct ComposerMultilineTextView: View {
         focusTrigger: Int = 0,
         onConsumeInsertion: @escaping () -> Void = {},
         onPasteImage: ((Data, CGSize, String?) -> Void)? = nil,
+        onPreviewReference: ((ComposerInlineReference) -> Void)? = nil,
         onSubmit: @escaping () -> Void
     ) {
         self._text = text
@@ -99,6 +101,7 @@ struct ComposerMultilineTextView: View {
         self.focusTrigger = focusTrigger
         self.onConsumeInsertion = onConsumeInsertion
         self.onPasteImage = onPasteImage
+        self.onPreviewReference = onPreviewReference
         self.onSubmit = onSubmit
         self._measuredHeight = State(initialValue: minHeight)
     }
@@ -127,6 +130,7 @@ struct ComposerMultilineTextView: View {
                 focusTrigger: focusTrigger,
                 onConsumeInsertion: onConsumeInsertion,
                 onPasteImage: onPasteImage,
+                onPreviewReference: onPreviewReference,
                 onSubmit: onSubmit
             )
             .frame(height: min(max(minHeight, measuredHeight), maxHeight))
@@ -177,6 +181,7 @@ private enum InlineChipMetrics {
 private final class InlineReferenceAttachment: NSTextAttachment, @unchecked Sendable {
     let reference: ComposerInlineReference
     var isHovered: Bool = false
+    var isHoveringRemoveZone: Bool = false
     var isDarkSurface: Bool = false
 
     @MainActor
@@ -233,9 +238,13 @@ private final class InlineReferenceAttachmentCell: NSTextAttachmentCell {
         (ownerAttachment.isHovered ? InlineChipMetrics.bgHover(isDark: isDark) : InlineChipMetrics.bgNormal(isDark: isDark)).setFill()
         path.fill()
 
-        // Leading icon: content-type symbol normally, switches in-place to `×` when hovered
+        // Leading icon: for image chips, only turns into `×` when hovering the leading icon zone
+        // (clicking the chip body opens the full-size lightbox preview); for text chips, hovering anywhere shows `×`.
+        let showRemoveIcon = ownerAttachment.reference.contentType == "image"
+            ? ownerAttachment.isHoveringRemoveZone
+            : ownerAttachment.isHovered
         let symbolName: String
-        if ownerAttachment.isHovered {
+        if showRemoveIcon {
             symbolName = "xmark"
         } else {
             switch ownerAttachment.reference.contentType {
@@ -246,8 +255,8 @@ private final class InlineReferenceAttachmentCell: NSTextAttachmentCell {
             default: symbolName = "doc.text"
             }
         }
-        let weight: NSFont.Weight = ownerAttachment.isHovered ? .semibold : .regular
-        let pointSize: CGFloat = ownerAttachment.isHovered ? 10.5 : 11.5
+        let weight: NSFont.Weight = showRemoveIcon ? .semibold : .regular
+        let pointSize: CGFloat = showRemoveIcon ? 10.5 : 11.5
         if let baseSymbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
             let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
                 .applying(.init(paletteColors: [InlineChipMetrics.fgMint(isDark: isDark)]))
@@ -292,6 +301,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
     let focusTrigger: Int
     let onConsumeInsertion: () -> Void
     let onPasteImage: ((Data, CGSize, String?) -> Void)?
+    let onPreviewReference: ((ComposerInlineReference) -> Void)?
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -339,6 +349,9 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onPasteImageAction = { [weak coordinator = context.coordinator] data, size, fileName in
             coordinator?.parent.onPasteImage?(data, size, fileName)
+        }
+        textView.onPreviewReferenceAction = { [weak coordinator = context.coordinator] reference in
+            coordinator?.parent.onPreviewReference?(reference)
         }
 
         context.coordinator.textView = textView
@@ -394,6 +407,9 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onPasteImageAction = { [weak coordinator = context.coordinator] data, size, fileName in
             coordinator?.parent.onPasteImage?(data, size, fileName)
+        }
+        textView.onPreviewReferenceAction = { [weak coordinator = context.coordinator] reference in
+            coordinator?.parent.onPreviewReference?(reference)
         }
 
         // 1. Handle explicit inline insertion request at current cursor position
@@ -622,6 +638,7 @@ private final class MultilineComposerNSTextView: NSTextView {
     var onSubmitAction: (() -> Void)?
     var onAttachmentsMutated: (() -> Void)?
     var onPasteImageAction: ((Data, CGSize, String?) -> Void)?
+    var onPreviewReferenceAction: ((ComposerInlineReference) -> Void)?
 
     private weak var hoveredAttachment: InlineReferenceAttachment?
     private var hoverTrackingArea: NSTrackingArea?
@@ -654,15 +671,19 @@ private final class MultilineComposerNSTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
-        let hit = inlineAttachment(at: point)?.attachment
+        let hit = inlineAttachment(at: point)
+        let hitAttachment = hit?.attachment
+        let inRemoveZone = (hit?.localX ?? .greatestFiniteMagnitude) <= 22
 
-        if hit !== hoveredAttachment {
+        if hitAttachment !== hoveredAttachment || (hitAttachment?.isHoveringRemoveZone ?? false) != inRemoveZone {
             hoveredAttachment?.isHovered = false
-            hoveredAttachment = hit
-            hit?.isHovered = true
+            hoveredAttachment?.isHoveringRemoveZone = false
+            hoveredAttachment = hitAttachment
+            hitAttachment?.isHovered = true
+            hitAttachment?.isHoveringRemoveZone = inRemoveZone
             needsDisplay = true
         }
-        if hit != nil {
+        if hitAttachment != nil {
             NSCursor.pointingHand.set()
         } else {
             NSCursor.iBeam.set()
@@ -673,6 +694,7 @@ private final class MultilineComposerNSTextView: NSTextView {
         super.mouseExited(with: event)
         if hoveredAttachment != nil {
             hoveredAttachment?.isHovered = false
+            hoveredAttachment?.isHoveringRemoveZone = false
             hoveredAttachment = nil
             needsDisplay = true
         }
@@ -681,8 +703,17 @@ private final class MultilineComposerNSTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if let hit = inlineAttachment(at: point), let storage = textStorage {
-            // Clicking the hovered chip (leading `×` icon or chip body) removes the reference cleanly
+            // For image chips: clicking the chip body opens the zoomable lightbox preview;
+            // clicking the leading `×` icon zone (left 22pt) removes the chip.
+            if hit.attachment.reference.contentType == "image",
+               hit.localX > 22,
+               let onPreviewReferenceAction {
+                onPreviewReferenceAction(hit.attachment.reference)
+                return
+            }
+
             hit.attachment.isHovered = false
+            hit.attachment.isHoveringRemoveZone = false
             if hoveredAttachment === hit.attachment {
                 hoveredAttachment = nil
             }
@@ -797,7 +828,7 @@ private final class MultilineComposerNSTextView: NSTextView {
         }
     }
 
-    private func inlineAttachment(at viewPoint: NSPoint) -> (charIndex: Int, attachment: InlineReferenceAttachment)? {
+    private func inlineAttachment(at viewPoint: NSPoint) -> (charIndex: Int, attachment: InlineReferenceAttachment, localX: CGFloat)? {
         guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else {
             return nil
         }
@@ -820,7 +851,7 @@ private final class MultilineComposerNSTextView: NSTextView {
         guard glyphRect.insetBy(dx: -2, dy: -2).contains(containerPoint) else {
             return nil
         }
-        return (charIndex, attachment)
+        return (charIndex, attachment, containerPoint.x - glyphRect.minX)
     }
 
     private func classify(event: NSEvent) -> ComposerReturnKeyAction {
