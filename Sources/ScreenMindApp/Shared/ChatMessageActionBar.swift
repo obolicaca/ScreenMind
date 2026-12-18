@@ -63,7 +63,7 @@ struct ChatMessageActionBar: View {
                 PlanAActionIconButton(
                     isCopied: copiedKind == .plain,
                     palette: palette,
-                    tooltip: t("复制提问（同步留存剪贴板）", "Copy Prompt (Saved to Clipboard)")
+                    tooltip: t("复制", "Copy")
                 ) {
                     triggerCopyFeedback(.plain)
                     onCopy()
@@ -75,7 +75,7 @@ struct ChatMessageActionBar: View {
             if let onQuote = handlers.onQuote {
                 PlanAActionIconButton(
                     palette: palette,
-                    tooltip: t("引用该条提问", "Quote Prompt")
+                    tooltip: t("引用", "Quote")
                 ) {
                     onQuote()
                 } glyph: {
@@ -86,7 +86,7 @@ struct ChatMessageActionBar: View {
             if let onEdit = handlers.onEditResend {
                 PlanAActionIconButton(
                     palette: palette,
-                    tooltip: t("编辑并重发", "Edit & Resend")
+                    tooltip: t("编辑", "Edit")
                 ) {
                     onEdit()
                 } glyph: {
@@ -98,7 +98,7 @@ struct ChatMessageActionBar: View {
                 PlanAActionIconButton(
                     isActive: showMorePopover,
                     palette: palette,
-                    tooltip: t("更多操作", "More Actions")
+                    tooltip: t("更多", "More")
                 ) {
                     showMorePopover.toggle()
                 } glyph: {
@@ -121,7 +121,7 @@ struct ChatMessageActionBar: View {
                 PlanAActionIconButton(
                     isCopied: copiedKind == .plain,
                     palette: palette,
-                    tooltip: t("复制纯文本（留存剪贴板）", "Copy Plain Text (Saved to Clipboard)")
+                    tooltip: t("复制纯文本", "Copy Text")
                 ) {
                     triggerCopyFeedback(.plain)
                     onCopyPlain()
@@ -134,7 +134,7 @@ struct ChatMessageActionBar: View {
                 PlanAActionIconButton(
                     isCopied: copiedKind == .markdown,
                     palette: palette,
-                    tooltip: t("复制 Markdown（留存剪贴板）", "Copy Markdown (Saved to Clipboard)")
+                    tooltip: t("复制 Markdown", "Copy Markdown")
                 ) {
                     triggerCopyFeedback(.markdown)
                     onCopyMD()
@@ -146,7 +146,7 @@ struct ChatMessageActionBar: View {
             if let onRetry = handlers.onRetry {
                 PlanAActionIconButton(
                     palette: palette,
-                    tooltip: t("重新生成回复", "Regenerate Reply")
+                    tooltip: t("重试", "Retry")
                 ) {
                     withAnimation(.easeInOut(duration: 0.42)) {
                         retrySpinAngle -= 360
@@ -161,7 +161,7 @@ struct ChatMessageActionBar: View {
             if let onQuote = handlers.onQuote {
                 PlanAActionIconButton(
                     palette: palette,
-                    tooltip: t("引用整条回复", "Quote Full Reply")
+                    tooltip: t("引用", "Quote")
                 ) {
                     onQuote()
                 } glyph: {
@@ -173,7 +173,7 @@ struct ChatMessageActionBar: View {
                 PlanAActionIconButton(
                     isActive: isSpeaking,
                     palette: palette,
-                    tooltip: isSpeaking ? t("停止朗读", "Stop Speaking") : t("朗读回复", "Speak Reply")
+                    tooltip: isSpeaking ? t("停止", "Stop") : t("朗读", "Speak")
                 ) {
                     onToggleSpeak()
                 } glyph: {
@@ -194,7 +194,7 @@ struct ChatMessageActionBar: View {
                 PlanAActionIconButton(
                     isActive: showMorePopover,
                     palette: palette,
-                    tooltip: t("更多操作", "More Actions")
+                    tooltip: t("更多", "More")
                 ) {
                     showMorePopover.toggle()
                 } glyph: {
@@ -218,77 +218,79 @@ struct ChatMessageActionBar: View {
         .padding(.leading, 2)
     }
 
-    // MARK: - More Actions Popover (No Duplicates)
+    // MARK: - More Actions Popover (Clean, Compact, Opaque-Readable Across All 6 Themes)
+
+    private var popoverMenuBackground: Color {
+        if palette.isDarkSurface {
+            return Color(hex: palette.surfaceReadHex).opacity(0.96)
+        }
+        return Color(hex: palette.cardSurfaceHex).opacity(0.98)
+    }
 
     private func moreActionsPopover(isAssistant: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             if let onPin = handlers.onPinToClipboard {
-                popoverMenuButton(
-                    symbol: "pin",
-                    title: t("收藏至剪贴板并置顶", "Pin to Super Clipboard"),
-                    isDanger: false
+                PopoverMenuHoverRow(
+                    title: t("置顶收藏", "Pin"),
+                    isDanger: false,
+                    palette: palette
                 ) {
                     showMorePopover = false
                     onPin()
+                } glyph: {
+                    BookmarkPinGlyph()
                 }
             }
 
             if isAssistant, let onExport = handlers.onExportMarkdown {
-                popoverMenuButton(
-                    symbol: "arrow.down.doc",
-                    title: t("导出为 Markdown (.md)", "Export as Markdown (.md)"),
-                    isDanger: false
+                PopoverMenuHoverRow(
+                    title: t("导出 Markdown", "Export .md"),
+                    isDanger: false,
+                    palette: palette
                 ) {
                     showMorePopover = false
                     onExport()
+                } glyph: {
+                    ExportTrayGlyph()
                 }
             }
 
             if !isAssistant, let onTranslate = handlers.onSendToTranslation {
-                popoverMenuButton(
-                    symbol: "character.book.closed",
-                    title: t("送去翻译对照", "Send to Translate"),
-                    isDanger: false
+                PopoverMenuHoverRow(
+                    title: t("翻译", "Translate"),
+                    isDanger: false,
+                    palette: palette
                 ) {
                     showMorePopover = false
                     onTranslate()
+                } glyph: {
+                    TranslateSwapGlyph()
                 }
             }
 
             if let onDelete = handlers.onDelete {
                 Rectangle()
-                    .fill(palette.subtleBorderColor)
+                    .fill(palette.subtleBorderColor.opacity(palette.isDarkSurface ? 0.7 : 0.9))
                     .frame(height: 1)
                     .padding(.vertical, 3)
+                    .padding(.horizontal, 4)
 
-                popoverMenuButton(
-                    symbol: "trash",
-                    title: t("删除这条消息", "Delete Message"),
-                    isDanger: true
+                PopoverMenuHoverRow(
+                    title: t("删除", "Delete"),
+                    isDanger: true,
+                    palette: palette
                 ) {
                     showMorePopover = false
                     onDelete()
+                } glyph: {
+                    MinimalTrashGlyph()
                 }
             }
         }
-        .padding(6)
-        .frame(minWidth: 168)
-        .themedPopoverChrome(palette: palette)
-    }
-
-    private func popoverMenuButton(
-        symbol: String,
-        title: String,
-        isDanger: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        PopoverMenuHoverRow(
-            symbol: symbol,
-            title: title,
-            isDanger: isDanger,
-            palette: palette,
-            action: action
-        )
+        .padding(5)
+        .frame(minWidth: 132)
+        .background(popoverMenuBackground)
+        .environment(\.colorScheme, palette.isDarkSurface ? .dark : .light)
     }
 
     private func triggerCopyFeedback(_ kind: CopiedKind) {
@@ -356,31 +358,31 @@ private struct PlanAActionIconButton<Glyph: View>: View {
     }
 }
 
-private struct PopoverMenuHoverRow: View {
-    let symbol: String
+private struct PopoverMenuHoverRow<Glyph: View>: View {
     let title: String
     let isDanger: Bool
     let palette: ThemePalette
     let action: () -> Void
+    @ViewBuilder let glyph: () -> Glyph
 
     @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .frame(width: 14)
+                glyph()
+                    .frame(width: 13.5, height: 13.5)
+                    .foregroundStyle(iconColor)
                 Text(title)
                     .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(textColor)
                 Spacer(minLength: 4)
             }
-            .foregroundStyle(isDanger ? Color(hex: palette.statusDangerHex) : palette.textPrimaryColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5.5)
             .background(
                 isHovering
-                    ? (isDanger ? Color(hex: palette.statusDangerHex).opacity(0.11) : palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.18 : 0.14))
+                    ? (isDanger ? Color(hex: palette.statusDangerHex).opacity(0.12) : palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.22 : 0.14))
                     : Color.clear
             )
             .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
@@ -388,8 +390,24 @@ private struct PopoverMenuHoverRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering in
-            isHovering = hovering
+            withAnimation(.easeOut(duration: 0.10)) {
+                isHovering = hovering
+            }
         }
+    }
+
+    private var iconColor: Color {
+        if isDanger {
+            return Color(hex: palette.statusDangerHex)
+        }
+        return isHovering ? palette.accentInkColor : palette.textSecondaryColor
+    }
+
+    private var textColor: Color {
+        if isDanger {
+            return Color(hex: palette.statusDangerHex)
+        }
+        return isHovering ? palette.accentInkColor : palette.textPrimaryColor
     }
 }
 
@@ -736,6 +754,124 @@ private struct MoreDotsGlyph: View {
                 let rect = CGRect(x: (cx - 1.15) * s, y: (8.0 - 1.15) * s, width: 2.3 * s, height: 2.3 * s)
                 ctx.fill(Path(ellipseIn: rect), with: .foreground)
             }
+        }
+    }
+}
+
+/// Refined ribbon bookmark with crisp notch — Pin to Super Clipboard.
+private struct BookmarkPinGlyph: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height) / 16.0
+            var p = Path()
+            p.move(to: CGPoint(x: 4.1 * s, y: 2.5 * s))
+            p.addLine(to: CGPoint(x: 11.9 * s, y: 2.5 * s))
+            p.addQuadCurve(to: CGPoint(x: 12.9 * s, y: 3.6 * s), control: CGPoint(x: 12.9 * s, y: 2.5 * s))
+            p.addLine(to: CGPoint(x: 12.9 * s, y: 13.5 * s))
+            p.addLine(to: CGPoint(x: 8.0 * s, y: 10.6 * s))
+            p.addLine(to: CGPoint(x: 3.1 * s, y: 13.5 * s))
+            p.addLine(to: CGPoint(x: 3.1 * s, y: 3.6 * s))
+            p.addQuadCurve(to: CGPoint(x: 4.1 * s, y: 2.5 * s), control: CGPoint(x: 3.1 * s, y: 2.5 * s))
+            p.closeSubpath()
+            ctx.stroke(p, with: .foreground, style: StrokeStyle(lineWidth: 1.38, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+/// Minimal export tray with smooth downward arrow — Export Markdown.
+private struct ExportTrayGlyph: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height) / 16.0
+            var arrow = Path()
+            arrow.move(to: CGPoint(x: 8.0 * s, y: 2.3 * s))
+            arrow.addLine(to: CGPoint(x: 8.0 * s, y: 9.8 * s))
+            ctx.stroke(arrow, with: .foreground, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+
+            var head = Path()
+            head.move(to: CGPoint(x: 5.2 * s, y: 7.2 * s))
+            head.addLine(to: CGPoint(x: 8.0 * s, y: 10.1 * s))
+            head.addLine(to: CGPoint(x: 10.8 * s, y: 7.2 * s))
+            ctx.stroke(head, with: .foreground, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+
+            var tray = Path()
+            tray.move(to: CGPoint(x: 2.6 * s, y: 10.4 * s))
+            tray.addLine(to: CGPoint(x: 2.6 * s, y: 12.1 * s))
+            tray.addQuadCurve(to: CGPoint(x: 4.2 * s, y: 13.5 * s), control: CGPoint(x: 2.6 * s, y: 13.5 * s))
+            tray.addLine(to: CGPoint(x: 11.8 * s, y: 13.5 * s))
+            tray.addQuadCurve(to: CGPoint(x: 13.4 * s, y: 12.1 * s), control: CGPoint(x: 13.4 * s, y: 13.5 * s))
+            tray.addLine(to: CGPoint(x: 13.4 * s, y: 10.4 * s))
+            ctx.stroke(tray, with: .foreground, style: StrokeStyle(lineWidth: 1.38, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+/// Clean bilingual globe/swap glyph — Translate.
+private struct TranslateSwapGlyph: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height) / 16.0
+            // Crisp stylized "A" on top-left
+            var letterA = Path()
+            letterA.move(to: CGPoint(x: 2.4 * s, y: 8.8 * s))
+            letterA.addLine(to: CGPoint(x: 4.9 * s, y: 2.8 * s))
+            letterA.addLine(to: CGPoint(x: 7.4 * s, y: 8.8 * s))
+            ctx.stroke(letterA, with: .foreground, style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+
+            var barA = Path()
+            barA.move(to: CGPoint(x: 3.3 * s, y: 6.9 * s))
+            barA.addLine(to: CGPoint(x: 6.5 * s, y: 6.9 * s))
+            ctx.stroke(barA, with: .foreground, style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
+
+            // Clean directional bridge arc + target glyph on bottom-right
+            var bridge = Path()
+            bridge.move(to: CGPoint(x: 9.2 * s, y: 4.2 * s))
+            bridge.addQuadCurve(to: CGPoint(x: 12.8 * s, y: 6.4 * s), control: CGPoint(x: 12.2 * s, y: 4.2 * s))
+            ctx.stroke(bridge, with: .foreground, style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+
+            var target = Path()
+            target.move(to: CGPoint(x: 8.2 * s, y: 9.4 * s))
+            target.addLine(to: CGPoint(x: 13.8 * s, y: 9.4 * s))
+            target.move(to: CGPoint(x: 11.0 * s, y: 7.8 * s))
+            target.addLine(to: CGPoint(x: 11.0 * s, y: 9.4 * s))
+            target.move(to: CGPoint(x: 12.7 * s, y: 9.4 * s))
+            target.addQuadCurve(to: CGPoint(x: 8.6 * s, y: 13.6 * s), control: CGPoint(x: 11.4 * s, y: 12.4 * s))
+            target.move(to: CGPoint(x: 9.4 * s, y: 10.6 * s))
+            target.addQuadCurve(to: CGPoint(x: 13.5 * s, y: 13.6 * s), control: CGPoint(x: 11.1 * s, y: 12.6 * s))
+            ctx.stroke(target, with: .foreground, style: StrokeStyle(lineWidth: 1.32, lineCap: .round, lineJoin: .round))
+        }
+    }
+}
+
+/// Ultra-clean minimal trash bin — Delete message.
+private struct MinimalTrashGlyph: View {
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height) / 16.0
+            var lid = Path()
+            lid.move(to: CGPoint(x: 2.8 * s, y: 4.4 * s))
+            lid.addLine(to: CGPoint(x: 13.2 * s, y: 4.4 * s))
+            lid.move(to: CGPoint(x: 6.0 * s, y: 4.4 * s))
+            lid.addLine(to: CGPoint(x: 6.4 * s, y: 2.6 * s))
+            lid.addLine(to: CGPoint(x: 9.6 * s, y: 2.6 * s))
+            lid.addLine(to: CGPoint(x: 10.0 * s, y: 4.4 * s))
+            ctx.stroke(lid, with: .foreground, style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+
+            var bin = Path()
+            bin.move(to: CGPoint(x: 4.2 * s, y: 4.4 * s))
+            bin.addLine(to: CGPoint(x: 4.9 * s, y: 12.4 * s))
+            bin.addQuadCurve(to: CGPoint(x: 6.2 * s, y: 13.6 * s), control: CGPoint(x: 5.0 * s, y: 13.6 * s))
+            bin.addLine(to: CGPoint(x: 9.8 * s, y: 13.6 * s))
+            bin.addQuadCurve(to: CGPoint(x: 11.1 * s, y: 12.4 * s), control: CGPoint(x: 11.0 * s, y: 13.6 * s))
+            bin.addLine(to: CGPoint(x: 11.8 * s, y: 4.4 * s))
+            ctx.stroke(bin, with: .foreground, style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round))
+
+            var lines = Path()
+            lines.move(to: CGPoint(x: 6.8 * s, y: 7.2 * s))
+            lines.addLine(to: CGPoint(x: 6.8 * s, y: 10.8 * s))
+            lines.move(to: CGPoint(x: 9.2 * s, y: 7.2 * s))
+            lines.addLine(to: CGPoint(x: 9.2 * s, y: 10.8 * s))
+            ctx.stroke(lines, with: .foreground, style: StrokeStyle(lineWidth: 1.25, lineCap: .round))
         }
     }
 }

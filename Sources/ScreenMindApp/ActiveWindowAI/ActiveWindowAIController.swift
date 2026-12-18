@@ -763,7 +763,7 @@ private struct ActiveWindowAIPanelView: View {
                                                 : msg.content
                                             coordinator.copyTextToPasteboardAndSave(plain, pinned: false)
                                             ToastHUD.shared.show(
-                                                L10n.text("已复制纯文本并保存至剪贴板", "Copied plain text & saved to clipboard", language: language),
+                                                L10n.text("已复制纯文本", "Copied text", language: language),
                                                 systemImage: "doc.on.doc",
                                                 palette: palette
                                             )
@@ -771,7 +771,7 @@ private struct ActiveWindowAIPanelView: View {
                                         onCopyMarkdown: msg.role == .assistant ? {
                                             coordinator.copyTextToPasteboardAndSave(msg.content, pinned: false)
                                             ToastHUD.shared.show(
-                                                L10n.text("已复制 Markdown 并保存至剪贴板", "Copied Markdown & saved to clipboard", language: language),
+                                                L10n.text("已复制 Markdown", "Copied Markdown", language: language),
                                                 systemImage: "doc.richtext",
                                                 palette: palette
                                             )
@@ -779,8 +779,8 @@ private struct ActiveWindowAIPanelView: View {
                                         onPinToClipboard: {
                                             coordinator.copyTextToPasteboardAndSave(msg.content, pinned: true)
                                             ToastHUD.shared.show(
-                                                L10n.text("已收藏至超级剪贴板并置顶 (⇧⌘V)", "Pinned to Super Clipboard (⇧⌘V)", language: language),
-                                                systemImage: "pin.fill",
+                                                L10n.text("已置顶收藏", "Pinned to Clipboard", language: language),
+                                                systemImage: "bookmark.fill",
                                                 palette: palette
                                             )
                                         },

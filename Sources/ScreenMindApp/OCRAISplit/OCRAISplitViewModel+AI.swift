@@ -574,7 +574,7 @@ extension OCRAISplitViewModel {
         guard !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         coordinator.copyTextToPasteboardAndSave(plain, pinned: false)
         ToastHUD.shared.show(
-            L10n.text("已复制纯文本并保存至剪贴板", "Copied plain text & saved to clipboard", language: settings.language),
+            L10n.text("已复制纯文本", "Copied text", language: settings.language),
             systemImage: "doc.on.doc",
             palette: palette
         )
@@ -585,7 +585,7 @@ extension OCRAISplitViewModel {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         coordinator.copyTextToPasteboardAndSave(text, pinned: false)
         ToastHUD.shared.show(
-            L10n.text("已复制 Markdown 并保存至剪贴板", "Copied Markdown & saved to clipboard", language: settings.language),
+            L10n.text("已复制 Markdown", "Copied Markdown", language: settings.language),
             systemImage: "doc.richtext",
             palette: palette
         )
@@ -596,8 +596,8 @@ extension OCRAISplitViewModel {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         coordinator.copyTextToPasteboardAndSave(text, pinned: true, writeToSystemPasteboard: true)
         ToastHUD.shared.show(
-            L10n.text("已收藏至超级剪贴板并置顶 (⇧⌘V)", "Pinned to Super Clipboard (⇧⌘V)", language: settings.language),
-            systemImage: "pin.fill",
+            L10n.text("已置顶收藏", "Pinned to Clipboard", language: settings.language),
+            systemImage: "bookmark.fill",
             palette: palette
         )
     }
@@ -625,7 +625,7 @@ extension OCRAISplitViewModel {
         inlineComposerReferences.append(ref)
         composerFocusTrigger &+= 1
         ToastHUD.shared.show(
-            L10n.text("已加入引用，可直接追问", "Added as quote reference", language: settings.language),
+            L10n.text("已加入引用", "Quoted", language: settings.language),
             systemImage: "text.quote",
             palette: palette
         )
