@@ -224,6 +224,14 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if ToolbarPopupMenuHelper.isPresented {
+                ToolbarPopupMenuHelper.dismiss()
+                return true
+            }
+            if let editor = activeEditor, editor.colorPopoverVisible {
+                editor.colorPopoverVisible = false
+                return true
+            }
             cancelInlineText(restoringResponder: hostView)
             return true
         }

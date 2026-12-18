@@ -169,7 +169,9 @@ final class SelectionCanvasView: NSView {
     }
 
     func handleEscapeKey() {
-        if editorState.colorPopoverVisible {
+        if ToolbarPopupMenuHelper.isPresented {
+            ToolbarPopupMenuHelper.dismiss()
+        } else if editorState.colorPopoverVisible {
             editorState.colorPopoverVisible = false
             needsDisplay = true
         } else if annotationInteractor.isEditingInlineText {

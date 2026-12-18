@@ -107,7 +107,13 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
                 return event
             }
             if event.keyCode == AppKeyCode.escape {
-                // 1. If the toolbar Color Palette popover is open, dismiss ONLY the popover so active
+                // 1. Dismiss any open custom toolbar dropdown (Font / Font Size / Save Mode) first so
+                //    active inline text or the active selection is never disrupted.
+                if ToolbarPopupMenuHelper.isPresented {
+                    ToolbarPopupMenuHelper.dismiss()
+                    return nil
+                }
+                // 2. If the toolbar Color Palette popover is open, dismiss ONLY the popover so active
                 //    inline text or the selected annotation tool is never lost.
                 if let editor = self.editorState, editor.colorPopoverVisible {
                     editor.colorPopoverVisible = false

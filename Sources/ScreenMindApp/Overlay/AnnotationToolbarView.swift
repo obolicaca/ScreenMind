@@ -334,6 +334,10 @@ final class ToolbarPopupMenuHelper {
     private static var globalEventMonitor: Any?
     private static var resignActiveObserver: NSObjectProtocol?
 
+    static var isPresented: Bool {
+        activePanel != nil
+    }
+
     static func dismiss() {
         if let local = localEventMonitor {
             NSEvent.removeMonitor(local)
