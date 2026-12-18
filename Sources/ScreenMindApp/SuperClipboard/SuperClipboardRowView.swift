@@ -34,6 +34,7 @@ struct SuperClipboardRowView: View {
     let onDelete: () -> Void
 
     @State private var isHovered = false
+    @State private var lastTapUptime: TimeInterval = 0
 
     private var isImage: Bool { record.isImageRecord }
 
@@ -110,12 +111,21 @@ struct SuperClipboardRowView: View {
                 Spacer(minLength: 4)
             }
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                onDoubleClick()
-            }
-            .onTapGesture(count: 1) {
-                let cmdHeld = NSEvent.modifierFlags.contains(.command)
-                onSingleClick(cmdHeld)
+            .onTapGesture {
+                // Single tap fires immediately (0ms latency instead of SwiftUI's 350–500ms
+                // dual-gesture disambiguation wait). A rapid second tap within the system
+                // double-click interval promotes cleanly to double-click detail expand.
+                let now = ProcessInfo.processInfo.systemUptime
+                let clickCount = NSApp.currentEvent?.clickCount ?? 1
+                let isDouble = clickCount >= 2 || (now - lastTapUptime) <= NSEvent.doubleClickInterval
+                if isDouble {
+                    lastTapUptime = 0
+                    onDoubleClick()
+                } else {
+                    lastTapUptime = now
+                    let cmdHeld = NSEvent.modifierFlags.contains(.command)
+                    onSingleClick(cmdHeld)
+                }
             }
 
             if isCopiedFlash {

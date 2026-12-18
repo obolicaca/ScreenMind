@@ -340,6 +340,8 @@ struct RightAIChatHistoryPopover: View {
     var language: AppLanguage = .zhHans
     let onDismiss: () -> Void
 
+    @State private var hoveredID: UUID?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text("历史对话记录", "Conversation History", language: language))
@@ -388,8 +390,19 @@ struct RightAIChatHistoryPopover: View {
                             }
                             .padding(.horizontal, 7)
                             .padding(.vertical, 5)
-                            .background(isCurrent ? palette.controlFillColor : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(
+                                isCurrent
+                                    ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.24 : 0.16)
+                                    : (hoveredID == conv.id
+                                        ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.16 : 0.10)
+                                        : Color.clear)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
+                            .onHover { hovering in
+                                withAnimation(.easeOut(duration: 0.10)) {
+                                    hoveredID = hovering ? conv.id : (hoveredID == conv.id ? nil : hoveredID)
+                                }
+                            }
                         }
                     }
                 }
@@ -408,6 +421,9 @@ struct RightAIChatClipboardPopover: View {
     let palette: ThemePalette
     var language: AppLanguage = .zhHans
     let onDismiss: () -> Void
+
+    @State private var hoveredItemID: UUID?
+    @State private var isHoveringFooter = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -428,6 +444,7 @@ struct RightAIChatClipboardPopover: View {
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(viewModel.recentClipboardItems) { item in
+                        let isHovered = hoveredItemID == item.id
                         Button {
                             viewModel.attachClipboardSnippet(item)
                             onDismiss()
@@ -438,7 +455,7 @@ struct RightAIChatClipboardPopover: View {
                                     HStack {
                                         Text(item.sourceAppName)
                                             .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(palette.textSecondaryColor)
+                                            .foregroundStyle(isHovered ? palette.accentInkColor : palette.textSecondaryColor)
                                         Spacer()
                                         Text(item.metaSummary)
                                             .font(.system(size: 9.8, design: .monospaced))
@@ -451,10 +468,35 @@ struct RightAIChatClipboardPopover: View {
                                 }
                             }
                             .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
+                                    .fill(
+                                        isHovered
+                                            ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.22 : 0.14)
+                                            : Color.clear
+                                    )
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
+                                    .stroke(
+                                        isHovered ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.34 : 0.28) : Color.clear,
+                                        lineWidth: 0.9
+                                    )
+                            )
+                            .shadow(
+                                color: isHovered ? Color.black.opacity(palette.isDarkSurface ? 0.22 : 0.06) : Color.clear,
+                                radius: isHovered ? 3 : 0,
+                                y: isHovered ? 1 : 0
+                            )
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .onHover { hovering in
+                            withAnimation(.easeOut(duration: 0.10)) {
+                                hoveredItemID = hovering ? item.id : (hoveredItemID == item.id ? nil : hoveredItemID)
+                            }
+                        }
                     }
                 }
             }
@@ -473,8 +515,24 @@ struct RightAIChatClipboardPopover: View {
                         .font(.system(size: 10))
                 }
                 .foregroundStyle(palette.accentInkColor)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
+                        .fill(
+                            isHoveringFooter
+                                ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.20 : 0.12)
+                                : Color.clear
+                        )
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.10)) {
+                    isHoveringFooter = hovering
+                }
+            }
         }
         .padding(11)
         .frame(width: 296)
