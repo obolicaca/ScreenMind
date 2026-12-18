@@ -568,11 +568,22 @@ final class AppCoordinator: ObservableObject {
             do {
                 let result = try await self.ocrService.recognizeLocal(imageData: pngData)
                 guard !Task.isCancelled else { return }
-                if self.settingsStore.settings.autoCopyAfterOCR && !result.text.isEmpty {
+
+                // Always persist the captured screenshot into Super Clipboard history
+                await self.clipboardService.ingestCapturedImage(
+                    pngData: pngData,
+                    pixelSize: asset.pixelSize,
+                    sourceAppName: AppConstants.appName
+                )
+
+                // Always persist non-empty OCR text into Super Clipboard history; also copy to system pasteboard when autoCopyAfterOCR is enabled
+                if !result.text.isEmpty {
                     let finalText = self.settingsStore.settings.mergeOCRLineBreaksByDefault
                         ? OCRTextProcessor.mergeParagraphLineBreaks(result.text)
                         : result.text
-                    await self.clipboardService.copyTextMarkedInternal(finalText)
+                    if self.settingsStore.settings.autoCopyAfterOCR {
+                        await self.clipboardService.copyTextMarkedInternal(finalText)
+                    }
                     await self.clipboardService.ingestCapturedText(finalText, sourceAppName: AppConstants.appName)
                 }
                 self.lastStatusBanner = L10n.text(

@@ -114,8 +114,10 @@ extension OCRAISplitViewModel {
         var snippets: [ClipboardReferenceSnippet] = []
         let lang = settings.language
         do {
-            // Read exclusively from privacy-filtered ClipboardService storage so concealed/blacklisted secrets never leak
-            let stored = try await coordinator.clipboardService.recentItems(limit: 15)
+            // Read exclusively from privacy-filtered ClipboardService storage and sort strictly newest-first by date
+            let stored = try await coordinator.clipboardService.recentItems(limit: 40)
+                .sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+                .prefix(15)
             for record in stored {
                 let rawText = (record.textContent ?? record.ocrText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let isImage = record.isImageRecord

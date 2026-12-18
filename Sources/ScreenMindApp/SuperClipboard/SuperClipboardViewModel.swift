@@ -93,9 +93,16 @@ final class SuperClipboardViewModel: ObservableObject {
 
     var settings: AppSettings { coordinator.settingsStore.settings }
     var palette: ThemePalette { settings.resolvedPalette }
-    var pinnedItems: [ClipboardRecord] { items.filter(\.isPinned) }
-    var regularItems: [ClipboardRecord] { items.filter { !$0.isPinned } }
-    var orderedItems: [ClipboardRecord] { pinnedItems + regularItems }
+    var pinnedItems: [ClipboardRecord] {
+        items.filter(\.isPinned).sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+    }
+    var regularItems: [ClipboardRecord] {
+        items.filter { !$0.isPinned }.sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+    }
+    /// Strictly newest-first chronological order so the latest captures and copies always appear at the very top.
+    var orderedItems: [ClipboardRecord] {
+        items.sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+    }
 
     var selectedRecord: ClipboardRecord? {
         guard let selectedID else { return orderedItems.first }
@@ -302,7 +309,7 @@ final class SuperClipboardViewModel: ObservableObject {
 
     func triggerRegularQuickShortcut(oneBasedIndex: Int) {
         let idx = oneBasedIndex - 1
-        let list = regularItems
+        let list = orderedItems
         guard idx >= 0, idx < list.count else { return }
         let target = list[idx]
         selectItem(target)

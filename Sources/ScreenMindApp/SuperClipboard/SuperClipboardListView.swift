@@ -273,33 +273,10 @@ struct SuperClipboardListView: View {
                     if viewModel.items.isEmpty && !viewModel.isLoading {
                         emptyStateView
                     } else {
-                        let pinned = viewModel.pinnedItems
-                        let regular = viewModel.regularItems
-
-                        if !pinned.isEmpty {
-                            sectionTitle(t("置顶收藏", "Pinned"), count: pinned.count)
-                            ForEach(Array(pinned.enumerated()), id: \.element.id) { idx, item in
-                                rowView(for: item, shortcutLabel: idx == 0 ? "⌥P" : nil)
-                                    .id(item.id)
-                            }
-                        }
-
-                        if !pinned.isEmpty && !regular.isEmpty {
-                            Rectangle()
-                                .fill(palette.subtleBorderColor)
-                                .frame(height: 1)
-                                .padding(.vertical, 5)
-                                .padding(.horizontal, 4)
-                        }
-
-                        if !regular.isEmpty {
-                            if !pinned.isEmpty {
-                                sectionTitle(t("最近历史", "Recent"), count: regular.count)
-                            }
-                            ForEach(Array(regular.enumerated()), id: \.element.id) { idx, item in
-                                rowView(for: item, shortcutLabel: idx < 9 ? "⌥\(idx + 1)" : nil)
-                                    .id(item.id)
-                            }
+                        let sorted = viewModel.orderedItems
+                        ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, item in
+                            rowView(for: item, shortcutLabel: idx < 9 ? "⌥\(idx + 1)" : nil)
+                                .id(item.id)
                         }
                     }
                 }
