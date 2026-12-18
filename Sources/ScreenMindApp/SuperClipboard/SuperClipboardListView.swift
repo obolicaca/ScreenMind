@@ -342,6 +342,10 @@ struct SuperClipboardListView: View {
                 viewModel.selectItem(item)
                 viewModel.sendSelectionToAI()
             },
+            defaultExportMode: settingsStore.settings.exportSaveMode,
+            onExport: { format, mode in
+                viewModel.exportRecord(item, format: format, overrideMode: mode)
+            },
             onDelete: {
                 viewModel.deleteItems([item.id])
             }

@@ -105,14 +105,15 @@ final class SuperClipboardViewModel: ObservableObject {
     var settings: AppSettings { coordinator.settingsStore.settings }
     var palette: ThemePalette { settings.resolvedPalette }
     var pinnedItems: [ClipboardRecord] {
-        items.filter(\.isPinned).sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+        items.filter(\.isPinned).sorted { $0.firstCopiedAt > $1.firstCopiedAt }
     }
     var regularItems: [ClipboardRecord] {
-        items.filter { !$0.isPinned }.sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+        items.filter { !$0.isPinned }.sorted { $0.firstCopiedAt > $1.firstCopiedAt }
     }
-    /// Strictly newest-first chronological order so the latest captures and copies always appear at the very top.
+    /// Strictly chronological order by addition time (`firstCopiedAt`) so clicking/copying
+    /// an existing item never teleports it to the top of the list.
     var orderedItems: [ClipboardRecord] {
-        items.sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+        items.sorted { $0.firstCopiedAt > $1.firstCopiedAt }
     }
 
     var selectedRecord: ClipboardRecord? {

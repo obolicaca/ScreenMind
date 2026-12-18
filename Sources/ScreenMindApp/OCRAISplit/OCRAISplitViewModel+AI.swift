@@ -116,7 +116,7 @@ extension OCRAISplitViewModel {
         do {
             // Read exclusively from privacy-filtered ClipboardService storage and sort strictly newest-first by date
             let stored = try await coordinator.clipboardService.recentItems(limit: 40)
-                .sorted { $0.lastCopiedAt > $1.lastCopiedAt }
+                .sorted { $0.firstCopiedAt > $1.firstCopiedAt }
                 .prefix(15)
             for record in stored {
                 let rawText = (record.textContent ?? record.ocrText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

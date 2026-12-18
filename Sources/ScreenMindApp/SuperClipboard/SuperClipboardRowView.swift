@@ -31,6 +31,8 @@ struct SuperClipboardRowView: View {
     let onPinImage: () -> Void
     let onOCRorTranslate: () -> Void
     let onSendToAI: () -> Void
+    let defaultExportMode: ExportSaveMode
+    let onExport: (ClipboardExportFormat, ExportSaveMode) -> Void
     let onDelete: () -> Void
 
     @State private var isHovered = false
@@ -94,7 +96,7 @@ struct SuperClipboardRowView: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt, language: language))")
+                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.firstCopiedAt, language: language))")
                             .font(.system(size: 10.2))
                             .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
                             .lineLimit(1)
@@ -196,6 +198,49 @@ struct SuperClipboardRowView: View {
             Button(L10n.text("复制到剪贴板", "Copy to Clipboard", language: language)) { onCopy() }
             Button(L10n.text("复制纯文本", "Copy as Plain Text", language: language)) { onCopyPlainText() }
             Button(L10n.text("直接粘贴至前一个应用 (↵)", "Paste into Previous App (↵)", language: language)) { onPaste() }
+            Divider()
+            Button(L10n.text("下载到本地", "Download to Disk", language: language)) {
+                if isImage {
+                    onExport(.imagePNG, defaultExportMode)
+                } else if record.contentKind == .file {
+                    onExport(.fileCopy, defaultExportMode)
+                } else {
+                    onExport(.textPlainText, defaultExportMode)
+                }
+            }
+            Menu(L10n.text("另存为…", "Save As…", language: language)) {
+                if isImage {
+                    Button(L10n.text("原始图片 (.png)…", "Image (.png)…", language: language)) {
+                        onExport(.imagePNG, .askEveryTime)
+                    }
+                    Button(L10n.text("压缩图片 (.jpg)…", "JPEG (.jpg)…", language: language)) {
+                        onExport(.imageJPEG, .askEveryTime)
+                    }
+                    if let ocr = record.ocrText, !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Divider()
+                        Button(L10n.text("图内 OCR (.md)…", "OCR (.md)…", language: language)) {
+                            onExport(.ocrMarkdown, .askEveryTime)
+                        }
+                        Button(L10n.text("图内 OCR (.txt)…", "OCR (.txt)…", language: language)) {
+                            onExport(.ocrPlainText, .askEveryTime)
+                        }
+                    }
+                } else if record.contentKind == .file {
+                    Button(L10n.text("保存文件…", "Save File…", language: language)) {
+                        onExport(.fileCopy, .askEveryTime)
+                    }
+                    Button(L10n.text("路径文本 (.txt)…", "Path List (.txt)…", language: language)) {
+                        onExport(.textPlainText, .askEveryTime)
+                    }
+                } else {
+                    Button("Markdown (.md)…") {
+                        onExport(.textMarkdown, .askEveryTime)
+                    }
+                    Button(L10n.text("纯文本 (.txt)…", "Plain Text (.txt)…", language: language)) {
+                        onExport(.textPlainText, .askEveryTime)
+                    }
+                }
+            }
             Divider()
             Button(
                 record.isPinned
