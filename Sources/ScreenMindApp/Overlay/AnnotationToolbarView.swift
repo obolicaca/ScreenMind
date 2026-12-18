@@ -42,14 +42,14 @@ struct AnnotationToolbarView: View {
     private var primaryToolbarRow: some View {
         HStack(spacing: 3) {
             // Group 1: 8 Annotation Tools
-            toolButton(.shape, symbol: "square.on.circle", help: t("形状（矩形 / 圆形）", "Shapes (Rect / Circle)"))
-            toolButton(.lineArrow, symbol: "arrow.up.right", help: t("直线与箭头", "Line & Arrow"))
-            toolButton(.pen, symbol: "highlighter", help: t("自由画笔", "Freehand Pen"))
-            toolButton(.highlighter, symbol: "pencil.tip", help: t("荧光记号笔", "Highlighter"))
-            toolButton(.gaussianBlur, symbol: "aqi.medium", help: t("高斯模糊隐私打码", "Blur / Mosaic Mask"))
-            toolButton(.stepCounter, symbol: "1.circle", help: t("步骤序号标 (①②③)", "Step Counter (1, 2, 3)"))
+            toolButton(.shape, symbol: "square.on.circle", help: t("形状", "Shapes"))
+            toolButton(.lineArrow, symbol: "arrow.up.right", help: t("线条 / 箭头", "Line & Arrow"))
+            toolButton(.pen, symbol: "highlighter", help: t("画笔", "Pen"))
+            toolButton(.highlighter, symbol: "pencil.tip", help: t("荧光笔", "Highlighter"))
+            toolButton(.gaussianBlur, symbol: "aqi.medium", help: t("模糊打码", "Blur"))
+            toolButton(.stepCounter, symbol: "1.circle", help: t("步骤序号", "Steps"))
             serifTextToolButton
-            toolButton(.eraser, symbol: "eraser", help: t("橡皮擦（局部擦除 / 整条擦除）", "Eraser (Partial / Whole Object)"))
+            toolButton(.eraser, symbol: "eraser", help: t("橡皮擦", "Eraser"))
 
             toolbarDivider
 
@@ -60,7 +60,7 @@ struct AnnotationToolbarView: View {
             actionButton(symbol: "arrow.uturn.forward", help: t("重做 (⇧⌘Z)", "Redo (⇧⌘Z)"), disabled: !editorState.canRedo) {
                 editorState.redo()
             }
-            actionButton(symbol: "trash", help: t("清空全部标注", "Clear All Annotations"), disabled: !editorState.hasAnnotations) {
+            actionButton(symbol: "trash", help: t("清空标注", "Clear Annotations"), disabled: !editorState.hasAnnotations) {
                 editorState.clearAll()
             }
 
@@ -70,30 +70,28 @@ struct AnnotationToolbarView: View {
             actionButton(
                 symbol: "pin",
                 help: mode == .pinInlineEdit
-                    ? t("复制为新贴图副本 (Pin)", "Duplicate as New Pin")
-                    : t("仅贴图置顶到桌面 (Pin)", "Pin to Desktop"),
+                    ? t("复制为新贴图", "Duplicate Pin")
+                    : AppCopy.pin(lang),
                 action: onPin
             )
             actionButton(
                 symbol: "arrow.up.and.down.text.horizontal",
-                help: t("滚动长截图（后续迭代）", "Scrolling Capture (Coming Soon)"),
+                help: t("长截图（敬请期待）", "Scroll Capture (Soon)"),
                 action: onScrollCapture
             )
             actionButton(
                 symbol: "record.circle",
-                help: mode == .pinInlineEdit
-                    ? t("录制当前贴图所在区域", "Record Pin Region")
-                    : t("直接录制当前选区（无需重框选）", "Record Current Selection"),
+                help: t("录制选区", "Record Area"),
                 action: onStartRecording
             )
             actionButton(
                 symbol: "text.viewfinder",
-                help: t("OCR 离线识字与翻译", "Offline OCR & Translation"),
+                help: AppCopy.ocrAndTranslate(lang),
                 action: onOCR
             )
             actionButton(
                 symbol: "sparkles",
-                help: t("发给 AI 多模态问答", "Ask Multimodal AI"),
+                help: AppCopy.askAI(lang),
                 action: onAskAI
             )
 
@@ -102,9 +100,7 @@ struct AnnotationToolbarView: View {
             // Group 4: Output & Finish (100% unified across selectionOverlay and pinInlineEdit)
             actionButton(
                 symbol: "xmark",
-                help: mode == .pinInlineEdit
-                    ? t("取消本次编辑 (Esc)", "Cancel Editing (Esc)")
-                    : t("取消截图 (Esc)", "Cancel Capture (Esc)"),
+                help: t("取消 (Esc)", "Cancel (Esc)"),
                 action: onCancel
             )
             dualModeSaveControl
@@ -125,12 +121,7 @@ struct AnnotationToolbarView: View {
                     )
                     .frame(width: 14.5, height: 14.5)
             }
-            .darkTooltip(
-                mode == .pinInlineEdit
-                    ? t("复制贴图到剪贴板 (⌘C)", "Copy Pin to Clipboard (⌘C)")
-                    : t("仅复制到剪贴板并关闭 (⌘C)", "Copy to Clipboard & Close (⌘C)"),
-                edge: .top
-            )
+            .darkTooltip(t("复制 (⌘C)", "Copy (⌘C)"), edge: .top)
 
             Button(action: onComplete) {
                 Image(systemName: "checkmark")
@@ -176,11 +167,11 @@ struct AnnotationToolbarView: View {
 
     private var completeButtonTooltip: String {
         if mode == .pinInlineEdit {
-            return t("保存新标注并返回纯净贴图 (Space)", "Apply Annotations & Exit Edit (Space)")
+            return t("完成标注 (Space)", "Done (Space)")
         }
         return completeActionPinAndCopy
-            ? t("完成：同时贴图置顶 + 复制到剪贴板 (↵)", "Done: Pin & Copy to Clipboard (↵)")
-            : t("完成：复制到剪贴板 (↵)", "Done: Copy to Clipboard (↵)")
+            ? t("贴图并复制 (↵)", "Pin & Copy (↵)")
+            : t("复制并完成 (↵)", "Copy & Done (↵)")
     }
 
     /// Dual-mode local save button (`⌘S` default mode + compact `▾` instant choice, pure borderless matching sibling icons).
@@ -203,7 +194,7 @@ struct AnnotationToolbarView: View {
                     )
                     .frame(width: 14.5, height: 14.5)
             }
-            .darkTooltip(t("保存本地 (⌘S) · 默认目录：\(defaultSaveDisplayPath)", "Save (⌘S) · Folder: \(defaultSaveDisplayPath)"), edge: .top)
+            .darkTooltip(t("保存 (⌘S)", "Save (⌘S)"), edge: .top)
 
             ToolbarHoverIconTile(
                 width: 14,
@@ -267,7 +258,7 @@ struct AnnotationToolbarView: View {
                 .font(.system(size: 15.5, weight: isActive ? .semibold : .regular, design: .serif))
                 .foregroundStyle(isActive ? palette.accentForegroundColor : palette.textPrimaryColor)
         }
-        .darkTooltip(t("原地文字标注", "Inline Text Annotation"), edge: .top)
+        .darkTooltip(t("文字", "Text"), edge: .top)
     }
 
     private func toolButton(_ tool: AnnotationToolKind, symbol: String, help: String) -> some View {

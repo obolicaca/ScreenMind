@@ -71,10 +71,10 @@ struct SettingsModelsPaneView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPaneHeader(
                 icon: "cpu",
-                title: L10n.text("大模型与安全密钥", "AI Models & Keychain Secrets", language: lang),
+                title: L10n.text("大模型", "AI Models", language: lang),
                 subtitle: L10n.text(
-                    "自由连接云端或本地多模态模型；API Key 仅加密存放于本机 macOS 钥匙串，绝不写入明文文件。",
-                    "Connect cloud or local multimodal models freely. API keys are encrypted exclusively in macOS Keychain.",
+                    "连接云端或本地多模态模型，密钥仅存本机钥匙串。",
+                    "Connect cloud or local models. API keys stay in Keychain.",
                     language: lang
                 ),
                 palette: palette
@@ -83,10 +83,10 @@ struct SettingsModelsPaneView: View {
             SettingsGroupedCard(palette: palette) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("默认服务提供商", "Default AI Provider", language: lang))
+                        Text(L10n.text("默认服务商", "Default Provider", language: lang))
                             .font(.system(size: 12.8, weight: .semibold))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("各服务商独立记住各自的 Base URL、模型与 Keychain 密钥", "Each provider remembers its own Base URL, model, and Keychain key", language: lang))
+                        Text(L10n.text("各服务商独立保存地址、模型与密钥", "Each provider stores its own URL, model, and key", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -107,10 +107,10 @@ struct SettingsModelsPaneView: View {
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("默认对话模型", "Default Chat Model", language: lang))
+                        Text(L10n.text("默认模型", "Default Model", language: lang))
                             .font(.system(size: 12.8))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("可手填模型 ID 或点击下方「自动获取模型」从端点选择", "Type a model ID or click \"Fetch Models\" below to search live", language: lang))
+                        Text(L10n.text("手动输入或点击下方获取模型列表", "Enter a model ID or fetch from endpoint", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)

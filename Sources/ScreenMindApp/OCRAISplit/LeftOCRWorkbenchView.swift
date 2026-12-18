@@ -77,7 +77,7 @@ struct LeftOCRWorkbenchView: View {
                     }
                     toolbarIconButton(
                         symbol: "chevron.left.forwardslash.chevron.right",
-                        tooltip: t("代码块等宽视图", "Monospace Code View"),
+                        tooltip: t("代码视图", "Code View"),
                         active: viewModel.textViewMode == .code
                     ) {
                         viewModel.textViewMode = .code
@@ -89,22 +89,22 @@ struct LeftOCRWorkbenchView: View {
                     toolbarIconButton(
                         symbol: "text.line.first.and.arrowtriangle.forward",
                         tooltip: viewModel.isLineBreakMerged
-                            ? t("恢复原始换行", "Restore Original Line Breaks")
-                            : t("智能合并段落断行", "Smart Merge Line Breaks"),
+                            ? t("恢复换行", "Restore Line Breaks")
+                            : t("合并断行", "Merge Line Breaks"),
                         active: viewModel.isLineBreakMerged
                     ) {
                         viewModel.toggleMergeLineBreaks()
                     }
                     toolbarIconButton(
                         symbol: "wand.and.rays",
-                        tooltip: t("智能清理多余空格", "Clean Extra Whitespace"),
+                        tooltip: t("清理空格", "Clean Whitespace"),
                         active: false
                     ) {
                         viewModel.cleanExtraWhitespace()
                     }
                     toolbarIconButton(
                         symbol: "textformat.size",
-                        tooltip: t("循环切换字号（当前 \(Int(viewModel.fontSize))pt）", "Cycle Font Size (\(Int(viewModel.fontSize))pt)"),
+                        tooltip: t("字号 (\(Int(viewModel.fontSize))pt)", "Font Size (\(Int(viewModel.fontSize))pt)"),
                         active: false
                     ) {
                         viewModel.cycleFontSize()
@@ -112,15 +112,15 @@ struct LeftOCRWorkbenchView: View {
                     toolbarIconButton(
                         symbol: viewModel.isSpeakingLeft ? "speaker.slash.fill" : "speaker.wave.2",
                         tooltip: viewModel.isSpeakingLeft
-                            ? t("停止系统语音朗读", "Stop Speaking")
-                            : t("系统 TTS 语音朗读", "Speak Text"),
+                            ? t("停止朗读", "Stop Speaking")
+                            : t("朗读", "Speak"),
                         active: viewModel.isSpeakingLeft
                     ) {
                         viewModel.toggleSpeakLeftOCR()
                     }
                     toolbarIconButton(
                         symbol: "doc.text.magnifyingglass",
-                        tooltip: t("页内查找 (⌘F)", "Find in Text (⌘F)"),
+                        tooltip: t("查找 (⌘F)", "Find (⌘F)"),
                         active: viewModel.showFindDrawer
                     ) {
                         let willShow = !viewModel.showFindDrawer
@@ -139,7 +139,7 @@ struct LeftOCRWorkbenchView: View {
                     // 3. Original image & re-capture
                     toolbarIconButton(
                         symbol: "photo",
-                        tooltip: t("展开 / 折叠原始截图对照抽屉", "Toggle Original Screenshot Preview"),
+                        tooltip: t("原图对照", "Original Image"),
                         active: viewModel.showOriginalImageDrawer && viewModel.capturedAsset != nil,
                         disabled: viewModel.capturedAsset == nil
                     ) {
@@ -150,7 +150,7 @@ struct LeftOCRWorkbenchView: View {
 
                     toolbarIconButton(
                         symbol: "viewfinder",
-                        tooltip: t("重新框选识别 (⇧⌘O)", "Recapture & OCR (⇧⌘O)"),
+                        tooltip: t("重新识别 (⇧⌘O)", "Recapture (⇧⌘O)"),
                         active: false
                     ) {
                         viewModel.onRequestRecaptureOCR?()
@@ -161,7 +161,7 @@ struct LeftOCRWorkbenchView: View {
                     // 4. Selection multi-engine search
                     toolbarIconButton(
                         symbol: "magnifyingglass",
-                        tooltip: t("划词多搜索引擎直达", "Search Selection Across Engines"),
+                        tooltip: t("划词搜索", "Search Selection"),
                         active: showSearchPopover
                     ) {
                         showSearchPopover.toggle()
@@ -173,21 +173,21 @@ struct LeftOCRWorkbenchView: View {
                     // 5. Output & handoff
                     toolbarIconButton(
                         symbol: "doc.on.doc",
-                        tooltip: t("复制全部文字 (⌘C)", "Copy All Text (⌘C)"),
+                        tooltip: t("复制全文 (⌘C)", "Copy All (⌘C)"),
                         active: false
                     ) {
                         viewModel.copyAllOCRText()
                     }
                     toolbarIconButton(
                         symbol: "character.book.closed",
-                        tooltip: t("送去右侧翻译对照", "Translate in Right Pane"),
+                        tooltip: t("翻译", "Translate"),
                         active: false
                     ) {
                         viewModel.sendToRightTranslation()
                     }
                     toolbarIconButton(
                         symbol: "bubble.left.and.text.bubble.right",
-                        tooltip: t("送去右侧 AI 问答", "Ask AI in Right Pane"),
+                        tooltip: AppCopy.askAI(lang),
                         active: false
                     ) {
                         viewModel.sendToRightAIChat()
@@ -205,7 +205,7 @@ struct LeftOCRWorkbenchView: View {
 
                     toolbarIconButton(
                         symbol: "clipboard",
-                        tooltip: L10n.text("从最近剪贴板载入左侧预览", "Load Recent Clipboard into OCR Preview", language: lang),
+                        tooltip: L10n.text("剪贴板载入", "Load Clipboard", language: lang),
                         active: showClipboardPopover
                     ) {
                         Task { await viewModel.refreshRecentClipboardItems() }
@@ -216,7 +216,7 @@ struct LeftOCRWorkbenchView: View {
                             viewModel: viewModel,
                             palette: palette,
                             language: lang,
-                            headerTitle: L10n.text("最近剪贴板记录（点击载入左侧预览）", "Recent Clipboard (Click to Preview Left)", language: lang),
+                            headerTitle: L10n.text("剪贴板（点击载入）", "Clipboard (Click to Load)", language: lang),
                             onSelectSnippet: { snippet in
                                 viewModel.loadClipboardSnippetIntoLeftOCR(snippet)
                             },
@@ -253,11 +253,7 @@ struct LeftOCRWorkbenchView: View {
             .buttonStyle(.plain)
             .disabled(vlmDisabled)
             .darkTooltip(
-                L10n.text(
-                    "AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）",
-                    "AI Visual OCR (VLM restores formulas, tables & code as Markdown)",
-                    language: lang
-                ),
+                L10n.text("AI 视觉精校 (VLM)", "AI Vision OCR (VLM)", language: lang),
                 edge: .bottom
             )
         }
@@ -746,7 +742,7 @@ struct LeftOCRWorkbenchView: View {
             Image(systemName: "text.viewfinder")
                 .font(.system(size: 22))
                 .foregroundStyle(palette.readTextSecondaryColor.opacity(0.55))
-            Text(t("暂未识别到文字，可点击上方 ✨ 使用 VLM 视觉增强或直接键入内容", "No text recognized yet. Click ✨ above for VLM Vision OCR or start typing."))
+            Text(t("未识别到文字，可点击 ✨ 精校或直接输入", "No text found. Click ✨ for AI OCR or type here."))
                 .font(.system(size: 12))
                 .foregroundStyle(palette.readTextSecondaryColor)
                 .multilineTextAlignment(.center)

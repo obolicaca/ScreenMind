@@ -196,8 +196,8 @@ struct RecordingPlayerPaneView: View {
             .buttonStyle(.plain)
             .darkTooltip(
                 viewModel.isPlaying
-                    ? L10n.text("暂停回放 (Space)", "Pause (Space)", language: lang)
-                    : L10n.text("播放拼接回放 (Space)", "Play Stitched Preview (Space)", language: lang),
+                    ? L10n.text("暂停 (Space)", "Pause (Space)", language: lang)
+                    : L10n.text("播放 (Space)", "Play (Space)", language: lang),
                 edge: .top,
                 alignment: .center
             )
@@ -275,7 +275,7 @@ struct RecordingPlayerPaneView: View {
                 ) {
                     viewModel.showBeautifyPreview.toggle()
                 }
-                .darkTooltip(L10n.text("切换画框美化实时预览", "Toggle Beautify Preview", language: lang), edge: .top)
+                .darkTooltip(L10n.text("画框预览", "Frame Preview", language: lang), edge: .top)
 
                 // Loop toggle
                 ThemedToolbarIconButton(
@@ -288,7 +288,7 @@ struct RecordingPlayerPaneView: View {
                 ) {
                     viewModel.isLoopEnabled.toggle()
                 }
-                .darkTooltip(L10n.text("循环播放拼接片段", "Loop Playback", language: lang), edge: .top)
+                .darkTooltip(L10n.text("循环播放", "Loop", language: lang), edge: .top)
 
                 // Mute toggle
                 ThemedToolbarIconButton(
@@ -320,7 +320,7 @@ struct RecordingPlayerPaneView: View {
                         viewModel.isShowingFullscreenCinema = true
                     }
                 }
-                .darkTooltip(L10n.text("全屏沉浸影院回放 (F)", "Fullscreen Cinema Playback (F)", language: lang), edge: .top, alignment: .trailing)
+                .darkTooltip(L10n.text("全屏预览 (F)", "Fullscreen (F)", language: lang), edge: .top, alignment: .trailing)
             }
         }
         .padding(.horizontal, 9)

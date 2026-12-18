@@ -134,10 +134,10 @@ struct SuperClipboardListView: View {
                 .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
                 .darkTooltip(
                     hasMultiSelected
-                        ? t("删除已勾选的 \(viewModel.multiSelectedIDs.count) 条记录", "Delete \(viewModel.multiSelectedIDs.count) selected items")
+                        ? t("删除已选 \(viewModel.multiSelectedIDs.count) 项", "Delete \(viewModel.multiSelectedIDs.count) items")
                         : (viewModel.isMultiSelectMode
-                            ? t("点击退出多选模式（先勾选条目可批量删除）", "Exit multi-select mode")
-                            : t("进入多选模式勾选并批量清理", "Enter multi-select mode to batch delete")),
+                            ? t("退出多选", "Exit Multi-Select")
+                            : t("多选清理", "Batch Delete")),
                     edge: .bottom
                 )
 
@@ -163,7 +163,7 @@ struct SuperClipboardListView: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel.items.isEmpty)
                 .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
-                .darkTooltip(t("一键清空历史（可选保留置顶收藏或彻底清空）", "Clear history (keep pinned or erase all)"), edge: .bottom, alignment: .trailing)
+                .darkTooltip(t("清空历史", "Clear History"), edge: .bottom, alignment: .trailing)
                 .compactPopover(isPresented: $showClearAllPopover, palette: palette, edge: .bottom) {
                     clearAllConfirmationPopover
                 }

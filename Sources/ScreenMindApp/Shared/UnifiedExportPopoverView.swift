@@ -88,18 +88,18 @@ struct UnifiedExportPopoverView: View {
         case .defaultDirectory:
             return defaultDirectoryDisplay
         case .askEveryTime:
-            return L10n.text("选择保存位置", "Choose folder", language: language)
+            return AppCopy.chooseFolder(language)
         }
     }
 
     private var modeSegmentedToggle: some View {
         HStack(spacing: 3) {
             modeSegmentButton(
-                title: L10n.text("一键保存", "Quick Save", language: language),
+                title: AppCopy.quickSave(language),
                 mode: .defaultDirectory
             )
             modeSegmentButton(
-                title: L10n.text("另存为…", "Save As…", language: language),
+                title: AppCopy.saveAs(language),
                 mode: .askEveryTime
             )
         }

@@ -195,11 +195,11 @@ struct SuperClipboardRowView: View {
             isHovered = hovering
         }
         .contextMenu {
-            Button(L10n.text("复制到剪贴板", "Copy to Clipboard", language: language)) { onCopy() }
-            Button(L10n.text("复制纯文本", "Copy as Plain Text", language: language)) { onCopyPlainText() }
-            Button(L10n.text("直接粘贴至前一个应用 (↵)", "Paste into Previous App (↵)", language: language)) { onPaste() }
+            Button(AppCopy.copy(language)) { onCopy() }
+            Button(AppCopy.copyPlainText(language)) { onCopyPlainText() }
+            Button(L10n.text("直接粘贴 (↵)", "Paste (↵)", language: language)) { onPaste() }
             Divider()
-            Button(L10n.text("下载到本地", "Download to Disk", language: language)) {
+            Button(AppCopy.download(language)) {
                 if isImage {
                     onExport(.imagePNG, defaultExportMode)
                 } else if record.contentKind == .file {
@@ -208,28 +208,28 @@ struct SuperClipboardRowView: View {
                     onExport(.textPlainText, defaultExportMode)
                 }
             }
-            Menu(L10n.text("另存为…", "Save As…", language: language)) {
+            Menu(AppCopy.saveAs(language)) {
                 if isImage {
-                    Button(L10n.text("原始图片 (.png)…", "Image (.png)…", language: language)) {
+                    Button(L10n.text("原图 (.png)…", "Image (.png)…", language: language)) {
                         onExport(.imagePNG, .askEveryTime)
                     }
-                    Button(L10n.text("压缩图片 (.jpg)…", "JPEG (.jpg)…", language: language)) {
+                    Button(L10n.text("压缩图 (.jpg)…", "JPEG (.jpg)…", language: language)) {
                         onExport(.imageJPEG, .askEveryTime)
                     }
                     if let ocr = record.ocrText, !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Divider()
-                        Button(L10n.text("图内 OCR (.md)…", "OCR (.md)…", language: language)) {
+                        Button("OCR (.md)…") {
                             onExport(.ocrMarkdown, .askEveryTime)
                         }
-                        Button(L10n.text("图内 OCR (.txt)…", "OCR (.txt)…", language: language)) {
+                        Button("OCR (.txt)…") {
                             onExport(.ocrPlainText, .askEveryTime)
                         }
                     }
                 } else if record.contentKind == .file {
-                    Button(L10n.text("保存文件…", "Save File…", language: language)) {
+                    Button(L10n.text("文件副本…", "File Copy…", language: language)) {
                         onExport(.fileCopy, .askEveryTime)
                     }
-                    Button(L10n.text("路径文本 (.txt)…", "Path List (.txt)…", language: language)) {
+                    Button(L10n.text("路径 (.txt)…", "Path (.txt)…", language: language)) {
                         onExport(.textPlainText, .askEveryTime)
                     }
                 } else {
@@ -242,18 +242,14 @@ struct SuperClipboardRowView: View {
                 }
             }
             Divider()
-            Button(
-                record.isPinned
-                    ? L10n.text("取消置顶收藏", "Unpin Item", language: language)
-                    : L10n.text("置顶收藏", "Pin Item", language: language)
-            ) { onTogglePin() }
+            Button(record.isPinned ? AppCopy.unpinItem(language) : AppCopy.pinItem(language)) { onTogglePin() }
             if isImage {
-                Button(L10n.text("贴图置顶到桌面 (Pin)", "Pin Image to Desktop", language: language)) { onPinImage() }
+                Button(AppCopy.pin(language)) { onPinImage() }
             }
-            Button(L10n.text("送入双栏 OCR / 翻译", "Send to OCR / Translate", language: language)) { onOCRorTranslate() }
-            Button(L10n.text("送入双栏 AI 问答", "Send to AI Chat", language: language)) { onSendToAI() }
+            Button(AppCopy.ocrAndTranslate(language)) { onOCRorTranslate() }
+            Button(AppCopy.askAI(language)) { onSendToAI() }
             Divider()
-            Button(L10n.text("删除此条记录", "Delete Entry", language: language), role: .destructive) { onDelete() }
+            Button(AppCopy.delete(language), role: .destructive) { onDelete() }
         }
     }
 

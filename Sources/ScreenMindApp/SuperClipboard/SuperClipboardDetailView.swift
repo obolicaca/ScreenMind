@@ -264,9 +264,7 @@ struct SuperClipboardDetailView: View {
                 viewModel.togglePin(record)
             }
             .darkTooltip(
-                record.isPinned
-                    ? L10n.text("取消置顶收藏", "Unpin Item", language: lang)
-                    : L10n.text("置顶收藏此条", "Pin Item", language: lang),
+                record.isPinned ? AppCopy.unpinItem(lang) : AppCopy.pinItem(lang),
                 edge: .bottom
             )
 
@@ -280,7 +278,7 @@ struct SuperClipboardDetailView: View {
             ) {
                 viewModel.deleteItems([record.id])
             }
-            .darkTooltip(L10n.text("删除此条历史记录", "Delete History Item", language: lang), edge: .bottom)
+            .darkTooltip(AppCopy.delete(lang), edge: .bottom)
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
@@ -385,7 +383,7 @@ struct SuperClipboardDetailView: View {
                         NSCursor.pop()
                     }
                 }
-                .darkTooltip(L10n.text("点击放大查看高清原图", "Click to inspect full-resolution image", language: lang), edge: .bottom)
+                .darkTooltip(L10n.text("点击放大预览", "Click to Zoom", language: lang), edge: .bottom)
 
                 Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
 
@@ -410,8 +408,8 @@ struct SuperClipboardDetailView: View {
                     } else {
                         Text(
                             settingsStore.settings.clipboardBackgroundImageOCR
-                                ? L10n.text("暂未检测到图内文字（或后台离线 Vision OCR 正在队列中）", "No text detected yet (or offline Vision OCR is queued)", language: settingsStore.settings.language)
-                                : L10n.text("后台图片自动 OCR 已关闭（可在设置开启）", "Background image OCR is disabled in Settings", language: settingsStore.settings.language)
+                                ? L10n.text("未检测到图内文字（或正在识别）", "No text detected (or OCR pending)", language: settingsStore.settings.language)
+                                : L10n.text("后台图片 OCR 已关闭", "Background image OCR is off", language: settingsStore.settings.language)
                         )
                         .font(.system(size: 11))
                         .foregroundStyle(palette.readTextSecondaryColor)
@@ -561,7 +559,7 @@ struct SuperClipboardDetailView: View {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first)])
                     } label: {
-                        Text(L10n.text("在 Finder 中显示", "Reveal in Finder", language: lang))
+                        Text(L10n.text("在访达中显示", "Reveal in Finder", language: lang))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(palette.readTextPrimaryColor)
                             .padding(.horizontal, 9)
@@ -670,8 +668,8 @@ struct SuperClipboardDetailView: View {
             if isImage {
                 compactActionButton(
                     symbol: "pin",
-                    title: L10n.text("贴图 Pin", "Pin", language: lang),
-                    tooltip: L10n.text("将此历史截图作为无边框贴图置顶到桌面", "Pin this screenshot floating above windows", language: lang),
+                    title: AppCopy.pin(lang),
+                    tooltip: L10n.text("贴图到桌面", "Pin to Desktop", language: lang),
                     compactPadding: isCompactEnglish
                 ) {
                     viewModel.sendSelectedToPin()
@@ -680,10 +678,10 @@ struct SuperClipboardDetailView: View {
 
             compactActionButton(
                 symbol: "character.book.closed",
-                title: isImage ? L10n.text("OCR / 翻译", "OCR / Translate", language: lang) : L10n.text("翻译", "Translate", language: lang),
+                title: isImage ? AppCopy.ocrAndTranslate(lang) : L10n.text("翻译", "Translate", language: lang),
                 tooltip: isImage
-                    ? L10n.text("送入双栏工作台执行 OCR 与翻译对照", "Open in Split Workbench for OCR & Translation", language: lang)
-                    : L10n.text("送入双栏翻译对照", "Open in Split Translation Workbench", language: lang),
+                    ? L10n.text("送入 OCR 与翻译", "Send to OCR & Translate", language: lang)
+                    : L10n.text("送入翻译对照", "Send to Translate", language: lang),
                 compactPadding: isCompactEnglish
             ) {
                 viewModel.sendSelectedToOCRorTranslate()

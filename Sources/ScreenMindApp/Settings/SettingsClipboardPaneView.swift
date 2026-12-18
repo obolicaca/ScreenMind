@@ -49,26 +49,26 @@ struct SettingsClipboardPaneView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPaneHeader(
                 icon: "clipboard",
-                title: L10n.text("超级剪贴板与隐私记忆库", "Super Clipboard & Privacy Vault", language: lang),
+                title: L10n.text("超级剪贴板", "Super Clipboard", language: lang),
                 subtitle: L10n.text(
-                    "SQLite3 WAL + FTS5 毫秒全文检索，自动跳过密码管理器，支持后台离线图片 OCR。",
-                    "Millisecond SQLite3 WAL + FTS5 search with automatic password-manager filtering and offline image OCR.",
+                    "本地全文检索、后台图片 OCR 与隐私拦截。",
+                    "Local full-text search, image OCR, and privacy filtering.",
                     language: lang
                 ),
                 palette: palette
             )
 
             SettingsSectionLabel(
-                text: L10n.text("窗口交互与后台 OCR", "Window Behavior & Background OCR", language: lang),
+                text: L10n.text("交互与后台 OCR", "Behavior & Image OCR", language: lang),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("默认唤出形态（⇧⌘V）", "Default Panel Layout (⇧⌘V)", language: lang))
+                        Text(L10n.text("默认窗口形态 (⇧⌘V)", "Default Layout (⇧⌘V)", language: lang))
                             .font(.system(size: 12.8))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("折叠态 480pt 轻盈秒走，展开态严格 1:1 等宽双栏预览", "Compact 480pt list for speed or 960pt 1:1 split detail preview", language: lang))
+                        Text(L10n.text("折叠列表或双栏详情预览", "Compact list or split preview", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -88,8 +88,8 @@ struct SettingsClipboardPaneView: View {
                 SettingsCardDivider(palette: palette)
 
                 SettingsToggleRow(
-                    title: L10n.text("左键单击条目即刻复制到剪贴板", "Single-Click Row to Copy Immediately", language: lang),
-                    subtitle: L10n.text("实时更新上次复制时间并累加复制次数，避免重复入库", "Updates last-copied timestamp and counter in place without duplicating entries", language: lang),
+                    title: L10n.text("单击条目立即复制", "Single-Click to Copy", language: lang),
+                    subtitle: L10n.text("原地复制到剪贴板，不改变列表排序", "Copies in place without reordering list", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.clipboardSingleClickCopies
                 )
@@ -97,15 +97,15 @@ struct SettingsClipboardPaneView: View {
                 SettingsCardDivider(palette: palette)
 
                 SettingsToggleRow(
-                    title: L10n.text("复制图片后后台自动 Vision OCR 索引", "Automatic Background Vision OCR for Images", language: lang),
-                    subtitle: L10n.text("低优先级单并发离线识字，1–2 秒内可凭图内关键词搜出历史截图", "Runs offline at low priority so copied screenshots become searchable by text within seconds", language: lang),
+                    title: L10n.text("图片后台自动 OCR 索引", "Background Image OCR", language: lang),
+                    subtitle: L10n.text("离线识字，支持用关键词搜图", "Offline OCR so screenshots are searchable", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.clipboardBackgroundImageOCR
                 )
             }
 
             SettingsSectionLabel(
-                text: L10n.text("自动保留与磁盘清理（置顶收藏永不受影响）", "Retention & Disk Cleanup (Pinned Items Protected)", language: lang),
+                text: L10n.text("保留与清理（置顶项不受影响）", "Retention & Cleanup (Pinned Protected)", language: lang),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
@@ -147,11 +147,11 @@ struct SettingsClipboardPaneView: View {
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("启动与每 6 小时自动清理过期历史与孤立截图缓存", "Auto-Prune Expired History & Orphan Caches Every 6h", language: lang))
+                        Text(L10n.text("自动清理过期历史与缓存", "Auto-Prune Expired History", language: lang))
                             .font(.system(size: 12.4))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(L10n.text("点击右侧按钮可立即按上方策略清理并回收磁盘空间", "Run retention cleanup right now to reclaim disk space", language: lang))
+                        Text(L10n.text("每 6 小时自动执行，也可立即清理", "Runs every 6h, or clean up now", language: lang))
                             .font(.system(size: 10.8))
                             .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -163,7 +163,7 @@ struct SettingsClipboardPaneView: View {
                         if isCleaningUp {
                             ProgressView().controlSize(.small).scaleEffect(0.7)
                         } else {
-                            Text(L10n.text("立即清理过期历史", "Clean Up Now", language: lang))
+                            Text(L10n.text("立即清理", "Clean Up", language: lang))
                         }
                     }
                 }
@@ -171,15 +171,15 @@ struct SettingsClipboardPaneView: View {
             }
 
             SettingsSectionLabel(
-                text: L10n.text("隐私黑名单（以下应用的复制内容 100% 跳过不入库）", "Privacy Blocklist (100% Ignored Apps)", language: lang),
+                text: L10n.text("隐私黑名单（以下应用不入库）", "Privacy Blocklist (Ignored Apps)", language: lang),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(
                         L10n.text(
-                            "除下列应用外，任何携带 ConcealedType / TransientType / AutoGeneratedType 敏感标记的密码与验证码也会自动拦截。",
-                            "In addition to the apps below, pasteboard items marked Concealed, Transient, or AutoGenerated are automatically ignored.",
+                            "携带系统敏感标记的密码与验证码也会自动跳过。",
+                            "System-marked passwords and sensitive items are also skipped.",
                             language: lang
                         )
                     )

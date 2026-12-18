@@ -846,8 +846,8 @@ private struct ActiveWindowAIPanelView: View {
                     ComposerMultilineTextView(
                         text: $viewModel.inputText,
                         placeholder: viewModel.isStreaming
-                            ? L10n.text("输入下一条指令…（回车排队，⌘/⇧+回车换行）", "Queue follow-up… (↵ queue, ⇧↵ newline)", language: language)
-                            : L10n.text("针对当前窗口继续提问…（回车发送，⌘/⇧+回车换行）", "Ask about this window… (↵ send, ⇧↵ newline)", language: language),
+                            ? L10n.text("继续输入…（↵ 排队，⇧↵ 换行）", "Queue follow-up… (↵ queue, ⇧↵ newline)", language: language)
+                            : L10n.text("针对当前窗口提问…（↵ 发送，⇧↵ 换行）", "Ask about this window… (↵ send, ⇧↵ newline)", language: language),
                         fontSize: 12.5,
                         minHeight: 24,
                         maxHeight: 92,
@@ -875,7 +875,7 @@ private struct ActiveWindowAIPanelView: View {
                         ) {
                             viewModel.copyLatestAnswer()
                         }
-                        .darkTooltip(L10n.text("复制最新回答", "Copy Latest Reply", language: language), edge: .top)
+                        .darkTooltip(L10n.text("复制回复", "Copy Reply", language: language), edge: .top)
 
                         VoiceMicButton(
                             session: viewModel.voiceSession,

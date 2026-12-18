@@ -143,7 +143,7 @@ struct RightAIChatPaneView: View {
 
                 toolbarIconButton(
                     symbol: "trash",
-                    tooltip: t("清空当前对话", "Clear Conversation"),
+                    tooltip: t("清空对话", "Clear Chat"),
                     active: false,
                     disabled: viewModel.messages.isEmpty
                 ) {
@@ -187,8 +187,8 @@ struct RightAIChatPaneView: View {
         }
         .darkTooltip(
             L10n.text(
-                "MCP 工具挂载（已启用 \(viewModel.mcpEnabledServers.count) 个服务）",
-                "MCP Tools (\(viewModel.mcpEnabledServers.count) enabled)",
+                "MCP 工具 (\(viewModel.mcpEnabledServers.count))",
+                "MCP Tools (\(viewModel.mcpEnabledServers.count))",
                 language: language
             ),
             edge: .bottom
@@ -257,7 +257,7 @@ struct RightAIChatPaneView: View {
         }
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
-        .darkTooltip(L10n.text("搜索与切换 AI 模型 / 提供商", "Search & Switch AI Model / Provider", language: language), edge: .bottom)
+        .darkTooltip(L10n.text("切换模型", "Switch Model", language: language), edge: .bottom)
         .compactPopover(isPresented: $showModelPopover, palette: palette, edge: .bottom, allowsKeyboardFocus: true) {
             ModelSelectorPopoverView(
                 models: viewModel.availableModelInfos,
@@ -404,8 +404,8 @@ struct RightAIChatPaneView: View {
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)
                     Text(t(
-                        "提问将自动携带左侧最新 OCR 原文与多模态截图（若模型支持视觉），支持流式思考、联网引用与 MCP 工具。",
-                        "Questions automatically include your OCR text and screenshot (for vision models), with streaming reasoning, web citations, and MCP tools."
+                        "自动携带左侧原文与截图，支持联网与 MCP 工具。",
+                        "Includes OCR text & screenshot, with web search and MCP tools."
                     ))
                         .font(.system(size: 11.2))
                         .foregroundStyle(palette.textSecondaryColor)
@@ -478,7 +478,7 @@ struct RightAIChatPaneView: View {
                     text: $viewModel.composerText,
                     inlineReferences: $viewModel.inlineComposerReferences,
                     pendingInsertion: viewModel.pendingInlineInsertion,
-                    placeholder: L10n.text("继续提问…（回车发送，⌘/⇧+回车换行）", "Ask a follow-up… (Return to send, ⌘/⇧+Return for newline)", language: language),
+                    placeholder: L10n.text("继续提问…（↵ 发送，⇧↵ 换行）", "Ask a follow-up… (↵ send, ⇧↵ newline)", language: language),
                     fontSize: 12.8,
                     minHeight: 28,
                     maxHeight: 112,
@@ -515,7 +515,7 @@ struct RightAIChatPaneView: View {
                         Task { await viewModel.refreshRecentClipboardItems() }
                         showClipboardPopover.toggle()
                     }
-                    .darkTooltip(L10n.text("引用剪贴板历史（点击插入行内标签）", "Insert clipboard reference inline", language: language), edge: .top)
+                    .darkTooltip(L10n.text("引用剪贴板", "Insert Clipboard", language: language), edge: .top)
                     .compactPopover(isPresented: $showClipboardPopover, palette: palette, edge: .top) {
                         RightAIChatClipboardPopover(viewModel: viewModel, palette: palette, language: language) {
                             showClipboardPopover = false

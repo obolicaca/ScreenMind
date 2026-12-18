@@ -40,10 +40,10 @@ struct SettingsSearchPaneView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPaneHeader(
                 icon: "magnifyingglass",
-                title: L10n.text("搜索与联网检索", "Search & Web Retrieval", language: lang),
+                title: L10n.text("搜索与联网", "Search & Web", language: lang),
                 subtitle: L10n.text(
-                    "左栏划词一键直达常用与自定义搜索引擎，右栏结合实时网页检索输出带来源角标的 AI 回答。",
-                    "Send selected text to built-in or custom search engines, and enrich AI answers with live web citations.",
+                    "划词搜索引擎与 AI 实时联网检索。",
+                    "Selection search engines and live AI web retrieval.",
                     language: lang
                 ),
                 palette: palette
@@ -147,16 +147,16 @@ struct SettingsSearchPaneView: View {
 
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("默认开启 AI 联网检索", "Enable AI Web Search by Default", language: lang),
-                    subtitle: L10n.text("新开双栏问答或 ⌥⌘A 抓窗口问答时自动附带实时网页检索", "Automatically enables live web retrieval in new Split AI and ⌥⌘A sessions", language: lang),
+                    title: L10n.text("默认开启 AI 联网", "Enable Web Search by Default", language: lang),
+                    subtitle: L10n.text("新会话默认启用实时网页检索", "Auto-enable live web search in new AI chats", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.aiWebSearchEnabledByDefault
                 )
 
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("回答末尾附上来源引用角标 [1][2]", "Append Citation Footnotes [1][2]", language: lang),
-                    subtitle: L10n.text("便于一键溯源查证原始文档与网页", "Makes it easy to jump back and verify original docs and web sources", language: lang),
+                    title: L10n.text("附带来源引用角标", "Include Source Citations", language: lang),
+                    subtitle: L10n.text("在回答中标注 [1][2] 原始链接", "Append [1][2] source links to answers", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.includeSearchCitations
                 )
@@ -164,7 +164,7 @@ struct SettingsSearchPaneView: View {
 
             // Custom Selection Search Engine Templates
             SettingsSectionLabel(
-                text: L10n.text("左栏划词自定义搜索引擎模板（使用 {query} 占位）", "Custom Selection Search Engines (use {query} placeholder)", language: lang),
+                text: L10n.text("自定义搜索引擎（{query} 占位）", "Custom Search Engines ({query})", language: lang),
                 palette: palette
             )
 
