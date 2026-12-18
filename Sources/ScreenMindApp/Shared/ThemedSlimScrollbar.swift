@@ -241,36 +241,38 @@ final class SlimThemedScroller: NSScroller {
         let edgeMargin: CGFloat = 1.5
         let endInset: CGFloat = 5.0
         let isVertical = bounds.height >= bounds.width
+        // Use `contentsAreFlipped()` rather than `isGeometryFlipped`: inside SwiftUI's
+        // `NSHostingView`, the ancestor layer is already geometry-flipped, so `hostLayer`
+        // inherits top-down coordinates even while `hostLayer.isGeometryFlipped == false`.
+        let isLayerTopDown = hostLayer.contentsAreFlipped()
 
         let pillFrame: CGRect
         if isVertical {
-            let maxAvail = max(0, bounds.height - endInset * 2)
-            let h = min(maxAvail, max(26.0, rawKnob.height - endInset * 2))
-            guard h > 2.0 else {
+            guard let frame = SlimScrollbarLayoutMath.verticalThumbFrame(
+                bounds: bounds,
+                rawKnob: rawKnob,
+                thickness: thickness,
+                edgeMargin: edgeMargin,
+                endInset: endInset,
+                isLayerTopDown: isLayerTopDown
+            ) else {
                 thumbLayer.isHidden = true
                 return
             }
-            let clampedTopY = min(
-                max(rawKnob.minY + endInset, endInset),
-                max(endInset, bounds.height - h - endInset)
-            )
-            let finalY = hostLayer.isGeometryFlipped ? clampedTopY : (bounds.height - clampedTopY - h)
-            let x = max(0, bounds.maxX - edgeMargin - thickness)
-            pillFrame = CGRect(x: x, y: finalY, width: thickness, height: h)
+            pillFrame = frame
         } else {
-            let maxAvail = max(0, bounds.width - endInset * 2)
-            let w = min(maxAvail, max(26.0, rawKnob.width - endInset * 2))
-            guard w > 2.0 else {
+            guard let frame = SlimScrollbarLayoutMath.horizontalThumbFrame(
+                bounds: bounds,
+                rawKnob: rawKnob,
+                thickness: thickness,
+                edgeMargin: edgeMargin,
+                endInset: endInset,
+                isLayerTopDown: isLayerTopDown
+            ) else {
                 thumbLayer.isHidden = true
                 return
             }
-            let clampedX = min(
-                max(rawKnob.minX + endInset, endInset),
-                max(endInset, bounds.width - w - endInset)
-            )
-            let topOffset = max(0, bounds.maxY - edgeMargin - thickness)
-            let finalY = hostLayer.isGeometryFlipped ? topOffset : edgeMargin
-            pillFrame = CGRect(x: clampedX, y: finalY, width: w, height: thickness)
+            pillFrame = frame
         }
 
         thumbLayer.isHidden = false

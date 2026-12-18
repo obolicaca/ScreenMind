@@ -13,6 +13,7 @@ struct LeftOCRWorkbenchView: View {
 
     @State private var showSearchPopover = false
     @State private var showExportPopover = false
+    @State private var isHoveringOriginalImage = false
     @FocusState private var isFindFieldFocused: Bool
 
     private var palette: ThemePalette {
@@ -530,7 +531,7 @@ struct LeftOCRWorkbenchView: View {
 
     private func originalImageDrawer(asset: CapturedImageAsset) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 6) {
                 let w = Int(asset.pixelSize.width)
                 let h = Int(asset.pixelSize.height)
                 Label(
@@ -544,6 +545,18 @@ struct LeftOCRWorkbenchView: View {
                 .foregroundStyle(palette.textSecondaryColor)
                 Spacer()
                 Button {
+                    viewModel.onRequestPreviewOriginalImage?(asset)
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.textSecondaryColor)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(t("放大预览原图", "Zoom Original Image"), edge: .bottom)
+
+                Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         viewModel.showOriginalImageDrawer = false
                     }
@@ -551,17 +564,70 @@ struct LeftOCRWorkbenchView: View {
                     Image(systemName: "chevron.up")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.textSecondaryColor)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .darkTooltip(t("折叠原图", "Collapse Preview"), edge: .bottom)
             }
 
-            Image(nsImage: asset.makeNSImage())
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: 158)
-                .background(palette.controlFillColor)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Button {
+                viewModel.onRequestPreviewOriginalImage?(asset)
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(nsImage: asset.makeNSImage())
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 158)
+                        .background(palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(
+                                    isHoveringOriginalImage
+                                        ? palette.accentPrimaryColor.opacity(0.65)
+                                        : palette.subtleBorderColor.opacity(0.6),
+                                    lineWidth: isHoveringOriginalImage ? 1.5 : 1
+                                )
+                        )
+
+                    if isHoveringOriginalImage {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.magnifyingglass")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(t("点击放大预览", "Click to Zoom"))
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(palette.accentForegroundColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(palette.accentPrimaryColor.opacity(0.92))
+                        .clipShape(Capsule())
+                        .padding(8)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                guard hovering != isHoveringOriginalImage else { return }
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHoveringOriginalImage = hovering
+                }
+                if hovering {
+                    NSCursor.pointingHand.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .onDisappear {
+                if isHoveringOriginalImage {
+                    isHoveringOriginalImage = false
+                    NSCursor.pop()
+                }
+            }
+            .darkTooltip(t("点击放大查看高清原图", "Click to inspect full-resolution image"), edge: .bottom)
         }
         .padding(9)
         .background(palette.cardSurfaceColor)

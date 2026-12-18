@@ -764,6 +764,118 @@ struct ScreenMindCoreTests {
         }
     }
 
+    @Test("SlimScrollbarLayoutMath places thumb at bottom when scrolled to bottom and at top when scrolled to top")
+    func slimScrollbarVerticalAndHorizontalOrientationMapping() {
+        let trackBounds = CGRect(x: 0, y: 0, width: 11, height: 300)
+        let topRawKnob = CGRect(x: 0, y: 0, width: 11, height: 60)
+        let bottomRawKnob = CGRect(x: 0, y: 240, width: 11, height: 60)
+
+        // Top-down layer (both SwiftUI NSHostingView-inherited flipped & AppKit flipped NSScroller):
+        // y=0 is visual top, y=bounds.height is visual bottom.
+        let topThumb = SlimScrollbarLayoutMath.verticalThumbFrame(
+            bounds: trackBounds,
+            rawKnob: topRawKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: true
+        )
+        let bottomThumb = SlimScrollbarLayoutMath.verticalThumbFrame(
+            bounds: trackBounds,
+            rawKnob: bottomRawKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: true
+        )
+
+        #expect(topThumb != nil)
+        #expect(bottomThumb != nil)
+        if let topThumb, let bottomThumb {
+            #expect(topThumb.minY == 5.0)
+            #expect(bottomThumb.maxY == trackBounds.height - 5.0)
+            #expect(bottomThumb.minY > topThumb.minY)
+        }
+
+        // Non-flipped layer (y=0 is visual bottom, y=bounds.height is visual top):
+        let bottomThumbNonFlipped = SlimScrollbarLayoutMath.verticalThumbFrame(
+            bounds: trackBounds,
+            rawKnob: bottomRawKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: false
+        )
+        #expect(bottomThumbNonFlipped?.minY == 5.0)
+
+        // Horizontal scroller hugs visual bottom edge in both coordinate polarities
+        let hBounds = CGRect(x: 0, y: 0, width: 300, height: 11)
+        let hRightKnob = CGRect(x: 240, y: 0, width: 60, height: 11)
+        let hThumbTopDown = SlimScrollbarLayoutMath.horizontalThumbFrame(
+            bounds: hBounds,
+            rawKnob: hRightKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: true
+        )
+        #expect(hThumbTopDown?.maxX == 295.0)
+        #expect(hThumbTopDown?.minY == 2.5)
+    }
+
+    @Test("ImagePreviewZoomMath fits large images inside screen bounds, avoids upscaling small images, and clamps zoom/pan")
+    func imagePreviewLightboxZoomAndWindowMath() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // Large Retina screenshot (2880 x 1800 @2x = 1440 x 900 logical) stays within 86% x 84% of screen
+        let largeFrame = ImagePreviewZoomMath.initialWindowFrame(
+            imagePixelSize: CGSize(width: 2880, height: 1800),
+            backingScale: 2.0,
+            visibleScreenFrame: screen
+        )
+        #expect(largeFrame.width <= floor(screen.width * 0.86))
+        #expect(largeFrame.height <= floor(screen.height * 0.84))
+        #expect(largeFrame.minX >= screen.minX + 12)
+        #expect(largeFrame.maxX <= screen.maxX - 12)
+        #expect(largeFrame.minY >= screen.minY + 12)
+        #expect(largeFrame.maxY <= screen.maxY - 12)
+
+        // Small image never upscales beyond 1.0 on fit
+        let smallFit = ImagePreviewZoomMath.fitScale(
+            imageSize: CGSize(width: 300, height: 200),
+            viewportSize: CGSize(width: 900, height: 600)
+        )
+        #expect(smallFit == 1.0)
+
+        // Large image fits proportionally
+        let bigFit = ImagePreviewZoomMath.fitScale(
+            imageSize: CGSize(width: 2000, height: 1000),
+            viewportSize: CGSize(width: 1000, height: 800)
+        )
+        #expect(bigFit == 0.5)
+
+        // Scale clamping & stepped zoom
+        #expect(ImagePreviewZoomMath.clampScale(0.05) == ImagePreviewZoomMath.minScale)
+        #expect(ImagePreviewZoomMath.clampScale(12.0) == ImagePreviewZoomMath.maxScale)
+        #expect(ImagePreviewZoomMath.steppedScale(from: 1.0, zoomIn: true) == 1.25)
+        #expect(ImagePreviewZoomMath.steppedScale(from: 1.0, zoomIn: false) == 0.8)
+
+        // Pan clamping: fits -> zero offset; oversized -> clamped to half overflow
+        let noOverflowPan = ImagePreviewZoomMath.clampPanOffset(
+            CGSize(width: 100, height: -80),
+            scaledImageSize: CGSize(width: 400, height: 300),
+            viewportSize: CGSize(width: 600, height: 500)
+        )
+        #expect(noOverflowPan == .zero)
+
+        let overflowPan = ImagePreviewZoomMath.clampPanOffset(
+            CGSize(width: 500, height: -500),
+            scaledImageSize: CGSize(width: 1000, height: 800),
+            viewportSize: CGSize(width: 600, height: 400)
+        )
+        #expect(overflowPan == CGSize(width: 200, height: -200))
+    }
+
     private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
         let a = min(max(alpha, 0), 1)
         func blend(_ fg: UInt32, _ bg: UInt32) -> UInt32 {

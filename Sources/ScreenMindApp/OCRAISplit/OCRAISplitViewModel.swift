@@ -233,6 +233,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
 
     var onRequestRecaptureOCR: (() -> Void)?
     var onRequestOpenSuperClipboard: (() -> Void)?
+    var onRequestPreviewOriginalImage: ((CapturedImageAsset) -> Void)?
     var onPinnedStateChanged: ((Bool) -> Void)?
     var onInlineSettingsToggled: ((Bool) -> Void)?
     var onRightPaneVisibilityChanged: ((Bool) -> Void)?
