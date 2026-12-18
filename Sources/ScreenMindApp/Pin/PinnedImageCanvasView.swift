@@ -278,7 +278,12 @@ final class PinnedImageCanvasView: NSView {
         }
 
         if event.keyCode == AppKeyCode.escape {
-            if annotationInteractor.isEditingInlineText {
+            if ToolbarPopupMenuHelper.isPresented {
+                ToolbarPopupMenuHelper.dismiss()
+            } else if let editor = inlineEditorState, editor.colorPopoverVisible {
+                editor.colorPopoverVisible = false
+                needsDisplay = true
+            } else if annotationInteractor.isEditingInlineText {
                 annotationInteractor.cancelInlineText(restoringResponder: self)
             } else if isInlineEditing, inlineEditorState?.document.selectedElementID != nil {
                 inlineEditorState?.document.clearSelection()

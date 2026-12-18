@@ -556,7 +556,7 @@ final class SuperClipboardViewModel: ObservableObject {
         guard let bundleID = record.sourceAppBundleID, !bundleID.isEmpty else { return nil }
         if bundleID == AppConstants.bundleIdentifier {
             let iconTheme: AppTheme = settings.syncIconWithTheme ? settings.theme : .appleMonochrome
-            return BrandIcons.appIconImage(for: iconTheme, size: 32)
+            return BrandIcons.appIconImage(for: iconTheme, style: settings.logoStyle, size: 32)
         }
         if let cached = appIconCache[bundleID] {
             return cached

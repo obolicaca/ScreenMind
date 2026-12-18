@@ -78,4 +78,19 @@ public enum FloatingTooltipLayoutMath {
         let frame = CGRect(x: originX, y: originY, width: tooltipSize.width, height: tooltipSize.height)
         return FloatingTooltipPlacement(frame: frame, resolvedEdge: resolvedEdge)
     }
+
+    /// Returns `true` when the pointer is still over (or within `tolerance` pt of) `anchorScreenRect`.
+    /// Prevents orphaned tooltips floating in mid-air after a window collapses, resizes, or slides away.
+    public static func isPointerInsideAnchor(
+        pointerPoint: CGPoint,
+        anchorScreenRect: CGRect,
+        tolerance: CGFloat = 4
+    ) -> Bool {
+        guard !anchorScreenRect.isNull,
+              anchorScreenRect.width > 0,
+              anchorScreenRect.height > 0 else {
+            return false
+        }
+        return anchorScreenRect.insetBy(dx: -tolerance, dy: -tolerance).contains(pointerPoint)
+    }
 }

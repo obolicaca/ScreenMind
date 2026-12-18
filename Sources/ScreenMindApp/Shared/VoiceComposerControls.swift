@@ -172,7 +172,7 @@ struct VoiceErrorNoticeView: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 10.6, weight: .semibold))
-                .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                .foregroundStyle(palette.accentInkColor)
 
                 Button {
                     session.clearError()

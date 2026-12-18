@@ -81,7 +81,7 @@ struct ModuleStubSheetView: View {
             HStack(spacing: 8) {
                 Image(systemName: "square.stack.3d.up")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                    .foregroundStyle(palette.accentInkColor)
                 Text(title)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Color(hex: palette.textPrimaryHex))

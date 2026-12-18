@@ -258,6 +258,27 @@ struct VoiceInputTests {
         try? await Task.sleep(for: .milliseconds(40))
         #expect(session.state == .idle)
     }
+
+    @Test("VoiceTranscriptionConfig.resolve skips Keychain for offline Apple Speech and reads only for OpenAI Whisper")
+    func voiceConfigSkipsKeychainForOfflineAppleSpeech() throws {
+        let testService = "com.screenmind.test.voice.\(UUID().uuidString)"
+        let keychain = KeychainStore(service: testService)
+        let key = SecretKey.aiProviderAPIKey(providerID: "openAICompatible")
+        try keychain.save("sk-voice-test-secret", for: key)
+        defer { try? keychain.delete(for: key) }
+
+        var settings = AppSettings()
+        settings.defaultAIProviderID = "openAICompatible"
+        settings.voiceWhisperReuseAIProvider = true
+
+        settings.voiceInputEngine = .appleSpeech
+        let offlineConfig = VoiceTranscriptionConfig.resolve(settings: settings, keychain: keychain)
+        #expect(offlineConfig.whisperAPIKey == nil)
+
+        settings.voiceInputEngine = .openAIWhisper
+        let cloudConfig = VoiceTranscriptionConfig.resolve(settings: settings, keychain: keychain)
+        #expect(cloudConfig.whisperAPIKey == "sk-voice-test-secret")
+    }
 }
 
 private final class ObjCCallbackHolder: @unchecked Sendable {

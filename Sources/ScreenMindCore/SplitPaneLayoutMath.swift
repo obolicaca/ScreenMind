@@ -120,6 +120,37 @@ public enum SplitPaneLayoutMath: Sendable {
         return "简体中文"
     }
 
+    /// Returns a localized display name for canonical translation language tags
+    /// (`"自动检测"`, `"简体中文"`, `"繁體中文"`, `"English"`, `"日本語"`, `"한국어"`).
+    public static func localizedTranslationLanguageName(
+        _ canonical: String,
+        language: AppLanguage,
+        compact: Bool = false
+    ) -> String {
+        switch canonical {
+        case "自动检测":
+            return compact
+                ? L10n.text("自动检测", "Auto", language: language)
+                : L10n.text("自动检测", "Auto-detect", language: language)
+        case "简体中文":
+            return compact
+                ? L10n.text("简体中文", "Chinese", language: language)
+                : L10n.text("简体中文", "Simplified Chinese", language: language)
+        case "繁體中文":
+            return compact
+                ? L10n.text("繁體中文", "Trad. ZH", language: language)
+                : L10n.text("繁體中文", "Traditional Chinese", language: language)
+        case "English":
+            return "English"
+        case "日本語":
+            return L10n.text("日本語", "Japanese", language: language)
+        case "한국어":
+            return L10n.text("한국어", "Korean", language: language)
+        default:
+            return canonical
+        }
+    }
+
     /// Finds all case-insensitive substring match ranges in UTF-16 coordinates (for `NSTextView` highlighting).
     public static func findMatchNSRanges(in text: String, query: String) -> [NSRange] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)

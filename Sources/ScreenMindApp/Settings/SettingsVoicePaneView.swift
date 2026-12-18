@@ -153,7 +153,7 @@ struct SettingsVoicePaneView: View {
                 HStack(spacing: 6) {
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(active ? Color(hex: palette.accentPrimaryHex) : palette.textSecondaryColor)
+                        .foregroundStyle(active ? palette.accentInkColor : palette.textSecondaryColor)
                     Text(title)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
@@ -161,12 +161,12 @@ struct SettingsVoicePaneView: View {
                     if active {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 13))
-                            .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                            .foregroundStyle(palette.accentInkColor)
                     }
                 }
                 Text(badge)
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(active ? palette.accentPrimaryColor : palette.textSecondaryColor)
+                    .foregroundStyle(active ? palette.accentInkColor : palette.textSecondaryColor)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(active ? palette.accentSoftColor : palette.controlFillColor)
@@ -441,7 +441,7 @@ struct SettingsVoicePaneView: View {
                     Spacer(minLength: 8)
                     HStack(spacing: 6) {
                         let voicePlaceholder = hasStoredVoiceAPIKey
-                            ? L10n.text("已存钥匙串（留空不变）", "Saved (blank to keep)", language: lang)
+                            ? L10n.text("已存（留空不变）", "Saved (optional)", language: lang)
                             : "sk-..."
                         Group {
                             if showVoiceAPIKey {
@@ -453,7 +453,7 @@ struct SettingsVoicePaneView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(palette.textPrimaryColor)
-                        .frame(width: hasStoredVoiceAPIKey ? 124 : 150)
+                        .frame(width: hasStoredVoiceAPIKey ? 148 : 164)
 
                         SettingsSecondaryButton(palette: palette, action: {
                             toggleRevealVoiceAPIKey()

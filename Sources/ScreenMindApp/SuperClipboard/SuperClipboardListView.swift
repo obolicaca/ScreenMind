@@ -104,7 +104,7 @@ struct SuperClipboardListView: View {
                         hasMultiSelected
                             ? palette.accentForegroundColor
                             : (viewModel.isMultiSelectMode
-                                ? palette.accentPrimaryColor
+                                ? palette.accentInkColor
                                 : palette.textPrimaryColor)
                     )
                     .padding(.horizontal, 9)
@@ -424,7 +424,7 @@ struct SuperClipboardListView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(
                             viewModel.allVisibleSelected
-                                ? palette.accentPrimaryColor
+                                ? palette.accentInkColor
                                 : palette.textSecondaryColor
                         )
                     Text(viewModel.allVisibleSelected ? t("取消全选", "Deselect") : t("全选", "Select All"))

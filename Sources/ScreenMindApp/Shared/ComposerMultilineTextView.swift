@@ -306,7 +306,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         textView.baseTextColor = NSColor(Color(hex: palette.textPrimaryHex))
         textView.font = textView.baseFont
         textView.textColor = textView.baseTextColor
-        textView.insertionPointColor = NSColor(Color(hex: palette.accentPrimaryHex))
+        textView.insertionPointColor = NSColor(hex: palette.accentInkHex)
         textView.typingAttributes = textView.defaultTypingAttributes()
         textView.onSubmitAction = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onSubmit()
@@ -340,7 +340,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
             context.coordinator.lastFontSize != fontSize
         textView.baseFont = NSFont.systemFont(ofSize: fontSize)
         textView.baseTextColor = nextTextColor
-        textView.insertionPointColor = NSColor(hex: palette.accentPrimaryHex)
+        textView.insertionPointColor = NSColor(hex: palette.accentInkHex)
         textView.typingAttributes = textView.defaultTypingAttributes()
         // Never mutate textStorage while CJK IME has marked text, and only re-style when theme/font actually changed.
         if appearanceChanged, !textView.hasMarkedText(), let storage = textView.textStorage, storage.length > 0 {

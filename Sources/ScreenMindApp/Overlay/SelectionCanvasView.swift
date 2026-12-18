@@ -138,6 +138,54 @@ final class SelectionCanvasView: NSView {
         }
     }
 
+    func refreshCursorAtCurrentMouse() {
+        let globalMouse = NSEvent.mouseLocation
+        guard snapshot.appKitFrame.contains(globalMouse) else { return }
+        let localAppKit = CGPoint(
+            x: globalMouse.x - snapshot.appKitFrame.minX,
+            y: globalMouse.y - snapshot.appKitFrame.minY
+        )
+        let flippedLocal = CGPoint(x: localAppKit.x, y: bounds.height - localAppKit.y)
+        currentMousePoint = flippedLocal
+
+        if case .colorPickerOnly = mode {
+            updateMagnifier(at: flippedLocal)
+            needsDisplay = true
+        } else if phase == .selecting {
+            hoveredWindow = WindowHitDetector.hitTest(
+                globalPoint: globalMouse,
+                windowsFrontToBack: snapshot.windows,
+                displayFrame: snapshot.appKitFrame
+            )
+            if let win = hoveredWindow {
+                let winLocalAppKit = CoordinateMapper.globalToDisplayLocal(win.appKitFrame, displayAppKitFrame: snapshot.appKitFrame)
+                hoveredWindowFlippedRect = appKitLocalToFlipped(winLocalAppKit)
+            } else {
+                hoveredWindowFlippedRect = nil
+            }
+            updateMagnifier(at: flippedLocal)
+            needsDisplay = true
+        }
+    }
+
+    func handleEscapeKey() {
+        if ToolbarPopupMenuHelper.isPresented {
+            ToolbarPopupMenuHelper.dismiss()
+        } else if editorState.colorPopoverVisible {
+            editorState.colorPopoverVisible = false
+            needsDisplay = true
+        } else if annotationInteractor.isEditingInlineText {
+            annotationInteractor.cancelInlineText(restoringResponder: self)
+        } else if editorState.document.selectedElementID != nil {
+            editorState.document.clearSelection()
+            needsDisplay = true
+        } else if editorState.activeTool != nil {
+            editorState.deactivateTool()
+        } else {
+            delegate?.canvasDidRequestCancel()
+        }
+    }
+
     func renderFinalCapturedAsset() -> CapturedImageAsset? {
         annotationInteractor.commitInlineTextIfNeeded(restoringResponder: self)
         guard phase == .selected, selectionRect.width >= 2, selectionRect.height >= 2,
@@ -560,16 +608,7 @@ final class SelectionCanvasView: NSView {
 
         switch event.keyCode {
         case AppKeyCode.escape:
-            if annotationInteractor.isEditingInlineText {
-                annotationInteractor.cancelInlineText(restoringResponder: self)
-            } else if editorState.document.selectedElementID != nil {
-                editorState.document.clearSelection()
-                needsDisplay = true
-            } else if editorState.activeTool != nil {
-                editorState.deactivateTool()
-            } else {
-                delegate?.canvasDidRequestCancel()
-            }
+            handleEscapeKey()
             return
 
         case AppKeyCode.tab:

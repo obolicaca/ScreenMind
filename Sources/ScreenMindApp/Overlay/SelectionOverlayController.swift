@@ -20,6 +20,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
     private var settings: AppSettings = AppSettings()
     private var onComplete: ((CaptureCompletionAction) -> Void)?
     private var isActive: Bool = false
+    private var keyMonitor: Any?
 
     func present(
         snapshots: [DisplaySnapshot],
@@ -79,16 +80,71 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         }()
 
         NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         if let id = targetDisplayID, let panel = panels[id], let canvas = canvases[id] {
             panel.makeKeyAndOrderFront(nil)
             panel.makeFirstResponder(canvas)
             canvas.notifyInitialSelectionIfNeeded()
+            canvas.refreshCursorAtCurrentMouse()
+            DispatchQueue.main.async { [weak self, weak panel, weak canvas] in
+                guard let self, self.isActive, let panel, let canvas else { return }
+                if !panel.isKeyWindow {
+                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.activate()
+                    panel.makeKeyAndOrderFront(nil)
+                    panel.makeFirstResponder(canvas)
+                }
+            }
+        }
+        installKeyboardMonitor()
+    }
+
+    private func installKeyboardMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isActive else { return event }
+            if let textView = NSApp.keyWindow?.firstResponder as? NSTextView, textView.hasMarkedText() {
+                return event
+            }
+            if event.keyCode == AppKeyCode.escape {
+                // 1. Dismiss any open custom toolbar dropdown (Font / Font Size / Save Mode) first so
+                //    active inline text or the active selection is never disrupted.
+                if ToolbarPopupMenuHelper.isPresented {
+                    ToolbarPopupMenuHelper.dismiss()
+                    return nil
+                }
+                // 2. If the toolbar Color Palette popover is open, dismiss ONLY the popover so active
+                //    inline text or the selected annotation tool is never lost.
+                if let editor = self.editorState, editor.colorPopoverVisible {
+                    editor.colorPopoverVisible = false
+                    return nil
+                }
+                // 2. Never steal Escape from modal panels (NSSavePanel / NSColorPanel / other popovers).
+                if let keyWindow = NSApp.keyWindow {
+                    let isOverlayWindow = self.panels.values.contains(where: { $0 === keyWindow })
+                        || keyWindow === self.toolbarPanel
+                    if !isOverlayWindow {
+                        return event
+                    }
+                }
+                if let canvas = self.activeCanvas ?? self.canvases.values.first {
+                    canvas.handleEscapeKey()
+                } else {
+                    self.finish(with: .cancelled)
+                }
+                return nil
+            }
+            return event
         }
     }
 
     func dismiss() {
         isActive = false
         onComplete = nil
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
         cancellables.removeAll()
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         ToolbarPopupMenuHelper.dismiss()

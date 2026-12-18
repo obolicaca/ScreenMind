@@ -117,14 +117,14 @@ struct SettingsSearchPaneView: View {
                     Spacer(minLength: 8)
                     SecureField(
                         hasStoredSearchKey
-                            ? L10n.text("已存钥匙串（留空不变）", "Saved (blank to keep)", language: lang)
+                            ? L10n.text("已存（留空不变）", "Saved (optional)", language: lang)
                             : L10n.text("可选（SearXNG / MCP 无需）", "Optional (SearXNG/MCP)", language: lang),
                         text: $searchKeyInput
                     )
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(palette.textPrimaryColor)
-                    .frame(width: hasStoredSearchKey ? 154 : 184)
+                    .frame(width: hasStoredSearchKey ? 158 : 192)
 
                     if hasStoredSearchKey {
                         ThemedToolbarIconButton(

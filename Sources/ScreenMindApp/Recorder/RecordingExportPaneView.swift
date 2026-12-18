@@ -91,7 +91,7 @@ struct RecordingExportPaneView: View {
             // Group 2: OCR Frame / Split / Open Folder / Trash Popover
             toolbarIconButton(
                 icon: "text.viewfinder",
-                tooltip: L10n.text("提取当前帧 OCR（跳转第 1 页）", "OCR Current Frame", language: lang)
+                tooltip: L10n.text("提取当前帧 OCR（打开双栏识别）", "OCR Current Frame", language: lang)
             ) {
                 viewModel.ocrCurrentFrame()
             }
@@ -498,7 +498,7 @@ struct RecordingExportPaneView: View {
     private func capturedEffectStatusPill(title: String, isOn: Bool, tooltip: String) -> some View {
         Text(title)
             .font(.system(size: 11.2, weight: isOn ? .semibold : .medium))
-            .foregroundStyle(isOn ? palette.accentPrimaryColor : palette.textSecondaryColor)
+            .foregroundStyle(isOn ? palette.accentInkColor : palette.textSecondaryColor)
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background(isOn ? palette.accentSoftColor : palette.controlFillColor)

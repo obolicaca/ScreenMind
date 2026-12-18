@@ -3,7 +3,7 @@ import QuartzCore
 import ScreenMindCore
 import SwiftUI
 
-/// Theme-adaptive visual tokens for `SlimThemedScroller` across all 5 built-in themes
+/// Theme-adaptive visual tokens for `SlimThemedScroller` across all 6 built-in themes
 /// and both dark/light reading surface polarities.
 struct SlimScrollbarStyle: Equatable {
     let restColor: NSColor
@@ -49,6 +49,13 @@ struct SlimScrollbarStyle: Equatable {
                 hoverColor: NSColor(hex: 0x0A84FF, alpha: 0.56),
                 appearanceName: .aqua
             )
+        } else if palette.accentPrimaryHex == 0xF28BB0 {
+            // Sakura Mist Frosted Pink: whisper blush-rose capsule -> tender sakura pink hover
+            return SlimScrollbarStyle(
+                restColor: NSColor(hex: 0xDB7098, alpha: 0.28),
+                hoverColor: NSColor(hex: 0xE9749E, alpha: 0.72),
+                appearanceName: .aqua
+            )
         } else {
             // Apple Monochrome & neutral light reading sheet
             return SlimScrollbarStyle(
@@ -63,7 +70,7 @@ struct SlimScrollbarStyle: Equatable {
 /// Single-bar (`7pt` rest / `8.5pt` hover) native AppKit `NSScroller` rendered via a dedicated
 /// `CALayer` capsule that suppresses AppKit's internal `NSRegularLegacyScrollerImp` /
 /// `NSOverlayScrollerImp` ghost sublayers so there is strictly ONE clean, theme-adapted pill
-/// with zero duplicate bars and zero opaque track gutter across all 5 themes.
+/// with zero duplicate bars and zero opaque track gutter across all 6 themes.
 @MainActor
 final class SlimThemedScroller: NSScroller {
     var style: SlimScrollbarStyle = SlimScrollbarStyle.resolve(

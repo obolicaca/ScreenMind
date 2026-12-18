@@ -1,5 +1,6 @@
 import Foundation
 import ScreenMindCore
+import Security
 import Testing
 
 @Suite("ScreenMindCore Extensions & Settings")
@@ -361,10 +362,10 @@ struct ScreenMindCoreTests {
         )
     }
 
-    @Test("Five built-in themes expose exact raw values, glass/polarity flags, and bilingual L10n strings")
-    func fiveBuiltInThemesAndLocalization() {
-        #expect(AppTheme.allCases == [.appleMonochrome, .citrusFrost, .liquidCrystal, .mistFrosted, .obsidianSmoked])
-        #expect(AppTheme.allCases.count == 5)
+    @Test("Six built-in themes expose exact raw values, glass/polarity flags, and bilingual L10n strings")
+    func sixBuiltInThemesAndLocalization() {
+        #expect(AppTheme.allCases == [.appleMonochrome, .citrusFrost, .liquidCrystal, .mistFrosted, .obsidianSmoked, .sakuraMist])
+        #expect(AppTheme.allCases.count == 6)
 
         // Classic solid vs Liquid Glass & Frosted classification
         #expect(AppTheme.appleMonochrome.isGlass == false)
@@ -383,6 +384,10 @@ struct ScreenMindCoreTests {
         #expect(AppTheme.obsidianSmoked.isGlass == true)
         #expect(AppTheme.obsidianSmoked.isDarkSurface == true)
         #expect(AppTheme.obsidianSmoked.supportsReadingSurfaceToggle == false)
+
+        #expect(AppTheme.sakuraMist.isGlass == true)
+        #expect(AppTheme.sakuraMist.isDarkSurface == false)
+        #expect(AppTheme.sakuraMist.supportsReadingSurfaceToggle == false)
 
         for theme in AppTheme.allCases {
             #expect(!theme.localizedDisplayName(for: .zhHans).isEmpty)
@@ -441,16 +446,17 @@ struct ScreenMindCoreTests {
         }
     }
 
-    @Test("AppSettings persists all 5 themes and Liquid Crystal reading mode while staying compatible with legacy JSON")
-    func fiveThemesSettingsPersistenceAndLegacyDecode() throws {
-        // Legacy JSON missing `liquidCrystalReadingMode` defaults cleanly to `.pureGlass`
+    @Test("AppSettings persists all 6 themes and Liquid Crystal reading mode while staying compatible with legacy JSON")
+    func sixThemesSettingsPersistenceAndLegacyDecode() throws {
+        // Legacy JSON missing `liquidCrystalReadingMode` and `logoStyle` defaults cleanly
         let legacyJSON = Data("{\"theme\":\"apple_monochrome\"}".utf8)
         let decodedLegacy = try JSONDecoder().decode(AppSettings.self, from: legacyJSON)
         #expect(decodedLegacy.theme == .appleMonochrome)
         #expect(decodedLegacy.liquidCrystalReadingMode == .pureGlass)
+        #expect(decodedLegacy.logoStyle == .sFlowFlame)
         #expect(decodedLegacy.resolvedPalette == AppTheme.appleMonochrome.palette)
 
-        // Round-trip all 5 themes & reading modes
+        // Round-trip all 6 themes & reading modes
         for theme in AppTheme.allCases {
             for mode in GlassReadingSurfaceMode.allCases {
                 var settings = AppSettings()
@@ -463,6 +469,29 @@ struct ScreenMindCoreTests {
                 #expect(decoded.resolvedPalette == theme.palette(readingMode: mode))
             }
         }
+    }
+
+    @Test("AppLogoStyle exposes S-Flow Flame and Capture Flame with bilingual labels and lossless persistence")
+    @MainActor
+    func appLogoStylePersistenceAndLocalization() throws {
+        #expect(AppLogoStyle.allCases == [.sFlowFlame, .captureFlame])
+        for style in AppLogoStyle.allCases {
+            #expect(!style.localizedTitle(for: .zhHans).isEmpty)
+            #expect(!style.localizedTitle(for: .en).isEmpty)
+            #expect(style.localizedTitle(for: .zhHans) != style.localizedTitle(for: .en))
+            #expect(style.localizedSubtitle(for: .zhHans) != style.localizedSubtitle(for: .en))
+        }
+
+        let suiteName = "com.screenmind.tests.logo.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(userDefaults: defaults, storageKey: "settings.logo.test")
+        #expect(store.settings.logoStyle == .sFlowFlame)
+        store.settings.logoStyle = .captureFlame
+
+        let reloaded = SettingsStore(userDefaults: defaults, storageKey: "settings.logo.test")
+        #expect(reloaded.settings.logoStyle == .captureFlame)
     }
 
     @Test("SplitPaneLayoutMath.normalizedTranslationSource normalizes legacy, empty, and localized source strings")
@@ -480,8 +509,8 @@ struct ScreenMindCoreTests {
         #expect(SplitPaneLayoutMath.normalizedTranslationSource("中文") == "简体中文")
     }
 
-    @Test("All 5 themes enforce dark tooltip AAA contrast, danger token, accent polarity, and obsidian smoked gray read surface")
-    func fiveThemesSemanticTokensAndPolarityInvariants() {
+    @Test("All 6 themes enforce dark tooltip AAA contrast, danger token, accent polarity, and Sakura Mist / Obsidian invariants")
+    func sixThemesSemanticTokensAndPolarityInvariants() {
         let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
             ($0.rawValue, $0.palette(readingMode: .pureGlass))
         } + [("liquid_crystal_ivory", AppTheme.liquidCrystal.palette(readingMode: .ivoryCard))]
@@ -501,10 +530,27 @@ struct ScreenMindCoreTests {
             #expect(palette.isAccentForegroundDark == (fgLuminance < 0.35), "Accent foreground polarity mismatch for \(label)")
         }
 
-        // Liquid Crystal uses dark ink on icy mint accent; classic/mist/obsidian use light ink on accent
+        // Liquid Crystal & Sakura Mist use dark ink on bright/pastel accent; classic & mist use light ink on accent
         #expect(AppTheme.liquidCrystal.palette.isAccentForegroundDark == true)
+        #expect(AppTheme.sakuraMist.palette.isAccentForegroundDark == true)
         #expect(AppTheme.appleMonochrome.palette.isAccentForegroundDark == false)
         #expect(AppTheme.citrusFrost.palette.isAccentForegroundDark == false)
+        #expect(AppTheme.mistFrosted.palette.isAccentForegroundDark == false)
+
+        // Sakura Mist frosted blush optics & high-contrast accentInk guard (prevents faint pink-on-light text)
+        let sakura = AppTheme.sakuraMist.palette
+        #expect(sakura.isGlass == true)
+        #expect(sakura.isDarkSurface == false)
+        #expect(sakura.isReadSurfaceDark == false)
+        #expect(sakura.windowTintAlpha <= 0.50)
+        #expect(sakura.paneAltTintAlpha <= 0.25)
+        #expect(sakura.accentPrimaryHex == 0xF28BB0)
+        #expect(sakura.accentForegroundHex == 0x3D1627)
+        #expect(sakura.accentInkHex == 0xB83264)
+        #expect(sakura.readAccentHex == 0xB83264)
+        #expect(Self.contrastRatio(sakura.accentForegroundHex, sakura.accentPrimaryHex) >= 6.5)
+        #expect(Self.contrastRatio(sakura.accentInkHex, sakura.bgWindowHex) >= 4.5)
+        #expect(Self.contrastRatio(sakura.accentInkHex, sakura.cardSurfaceHex) >= 5.0)
 
         // Obsidian Smoked uses dark gray smoked frosted read surface (never pure pitch black)
         let obsidian = AppTheme.obsidianSmoked.palette
@@ -513,7 +559,7 @@ struct ScreenMindCoreTests {
         #expect(obsidian.surfaceReadHex != 0x000000)
     }
 
-    @Test("Reading-surface accent and semantic status tokens satisfy WCAG AA (>= 4.5:1) across all 5 themes including Liquid Crystal ivoryCard")
+    @Test("Reading-surface accent and semantic status tokens satisfy WCAG AA (>= 4.5:1) across all 6 themes including Liquid Crystal ivoryCard")
     func readingSurfaceStatusAndAccentTokensMeetWCAGAA() {
         let palettes: [(String, ThemePalette)] = AppTheme.allCases.map {
             ($0.rawValue, $0.palette(readingMode: .pureGlass))
@@ -570,15 +616,18 @@ struct ScreenMindCoreTests {
 
         #expect(store.readCachedOnly(for: key) == nil)
         #expect(store.hasSecret(for: key) == false)
+        #expect(store.canReadSilently(for: key) == true)
 
         try store.save("sk-first-value", for: key)
         #expect(store.readCachedOnly(for: key) == "sk-first-value")
         #expect(store.hasSecret(for: key) == true)
+        #expect(store.canReadSilently(for: key) == true)
 
-        // Clear RAM cache and verify metadata-only hasSecret still sees the persisted item without priming plaintext cache
+        // Clear RAM cache and verify metadata-only hasSecret & canReadSilently still recognize v2 item without priming plaintext cache
         store.clearSessionCache()
         #expect(store.readCachedOnly(for: key) == nil)
         #expect(store.hasSecret(for: key) == true)
+        #expect(store.canReadSilently(for: key) == true)
         #expect(store.readCachedOnly(for: key) == nil)
 
         // Reading primes the RAM cache
@@ -598,6 +647,36 @@ struct ScreenMindCoreTests {
         #expect(try store.read(for: key) == nil)
     }
 
+    @Test("KeychainStore.canReadSilently returns false for legacy items missing the v2 signing marker")
+    func keychainStoreDetectsLegacyUnmigratedItemWithoutPrompting() throws {
+        let testService = "com.screenmind.tests.legacy.\(UUID().uuidString)"
+        let store = KeychainStore(service: testService)
+        let key = SecretKey.aiProviderAPIKey(providerID: "openAICompatible")
+        defer {
+            try? store.delete(for: key)
+            store.clearSessionCache()
+        }
+
+        // Insert a legacy item without kSecAttrComment (simulating pre-certificate Dec 16 item)
+        let addQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: testService,
+            kSecAttrAccount as String: key.accountName,
+            kSecValueData as String: Data("sk-legacy-value".utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock
+        ]
+        #expect(SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess)
+
+        #expect(store.hasSecret(for: key) == true)
+        #expect(store.canReadSilently(for: key) == false)
+        #expect(store.readCachedOnly(for: key) == nil)
+
+        // Saving via KeychainStore upgrades the item to v2 so silent reads are permitted afterwards
+        try store.save("sk-legacy-value", for: key)
+        store.clearSessionCache()
+        #expect(store.canReadSilently(for: key) == true)
+    }
+
     @Test("HotKeyManager.teardown() is idempotent and safely clears registrations on MainActor")
     @MainActor
     func hotKeyManagerTeardownIdempotency() {
@@ -605,6 +684,84 @@ struct ScreenMindCoreTests {
         manager.teardown()
         manager.unregisterAll()
         manager.teardown()
+    }
+
+    @Test("Translation language names localize cleanly across ZH/EN and ExportDestinationManager formats CJK-ASCII spacing")
+    @MainActor
+    func translationLanguageNamesAndExportPanelSpacing() {
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("自动检测", language: .en) == "Auto-detect")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("自动检测", language: .en, compact: true) == "Auto")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("简体中文", language: .en) == "Simplified Chinese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("简体中文", language: .en, compact: true) == "Chinese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("繁體中文", language: .en) == "Traditional Chinese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("日本語", language: .en) == "Japanese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("한국어", language: .en) == "Korean")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("简体中文", language: .zhHans) == "简体中文")
+
+        #expect(ExportDestinationManager.localizedSavePanelTitle(for: .recording, language: .zhHans) == "选择录屏与 GIF 保存位置")
+        #expect(ExportDestinationManager.localizedDefaultFolderTitle(for: .recording, language: .zhHans) == "自定义录屏与 GIF 默认保存路径")
+        #expect(ExportDestinationManager.localizedSavePanelTitle(for: .screenshot, language: .zhHans) == "选择截图保存位置")
+        #expect(ExportDestinationManager.localizedSavePanelTitle(for: .recording, language: .en) == "Choose Save Location for Recordings & GIF")
+    }
+
+    @Test("Dark glass accentInkHex achieves WCAG AA >= 4.5:1 contrast over accentSoftColor badges")
+    func darkGlassAccentInkContrastOnAccentSoftBadges() {
+        for theme in [AppTheme.liquidCrystal, AppTheme.obsidianSmoked] {
+            let palette = theme.palette
+            #expect(palette.accentInkHex == 0xBAE6FD)
+            let cardOverWindow = Self.alphaComposite(
+                foreground: palette.cardSurfaceHex,
+                alpha: palette.cardSurfaceAlpha,
+                over: palette.bgWindowHex
+            )
+            let badgeBg = Self.alphaComposite(
+                foreground: palette.accentSoftHex,
+                alpha: palette.accentSoftAlpha,
+                over: cardOverWindow
+            )
+            let ratio = Self.contrastRatio(palette.accentInkHex, badgeBg)
+            #expect(ratio >= 4.5, "accentInkHex contrast on accentSoft badge too low for \(theme.rawValue): \(ratio)")
+        }
+    }
+
+    @Test("FloatingTooltipLayoutMath.isPointerInsideAnchor rejects orphaned anchors after window collapse")
+    func floatingTooltipPointerGuardRejectsOrphanedAnchors() {
+        let collapsedButton = CGRect(x: 890, y: 258, width: 26, height: 26)
+        // Inside button & within 4pt border tolerance
+        #expect(FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 903, y: 271), anchorScreenRect: collapsedButton))
+        #expect(FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 887, y: 271), anchorScreenRect: collapsedButton))
+        // Pointer left behind at old 960pt expanded position (x=1383) after collapsing to 480pt
+        #expect(!FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 1383, y: 271), anchorScreenRect: collapsedButton))
+        // Degenerate / null anchor rects
+        #expect(!FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 0, y: 0), anchorScreenRect: .zero))
+        #expect(!FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 0, y: 0), anchorScreenRect: .null))
+    }
+
+    @Test("Light-theme statusSuccessHex and statusWarningHex achieve WCAG AA >= 4.5:1 over cards and control fills")
+    func lightThemeStatusColorsMeetWCAGAA() {
+        let lightThemes: [AppTheme] = [.appleMonochrome, .citrusFrost, .mistFrosted, .sakuraMist]
+        for theme in lightThemes {
+            let palette = theme.palette
+            let cardBg = Self.alphaComposite(
+                foreground: palette.cardSurfaceHex,
+                alpha: palette.cardSurfaceAlpha,
+                over: palette.bgWindowHex
+            )
+            let controlBg = Self.alphaComposite(
+                foreground: palette.controlFillHex,
+                alpha: palette.controlFillAlpha,
+                over: palette.bgWindowHex
+            )
+            let successOnCard = Self.contrastRatio(palette.statusSuccessHex, cardBg)
+            let successOnControl = Self.contrastRatio(palette.statusSuccessHex, controlBg)
+            let warningOnCard = Self.contrastRatio(palette.statusWarningHex, cardBg)
+            let warningOnControl = Self.contrastRatio(palette.statusWarningHex, controlBg)
+
+            #expect(successOnCard >= 4.5, "statusSuccessHex on card too low for \(theme.rawValue): \(successOnCard)")
+            #expect(successOnControl >= 4.5, "statusSuccessHex on controlFill too low for \(theme.rawValue): \(successOnControl)")
+            #expect(warningOnCard >= 4.5, "statusWarningHex on card too low for \(theme.rawValue): \(warningOnCard)")
+            #expect(warningOnControl >= 4.5, "statusWarningHex on controlFill too low for \(theme.rawValue): \(warningOnControl)")
+        }
     }
 
     private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {

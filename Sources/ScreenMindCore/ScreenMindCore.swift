@@ -49,12 +49,42 @@ public enum GlassReadingSurfaceMode: String, CaseIterable, Codable, Sendable, Id
     }
 }
 
+public enum AppLogoStyle: String, CaseIterable, Codable, Sendable, Identifiable {
+    case sFlowFlame = "s_flow_flame"
+    case captureFlame = "capture_flame"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        localizedTitle(for: .zhHans)
+    }
+
+    public func localizedTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .sFlowFlame:
+            L10n.text("灵流 S 焰", "S-Flow Flame", language: language)
+        case .captureFlame:
+            L10n.text("取景灵焰", "Capture Flame", language: language)
+        }
+    }
+
+    public func localizedSubtitle(for language: AppLanguage) -> String {
+        switch self {
+        case .sFlowFlame:
+            L10n.text("焰心 S 光丝 · 菜单栏镂空 S 焰", "Tapered S-wisp · S-cutout bar icon", language: language)
+        case .captureFlame:
+            L10n.text("对角取景灵焰 · 菜单栏纯净火焰", "Framed flame · Pure flame bar icon", language: language)
+        }
+    }
+}
+
 public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     case appleMonochrome = "apple_monochrome"
     case citrusFrost = "citrus_frost"
     case liquidCrystal = "liquid_crystal"
     case mistFrosted = "mist_frosted"
     case obsidianSmoked = "obsidian_smoked"
+    case sakuraMist = "sakura_mist"
 
     public var id: String { rawValue }
 
@@ -62,14 +92,14 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .appleMonochrome, .citrusFrost:
             false
-        case .liquidCrystal, .mistFrosted, .obsidianSmoked:
+        case .liquidCrystal, .mistFrosted, .obsidianSmoked, .sakuraMist:
             true
         }
     }
 
     public var isDarkSurface: Bool {
         switch self {
-        case .appleMonochrome, .citrusFrost, .mistFrosted:
+        case .appleMonochrome, .citrusFrost, .mistFrosted, .sakuraMist:
             false
         case .liquidCrystal, .obsidianSmoked:
             true
@@ -91,6 +121,7 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
         case .liquidCrystal: L10n.text("液态冰晶玻璃", "Liquid Crystal", language: language)
         case .mistFrosted: L10n.text("云雾亮玻璃", "Mist Frosted", language: language)
         case .obsidianSmoked: L10n.text("深邃烟熏玻璃", "Obsidian Smoked", language: language)
+        case .sakuraMist: L10n.text("樱雾粉玻璃", "Sakura Mist", language: language)
         }
     }
 
@@ -100,10 +131,12 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public func localizedIconDisplayName(for language: AppLanguage) -> String {
         switch self {
-        case .appleMonochrome: L10n.text("叠层折角（G1）", "Layered Fold (G1)", language: language)
-        case .citrusFrost: L10n.text("柑橘双折（S3）", "Citrus Fold (S3)", language: language)
-        case .liquidCrystal, .mistFrosted, .obsidianSmoked:
-            L10n.text("冰晶折角（G2）", "Ice Crystal (G2)", language: language)
+        case .appleMonochrome: L10n.text("墨炭灵流焰", "Graphite S-Flame", language: language)
+        case .citrusFrost: L10n.text("柑橘灵流焰", "Citrus S-Flame", language: language)
+        case .liquidCrystal: L10n.text("冰晶灵流焰", "Crystal S-Flame", language: language)
+        case .mistFrosted: L10n.text("云雾灵流焰", "Glacier S-Flame", language: language)
+        case .obsidianSmoked: L10n.text("曜石灵流焰", "Obsidian S-Flame", language: language)
+        case .sakuraMist: L10n.text("樱雾灵流焰", "Sakura S-Flame", language: language)
         }
     }
 
@@ -117,21 +150,25 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
             L10n.text("毛玻璃", "Frosted", language: language)
         case .obsidianSmoked:
             L10n.text("暗玻璃", "Smoked", language: language)
+        case .sakuraMist:
+            L10n.text("粉玻璃", "Sakura", language: language)
         }
     }
 
     public func localizedCardSubtitle(for language: AppLanguage) -> String {
         switch self {
         case .appleMonochrome:
-            L10n.text("无彩画廊风 · 图标 G1", "Gallery Mono · Icon G1", language: language)
+            L10n.text("无彩画廊风 · 墨炭灵焰", "Gallery Mono · Graphite", language: language)
         case .citrusFrost:
-            L10n.text("浅杏活力橙 · 图标 S3", "Warm Citrus · Icon S3", language: language)
+            L10n.text("浅杏活力橙 · 柑橘灵焰", "Warm Citrus · Flame", language: language)
         case .liquidCrystal:
-            L10n.text("烟雾折射亮边 · 图标 G2", "Refractive Rim · Icon G2", language: language)
+            L10n.text("烟雾折射亮边 · 冰晶灵焰", "Refractive Rim · Crystal", language: language)
         case .mistFrosted:
             L10n.text("瓷雾亮底 · 冰川蓝", "Porcelain Mist · Blue", language: language)
         case .obsidianSmoked:
             L10n.text("曜石暗透 · 夜间护眼", "Smoked Dark · Night", language: language)
+        case .sakuraMist:
+            L10n.text("清透淡樱 · 亮面毛玻璃", "Airy Sakura · Frosted", language: language)
         }
     }
 
@@ -151,6 +188,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
             L10n.text("清透瓷雾亮面毛玻璃，保留柔和桌面环境光透出感。", "Airy porcelain light frosted glass with crisp cool ink contrast.", language: language)
         case .obsidianSmoked:
             L10n.text("深空曜石暗透毛玻璃与冰蓝强调色，适配深色壁纸与夜间办公。", "Deep obsidian smoked glass with aurora sky accents for dark setups.", language: language)
+        case .sakuraMist:
+            L10n.text("清透明亮的淡樱粉毛玻璃，保留轻盈桌面环境光透出与高对比柔白阅读体验。", "Airy luminous sakura-pink frosted glass with bright translucent depth and crisp readability.", language: language)
         }
     }
 
@@ -171,7 +210,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 accentSoftHex: 0xEBEBEF,
                 selectionStrokeHex: 0x1D1D1F,
                 statusDangerHex: 0xDC2626,
-                statusSuccessHex: 0x248A3D,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
                 isGlass: false,
                 isDarkSurface: false,
                 isReadSurfaceDark: false,
@@ -229,7 +269,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 accentSoftHex: 0xFDECE2,
                 selectionStrokeHex: 0xEA580C,
                 statusDangerHex: 0xDC2626,
-                statusSuccessHex: 0x248A3D,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
                 isGlass: false,
                 isDarkSurface: false,
                 isReadSurfaceDark: false,
@@ -351,8 +392,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 accentSoftHex: 0x0A84FF,
                 selectionStrokeHex: 0x0A84FF,
                 statusDangerHex: 0xDC2626,
-                statusSuccessHex: 0x16A34A,
-                statusWarningHex: 0xD97706,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
                 highlightMatchHex: 0xFDE047,
                 highlightActiveMatchHex: 0x0A84FF,
                 tooltipBackgroundHex: 0x141A1F,
@@ -466,6 +507,69 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 textTertiaryHex: 0x7B899B,
                 textTertiaryAlpha: 1.0
             )
+        case .sakuraMist:
+            return ThemePalette(
+                bgCanvasHex: 0xFDEBF2,
+                bgWindowHex: 0xFFE6F0,
+                bgPaneAltHex: 0xFFF0F6,
+                textPrimaryHex: 0x2B1821,
+                textSecondaryHex: 0x684857,
+                accentPrimaryHex: 0xF28BB0,
+                accentSoftHex: 0xF28BB0,
+                selectionStrokeHex: 0xF28BB0,
+                statusDangerHex: 0xDC2626,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
+                highlightMatchHex: 0xFDE047,
+                highlightActiveMatchHex: 0xF28BB0,
+                tooltipBackgroundHex: 0x24151C,
+                tooltipForegroundHex: 0xFFFFFF,
+                isGlass: true,
+                isDarkSurface: false,
+                isReadSurfaceDark: false,
+                hasLuminousRim: false,
+                usesGlassTextShadow: false,
+                windowTintAlpha: 0.44,
+                paneAltTintAlpha: 0.16,
+                chromeTintHex: 0xFFECF4,
+                chromeTintAlpha: 0.56,
+                cardSurfaceHex: 0xFFFFFF,
+                cardSurfaceAlpha: 0.48,
+                cardHoverHex: 0xFFFFFF,
+                cardHoverAlpha: 0.74,
+                controlFillHex: 0xE8729E,
+                controlFillAlpha: 0.11,
+                controlActiveHex: 0xFFFFFF,
+                controlActiveAlpha: 0.88,
+                surfaceReadHex: 0xFFFFFF,
+                surfaceReadAlpha: 0.82,
+                surfaceReadBorderHex: 0xDB7098,
+                surfaceReadBorderAlpha: 0.14,
+                readTextPrimaryHex: 0x2B1821,
+                readTextSecondaryHex: 0x684857,
+                readTextSecondaryAlpha: 1.0,
+                codeBlockHex: 0xFFF5F9,
+                codeBlockAlpha: 0.88,
+                bubbleUserHex: 0xF28BB0,
+                bubbleUserAlpha: 0.24,
+                bubbleUserTextHex: 0x2B1821,
+                bubbleAIHex: 0xFFFFFF,
+                bubbleAIAlpha: 0.82,
+                bubbleAITextHex: 0x2B1821,
+                accentForegroundHex: 0x3D1627,
+                accentSoftAlpha: 0.24,
+                borderOuterHex: 0xFFFFFF,
+                borderOuterAlpha: 0.90,
+                borderCardHex: 0xDB7098,
+                borderCardAlpha: 0.16,
+                borderSubtleHex: 0xDB7098,
+                borderSubtleAlpha: 0.14,
+                borderStrongHex: 0xDB7098,
+                borderStrongAlpha: 0.26,
+                textSecondaryAlpha: 1.0,
+                textTertiaryHex: 0x8F6B7D,
+                textTertiaryAlpha: 1.0
+            )
         }
     }
 }
@@ -542,16 +646,32 @@ public struct ThemePalette: Equatable, Sendable {
     /// Guaranteed high-contrast crimson fill for solid destructive/stop buttons paired with white foreground across all 5 themes.
     public var dangerButtonFillHex: UInt32 { 0xDC2626 }
 
+    /// High-contrast accent ink for text, icons, checkmarks, and glyphs rendered directly over chrome,
+    /// cards, or soft-accent washes. Prevents faint pastel-on-light contrast for light-pastel themes
+    /// (e.g. Sakura Mist `#F28BB0` -> `#B83264`, >= 4.7:1 on frosted blush and 5.45:1 on white cards)
+    /// and ensures crisp >= 4.5:1 ice-sky legibility over tinted accent badges on dark glass themes
+    /// (e.g. Liquid Crystal / Obsidian Smoked `#38BDF8` -> `#BAE6FD`).
+    public var accentInkHex: UInt32 {
+        if !isDarkSurface && accentPrimaryHex == 0xF28BB0 {
+            return 0xB83264
+        }
+        if isDarkSurface && accentPrimaryHex == 0x38BDF8 {
+            return 0xBAE6FD
+        }
+        return accentPrimaryHex
+    }
+
     /// Accent & semantic status colors calibrated specifically for rendering inside the reading surface
     /// (`surfaceReadHex` / `bubbleAIHex` / `codeBlockHex`). Prevents unreadable pastel-on-white contrast
     /// when a dark-chrome theme (e.g. Liquid Crystal) uses a light reading card (`ivoryCard`), and ensures
-    /// WCAG AA (>= 4.5:1) legibility across all 5 themes and reading-surface modes.
+    /// WCAG AA (>= 4.5:1) legibility across all 6 themes and reading-surface modes.
     public var readAccentHex: UInt32 {
         if !isReadSurfaceDark {
             if isDarkSurface { return 0x0369A1 }
-            // Keep Mist Frosted & Citrus Frost brand hues legible at >= 4.5:1 on white reading sheets
+            // Keep Mist Frosted, Citrus Frost & Sakura Mist brand hues legible at >= 4.5:1 on white reading sheets
             if accentPrimaryHex == 0x0A84FF { return 0x0066CC }
             if accentPrimaryHex == 0xEA580C { return 0xC2410C }
+            if accentPrimaryHex == 0xF28BB0 { return 0xB83264 }
         }
         return accentPrimaryHex
     }

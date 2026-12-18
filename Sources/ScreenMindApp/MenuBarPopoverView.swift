@@ -31,7 +31,7 @@ struct MenuBarPopoverView: View {
             HStack {
                 HStack(spacing: 7) {
                     let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? theme : .appleMonochrome
-                    Image(nsImage: BrandIcons.appIconImage(for: iconTheme, size: 40))
+                    Image(nsImage: BrandIcons.appIconImage(for: iconTheme, style: settingsStore.settings.logoStyle, size: 40))
                         .resizable()
                         .frame(width: 20, height: 20)
                         .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
@@ -173,9 +173,12 @@ struct MenuBarPopoverView: View {
             }
 
             // 3. Signature ScreenMind hero strip: capture frontmost active window -> AI
+            let displayFrontmostApp = coordinator.frontmostAppName == "桌面"
+                ? L10n.text("桌面", "Desktop", language: lang)
+                : coordinator.frontmostAppName
             MenuBarHeroStripButton(
                 title: L10n.text("抓取当前窗口并问 AI", "Capture Window & Ask AI", language: lang),
-                subtitle: L10n.text("当前活动窗口：\(coordinator.frontmostAppName)", "Frontmost: \(coordinator.frontmostAppName)", language: lang),
+                subtitle: L10n.text("当前活动窗口：\(displayFrontmostApp)", "Frontmost: \(displayFrontmostApp)", language: lang),
                 shortcut: "⌥⌘A",
                 palette: palette
             ) {
@@ -289,7 +292,9 @@ struct MenuBarPopoverView: View {
     @ViewBuilder
     private var popoverBackground: some View {
         if palette.isGlass {
-            ThemeWindowBackdrop(theme: theme, palette: palette)
+            // Single unified glass backdrop is rendered inside `NSPopoverFrame` by `ThemeWindowStyler`
+            // so the top pointing arrow and popover body share one continuous layer without double-stacking.
+            Color.clear
         } else {
             Color(hex: palette.bgCanvasHex)
         }
@@ -329,6 +334,37 @@ struct MenuBarPopoverView: View {
     }
 }
 
+private extension ThemePalette {
+    /// Unified full-card accent wash when hovering (or actively highlighting) Control Center tiles
+    /// across all 6 built-in themes (2 solid + 4 glass).
+    @ViewBuilder
+    func popoverTileFill(isHovered: Bool, isHighlighted: Bool = false) -> some View {
+        if isHovered || isHighlighted {
+            ZStack {
+                cardSurfaceColor
+                accentSoftColor
+                if isHovered && isHighlighted {
+                    accentPrimaryColor.opacity(isGlass ? 0.10 : 0.06)
+                }
+            }
+        } else {
+            cardSurfaceColor
+        }
+    }
+
+    func popoverTileBorder(isHovered: Bool, isHighlighted: Bool = false) -> Color {
+        if isHovered || isHighlighted {
+            return accentPrimaryColor.opacity(isGlass ? 0.54 : 0.36)
+        }
+        return cardBorderColor
+    }
+
+    func popoverIconChipFill(isHovered: Bool) -> Color {
+        guard isHovered else { return controlFillColor }
+        return isDarkSurface ? Color.white.opacity(0.14) : Color.white.opacity(0.76)
+    }
+}
+
 private struct MenuBarHeroStripButton: View {
     let title: String
     let subtitle: String
@@ -339,19 +375,22 @@ private struct MenuBarHeroStripButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            isHovered = false
+            action()
+        } label: {
             HStack(spacing: 9) {
                 Image(systemName: "macwindow")
                     .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(isHovered ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                    .foregroundStyle(isHovered ? palette.accentInkColor : palette.textPrimaryColor)
                     .frame(width: 26, height: 26)
-                    .background(isHovered ? palette.accentSoftColor : palette.controlFillColor)
+                    .background(palette.popoverIconChipFill(isHovered: isHovered))
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
                         .font(.system(size: 12.2, weight: .semibold))
-                        .foregroundStyle(palette.textPrimaryColor)
+                        .foregroundStyle(isHovered ? palette.accentInkColor : palette.textPrimaryColor)
                         .lineLimit(1)
                     Text(subtitle)
                         .font(.system(size: 10.5))
@@ -363,20 +402,22 @@ private struct MenuBarHeroStripButton: View {
 
                 Text(shortcut)
                     .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(palette.textTertiaryColor)
+                    .foregroundStyle(isHovered ? palette.accentInkColor.opacity(0.82) : palette.textTertiaryColor)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            .background(palette.popoverTileFill(isHovered: isHovered))
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isHovered ? palette.strongBorderColor : palette.cardBorderColor, lineWidth: 1)
+                    .stroke(palette.popoverTileBorder(isHovered: isHovered), lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
     }
 }
 
@@ -391,24 +432,27 @@ private struct MenuBarWorkflowTileButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            isHovered = false
+            action()
+        } label: {
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Image(systemName: icon)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isHovered ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                        .foregroundStyle(isHovered ? palette.accentInkColor : palette.textPrimaryColor)
                         .frame(width: 24, height: 24)
-                        .background(isHovered ? palette.accentSoftColor : palette.controlFillColor)
+                        .background(palette.popoverIconChipFill(isHovered: isHovered))
                         .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
                     Spacer()
                     Text(shortcut)
                         .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(palette.textTertiaryColor)
+                        .foregroundStyle(isHovered ? palette.accentInkColor.opacity(0.82) : palette.textTertiaryColor)
                 }
 
                 Text(title)
                     .font(.system(size: 12.2, weight: .semibold))
-                    .foregroundStyle(palette.textPrimaryColor)
+                    .foregroundStyle(isHovered ? palette.accentInkColor : palette.textPrimaryColor)
                 Text(subtitle)
                     .font(.system(size: 10.2))
                     .foregroundStyle(palette.textSecondaryColor)
@@ -416,16 +460,18 @@ private struct MenuBarWorkflowTileButton: View {
             }
             .padding(9)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
+            .background(palette.popoverTileFill(isHovered: isHovered))
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isHovered ? palette.strongBorderColor : palette.cardBorderColor, lineWidth: 1)
+                    .stroke(palette.popoverTileBorder(isHovered: isHovered), lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
     }
 }
 
@@ -439,47 +485,34 @@ private struct MenuBarUtilityPillButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        let isEmphasized = isHovered || isHighlighted
+        return Button {
+            isHovered = false
+            action()
+        } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon)
-                    .font(.system(size: 11.5, weight: (isHovered || isHighlighted) ? .semibold : .medium))
-                    .foregroundStyle(
-                        (isHighlighted || isHovered)
-                            ? palette.accentPrimaryColor
-                            : palette.textPrimaryColor
-                    )
+                    .font(.system(size: 11.5, weight: isEmphasized ? .semibold : .medium))
+                    .foregroundStyle(isEmphasized ? palette.accentInkColor : palette.textPrimaryColor)
                     .frame(width: 22, height: 22)
-                    .background(
-                        (!isHighlighted && isHovered)
-                            ? palette.accentSoftColor
-                            : Color.clear
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Text(label)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(isHighlighted ? palette.accentPrimaryColor : palette.textPrimaryColor)
+                    .font(.system(size: 10.5, weight: isEmphasized ? .semibold : .medium))
+                    .foregroundStyle(isEmphasized ? palette.accentInkColor : palette.textPrimaryColor)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 5)
-            .background(
-                isHighlighted
-                    ? palette.accentSoftColor
-                    : (isHovered ? palette.cardHoverColor : palette.cardSurfaceColor)
-            )
+            .background(palette.popoverTileFill(isHovered: isHovered, isHighlighted: isHighlighted))
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(
-                        isHighlighted
-                            ? palette.accentPrimaryColor.opacity(palette.isGlass ? 0.45 : 0.28)
-                            : (isHovered ? palette.strongBorderColor : palette.cardBorderColor),
-                        lineWidth: 1
-                    )
+                    .stroke(palette.popoverTileBorder(isHovered: isHovered, isHighlighted: isHighlighted), lineWidth: 1)
             )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .animation(.easeOut(duration: 0.12), value: isHovered)
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .onDisappear { isHovered = false }
     }
 }

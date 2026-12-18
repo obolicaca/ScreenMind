@@ -46,7 +46,7 @@ final class AppCoordinator: ObservableObject {
     private var captureSessionTask: Task<Void, Never>?
     private var ocrRouteTask: Task<Void, Never>?
     private var activeWindowAITask: Task<Void, Never>?
-    private var lastAppliedAppearanceSignature: (AppTheme, GlassReadingSurfaceMode, Bool)?
+    private var lastAppliedAppearanceSignature: (AppTheme, GlassReadingSurfaceMode, Bool, AppLogoStyle)?
 
     var splitWindowController: OCRAISplitWindowController {
         if let existing = splitWindowControllerStorage { return existing }
@@ -124,9 +124,9 @@ final class AppCoordinator: ObservableObject {
         self.settingsCancellable = settingsStore.$settings.sink { [weak self] updated in
             configBridge.update(from: updated)
             guard let self else { return }
-            let nextSig = (updated.theme, updated.liquidCrystalReadingMode, updated.syncIconWithTheme)
+            let nextSig = (updated.theme, updated.liquidCrystalReadingMode, updated.syncIconWithTheme, updated.logoStyle)
             if let prev = self.lastAppliedAppearanceSignature,
-               prev.0 == nextSig.0 && prev.1 == nextSig.1 && prev.2 == nextSig.2 {
+               prev.0 == nextSig.0 && prev.1 == nextSig.1 && prev.2 == nextSig.2 && prev.3 == nextSig.3 {
                 return
             }
             self.lastAppliedAppearanceSignature = nextSig
@@ -189,6 +189,7 @@ final class AppCoordinator: ObservableObject {
     func refreshFrontmostApp() {
         if let app = NSWorkspace.shared.frontmostApplication,
            app.bundleIdentifier != Bundle.main.bundleIdentifier,
+           !WindowHitDetector.isSystemChromeApp(bundleID: app.bundleIdentifier, ownerName: app.localizedName),
            let name = app.localizedName {
             frontmostAppName = name
         }
@@ -260,9 +261,19 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
+    func setLogoStyle(_ style: AppLogoStyle) {
+        guard settingsStore.settings.logoStyle != style else { return }
+        settingsStore.settings.logoStyle = style
+        applyAppIconForCurrentTheme()
+    }
+
     func applyAppIconForCurrentTheme() {
         let theme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
-        NSApp.applicationIconImage = BrandIcons.appIconImage(for: theme, size: 256)
+        NSApp.applicationIconImage = BrandIcons.appIconImage(
+            for: theme,
+            style: settingsStore.settings.logoStyle,
+            size: 256
+        )
     }
 
     func restoreClickThroughPins() {
@@ -382,7 +393,17 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
+    func cancelPendingCaptureAndDismissOverlay() {
+        captureSessionTask?.cancel()
+        captureSessionTask = nil
+        selectionOverlayController.dismiss()
+    }
+
     private func startCaptureSession(mode: SelectionOverlayMode) {
+        recordingLaunchTask?.cancel()
+        recordingLaunchTask = nil
+        recordingSetupController.dismiss()
+
         captureSessionTask?.cancel()
         captureSessionTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -390,7 +411,7 @@ final class AppCoordinator: ObservableObject {
             guard !Task.isCancelled else { return }
             do {
                 let snapshots = try await self.captureService.captureAllDisplays()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !self.recordingSetupController.isPresented else { return }
                 self.markScreenRecordingGranted()
                 self.selectionOverlayController.present(
                     snapshots: snapshots,

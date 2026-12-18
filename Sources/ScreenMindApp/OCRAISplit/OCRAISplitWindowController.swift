@@ -151,6 +151,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
                 withAnimation(.easeInOut(duration: 0.15)) {
                     self.viewModel.showFindDrawer = true
                 }
+                self.viewModel.findFocusTrigger &+= 1
                 return nil
             }
             if flags == .command && chars == "," {
@@ -180,6 +181,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     private func animateWindowWidth(forRightPaneVisible visible: Bool) {
         guard let window, !viewModel.isShowingInlineSettings else { return }
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         if !visible {
             savedSplitFrameSize = window.frame.size
         }
@@ -202,6 +204,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     private func animateWindowWidth(forInlineSettings showingSettings: Bool) {
         guard let window else { return }
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         let visibleScreen = window.screen?.visibleFrame
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)

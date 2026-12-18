@@ -82,6 +82,7 @@ extension AppCoordinator {
 
     func presentRecordingSetupOverlay() {
         onClosePopover?()
+        cancelPendingCaptureAndDismissOverlay()
         recordingSetupController.present(settingsStore: settingsStore) { [weak self] outcome in
             guard let self else { return }
             switch outcome {

@@ -107,6 +107,10 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
             }
 
             if event.keyCode == 53 { // Escape
+                if ToolbarPopupMenuHelper.isPresented {
+                    ToolbarPopupMenuHelper.dismiss()
+                    return nil
+                }
                 if self.viewModel.isShowingFullscreenCinema {
                     withAnimation(.easeInOut(duration: 0.14)) {
                         self.viewModel.isShowingFullscreenCinema = false

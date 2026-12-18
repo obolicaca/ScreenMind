@@ -134,7 +134,7 @@ struct SettingsModelsPaneView: View {
                                     .font(.system(size: 9.5, weight: .semibold))
                                     .foregroundStyle(
                                         showModelPopover
-                                            ? Color(hex: palette.accentPrimaryHex)
+                                            ? palette.accentInkColor
                                             : palette.textSecondaryColor
                                     )
                                     .rotationEffect(.degrees(showModelPopover ? 180 : 0))
@@ -221,7 +221,7 @@ struct SettingsModelsPaneView: View {
                     Spacer(minLength: 8)
                     HStack(spacing: 5) {
                         let placeholder = hasStoredAPIKey
-                            ? L10n.text("已存钥匙串（留空不变）", "Saved (blank to keep)", language: lang)
+                            ? L10n.text("已存钥匙串（留空不变）", "Saved (leave blank)", language: lang)
                             : L10n.text("输入 API Key", "Enter API Key", language: lang)
                         Group {
                             if showAPIKey {
@@ -233,7 +233,7 @@ struct SettingsModelsPaneView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(palette.textPrimaryColor)
-                        .frame(width: hasStoredAPIKey ? 156 : 188)
+                        .frame(width: hasStoredAPIKey ? 176 : 188)
 
                         SettingsSecondaryButton(palette: palette, action: {
                             toggleRevealAPIKey()

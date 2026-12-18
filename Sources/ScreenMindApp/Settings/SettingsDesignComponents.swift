@@ -248,7 +248,7 @@ struct SettingsLinkButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.2, weight: .medium))
-                .foregroundStyle(palette.accentPrimaryColor.opacity(isHovered ? 0.72 : 1.0))
+                .foregroundStyle(palette.accentInkColor.opacity(isHovered ? 0.72 : 1.0))
                 .underline(isHovered)
         }
         .buttonStyle(.plain)

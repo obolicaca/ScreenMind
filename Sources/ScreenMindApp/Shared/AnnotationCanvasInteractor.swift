@@ -48,28 +48,30 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
 
     func commitInlineTextIfNeeded(restoringResponder responder: NSResponder? = nil) {
         guard let field = inlineTextField, let editor = activeEditor else { return }
-        inlineStyleCancellable?.cancel()
-        inlineStyleCancellable = nil
         editor.inlineTextDraft?.text = field.stringValue
-        field.removeFromSuperview()
-        inlineTextField = nil
+        cleanupInlineTextFieldView(restoringResponder: responder)
         editor.commitInlineTextIfNeeded()
-        if let responder {
-            hostView?.window?.makeFirstResponder(responder)
-        }
         hostView?.needsDisplay = true
     }
 
     func cancelInlineText(restoringResponder responder: NSResponder? = nil) {
+        cleanupInlineTextFieldView(restoringResponder: responder)
+        activeEditor?.cancelInlineText()
+        hostView?.needsDisplay = true
+    }
+
+    private func cleanupInlineTextFieldView(restoringResponder responder: NSResponder? = nil) {
         inlineStyleCancellable?.cancel()
         inlineStyleCancellable = nil
-        inlineTextField?.removeFromSuperview()
-        inlineTextField = nil
-        activeEditor?.cancelInlineText()
-        if let responder {
+        activeEditor?.onSyncInlineTextBeforeCommit = nil
+        activeEditor?.onCleanupInlineTextField = nil
+        if let field = inlineTextField {
+            field.removeFromSuperview()
+            inlineTextField = nil
+        }
+        if let responder = responder ?? hostView {
             hostView?.window?.makeFirstResponder(responder)
         }
-        hostView?.needsDisplay = true
     }
 
     func beginInlineText(
@@ -128,6 +130,13 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         field.delegate = self
         hostView.addSubview(field)
         inlineTextField = field
+        editor.onSyncInlineTextBeforeCommit = { [weak self, weak editor] in
+            guard let self, let activeField = self.inlineTextField else { return }
+            editor?.inlineTextDraft?.text = activeField.stringValue
+        }
+        editor.onCleanupInlineTextField = { [weak self] in
+            self?.cleanupInlineTextFieldView(restoringResponder: self?.hostView)
+        }
         hostView.window?.makeFirstResponder(field)
         applyStyleToInlineTextField(field, style: editor.style)
 
@@ -182,6 +191,7 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
 
     func controlTextDidChange(_ obj: Notification) {
         guard let field = inlineTextField, let editor = activeEditor else { return }
+        editor.inlineTextDraft?.text = field.stringValue
         if let textView = field.currentEditor() as? NSTextView, !textView.hasMarkedText() {
             let attrs = editor.style.textStyle.attributedAttributes(
                 fontSize: editor.style.fontSize,
@@ -214,6 +224,14 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if ToolbarPopupMenuHelper.isPresented {
+                ToolbarPopupMenuHelper.dismiss()
+                return true
+            }
+            if let editor = activeEditor, editor.colorPopoverVisible {
+                editor.colorPopoverVisible = false
+                return true
+            }
             cancelInlineText(restoringResponder: hostView)
             return true
         }

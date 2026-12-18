@@ -13,6 +13,7 @@ struct LeftOCRWorkbenchView: View {
 
     @State private var showSearchPopover = false
     @State private var showExportPopover = false
+    @FocusState private var isFindFieldFocused: Bool
 
     private var palette: ThemePalette {
         settingsStore.settings.resolvedPalette
@@ -120,8 +121,14 @@ struct LeftOCRWorkbenchView: View {
                         tooltip: t("页内查找 (⌘F)", "Find in Text (⌘F)"),
                         active: viewModel.showFindDrawer
                     ) {
+                        let willShow = !viewModel.showFindDrawer
                         withAnimation(.easeInOut(duration: 0.16)) {
-                            viewModel.showFindDrawer.toggle()
+                            viewModel.showFindDrawer = willShow
+                        }
+                        if willShow {
+                            viewModel.findFocusTrigger &+= 1
+                        } else {
+                            isFindFieldFocused = false
                         }
                     }
 
@@ -457,6 +464,20 @@ struct LeftOCRWorkbenchView: View {
             TextField(t("在识别文本中查找…", "Find in recognized text…"), text: $viewModel.findQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.2))
+                .focused($isFindFieldFocused)
+                .onSubmit {
+                    viewModel.navigateFindMatch(delta: 1)
+                }
+                .onAppear {
+                    DispatchQueue.main.async {
+                        isFindFieldFocused = true
+                    }
+                }
+                .onChange(of: viewModel.findFocusTrigger) { _, _ in
+                    DispatchQueue.main.async {
+                        isFindFieldFocused = true
+                    }
+                }
 
             if !viewModel.findQuery.isEmpty {
                 let count = viewModel.findMatchCount

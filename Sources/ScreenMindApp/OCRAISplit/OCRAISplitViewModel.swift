@@ -151,6 +151,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var isWindowPinned: Bool = false
     @Published var isShowingInlineSettings: Bool = false
     @Published var composerFocusTrigger: Int = 0
+    @Published var findFocusTrigger: Int = 0
 
     // MARK: - Left OCR Workbench State
     @Published var ocrText: String = ""
@@ -305,8 +306,9 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
                 self.mcpEnabledServers = Set(sig.enabledMCPServers)
 
                 if providerChanged {
+                    self.availableModelInfos = []
                     Task { [weak self] in
-                        await self?.refreshAvailableModelsSilently()
+                        await self?.refreshAvailableModelsSilently(allowInteractiveKeychainRead: false)
                     }
                 }
             }
@@ -399,7 +401,9 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         }
         await refreshMCPServers()
         await refreshRecentClipboardItems()
-        await refreshAvailableModelsSilently()
+        // Never trigger unsolicited Keychain reads on OCR/Split window open; silent background refresh
+        // only uses RAM-cached credentials or unauthenticated localhost endpoints.
+        await refreshAvailableModelsSilently(allowInteractiveKeychainRead: false)
     }
 
     func loadCaptureAndOCR(
@@ -541,7 +545,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
             syncDefaultsFromSettings()
             Task {
                 await refreshMCPServers()
-                await refreshAvailableModelsSilently()
+                await refreshAvailableModelsSilently(allowInteractiveKeychainRead: false)
             }
         }
     }

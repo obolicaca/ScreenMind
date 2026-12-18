@@ -251,9 +251,7 @@ struct SettingsClipboardPaneView: View {
 
     private func blacklistRow(bundleID: String) -> some View {
         let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        let appName = appURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String }
-            ?? appURL.flatMap { Bundle(url: $0)?.object(forInfoDictionaryKey: "CFBundleName") as? String }
-            ?? appURL?.deletingPathExtension().lastPathComponent
+        let appName = localizedAppDisplayName(for: bundleID, appURL: appURL, language: lang)
         let appIcon = appURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
 
         return HStack(spacing: 8) {
@@ -299,6 +297,31 @@ struct SettingsClipboardPaneView: View {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .stroke(palette.subtleBorderColor, lineWidth: 1)
         )
+    }
+
+    private func localizedAppDisplayName(for bundleID: String, appURL: URL?, language: AppLanguage) -> String? {
+        switch bundleID.lowercased() {
+        case "com.apple.keychainaccess":
+            return L10n.text("钥匙串访问", "Keychain Access", language: language)
+        case "com.1password.1password", "com.agilebits.onepassword7":
+            return "1Password"
+        case "com.bitwarden.desktop":
+            return "Bitwarden"
+        case "org.keepassxc.keepassxc":
+            return "KeePassXC"
+        default:
+            break
+        }
+        guard let appURL else { return nil }
+        if language == .en {
+            let info = Bundle(url: appURL)?.infoDictionary
+            return (info?["CFBundleDisplayName"] as? String)
+                ?? (info?["CFBundleName"] as? String)
+                ?? appURL.deletingPathExtension().lastPathComponent
+        }
+        return Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            ?? Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleName") as? String
+            ?? appURL.deletingPathExtension().lastPathComponent
     }
 
     private func addManualBundleID() {

@@ -31,7 +31,7 @@ extension OCRAISplitViewModel {
         coordinator.settingsStore.settings.providerDefaultModels[activeProviderKind.rawValue] = model
     }
 
-    func refreshAvailableModelsSilently() async {
+    func refreshAvailableModelsSilently(allowInteractiveKeychainRead: Bool = false) async {
         let targetProvider = activeProviderKind
         let baseURL = settings.resolvedBaseURL(for: targetProvider.rawValue)
         guard !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || targetProvider != .openAICompatible else {
@@ -46,7 +46,11 @@ extension OCRAISplitViewModel {
             }
         }
         do {
-            let infos = try await coordinator.aiService.fetchModelInfos(provider: targetProvider, baseURL: baseURL)
+            let infos = try await coordinator.aiService.fetchModelInfos(
+                provider: targetProvider,
+                baseURL: baseURL,
+                allowInteractiveKeychainRead: allowInteractiveKeychainRead
+            )
             guard modelRefreshGeneration == runGen, activeProviderKind == targetProvider else { return }
             if !infos.isEmpty {
                 availableModelInfos = infos

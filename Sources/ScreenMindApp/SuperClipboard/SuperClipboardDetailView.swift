@@ -455,7 +455,7 @@ struct SuperClipboardDetailView: View {
             metadataRow(label: L10n.text("复制次数", "Copy Count", language: lang)) {
                 Text(L10n.text("\(record.copyCount) 次", "\(record.copyCount)x", language: lang))
                     .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(palette.accentPrimaryColor)
+                    .foregroundStyle(palette.accentInkColor)
             }
         }
         .background(palette.cardSurfaceColor)

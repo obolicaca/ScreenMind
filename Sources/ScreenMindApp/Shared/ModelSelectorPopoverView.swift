@@ -120,7 +120,7 @@ struct ModelSelectorPopoverView: View {
                 .font(.system(size: 12.2, weight: .medium))
                 .foregroundStyle(
                     isSearchFocused
-                        ? Color(hex: palette.accentPrimaryHex)
+                        ? palette.accentInkColor
                         : palette.textSecondaryColor
                 )
 
@@ -205,7 +205,7 @@ struct ModelSelectorPopoverView: View {
                     HStack(spacing: 5) {
                         Image(systemName: "cpu")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                            .foregroundStyle(palette.accentInkColor)
                         Text(activeProviderKind.displayName)
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
@@ -231,7 +231,7 @@ struct ModelSelectorPopoverView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "cpu")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(hex: palette.accentPrimaryHex))
+                        .foregroundStyle(palette.accentInkColor)
                     Text(activeProviderKind.displayName)
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(palette.textSecondaryColor)
@@ -373,7 +373,7 @@ struct ModelSelectorPopoverView: View {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimaryColor)
+                        .foregroundStyle(palette.accentInkColor)
                 }
             }
             .padding(.horizontal, 9)
@@ -439,7 +439,7 @@ struct ModelSelectorPopoverView: View {
     private func highlightedShortName(_ result: AIModelSearchResult, isSelected: Bool) -> AttributedString {
         var attributed = AttributedString(result.shortName)
         attributed.foregroundColor = isSelected
-            ? Color(hex: palette.accentPrimaryHex)
+            ? palette.accentInkColor
             : Color(hex: palette.textPrimaryHex)
 
         guard !result.matchedShortRanges.isEmpty else {
@@ -448,7 +448,7 @@ struct ModelSelectorPopoverView: View {
 
         for range in result.matchedShortRanges {
             if let attrRange = Range(range, in: attributed) {
-                attributed[attrRange].foregroundColor = Color(hex: palette.accentPrimaryHex)
+                attributed[attrRange].foregroundColor = palette.accentInkColor
                 attributed[attrRange].font = .system(size: 12.2, weight: .bold)
             }
         }
@@ -565,7 +565,7 @@ struct ModelSelectorPopoverView: View {
                         Text(L10n.text("模型设置", "Settings", language: language))
                             .font(.system(size: 10.8, weight: .medium))
                     }
-                    .foregroundStyle(palette.accentPrimaryColor)
+                    .foregroundStyle(palette.accentInkColor)
                 }
                 .buttonStyle(.plain)
             }

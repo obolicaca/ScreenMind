@@ -14,6 +14,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
     private unowned let coordinator: AppCoordinator
     let viewModel: ActiveWindowAIViewModel
     private var panel: NSPanel?
+    private var keyEventMonitor: Any?
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -40,6 +41,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
     func present(asset: CapturedImageAsset, ocrResult: OCRResult?, sourceAppName: String) {
         viewModel.load(asset: asset, ocrResult: ocrResult, sourceAppName: sourceAppName)
         let targetPanel = ensurePanel()
+        installLocalKeyboardShortcuts(for: targetPanel)
         adaptPanelHeight(to: 370, animate: false)
         positionNearMouseOrCenter(targetPanel)
         targetPanel.makeKeyAndOrderFront(nil)
@@ -48,9 +50,36 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
 
     func close() {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        removeKeyEventMonitor()
         viewModel.voiceSession.cancel()
         viewModel.stopStreaming()
         panel?.orderOut(nil)
+    }
+
+    private func installLocalKeyboardShortcuts(for targetPanel: NSPanel) {
+        guard keyEventMonitor == nil else { return }
+        keyEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak targetPanel] event in
+            guard let self, let targetPanel, NSApp.keyWindow === targetPanel else { return event }
+            if let textView = targetPanel.firstResponder as? NSTextView, textView.hasMarkedText() {
+                return event
+            }
+            if event.keyCode == AppKeyCode.escape {
+                if self.viewModel.voiceSession.state.isBusy {
+                    self.viewModel.voiceSession.cancel()
+                } else {
+                    self.close()
+                }
+                return nil
+            }
+            return event
+        }
+    }
+
+    private func removeKeyEventMonitor() {
+        if let monitor = keyEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyEventMonitor = nil
+        }
     }
 
     private func ensurePanel() -> NSPanel {
@@ -127,6 +156,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        removeKeyEventMonitor()
         viewModel.voiceSession.cancel()
         viewModel.stopStreaming()
     }
@@ -562,7 +592,7 @@ private struct ActiveWindowAIPanelView: View {
                 HStack(spacing: 5) {
                     Image(systemName: "macwindow")
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(palette.accentPrimaryColor)
+                        .foregroundStyle(palette.accentInkColor)
                     Text(viewModel.sourceAppName)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)

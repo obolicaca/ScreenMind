@@ -106,7 +106,7 @@ private struct ToastPillView: View {
         HStack(spacing: 7) {
             Image(systemName: systemImage)
                 .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(palette.accentPrimaryColor)
+                .foregroundStyle(palette.accentInkColor)
             Text(message)
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(palette.textPrimaryColor)

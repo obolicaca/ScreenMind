@@ -57,13 +57,20 @@ public actor AIEngineService {
         return infos.map(\.id)
     }
 
-    public func fetchModelInfos(provider: AIProviderKind, baseURL: String) async throws -> [AIModelInfo] {
+    public func fetchModelInfos(
+        provider: AIProviderKind,
+        baseURL: String,
+        allowInteractiveKeychainRead: Bool = true
+    ) async throws -> [AIModelInfo] {
         let config = AIProviderConfig(
             kind: provider,
             baseURL: baseURL,
             modelName: ""
         )
-        return try await gateway.fetchModels(config: config)
+        return try await gateway.fetchModels(
+            config: config,
+            allowInteractiveKeychainRead: allowInteractiveKeychainRead
+        )
     }
 
     public nonisolated func runAgentChat(

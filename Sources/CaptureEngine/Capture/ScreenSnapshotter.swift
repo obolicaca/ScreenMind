@@ -48,8 +48,9 @@ public final class ScreenSnapshotter {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let excludedApps = shareableContent.applications.filter { $0.processID == ownPID }
         let zOrderRank = fetchFrontToBackWindowRanks()
+        let displayFrames = screenMetrics.entries.map(\.appKitFrame)
 
-        // Filter and order visible application windows front-to-back
+        // Filter and order visible application windows front-to-back (excluding Stage Manager & system chrome)
         let allWindows: [DetectedWindowInfo] = shareableContent.windows
             .compactMap { window -> (Int, DetectedWindowInfo)? in
                 guard window.isOnScreen else { return nil }
@@ -58,15 +59,28 @@ public final class ScreenSnapshotter {
                     return nil
                 }
                 let appKitFrame = CoordinateMapper.quartzToAppKit(window.frame, primaryScreenHeight: primaryHeight)
-                guard appKitFrame.width >= WindowHitDetector.minimumWindowDimension,
-                      appKitFrame.height >= WindowHitDetector.minimumWindowDimension else {
+                let ownerName = window.owningApplication?.applicationName ?? ""
+                let ownerBundleID = window.owningApplication?.bundleIdentifier
+                let title = window.title ?? ""
+                guard WindowHitDetector.isEligibleUserWindow(
+                    ownerBundleID: ownerBundleID,
+                    ownerName: ownerName,
+                    title: title,
+                    appKitFrame: appKitFrame,
+                    displayFrames: displayFrames,
+                    minimumVisibleDimension: WindowHitDetector.minimumWindowDimension
+                ) else {
                     return nil
                 }
                 let rank = zOrderRank[window.windowID] ?? Int.max
-                let ownerName = window.owningApplication?.applicationName ?? ""
-                let title = window.title ?? ""
-                let center = CGPoint(x: appKitFrame.midX, y: appKitFrame.midY)
-                let matchedDisplayID = screenMetrics.entries.first(where: { $0.appKitFrame.contains(center) })?.displayID
+                let matchedDisplayID = screenMetrics.entries
+                    .max(by: {
+                        let a = appKitFrame.intersection($0.appKitFrame)
+                        let b = appKitFrame.intersection($1.appKitFrame)
+                        let areaA = a.isNull ? 0 : a.width * a.height
+                        let areaB = b.isNull ? 0 : b.width * b.height
+                        return areaA < areaB
+                    })?.displayID
                     ?? screenMetrics.entries.first?.displayID
                     ?? CGMainDisplayID()
 
@@ -145,45 +159,95 @@ public final class ScreenSnapshotter {
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let zOrderRank = fetchFrontToBackWindowRanks()
-
-        let frontmost = content.windows
-            .filter { window in
-                window.isOnScreen
-                    && window.windowLayer == 0
-                    && window.owningApplication?.processID != ownPID
-                    && window.frame.width >= WindowHitDetector.minimumWindowDimension
-                    && window.frame.height >= WindowHitDetector.minimumWindowDimension
+        let displayFrames = screenMetrics.entries.map(\.appKitFrame)
+        let preferredAppPID: pid_t? = {
+            guard let frontApp = NSWorkspace.shared.frontmostApplication,
+                  frontApp.processIdentifier != ownPID,
+                  !WindowHitDetector.isSystemChromeApp(
+                      bundleID: frontApp.bundleIdentifier,
+                      ownerName: frontApp.localizedName
+                  ) else {
+                return nil
             }
-            .min { (zOrderRank[$0.windowID] ?? Int.max) < (zOrderRank[$1.windowID] ?? Int.max) }
+            return frontApp.processIdentifier
+        }()
 
-        guard let targetWindow = frontmost else { return nil }
+        var scWindowsByID: [CGWindowID: SCWindow] = [:]
+        let candidates: [WindowHitDetector.CaptureWindowCandidate] = content.windows.compactMap { window in
+            guard window.isOnScreen,
+                  window.windowLayer == 0,
+                  let owningApp = window.owningApplication,
+                  owningApp.processID != ownPID else {
+                return nil
+            }
+            let appKitFrame = CoordinateMapper.quartzToAppKit(window.frame, primaryScreenHeight: primaryHeight)
+            scWindowsByID[window.windowID] = window
+            return WindowHitDetector.CaptureWindowCandidate(
+                windowID: window.windowID,
+                ownerPID: owningApp.processID,
+                ownerBundleID: owningApp.bundleIdentifier,
+                ownerName: owningApp.applicationName,
+                title: window.title ?? "",
+                appKitFrame: appKitFrame,
+                zOrderRank: zOrderRank[window.windowID] ?? Int.max
+            )
+        }
 
-        let appKitFrame = CoordinateMapper.quartzToAppKit(targetWindow.frame, primaryScreenHeight: primaryHeight)
-        let center = CGPoint(x: appKitFrame.midX, y: appKitFrame.midY)
-        let matched = screenMetrics.entries.first(where: { $0.appKitFrame.contains(center) }) ?? screenMetrics.entries.first
+        guard let selected = WindowHitDetector.selectFrontmostCaptureCandidate(
+            from: candidates,
+            preferredAppPID: preferredAppPID,
+            displayFrames: displayFrames
+        ), let targetWindow = scWindowsByID[selected.windowID] else {
+            return nil
+        }
+
+        let appKitFrame = selected.appKitFrame
+        let matched = screenMetrics.entries.max { lhs, rhs in
+            let a = appKitFrame.intersection(lhs.appKitFrame)
+            let b = appKitFrame.intersection(rhs.appKitFrame)
+            let areaA = a.isNull ? 0 : a.width * a.height
+            let areaB = b.isNull ? 0 : b.width * b.height
+            return areaA < areaB
+        } ?? screenMetrics.entries.first
         let scale = matched?.backingScaleFactor ?? 2.0
         let displayID = matched?.displayID ?? CGMainDisplayID()
         let displayFrame = matched?.appKitFrame ?? appKitFrame
 
         let filter = SCContentFilter(desktopIndependentWindow: targetWindow)
         let config = SCStreamConfiguration()
-        config.width = max(1, Int((appKitFrame.width * scale).rounded()))
-        config.height = max(1, Int((appKitFrame.height * scale).rounded()))
+        config.width = max(2, Int((appKitFrame.width * scale).rounded()) & ~1)
+        config.height = max(2, Int((appKitFrame.height * scale).rounded()) & ~1)
         config.showsCursor = false
         config.scalesToFit = true
         config.captureResolution = .best
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.ignoreShadowsSingleWindow = true
 
+        var resolvedAppKitFrame = appKitFrame
         let image: CGImage
         do {
             image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         } catch {
-            AppLogger.capture.error("captureFrontmostWindow captureImage failed: \(error.localizedDescription, privacy: .public)")
-            throw Self.mapCaptureError(error)
+            AppLogger.capture.warning("captureFrontmostWindow single-window capture failed (\(error.localizedDescription, privacy: .public)); attempting display-crop fallback")
+            if let fallback = try await captureWindowViaDisplayCropFallback(
+                targetAppKitFrame: appKitFrame,
+                displayID: displayID,
+                displayFrame: displayFrame,
+                scale: scale,
+                shareableContent: content,
+                ownPID: ownPID
+            ) {
+                image = fallback.image
+                resolvedAppKitFrame = fallback.croppedAppKitFrame
+            } else {
+                AppLogger.capture.error("captureFrontmostWindow captureImage failed: \(error.localizedDescription, privacy: .public)")
+                throw Self.mapCaptureError(error)
+            }
         }
-        let localRect = CoordinateMapper.globalToDisplayLocal(appKitFrame, displayAppKitFrame: displayFrame)
+        let localRect = CoordinateMapper.globalToDisplayLocal(resolvedAppKitFrame, displayAppKitFrame: displayFrame)
         let descriptor = CaptureRegionDescriptor(
             displayID: displayID,
-            appKitRect: appKitFrame,
+            appKitRect: resolvedAppKitFrame,
             displayLocalRect: localRect,
             backingScaleFactor: scale
         )
@@ -192,11 +256,56 @@ public final class ScreenSnapshotter {
 
         return CapturedImageAsset(
             cgImage: image,
-            logicalSize: appKitFrame.size,
+            logicalSize: resolvedAppKitFrame.size,
             backingScaleFactor: scale,
             region: descriptor,
             sourceTitle: title
         )
+    }
+
+    private func captureWindowViaDisplayCropFallback(
+        targetAppKitFrame: CGRect,
+        displayID: CGDirectDisplayID,
+        displayFrame: CGRect,
+        scale: CGFloat,
+        shareableContent: SCShareableContent,
+        ownPID: pid_t
+    ) async throws -> (image: CGImage, croppedAppKitFrame: CGRect)? {
+        guard let scDisplay = shareableContent.displays.first(where: { $0.displayID == displayID })
+            ?? shareableContent.displays.first else {
+            return nil
+        }
+        let visibleAppKit = targetAppKitFrame.intersection(displayFrame)
+        guard !visibleAppKit.isNull, visibleAppKit.width >= 2, visibleAppKit.height >= 2 else {
+            return nil
+        }
+
+        let excludedApps = shareableContent.applications.filter { $0.processID == ownPID }
+        let displayFilter = SCContentFilter(
+            display: scDisplay,
+            excludingApplications: excludedApps,
+            exceptingWindows: []
+        )
+        let config = SCStreamConfiguration()
+        config.width = max(2, Int((displayFrame.width * scale).rounded()) & ~1)
+        config.height = max(2, Int((displayFrame.height * scale).rounded()) & ~1)
+        config.showsCursor = false
+        config.scalesToFit = true
+        config.captureResolution = .best
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+
+        let displayImage = try await SCScreenshotManager.captureImage(contentFilter: displayFilter, configuration: config)
+        let localAppKit = CoordinateMapper.globalToDisplayLocal(visibleAppKit, displayAppKitFrame: displayFrame)
+        let pixelRect = CoordinateMapper.displayLocalToImagePixelRect(
+            localAppKit,
+            displaySize: displayFrame.size,
+            imagePixelSize: CGSize(width: displayImage.width, height: displayImage.height)
+        )
+        guard pixelRect.width >= 2, pixelRect.height >= 2,
+              let cropped = displayImage.cropping(to: pixelRect) else {
+            return nil
+        }
+        return (cropped, visibleAppKit)
     }
 
     // MARK: - Helpers

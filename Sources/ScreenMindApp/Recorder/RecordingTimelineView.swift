@@ -173,10 +173,10 @@ struct RecordingTimelineView: View {
                     let playheadX = CGFloat(min(max(0, viewModel.currentSourceSeconds), total) / total) * width
                     VStack(spacing: 0) {
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(palette.accentPrimaryColor)
+                            .fill(palette.accentInkColor)
                             .frame(width: 8, height: 6)
                         Rectangle()
-                            .fill(palette.accentPrimaryColor)
+                            .fill(palette.accentInkColor)
                             .frame(width: 2, height: trackHeight)
                     }
                     .allowsHitTesting(false)
@@ -295,7 +295,7 @@ struct RecordingTimelineView: View {
         ZStack {
             Color.clear
             RoundedRectangle(cornerRadius: 2)
-                .fill(isEdge ? Color(hex: palette.accentPrimaryHex) : Color(hex: palette.textPrimaryHex).opacity(0.55))
+                .fill(isEdge ? palette.accentInkColor : Color(hex: palette.textPrimaryHex).opacity(0.55))
                 .frame(width: isEdge ? 4.5 : 3, height: isEdge ? trackHeight - 4 : trackHeight - 10)
         }
         .frame(width: handleHitWidth, height: trackHeight)
