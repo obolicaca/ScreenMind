@@ -876,6 +876,48 @@ struct ScreenMindCoreTests {
         #expect(overflowPan == CGSize(width: 200, height: -200))
     }
 
+    @Test("MarkdownPlainTextStripper removes Markdown syntax while preserving readable structure and code lines")
+    func markdownPlainTextStripping() {
+        let md = """
+        ## 核心要点
+
+        - **触发时机**：每次 `git commit` 后[查看文档](https://example.com)
+        - *斜体*与~~删除线~~
+
+        > 引用说明
+
+        ```swift
+        let x = 1 + 2
+        ```
+        """
+        let plain = MarkdownPlainTextStripper.strip(md)
+        #expect(plain.contains("核心要点"))
+        #expect(!plain.contains("##"))
+        #expect(plain.contains("• 触发时机：每次 git commit 后查看文档"))
+        #expect(!plain.contains("**"))
+        #expect(!plain.contains("https://example.com"))
+        #expect(plain.contains("斜体与删除线"))
+        #expect(plain.contains("引用说明"))
+        #expect(!plain.contains("```"))
+        #expect(plain.contains("let x = 1 + 2"))
+    }
+
+    @Test("ChatTimestampFormatter formats today, yesterday, and older dates bilingually")
+    func chatTimestampFormatting() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 14, minute: 30))!
+        let todayDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 9, minute: 5))!
+        let yesterdayDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 16, minute: 57))!
+        let olderDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 8, minute: 12))!
+
+        #expect(ChatTimestampFormatter.format(todayDate, relativeTo: now, calendar: cal, language: .zhHans) == "今天 09:05")
+        #expect(ChatTimestampFormatter.format(yesterdayDate, relativeTo: now, calendar: cal, language: .zhHans) == "昨天 16:57")
+        #expect(ChatTimestampFormatter.format(olderDate, relativeTo: now, calendar: cal, language: .zhHans) == "12/15 08:12")
+        #expect(ChatTimestampFormatter.format(todayDate, relativeTo: now, calendar: cal, language: .en) == "Today 09:05")
+        #expect(ChatTimestampFormatter.format(yesterdayDate, relativeTo: now, calendar: cal, language: .en) == "Yesterday 16:57")
+    }
+
     private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
         let a = min(max(alpha, 0), 1)
         func blend(_ fg: UInt32, _ bg: UInt32) -> UInt32 {

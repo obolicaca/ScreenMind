@@ -326,6 +326,8 @@ struct RightAIChatPaneView: View {
                                 message: msg,
                                 palette: palette,
                                 language: language,
+                                isSpeaking: viewModel.speakingMessageID == msg.id,
+                                actions: messageActionHandlers(for: msg),
                                 onOpenModelSettings: { viewModel.openInlineSettings(tab: .models) }
                             )
                             .id(msg.id)
@@ -362,6 +364,30 @@ struct RightAIChatPaneView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(palette.cardBorderColor, lineWidth: 1)
         )
+    }
+
+    private func messageActionHandlers(for msg: ChatDisplayMessage) -> ChatMessageActionHandlers {
+        if msg.role == .user {
+            return ChatMessageActionHandlers(
+                onCopyPlainText: { viewModel.copyMessagePlainText(msg) },
+                onQuote: { viewModel.quoteMessageIntoComposer(msg) },
+                onPinToClipboard: { viewModel.pinMessageToSuperClipboard(msg) },
+                onSendToTranslation: { viewModel.sendUserMessageToTranslation(msg) },
+                onEditResend: { viewModel.editAndResendUserMessage(msg) },
+                onDelete: { viewModel.deleteChatMessage(msg) }
+            )
+        } else {
+            return ChatMessageActionHandlers(
+                onCopyPlainText: { viewModel.copyMessagePlainText(msg) },
+                onCopyMarkdown: { viewModel.copyMessageMarkdown(msg) },
+                onRetry: { viewModel.retryAssistantMessage(msg) },
+                onQuote: { viewModel.quoteMessageIntoComposer(msg) },
+                onToggleSpeak: { viewModel.toggleSpeakChatMessage(msg) },
+                onPinToClipboard: { viewModel.pinMessageToSuperClipboard(msg) },
+                onExportMarkdown: { viewModel.exportAssistantMessageMarkdown(msg) },
+                onDelete: { viewModel.deleteChatMessage(msg) }
+            )
+        }
     }
 
     private var emptyConversationPlaceholder: some View {

@@ -210,10 +210,61 @@ public struct AIStreamChunk: Equatable, Sendable {
     }
 }
 
+public struct AIResponseUsage: Equatable, Codable, Sendable {
+    public var modelName: String
+    public var inputTokens: Int?
+    public var outputTokens: Int?
+    public var cachedInputTokens: Int?
+    public var cacheWriteTokens: Int?
+    public var durationSeconds: Double
+
+    public init(
+        modelName: String = "",
+        inputTokens: Int? = nil,
+        outputTokens: Int? = nil,
+        cachedInputTokens: Int? = nil,
+        cacheWriteTokens: Int? = nil,
+        durationSeconds: Double = 0
+    ) {
+        self.modelName = modelName
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.cachedInputTokens = cachedInputTokens
+        self.cacheWriteTokens = cacheWriteTokens
+        self.durationSeconds = durationSeconds
+    }
+
+    public var uncachedInputTokens: Int? {
+        guard let input = inputTokens else { return nil }
+        let cached = cachedInputTokens ?? 0
+        return max(0, input - cached)
+    }
+
+    public var hasCacheMetrics: Bool {
+        (cachedInputTokens ?? 0) > 0 || (cacheWriteTokens ?? 0) > 0
+    }
+
+    public var tokensPerSecond: Double? {
+        guard let out = outputTokens, out > 0, durationSeconds > 0.02 else { return nil }
+        return Double(out) / durationSeconds
+    }
+
+    public static func formatCount(_ value: Int) -> String {
+        if value >= 1_000_000 {
+            return String(format: "%.1fM", Double(value) / 1_000_000.0)
+        }
+        if value >= 1_000 {
+            return String(format: "%.1fk", Double(value) / 1_000.0)
+        }
+        return "\(value)"
+    }
+}
+
 public enum ProviderStreamEvent: Equatable, Sendable {
     case reasoningDelta(String)
     case textDelta(String)
     case toolCall(AIToolCallRequest)
+    case usage(AIResponseUsage)
     case finished(stopReason: String?)
 }
 

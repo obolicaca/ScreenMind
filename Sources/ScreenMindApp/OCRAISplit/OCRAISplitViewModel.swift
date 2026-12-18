@@ -83,6 +83,8 @@ struct ChatDisplayMessage: Identifiable, Equatable {
     var toolCalls: [ChatDisplayToolCall]
     var isStreaming: Bool
     var errorMessage: String?
+    var usage: AIResponseUsage?
+    var completedAt: Date
     let createdAt: Date
 
     init(
@@ -94,6 +96,8 @@ struct ChatDisplayMessage: Identifiable, Equatable {
         toolCalls: [ChatDisplayToolCall] = [],
         isStreaming: Bool = false,
         errorMessage: String? = nil,
+        usage: AIResponseUsage? = nil,
+        completedAt: Date? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -104,6 +108,8 @@ struct ChatDisplayMessage: Identifiable, Equatable {
         self.toolCalls = toolCalls
         self.isStreaming = isStreaming
         self.errorMessage = errorMessage
+        self.usage = usage
+        self.completedAt = completedAt ?? createdAt
         self.createdAt = createdAt
     }
 }
@@ -179,6 +185,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     // MARK: - TTS State
     @Published var isSpeakingLeft: Bool = false
     @Published var isSpeakingTranslation: Bool = false
+    @Published var speakingMessageID: UUID?
     let speechSynthesizer = AVSpeechSynthesizer()
 
     // MARK: - Right AI Chat State
@@ -604,6 +611,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         speechSynthesizer.stopSpeaking(at: .immediate)
         isSpeakingLeft = false
         isSpeakingTranslation = false
+        speakingMessageID = nil
         isRunningLocalOCR = false
         isStreamingChat = false
         isRunningVLMOCR = false
@@ -627,6 +635,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         Task { @MainActor [weak self] in
             self?.isSpeakingLeft = false
             self?.isSpeakingTranslation = false
+            self?.speakingMessageID = nil
         }
     }
 
@@ -634,6 +643,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         Task { @MainActor [weak self] in
             self?.isSpeakingLeft = false
             self?.isSpeakingTranslation = false
+            self?.speakingMessageID = nil
         }
     }
 }

@@ -311,6 +311,12 @@ enum SlimScrollbarStyler {
             scrollView.autohidesScrollers = true
             didChangeStructure = true
         }
+        // Always use overlay scroller style so slim scrollers float cleanly over content
+        // instead of carving an asymmetric 11pt right gutter into chat and reading panes.
+        if scrollView.scrollerStyle != .overlay {
+            scrollView.scrollerStyle = .overlay
+            didChangeStructure = true
+        }
         if scrollView.appearance?.name != style.appearanceName {
             scrollView.appearance = NSAppearance(named: style.appearanceName)
         }
@@ -325,11 +331,14 @@ enum SlimScrollbarStyler {
                 )
                 if let previous = scrollView.verticalScroller {
                     replacement.controlSize = previous.controlSize
-                    replacement.scrollerStyle = previous.scrollerStyle
                 }
+                replacement.scrollerStyle = .overlay
                 scrollView.verticalScroller = replacement
                 scroller = replacement
                 didChangeStructure = true
+            }
+            if scroller.scrollerStyle != .overlay {
+                scroller.scrollerStyle = .overlay
             }
             scroller.usesReadingSurfacePolarity = resolvedReadingPolarity
             scroller.style = style
@@ -346,11 +355,14 @@ enum SlimScrollbarStyler {
                 )
                 if let previous = scrollView.horizontalScroller {
                     replacement.controlSize = previous.controlSize
-                    replacement.scrollerStyle = previous.scrollerStyle
                 }
+                replacement.scrollerStyle = .overlay
                 scrollView.horizontalScroller = replacement
                 scroller = replacement
                 didChangeStructure = true
+            }
+            if scroller.scrollerStyle != .overlay {
+                scroller.scrollerStyle = .overlay
             }
             scroller.usesReadingSurfacePolarity = resolvedReadingPolarity
             scroller.style = style

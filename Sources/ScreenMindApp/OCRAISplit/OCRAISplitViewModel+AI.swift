@@ -1,5 +1,6 @@
 import AIEngine
 import AppKit
+import AVFoundation
 import Foundation
 import ScreenMindCore
 import ScreenMindStorage
@@ -360,9 +361,11 @@ extension OCRAISplitViewModel {
                 return await self.requestUserToolApproval(request)
             }
 
+            let turnStartedAt = Date()
             var finalText = ""
             var finalReasoning = ""
             var finalCitations: [SearchCitation] = []
+            var accumulatedUsage = AIResponseUsage(modelName: config.modelName)
 
             do {
                 let stream = self.coordinator.aiService.runAgentChat(
@@ -382,11 +385,18 @@ extension OCRAISplitViewModel {
                         streamIncrementally: shouldStream,
                         finalText: &finalText,
                         finalReasoning: &finalReasoning,
-                        finalCitations: &finalCitations
+                        finalCitations: &finalCitations,
+                        accumulatedUsage: &accumulatedUsage
                     )
                 }
 
                 guard self.chatTurnGeneration == runGen else { return }
+                let completedAt = Date()
+                accumulatedUsage.durationSeconds = max(0.05, completedAt.timeIntervalSince(turnStartedAt))
+                if accumulatedUsage.modelName.isEmpty {
+                    accumulatedUsage.modelName = config.modelName
+                }
+                let finalUsage = accumulatedUsage
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
                     if !shouldStream {
@@ -396,6 +406,8 @@ extension OCRAISplitViewModel {
                         msg.content = finalText
                     }
                     msg.citations = finalCitations
+                    msg.usage = finalUsage
+                    msg.completedAt = completedAt
                 }
                 self.activeStreamingAssistantID = nil
 
@@ -447,12 +459,29 @@ extension OCRAISplitViewModel {
         streamIncrementally: Bool,
         finalText: inout String,
         finalReasoning: inout String,
-        finalCitations: inout [SearchCitation]
+        finalCitations: inout [SearchCitation],
+        accumulatedUsage: inout AIResponseUsage
     ) {
         let lang = settings.language
         switch event {
         case .agentStart, .turnEnd:
             break
+        case let .usage(incoming):
+            if !incoming.modelName.isEmpty {
+                accumulatedUsage.modelName = incoming.modelName
+            }
+            if let incIn = incoming.inputTokens {
+                accumulatedUsage.inputTokens = (accumulatedUsage.inputTokens ?? 0) + incIn
+            }
+            if let incOut = incoming.outputTokens {
+                accumulatedUsage.outputTokens = (accumulatedUsage.outputTokens ?? 0) + incOut
+            }
+            if let incCached = incoming.cachedInputTokens {
+                accumulatedUsage.cachedInputTokens = (accumulatedUsage.cachedInputTokens ?? 0) + incCached
+            }
+            if let incWrite = incoming.cacheWriteTokens {
+                accumulatedUsage.cacheWriteTokens = (accumulatedUsage.cacheWriteTokens ?? 0) + incWrite
+            }
         case let .turnStart(turn):
             if turn > 1 {
                 activeStatusHint = L10n.text("正在汇总工具结果（第 \(turn) 轮）…", "Synthesizing tool results (turn \(turn))…", language: lang)
@@ -534,6 +563,158 @@ extension OCRAISplitViewModel {
         let lastUserPrompt = messages[lastUserIndex].content
         messages = Array(messages.prefix(lastUserIndex))
         sendChatTurn(userPrompt: lastUserPrompt)
+    }
+
+    // MARK: - Per-Message Actions (Plan A Action Bar)
+
+    func copyMessagePlainText(_ message: ChatDisplayMessage) {
+        let plain = message.role == .assistant
+            ? MarkdownPlainTextStripper.strip(message.content)
+            : message.content
+        guard !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        coordinator.copyTextToPasteboardAndSave(plain, pinned: false)
+        ToastHUD.shared.show(
+            L10n.text("已复制纯文本并保存至剪贴板", "Copied plain text & saved to clipboard", language: settings.language),
+            systemImage: "doc.on.doc",
+            palette: palette
+        )
+    }
+
+    func copyMessageMarkdown(_ message: ChatDisplayMessage) {
+        let text = message.content
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        coordinator.copyTextToPasteboardAndSave(text, pinned: false)
+        ToastHUD.shared.show(
+            L10n.text("已复制 Markdown 并保存至剪贴板", "Copied Markdown & saved to clipboard", language: settings.language),
+            systemImage: "doc.richtext",
+            palette: palette
+        )
+    }
+
+    func pinMessageToSuperClipboard(_ message: ChatDisplayMessage) {
+        let text = message.content
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        coordinator.copyTextToPasteboardAndSave(text, pinned: true, writeToSystemPasteboard: true)
+        ToastHUD.shared.show(
+            L10n.text("已收藏至超级剪贴板并置顶 (⇧⌘V)", "Pinned to Super Clipboard (⇧⌘V)", language: settings.language),
+            systemImage: "pin.fill",
+            palette: palette
+        )
+    }
+
+    func quoteMessageIntoComposer(_ message: ChatDisplayMessage) {
+        let clean = MarkdownPlainTextStripper.strip(message.content)
+        guard !clean.isEmpty else { return }
+        let singleLine = clean
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let roleTag = message.role == .user
+            ? L10n.text("引用提问", "Quoted Prompt", language: settings.language)
+            : L10n.text("引用回复", "Quoted Reply", language: settings.language)
+        let preview = "\(roleTag)：\(String(singleLine.prefix(28)))"
+        let ref = ComposerInlineReference(
+            id: UUID(),
+            title: preview,
+            fullText: "[\(roleTag)]\n\(message.content)",
+            sourceAppBundleID: AppConstants.bundleIdentifier,
+            sourceAppName: AppConstants.appName,
+            contentType: "text",
+            metaSummary: roleTag
+        )
+        inlineComposerReferences.append(ref)
+        composerFocusTrigger &+= 1
+        ToastHUD.shared.show(
+            L10n.text("已加入引用，可直接追问", "Added as quote reference", language: settings.language),
+            systemImage: "text.quote",
+            palette: palette
+        )
+    }
+
+    func toggleSpeakChatMessage(_ message: ChatDisplayMessage) {
+        if speakingMessageID == message.id, speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            speakingMessageID = nil
+            return
+        }
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        isSpeakingLeft = false
+        isSpeakingTranslation = false
+
+        let text = MarkdownPlainTextStripper.strip(message.content)
+        guard !text.isEmpty else { return }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        speakingMessageID = message.id
+        speechSynthesizer.speak(utterance)
+    }
+
+    func retryAssistantMessage(_ message: ChatDisplayMessage) {
+        if isStreamingChat {
+            stopStreamingChat()
+        }
+        guard let targetIdx = messages.firstIndex(where: { $0.id == message.id }) else { return }
+        guard let promptIdx = messages[..<targetIdx].lastIndex(where: { $0.role == .user }) else {
+            regenerateLastReply()
+            return
+        }
+        let prompt = messages[promptIdx].content
+        messages = Array(messages.prefix(promptIdx))
+        sendChatTurn(userPrompt: prompt)
+    }
+
+    func editAndResendUserMessage(_ message: ChatDisplayMessage) {
+        if isStreamingChat {
+            stopStreamingChat()
+        }
+        if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+            messages = Array(messages.prefix(idx))
+        }
+        composerText = message.content
+        composerFocusTrigger &+= 1
+    }
+
+    func sendUserMessageToTranslation(_ message: ChatDisplayMessage) {
+        let trimmed = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        ocrText = trimmed
+        rightMode = .translation
+        triggerTranslation()
+    }
+
+    func exportAssistantMessageMarkdown(_ message: ChatDisplayMessage) {
+        let text = message.content
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let lang = settings.language
+        let panel = NSSavePanel()
+        panel.title = L10n.text("导出 AI 回复为 Markdown", "Export AI Reply as Markdown", language: lang)
+        panel.nameFieldStringValue = "ScreenMind-Reply-\(Int(Date().timeIntervalSince1970)).md"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                ToastHUD.shared.show(
+                    L10n.text("已导出 \(url.lastPathComponent)", "Exported \(url.lastPathComponent)", language: lang),
+                    systemImage: "arrow.down.doc.fill",
+                    palette: palette
+                )
+            } catch {
+                ToastHUD.shared.show(
+                    L10n.text("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
+            }
+        }
+    }
+
+    func deleteChatMessage(_ message: ChatDisplayMessage) {
+        if speakingMessageID == message.id {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            speakingMessageID = nil
+        }
+        messages.removeAll { $0.id == message.id }
     }
 
     func clearConversation() {

@@ -279,6 +279,25 @@ public actor ClipboardService: ClipboardManaging {
     }
 
     public func ingestCapturedText(_ text: String, sourceAppName: String) async {
+        _ = await saveTextRecord(text, sourceAppName: sourceAppName, pinned: false)
+    }
+
+    /// Persists text into Super Clipboard history (optionally pinned) and writes it to the system pasteboard
+    /// while marking the pasteboard changeCount as self-written so the background poller does not duplicate it.
+    @discardableResult
+    public func copyAndPersistText(
+        _ text: String,
+        sourceAppName: String,
+        writeToSystemPasteboard: Bool = true,
+        pinned: Bool = false
+    ) async -> ClipboardRecord? {
+        if writeToSystemPasteboard {
+            await copyTextMarkedInternal(text)
+        }
+        return await saveTextRecord(text, sourceAppName: sourceAppName, pinned: pinned)
+    }
+
+    private func saveTextRecord(_ text: String, sourceAppName: String, pinned: Bool) async -> ClipboardRecord? {
         let snapshot = PasteboardSnapshot(
             changeCount: -1,
             types: ["public.utf8-plain-text"],
@@ -286,12 +305,20 @@ public actor ClipboardService: ClipboardManaging {
             sourceAppName: sourceAppName,
             plainText: text
         )
-        guard let payload = ClipboardContentClassifier.classify(snapshot) else { return }
-        _ = await persistClassifiedPayload(
+        guard let payload = ClipboardContentClassifier.classify(snapshot) else { return nil }
+        guard let record = await persistClassifiedPayload(
             payload,
             sourceAppBundleID: AppConstants.bundleIdentifier,
             sourceAppName: sourceAppName
-        )
+        ) else {
+            return nil
+        }
+        if pinned && !record.isPinned {
+            try? await storage.setClipboardPinned(id: record.id, isPinned: true)
+            broadcast(.updated(record.id))
+            return (try? await storage.fetchClipboardItem(id: record.id)) ?? record
+        }
+        return record
     }
 
     /// Indexes an exported local media file (GIF / MP4 / MOV) directly into Super Clipboard history.

@@ -137,6 +137,8 @@ public struct AgentLoop: Sendable {
                                 continuation.yield(.textDelta(delta))
                             case let .toolCall(call):
                                 turnToolCalls.append(call)
+                            case let .usage(usage):
+                                continuation.yield(.usage(usage))
                             case .finished:
                                 break
                             }
