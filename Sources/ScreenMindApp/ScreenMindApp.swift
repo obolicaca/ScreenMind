@@ -15,7 +15,7 @@ struct ScreenMindApp: App {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
     private let coordinator = AppCoordinator()
@@ -65,27 +65,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func configurePopover() {
         popover.behavior = .transient
         popover.animates = true
-        ThemeWindowStyler.apply(theme: coordinator.settingsStore.settings.theme, to: popover)
+        popover.delegate = self
+        ThemeWindowStyler.apply(
+            theme: coordinator.settingsStore.settings.theme,
+            palette: coordinator.settingsStore.settings.resolvedPalette,
+            to: popover
+        )
         popover.contentViewController = NSHostingController(
             rootView: MenuBarPopoverView(coordinator: coordinator)
         )
+    }
+
+    func popoverWillShow(_ notification: Notification) {
+        let settings = coordinator.settingsStore.settings
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: popover)
+    }
+
+    func popoverDidShow(_ notification: Notification) {
+        let settings = coordinator.settingsStore.settings
+        ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: popover)
     }
 
     private struct PopoverChromeState: Equatable {
         let theme: AppTheme
         let language: AppLanguage
         let logoStyle: AppLogoStyle
+        let liquidCrystalReadingMode: GlassReadingSurfaceMode
     }
 
     private func observeThemeForPopover() {
         themeCancellable = coordinator.settingsStore.$settings
-            .map { PopoverChromeState(theme: $0.theme, language: $0.language, logoStyle: $0.logoStyle) }
+            .map {
+                PopoverChromeState(
+                    theme: $0.theme,
+                    language: $0.language,
+                    logoStyle: $0.logoStyle,
+                    liquidCrystalReadingMode: $0.liquidCrystalReadingMode
+                )
+            }
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] state in
                 guard let self else { return }
                 ThemeWindowStyler.applyGlobalAppearance(for: state.theme)
-                ThemeWindowStyler.apply(theme: state.theme, to: self.popover)
+                ThemeWindowStyler.apply(
+                    theme: state.theme,
+                    palette: self.coordinator.settingsStore.settings.resolvedPalette,
+                    to: self.popover
+                )
                 self.updateStatusItemAppearance(
                     isRecording: self.coordinator.isRecordingActive,
                     isPaused: self.coordinator.isRecordingPaused,

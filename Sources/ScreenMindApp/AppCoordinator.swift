@@ -189,6 +189,7 @@ final class AppCoordinator: ObservableObject {
     func refreshFrontmostApp() {
         if let app = NSWorkspace.shared.frontmostApplication,
            app.bundleIdentifier != Bundle.main.bundleIdentifier,
+           !WindowHitDetector.isSystemChromeApp(bundleID: app.bundleIdentifier, ownerName: app.localizedName),
            let name = app.localizedName {
             frontmostAppName = name
         }
@@ -392,7 +393,17 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
+    func cancelPendingCaptureAndDismissOverlay() {
+        captureSessionTask?.cancel()
+        captureSessionTask = nil
+        selectionOverlayController.dismiss()
+    }
+
     private func startCaptureSession(mode: SelectionOverlayMode) {
+        recordingLaunchTask?.cancel()
+        recordingLaunchTask = nil
+        recordingSetupController.dismiss()
+
         captureSessionTask?.cancel()
         captureSessionTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -400,7 +411,7 @@ final class AppCoordinator: ObservableObject {
             guard !Task.isCancelled else { return }
             do {
                 let snapshots = try await self.captureService.captureAllDisplays()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !self.recordingSetupController.isPresented else { return }
                 self.markScreenRecordingGranted()
                 self.selectionOverlayController.present(
                     snapshots: snapshots,

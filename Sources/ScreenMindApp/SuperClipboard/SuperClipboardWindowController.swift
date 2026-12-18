@@ -157,6 +157,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
 
     private func animateToggleDetailWidth(expanded: Bool) {
         guard let panel else { return }
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
         let visible = panel.screen?.visibleFrame
             ?? NSScreen.main?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1440, height: 900)

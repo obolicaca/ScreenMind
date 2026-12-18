@@ -203,12 +203,22 @@ final class RecordingSetupOverlayController {
             overlayPanels.append((dID, panel, canvas))
         }
 
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         if let activeEntry = overlayPanels.first(where: { $0.displayID == initialID }) ?? overlayPanels.first {
             activeEntry.panel.makeKeyAndOrderFront(nil)
             activeEntry.panel.makeFirstResponder(activeEntry.canvas)
             activeEntry.canvas.refreshHoverAtCurrentMouse()
+            DispatchQueue.main.async { [weak self, weak panel = activeEntry.panel, weak canvas = activeEntry.canvas] in
+                guard let self, self.isPresented, let panel, let canvas else { return }
+                if !panel.isKeyWindow {
+                    NSApp.activate(ignoringOtherApps: true)
+                    NSApp.activate()
+                    panel.makeKeyAndOrderFront(nil)
+                    panel.makeFirstResponder(canvas)
+                }
+            }
         }
-        NSApp.activate(ignoringOtherApps: true)
         NSCursor.crosshair.set()
 
         prepareToolbarPanel(state: setupState, settingsStore: settingsStore)
@@ -338,6 +348,13 @@ final class RecordingSetupOverlayController {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isPresented else { return event }
+            if let keyWindow = NSApp.keyWindow {
+                let isOwned = self.overlayPanels.contains(where: { $0.panel === keyWindow })
+                    || keyWindow === self.toolbarPanel
+                if !isOwned {
+                    return event
+                }
+            }
             if let textView = NSApp.keyWindow?.firstResponder as? NSTextView, textView.hasMarkedText() {
                 return event
             }
@@ -379,6 +396,7 @@ final class RecordingSetupOverlayController {
             return []
         }
         let ownPID = ProcessInfo.processInfo.processIdentifier
+        let displayFrames = screens.map(\.frame)
         return rawList.compactMap { entry -> DetectedWindowInfo? in
             guard let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
                   let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
@@ -388,14 +406,26 @@ final class RecordingSetupOverlayController {
                 return nil
             }
             let appKitFrame = CoordinateMapper.quartzToAppKit(quartzRect, primaryScreenHeight: primaryHeight)
-            guard appKitFrame.width >= WindowHitDetector.minimumWindowDimension,
-                  appKitFrame.height >= WindowHitDetector.minimumWindowDimension else {
-                return nil
-            }
             let ownerName = (entry[kCGWindowOwnerName as String] as? String) ?? ""
             let title = (entry[kCGWindowName as String] as? String) ?? ""
-            let center = CGPoint(x: appKitFrame.midX, y: appKitFrame.midY)
-            let matchedScreen = screens.first(where: { $0.frame.contains(center) }) ?? screens[0]
+            let ownerBundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            guard WindowHitDetector.isEligibleUserWindow(
+                ownerBundleID: ownerBundleID,
+                ownerName: ownerName,
+                title: title,
+                appKitFrame: appKitFrame,
+                displayFrames: displayFrames,
+                minimumVisibleDimension: WindowHitDetector.minimumWindowDimension
+            ) else {
+                return nil
+            }
+            let matchedScreen = screens.max(by: { lhs, rhs in
+                let a = appKitFrame.intersection(lhs.frame)
+                let b = appKitFrame.intersection(rhs.frame)
+                let areaA = a.isNull ? 0 : a.width * a.height
+                let areaB = b.isNull ? 0 : b.width * b.height
+                return areaA < areaB
+            }) ?? screens[0]
             return DetectedWindowInfo(
                 id: windowID,
                 ownerName: ownerName,

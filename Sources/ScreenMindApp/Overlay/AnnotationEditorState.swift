@@ -30,6 +30,11 @@ final class AnnotationEditorState: ObservableObject {
     @Published var language: AppLanguage
     var wheelFilter = WheelStepperFilter(preciseThreshold: 8.0)
     var onCanvasNeedsRedraw: (() -> Void)?
+    /// Invoked right before `commitInlineTextIfNeeded()` reads `inlineTextDraft`, allowing
+    /// `AnnotationCanvasInteractor` to harvest the live `NSTextField.stringValue` and remove the field.
+    var onSyncInlineTextBeforeCommit: (() -> Void)?
+    /// Invoked whenever inline text editing finishes (commit or cancel) so any active `NSTextField` is cleanly removed.
+    var onCleanupInlineTextField: (() -> Void)?
 
     init(
         theme: AppTheme,
@@ -180,8 +185,11 @@ final class AnnotationEditorState: ObservableObject {
     }
 
     func commitInlineTextIfNeeded() {
+        guard inlineTextDraft != nil else { return }
+        onSyncInlineTextBeforeCommit?()
         guard let draft = inlineTextDraft else { return }
         inlineTextDraft = nil
+        onCleanupInlineTextField?()
         let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let editID = draft.editingElementID {
             if trimmed.isEmpty {
@@ -218,6 +226,7 @@ final class AnnotationEditorState: ObservableObject {
 
     func cancelInlineText() {
         inlineTextDraft = nil
+        onCleanupInlineTextField?()
         onCanvasNeedsRedraw?()
     }
 

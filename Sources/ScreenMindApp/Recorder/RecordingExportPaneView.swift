@@ -91,7 +91,7 @@ struct RecordingExportPaneView: View {
             // Group 2: OCR Frame / Split / Open Folder / Trash Popover
             toolbarIconButton(
                 icon: "text.viewfinder",
-                tooltip: L10n.text("提取当前帧 OCR（跳转第 1 页）", "OCR Current Frame", language: lang)
+                tooltip: L10n.text("提取当前帧 OCR（打开双栏识别）", "OCR Current Frame", language: lang)
             ) {
                 viewModel.ocrCurrentFrame()
             }

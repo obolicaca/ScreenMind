@@ -1,6 +1,7 @@
 import AIEngine
 import Foundation
 import ScreenMindCore
+import Security
 import Testing
 
 @Suite("AIEngine Baseline")
@@ -262,6 +263,122 @@ struct OpenAIProviderTests {
         #expect(captured[0].method == "GET")
         #expect(captured[0].url.absoluteString == "http://127.0.0.1:8000/v1/models")
         #expect(captured[0].header("Authorization") == nil)
+    }
+
+    @Test("Localhost fetchModels skips Keychain when unauthenticated succeeds, and retries with Keychain on 401")
+    func localhostFetchModelsSkipsKeychainUnless401() async throws {
+        let keychain = makeIsolatedKeychain()
+        let key = SecretKey.aiProviderAPIKey(providerID: AIProviderKind.openAICompatible.rawValue)
+        try keychain.save("sk-localhost-secret", for: key)
+        defer { try? keychain.delete(for: key) }
+        keychain.clearSessionCache()
+
+        // Case 1: Localhost returns 200 without auth -> should NOT read Keychain or send Authorization header
+        let reqsNoAuth = LockedBox<[CapturedHTTPRequest]>([])
+        let (session1, cleanup1) = makeIsolatedMockSession { req in
+            reqsNoAuth.withLock { $0.append(req) }
+            let json = #"{"object":"list","data":[{"id":"local-model"}]}"#
+            return (200, ["Content-Type": "application/json"], [Data(json.utf8)])
+        }
+        defer { cleanup1() }
+
+        let gateway1 = ProviderGateway(session: session1, keychain: keychain)
+        let config = AIProviderConfig(
+            kind: .openAICompatible,
+            baseURL: "http://127.0.0.1:8000/v1",
+            modelName: "local-model",
+            apiKey: nil
+        )
+        let models1 = try await gateway1.fetchModels(config: config, allowInteractiveKeychainRead: false)
+        #expect(models1.map(\.id) == ["local-model"])
+        #expect(reqsNoAuth.withLock { $0 }.count == 1)
+        #expect(reqsNoAuth.withLock { $0 }[0].header("Authorization") == nil)
+        #expect(keychain.readCachedOnly(for: key) == nil)
+
+        // Case 2: Localhost requires auth (401 first, 200 when Bearer token supplied) -> retries once with Keychain
+        let reqsWithRetry = LockedBox<[CapturedHTTPRequest]>([])
+        let (session2, cleanup2) = makeIsolatedMockSession { req in
+            reqsWithRetry.withLock { $0.append(req) }
+            if req.header("Authorization") == "Bearer sk-localhost-secret" {
+                let json = #"{"object":"list","data":[{"id":"authed-local-model"}]}"#
+                return (200, ["Content-Type": "application/json"], [Data(json.utf8)])
+            }
+            return (401, ["Content-Type": "application/json"], [Data(#"{"error":"unauthorized"}"#.utf8)])
+        }
+        defer { cleanup2() }
+
+        let gateway2 = ProviderGateway(session: session2, keychain: keychain)
+        let models2 = try await gateway2.fetchModels(config: config, allowInteractiveKeychainRead: false)
+        #expect(models2.map(\.id) == ["authed-local-model"])
+        let captured2 = reqsWithRetry.withLock { $0 }
+        #expect(captured2.count == 2)
+        #expect(captured2[0].header("Authorization") == nil)
+        #expect(captured2[1].header("Authorization") == "Bearer sk-localhost-secret")
+    }
+
+    @Test("Remote fetchModels silently reads v2 Keychain items after restart, but skips legacy items when non-interactive")
+    func remoteFetchModelsRespectsCanReadSilentlyForV2AndLegacyKeychain() async throws {
+        let keychain = makeIsolatedKeychain()
+        let key = SecretKey.aiProviderAPIKey(providerID: AIProviderKind.openAI.rawValue)
+        defer { try? keychain.delete(for: key) }
+
+        // 1. Stably-signed v2 Keychain item (written via save()): canReadSilently == true even with empty RAM cache
+        try keychain.save("sk-remote-v2-secret", for: key)
+        keychain.clearSessionCache()
+        #expect(keychain.readCachedOnly(for: key) == nil)
+        #expect(keychain.canReadSilently(for: key) == true)
+
+        let reqsV2 = LockedBox<[CapturedHTTPRequest]>([])
+        let (sessionV2, cleanupV2) = makeIsolatedMockSession { req in
+            reqsV2.withLock { $0.append(req) }
+            let json = #"{"object":"list","data":[{"id":"gpt-4o"}]}"#
+            return (200, ["Content-Type": "application/json"], [Data(json.utf8)])
+        }
+        defer { cleanupV2() }
+
+        let gatewayV2 = ProviderGateway(session: sessionV2, keychain: keychain)
+        let remoteConfig = AIProviderConfig(
+            kind: .openAI,
+            baseURL: "https://api.openai.com/v1",
+            modelName: "gpt-4o",
+            apiKey: nil
+        )
+        let models = try await gatewayV2.fetchModels(config: remoteConfig, allowInteractiveKeychainRead: false)
+        #expect(models.map(\.id) == ["gpt-4o"])
+        #expect(reqsV2.withLock { $0 }.first?.header("Authorization") == "Bearer sk-remote-v2-secret")
+
+        // 2. Legacy ad-hoc item (no kSecAttrComment v2 marker): canReadSilently == false -> skipped when non-interactive
+        try keychain.delete(for: key)
+        let legacyAdd: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychain.service,
+            kSecAttrAccount as String: key.accountName,
+            kSecValueData as String: Data("sk-legacy-secret".utf8)
+        ]
+        #expect(SecItemAdd(legacyAdd as CFDictionary, nil) == errSecSuccess)
+        keychain.clearSessionCache()
+        #expect(keychain.canReadSilently(for: key) == false)
+
+        let reqsLegacy = LockedBox<[CapturedHTTPRequest]>([])
+        let (sessionLegacy, cleanupLegacy) = makeIsolatedMockSession { req in
+            reqsLegacy.withLock { $0.append(req) }
+            return (200, ["Content-Type": "application/json"], [Data(#"{"object":"list","data":[]}"#.utf8)])
+        }
+        defer { cleanupLegacy() }
+
+        let gatewayLegacy = ProviderGateway(session: sessionLegacy, keychain: keychain)
+        do {
+            _ = try await gatewayLegacy.fetchModels(config: remoteConfig, allowInteractiveKeychainRead: false)
+            Issue.record("Expected aiConfigurationMissing for non-interactive legacy Keychain read")
+        } catch let error as ScreenMindError {
+            if case .aiConfigurationMissing = error {
+                // Expected: never read legacy item without explicit user trigger
+            } else {
+                Issue.record("Unexpected ScreenMindError: \(error)")
+            }
+        }
+        #expect(reqsLegacy.withLock { $0 }.isEmpty)
+        #expect(keychain.readCachedOnly(for: key) == nil)
     }
 
     @Test("OpenAI/LocalProxy stream parses reasoning_content, reasoning, text, split tool_calls, and sends Base64 image_url")

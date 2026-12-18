@@ -30,12 +30,20 @@ struct SettingsWindowView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle()
-                .fill(palette.subtleBorderColor)
-                .frame(width: 1)
-            contentArea
+        VStack(spacing: 0) {
+            if !isEmbedded {
+                Rectangle()
+                    .fill(palette.subtleBorderColor)
+                    .frame(height: 1)
+            }
+            HStack(spacing: 0) {
+                sidebar
+                Rectangle()
+                    .fill(palette.subtleBorderColor)
+                    .frame(width: 1)
+                contentArea
+            }
+            .clipped()
         }
         .frame(minWidth: 720, idealWidth: 760, minHeight: 500, idealHeight: 540)
         .background(
@@ -85,6 +93,7 @@ struct SettingsWindowView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
         }
+        .clipped()
         .frame(width: 192)
         .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgPaneAltHex))
     }
@@ -113,6 +122,7 @@ struct SettingsWindowView: View {
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .clipped()
         .background(Color.clear)
     }
 
@@ -330,7 +340,7 @@ struct SettingsWindowView: View {
                     Spacer(minLength: 8)
                     Picker("", selection: normalizedTranslateTargetBinding) {
                         ForEach(["简体中文", "English", "日本語", "한국어", "繁體中文"], id: \.self) { target in
-                            Text(target).tag(target)
+                            Text(SplitPaneLayoutMath.localizedTranslationLanguageName(target, language: lang)).tag(target)
                         }
                     }
                     .pickerStyle(.menu)
@@ -435,10 +445,12 @@ struct SettingsWindowView: View {
                     SettingsCardDivider(palette: palette)
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
+                            let categoryName = category.localizedDisplayName(for: lang)
+                            let zhGap = (categoryName.last?.isASCII == true) ? " " : ""
                             Text(
                                 L10n.text(
-                                    "\(category.localizedDisplayName(for: lang))默认保存路径",
-                                    "Default \(category.localizedDisplayName(for: lang)) Folder",
+                                    "\(categoryName)\(zhGap)默认保存路径",
+                                    "Default \(categoryName) Folder",
                                     language: lang
                                 )
                             )

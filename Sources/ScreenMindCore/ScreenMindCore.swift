@@ -210,7 +210,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 accentSoftHex: 0xEBEBEF,
                 selectionStrokeHex: 0x1D1D1F,
                 statusDangerHex: 0xDC2626,
-                statusSuccessHex: 0x248A3D,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
                 isGlass: false,
                 isDarkSurface: false,
                 isReadSurfaceDark: false,
@@ -268,7 +269,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 accentSoftHex: 0xFDECE2,
                 selectionStrokeHex: 0xEA580C,
                 statusDangerHex: 0xDC2626,
-                statusSuccessHex: 0x248A3D,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
                 isGlass: false,
                 isDarkSurface: false,
                 isReadSurfaceDark: false,
@@ -390,8 +392,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 accentSoftHex: 0x0A84FF,
                 selectionStrokeHex: 0x0A84FF,
                 statusDangerHex: 0xDC2626,
-                statusSuccessHex: 0x16A34A,
-                statusWarningHex: 0xD97706,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
                 highlightMatchHex: 0xFDE047,
                 highlightActiveMatchHex: 0x0A84FF,
                 tooltipBackgroundHex: 0x141A1F,
@@ -516,8 +518,8 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 accentSoftHex: 0xF28BB0,
                 selectionStrokeHex: 0xF28BB0,
                 statusDangerHex: 0xDC2626,
-                statusSuccessHex: 0x16A34A,
-                statusWarningHex: 0xD97706,
+                statusSuccessHex: 0x15733A,
+                statusWarningHex: 0xA14607,
                 highlightMatchHex: 0xFDE047,
                 highlightActiveMatchHex: 0xF28BB0,
                 tooltipBackgroundHex: 0x24151C,
@@ -646,10 +648,15 @@ public struct ThemePalette: Equatable, Sendable {
 
     /// High-contrast accent ink for text, icons, checkmarks, and glyphs rendered directly over chrome,
     /// cards, or soft-accent washes. Prevents faint pastel-on-light contrast for light-pastel themes
-    /// (e.g. Sakura Mist `#F28BB0` -> `#B83264`, >= 4.7:1 on frosted blush and 5.45:1 on white cards).
+    /// (e.g. Sakura Mist `#F28BB0` -> `#B83264`, >= 4.7:1 on frosted blush and 5.45:1 on white cards)
+    /// and ensures crisp >= 4.5:1 ice-sky legibility over tinted accent badges on dark glass themes
+    /// (e.g. Liquid Crystal / Obsidian Smoked `#38BDF8` -> `#BAE6FD`).
     public var accentInkHex: UInt32 {
         if !isDarkSurface && accentPrimaryHex == 0xF28BB0 {
             return 0xB83264
+        }
+        if isDarkSurface && accentPrimaryHex == 0x38BDF8 {
+            return 0xBAE6FD
         }
         return accentPrimaryHex
     }

@@ -441,7 +441,7 @@ struct SettingsVoicePaneView: View {
                     Spacer(minLength: 8)
                     HStack(spacing: 6) {
                         let voicePlaceholder = hasStoredVoiceAPIKey
-                            ? L10n.text("已存钥匙串（留空不变）", "Saved (blank to keep)", language: lang)
+                            ? L10n.text("已存（留空不变）", "Saved (optional)", language: lang)
                             : "sk-..."
                         Group {
                             if showVoiceAPIKey {
@@ -453,7 +453,7 @@ struct SettingsVoicePaneView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(palette.textPrimaryColor)
-                        .frame(width: hasStoredVoiceAPIKey ? 124 : 150)
+                        .frame(width: hasStoredVoiceAPIKey ? 148 : 164)
 
                         SettingsSecondaryButton(palette: palette, action: {
                             toggleRevealVoiceAPIKey()

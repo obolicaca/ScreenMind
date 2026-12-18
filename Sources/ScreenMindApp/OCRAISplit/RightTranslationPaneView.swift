@@ -21,27 +21,11 @@ struct RightTranslationPaneView: View {
     }
 
     private func localizedLanguageOptionTitle(_ canonical: String) -> String {
-        switch canonical {
-        case "自动检测": L10n.text("自动检测", "Auto", language: lang)
-        case "简体中文": L10n.text("简体中文", "Chinese", language: lang)
-        case "繁體中文": L10n.text("繁體中文", "Trad. ZH", language: lang)
-        case "English": "English"
-        case "日本語": L10n.text("日本語", "Japanese", language: lang)
-        case "한국어": L10n.text("한국어", "Korean", language: lang)
-        default: canonical
-        }
+        SplitPaneLayoutMath.localizedTranslationLanguageName(canonical, language: lang, compact: true)
     }
 
     private func localizedLanguageLongTitle(_ canonical: String) -> String {
-        switch canonical {
-        case "自动检测": L10n.text("自动检测", "Auto-detect", language: lang)
-        case "简体中文": L10n.text("简体中文", "Simplified Chinese", language: lang)
-        case "繁體中文": L10n.text("繁體中文", "Traditional Chinese", language: lang)
-        case "English": "English"
-        case "日本語": L10n.text("日本語", "Japanese", language: lang)
-        case "한국어": L10n.text("한국어", "Korean", language: lang)
-        default: canonical
-        }
+        SplitPaneLayoutMath.localizedTranslationLanguageName(canonical, language: lang, compact: false)
     }
 
     private func localizedEnginePickerTitle(_ engine: TranslationEngineOption) -> String {

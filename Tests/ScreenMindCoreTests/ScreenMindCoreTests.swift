@@ -686,6 +686,84 @@ struct ScreenMindCoreTests {
         manager.teardown()
     }
 
+    @Test("Translation language names localize cleanly across ZH/EN and ExportDestinationManager formats CJK-ASCII spacing")
+    @MainActor
+    func translationLanguageNamesAndExportPanelSpacing() {
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("自动检测", language: .en) == "Auto-detect")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("自动检测", language: .en, compact: true) == "Auto")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("简体中文", language: .en) == "Simplified Chinese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("简体中文", language: .en, compact: true) == "Chinese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("繁體中文", language: .en) == "Traditional Chinese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("日本語", language: .en) == "Japanese")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("한국어", language: .en) == "Korean")
+        #expect(SplitPaneLayoutMath.localizedTranslationLanguageName("简体中文", language: .zhHans) == "简体中文")
+
+        #expect(ExportDestinationManager.localizedSavePanelTitle(for: .recording, language: .zhHans) == "选择录屏与 GIF 保存位置")
+        #expect(ExportDestinationManager.localizedDefaultFolderTitle(for: .recording, language: .zhHans) == "自定义录屏与 GIF 默认保存路径")
+        #expect(ExportDestinationManager.localizedSavePanelTitle(for: .screenshot, language: .zhHans) == "选择截图保存位置")
+        #expect(ExportDestinationManager.localizedSavePanelTitle(for: .recording, language: .en) == "Choose Save Location for Recordings & GIF")
+    }
+
+    @Test("Dark glass accentInkHex achieves WCAG AA >= 4.5:1 contrast over accentSoftColor badges")
+    func darkGlassAccentInkContrastOnAccentSoftBadges() {
+        for theme in [AppTheme.liquidCrystal, AppTheme.obsidianSmoked] {
+            let palette = theme.palette
+            #expect(palette.accentInkHex == 0xBAE6FD)
+            let cardOverWindow = Self.alphaComposite(
+                foreground: palette.cardSurfaceHex,
+                alpha: palette.cardSurfaceAlpha,
+                over: palette.bgWindowHex
+            )
+            let badgeBg = Self.alphaComposite(
+                foreground: palette.accentSoftHex,
+                alpha: palette.accentSoftAlpha,
+                over: cardOverWindow
+            )
+            let ratio = Self.contrastRatio(palette.accentInkHex, badgeBg)
+            #expect(ratio >= 4.5, "accentInkHex contrast on accentSoft badge too low for \(theme.rawValue): \(ratio)")
+        }
+    }
+
+    @Test("FloatingTooltipLayoutMath.isPointerInsideAnchor rejects orphaned anchors after window collapse")
+    func floatingTooltipPointerGuardRejectsOrphanedAnchors() {
+        let collapsedButton = CGRect(x: 890, y: 258, width: 26, height: 26)
+        // Inside button & within 4pt border tolerance
+        #expect(FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 903, y: 271), anchorScreenRect: collapsedButton))
+        #expect(FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 887, y: 271), anchorScreenRect: collapsedButton))
+        // Pointer left behind at old 960pt expanded position (x=1383) after collapsing to 480pt
+        #expect(!FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 1383, y: 271), anchorScreenRect: collapsedButton))
+        // Degenerate / null anchor rects
+        #expect(!FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 0, y: 0), anchorScreenRect: .zero))
+        #expect(!FloatingTooltipLayoutMath.isPointerInsideAnchor(pointerPoint: CGPoint(x: 0, y: 0), anchorScreenRect: .null))
+    }
+
+    @Test("Light-theme statusSuccessHex and statusWarningHex achieve WCAG AA >= 4.5:1 over cards and control fills")
+    func lightThemeStatusColorsMeetWCAGAA() {
+        let lightThemes: [AppTheme] = [.appleMonochrome, .citrusFrost, .mistFrosted, .sakuraMist]
+        for theme in lightThemes {
+            let palette = theme.palette
+            let cardBg = Self.alphaComposite(
+                foreground: palette.cardSurfaceHex,
+                alpha: palette.cardSurfaceAlpha,
+                over: palette.bgWindowHex
+            )
+            let controlBg = Self.alphaComposite(
+                foreground: palette.controlFillHex,
+                alpha: palette.controlFillAlpha,
+                over: palette.bgWindowHex
+            )
+            let successOnCard = Self.contrastRatio(palette.statusSuccessHex, cardBg)
+            let successOnControl = Self.contrastRatio(palette.statusSuccessHex, controlBg)
+            let warningOnCard = Self.contrastRatio(palette.statusWarningHex, cardBg)
+            let warningOnControl = Self.contrastRatio(palette.statusWarningHex, controlBg)
+
+            #expect(successOnCard >= 4.5, "statusSuccessHex on card too low for \(theme.rawValue): \(successOnCard)")
+            #expect(successOnControl >= 4.5, "statusSuccessHex on controlFill too low for \(theme.rawValue): \(successOnControl)")
+            #expect(warningOnCard >= 4.5, "statusWarningHex on card too low for \(theme.rawValue): \(warningOnCard)")
+            #expect(warningOnControl >= 4.5, "statusWarningHex on controlFill too low for \(theme.rawValue): \(warningOnControl)")
+        }
+    }
+
     private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
         let a = min(max(alpha, 0), 1)
         func blend(_ fg: UInt32, _ bg: UInt32) -> UInt32 {

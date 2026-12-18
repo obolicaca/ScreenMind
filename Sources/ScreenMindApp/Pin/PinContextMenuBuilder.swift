@@ -117,7 +117,8 @@ enum PinContextMenuBuilder {
 
         let groupSubmenu = NSMenu(title: t("移动到分组", "Move to Group"))
         for group in availableGroups {
-            let item = makeItem(group, key: "", modifiers: [], target: panel, action: #selector(PinnedImagePanel.menuMoveToGroup(_:)), represented: group)
+            let displayTitle = localizedGroupTitle(group, language: lang)
+            let item = makeItem(displayTitle, key: "", modifiers: [], target: panel, action: #selector(PinnedImagePanel.menuMoveToGroup(_:)), represented: group)
             item.state = (group == state.groupName) ? .on : .off
             groupSubmenu.addItem(item)
         }
@@ -156,6 +157,21 @@ enum PinContextMenuBuilder {
         menu.addItem(infoParent)
 
         return menu
+    }
+
+    private static func localizedGroupTitle(_ canonical: String, language: AppLanguage) -> String {
+        switch canonical {
+        case PinTransformState.defaultGroupName:
+            return L10n.text(PinTransformState.defaultGroupName, "Default Group", language: language)
+        case "参考资料":
+            return L10n.text("参考资料", "References", language: language)
+        case "代码与日志":
+            return L10n.text("代码与日志", "Code & Logs", language: language)
+        case "待办核对":
+            return L10n.text("待办核对", "To-Do & Review", language: language)
+        default:
+            return canonical
+        }
     }
 
     private static func makeItem(

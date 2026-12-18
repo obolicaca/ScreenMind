@@ -240,8 +240,16 @@ extension ThemePalette {
         if isSelectionStrokeDark {
             return NSColor.labelColor
         }
-        if accentInkHex != accentPrimaryHex {
+        if !isDarkSurface && accentInkHex != accentPrimaryHex {
             let lightTint = NSColor(hex: accentInkHex)
+            let darkTint = NSColor(hex: accentPrimaryHex)
+            return NSColor(name: nil) { appearance in
+                let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+                return match == .darkAqua ? darkTint : lightTint
+            }
+        }
+        if isDarkSurface && accentPrimaryHex == 0x38BDF8 {
+            let lightTint = NSColor(hex: 0x0284C7)
             let darkTint = NSColor(hex: accentPrimaryHex)
             return NSColor(name: nil) { appearance in
                 let match = appearance.bestMatch(from: [.darkAqua, .aqua])
@@ -593,7 +601,76 @@ enum ThemeWindowStyler {
         window.invalidateShadow()
     }
 
-    static func apply(theme: AppTheme, to popover: NSPopover) {
-        popover.appearance = theme.nsAppearance
+    static func apply(theme: AppTheme, palette: ThemePalette? = nil, to popover: NSPopover) {
+        let resolved = palette ?? theme.palette
+        let appearance = theme.nsAppearance
+        popover.appearance = appearance
+
+        guard let contentView = popover.contentViewController?.view else { return }
+        contentView.appearance = appearance
+        contentView.window?.appearance = appearance
+
+        // Fill `NSPopoverFrame` (superview of contentView, which includes the top pointing arrow)
+        // so light themes never show a dark-gray arrow triangle when macOS runs in Dark Mode.
+        guard let frameView = contentView.superview else { return }
+        frameView.appearance = appearance
+
+        let backdrop: PopoverFrameBackdropView
+        if let existing = frameView.subviews.first(where: { $0 is PopoverFrameBackdropView }) as? PopoverFrameBackdropView {
+            backdrop = existing
+        } else {
+            let created = PopoverFrameBackdropView(frame: frameView.bounds)
+            created.autoresizingMask = [.width, .height]
+            frameView.addSubview(created, positioned: .below, relativeTo: contentView)
+            backdrop = created
+        }
+        backdrop.frame = frameView.bounds
+        backdrop.configure(theme: theme, palette: resolved)
+    }
+}
+
+/// Seamless single-layer backdrop inserted beneath `NSPopover`'s content view inside `NSPopoverFrame`
+/// so the popover's top arrow and body share one continuous `ThemeWindowBackdrop` (or solid fill)
+/// across all 6 themes with zero double-stacked glass tint and zero dark-mode arrow seam.
+@MainActor
+private final class PopoverFrameBackdropView: NSView {
+    private var hostingView: NSHostingView<ThemeWindowBackdrop>?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
+    }
+
+    func configure(theme: AppTheme, palette: ThemePalette) {
+        appearance = theme.nsAppearance
+        if palette.isGlass {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            let backdropRoot = ThemeWindowBackdrop(theme: theme, palette: palette)
+            if let existing = hostingView {
+                existing.rootView = backdropRoot
+                existing.appearance = theme.nsAppearance
+                existing.isHidden = false
+                existing.frame = bounds
+            } else {
+                let created = NSHostingView(rootView: backdropRoot)
+                created.frame = bounds
+                created.autoresizingMask = [.width, .height]
+                created.appearance = theme.nsAppearance
+                addSubview(created)
+                hostingView = created
+            }
+        } else {
+            hostingView?.isHidden = true
+            layer?.backgroundColor = NSColor(hex: palette.bgCanvasHex).cgColor
+        }
     }
 }

@@ -160,6 +160,96 @@ struct CaptureGeometryAndSamplingTests {
         #expect(patch?.pixels.count == 121)
         #expect(patch?.centerColor.hexString == "#EA580C")
     }
+
+    @Test("WindowHitDetector filters Stage Manager / system chrome / off-display windows and prefers active frontmost app")
+    func windowHitDetectorFiltersStageManagerAndPrefersFrontmostApp() {
+        let displayBounds = [CGRect(x: 0, y: 0, width: 1512, height: 982)]
+
+        // Stage Manager off-screen icon/gesture window (root cause of SCStreamError -3811) must be excluded
+        #expect(
+            WindowHitDetector.isEligibleUserWindow(
+                ownerBundleID: "com.apple.WindowManager",
+                ownerName: "WindowManager",
+                title: "App Icon Window",
+                appKitFrame: CGRect(x: -294, y: 271, width: 64, height: 64),
+                displayFrames: displayBounds
+            ) == false
+        )
+        #expect(
+            WindowHitDetector.isEligibleUserWindow(
+                ownerBundleID: "com.apple.WindowManager",
+                ownerName: "WindowManager",
+                title: "Gesture Blocking Overlay",
+                appKitFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                displayFrames: displayBounds
+            ) == false
+        )
+        #expect(
+            WindowHitDetector.isEligibleUserWindow(
+                ownerBundleID: "com.apple.UserNotificationCenter",
+                ownerName: "UserNotificationCenter",
+                title: "",
+                appKitFrame: CGRect(x: 1100, y: 40, width: 340, height: 90),
+                displayFrames: displayBounds
+            ) == false
+        )
+        // Real user window on display is eligible
+        #expect(
+            WindowHitDetector.isEligibleUserWindow(
+                ownerBundleID: "com.google.antigravity",
+                ownerName: "Antigravity",
+                title: "ScreenMind",
+                appKitFrame: CGRect(x: 80, y: 60, width: 1200, height: 820),
+                displayFrames: displayBounds
+            ) == true
+        )
+
+        let candidates: [WindowHitDetector.CaptureWindowCandidate] = [
+            .init(
+                windowID: 1,
+                ownerPID: 500,
+                ownerBundleID: "com.apple.WindowManager",
+                ownerName: "WindowManager",
+                title: "App Icon Window",
+                appKitFrame: CGRect(x: -294, y: 271, width: 64, height: 64),
+                zOrderRank: 0
+            ),
+            .init(
+                windowID: 2,
+                ownerPID: 900,
+                ownerBundleID: "com.apple.Safari",
+                ownerName: "Safari",
+                title: "Docs",
+                appKitFrame: CGRect(x: 100, y: 80, width: 900, height: 700),
+                zOrderRank: 1
+            ),
+            .init(
+                windowID: 3,
+                ownerPID: 777,
+                ownerBundleID: "com.google.antigravity",
+                ownerName: "Antigravity",
+                title: "ScreenMind",
+                appKitFrame: CGRect(x: 60, y: 50, width: 1200, height: 820),
+                zOrderRank: 2
+            )
+        ]
+
+        // When Antigravity (pid 777) is active frontmost app, select its window despite Stage Manager at rank 0
+        let preferred = WindowHitDetector.selectFrontmostCaptureCandidate(
+            from: candidates,
+            preferredAppPID: 777,
+            displayFrames: displayBounds
+        )
+        #expect(preferred?.windowID == 3)
+
+        // When preferred app has no visible window, fall back to topmost eligible user window (Safari, windowID 2)
+        let fallback = WindowHitDetector.selectFrontmostCaptureCandidate(
+            from: candidates,
+            preferredAppPID: 12345,
+            displayFrames: displayBounds
+        )
+        #expect(fallback?.windowID == 2)
+    }
 }
 
 // MARK: - T3: Vector Annotation Document, Wheel Stepper & 2x Retina Compositing

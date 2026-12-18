@@ -274,7 +274,7 @@ struct RightAIChatPaneView: View {
                     viewModel.switchProvider(kind)
                 },
                 onRefreshModels: {
-                    Task { await viewModel.refreshAvailableModelsSilently() }
+                    Task { await viewModel.refreshAvailableModelsSilently(allowInteractiveKeychainRead: true) }
                 },
                 onOpenModelSettings: {
                     viewModel.openInlineSettings(tab: .models)

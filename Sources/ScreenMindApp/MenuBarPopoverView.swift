@@ -173,9 +173,12 @@ struct MenuBarPopoverView: View {
             }
 
             // 3. Signature ScreenMind hero strip: capture frontmost active window -> AI
+            let displayFrontmostApp = coordinator.frontmostAppName == "桌面"
+                ? L10n.text("桌面", "Desktop", language: lang)
+                : coordinator.frontmostAppName
             MenuBarHeroStripButton(
                 title: L10n.text("抓取当前窗口并问 AI", "Capture Window & Ask AI", language: lang),
-                subtitle: L10n.text("当前活动窗口：\(coordinator.frontmostAppName)", "Frontmost: \(coordinator.frontmostAppName)", language: lang),
+                subtitle: L10n.text("当前活动窗口：\(displayFrontmostApp)", "Frontmost: \(displayFrontmostApp)", language: lang),
                 shortcut: "⌥⌘A",
                 palette: palette
             ) {
@@ -289,7 +292,9 @@ struct MenuBarPopoverView: View {
     @ViewBuilder
     private var popoverBackground: some View {
         if palette.isGlass {
-            ThemeWindowBackdrop(theme: theme, palette: palette)
+            // Single unified glass backdrop is rendered inside `NSPopoverFrame` by `ThemeWindowStyler`
+            // so the top pointing arrow and popover body share one continuous layer without double-stacking.
+            Color.clear
         } else {
             Color(hex: palette.bgCanvasHex)
         }

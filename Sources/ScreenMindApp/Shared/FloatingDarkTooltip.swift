@@ -21,6 +21,8 @@ final class FloatingDarkTooltipPresenter {
     private var showTask: DispatchWorkItem?
     private var dismissMonitor: Any?
     private var resignActiveObserver: NSObjectProtocol?
+    private var observedHostWindow: NSWindow?
+    private var hostWindowObservers: [NSObjectProtocol] = []
 
     private init() {
         resignActiveObserver = NotificationCenter.default.addObserver(
@@ -42,7 +44,12 @@ final class FloatingDarkTooltipPresenter {
         token: UUID
     ) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, anchorView.window != nil else { return }
+        guard !trimmed.isEmpty,
+              let hostWindow = anchorView.window,
+              hostWindow.isVisible,
+              NSApp.isActive || hostWindow.level.rawValue >= NSWindow.Level.screenSaver.rawValue else {
+            return
+        }
 
         showTask?.cancel()
         let wasVisible = panel?.isVisible == true
@@ -91,6 +98,7 @@ final class FloatingDarkTooltipPresenter {
         activeAnchorView = nil
         panel?.orderOut(nil)
         removeDismissMonitor()
+        removeHostWindowObservers()
     }
 
     private func present(
@@ -99,14 +107,24 @@ final class FloatingDarkTooltipPresenter {
         preferredEdge: FloatingTooltipEdge,
         alignment: FloatingTooltipAlignment
     ) {
-        guard let hostWindow = anchorView.window, hostWindow.isVisible else {
+        guard let hostWindow = anchorView.window,
+              hostWindow.isVisible,
+              NSApp.isActive || hostWindow.level.rawValue >= NSWindow.Level.screenSaver.rawValue else {
             hideImmediately()
             return
         }
 
         let rectInWindow = anchorView.convert(anchorView.bounds, to: nil)
         let anchorScreenRect = hostWindow.convertToScreen(rectInWindow)
-        guard anchorScreenRect.width > 0, anchorScreenRect.height > 0 else { return }
+        guard anchorScreenRect.width > 0,
+              anchorScreenRect.height > 0,
+              FloatingTooltipLayoutMath.isPointerInsideAnchor(
+                  pointerPoint: NSEvent.mouseLocation,
+                  anchorScreenRect: anchorScreenRect
+              ) else {
+            hideImmediately()
+            return
+        }
 
         let palette = activePalette
         let pillView = DarkTooltipPillView(text: text, palette: palette)
@@ -162,6 +180,40 @@ final class FloatingDarkTooltipPresenter {
         targetPanel.setFrame(placement.frame, display: true)
         targetPanel.orderFrontRegardless()
         installDismissMonitorIfNeeded()
+        observeHostWindowChanges(hostWindow)
+    }
+
+    private func observeHostWindowChanges(_ hostWindow: NSWindow) {
+        if observedHostWindow === hostWindow && !hostWindowObservers.isEmpty {
+            return
+        }
+        removeHostWindowObservers()
+        observedHostWindow = hostWindow
+        let names: [Notification.Name] = [
+            NSWindow.willStartLiveResizeNotification,
+            NSWindow.didResizeNotification,
+            NSWindow.didMoveNotification,
+            NSWindow.willCloseNotification
+        ]
+        hostWindowObservers = names.map { name in
+            NotificationCenter.default.addObserver(
+                forName: name,
+                object: hostWindow,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.hideImmediately()
+                }
+            }
+        }
+    }
+
+    private func removeHostWindowObservers() {
+        for observer in hostWindowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        hostWindowObservers.removeAll()
+        observedHostWindow = nil
     }
 
     private func installDismissMonitorIfNeeded() {
