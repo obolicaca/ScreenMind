@@ -9,6 +9,7 @@ struct AnnotationToolbarView: View {
     @ObservedObject var editorState: AnnotationEditorState
     let mode: AnnotationToolbarMode
     let defaultSaveDisplayPath: String
+    let defaultSaveMode: ExportSaveMode
     let completeActionPinAndCopy: Bool
 
     let onPin: () -> Void
@@ -17,9 +18,11 @@ struct AnnotationToolbarView: View {
     let onOCR: () -> Void
     let onAskAI: () -> Void
     let onCancel: () -> Void
-    let onSave: (ExportSaveMode?) -> Void
+    let onSave: (ExportSaveMode?, ImageExportFormat) -> Void
     let onCopyOnly: () -> Void
     let onComplete: () -> Void
+
+    @State private var showSavePopover = false
 
     private var palette: ThemePalette { editorState.palette }
     private var lang: AppLanguage { editorState.language }
@@ -191,7 +194,7 @@ struct AnnotationToolbarView: View {
                 isDisabled: false,
                 activeFill: palette.accentPrimaryColor,
                 isDarkSurface: palette.isDarkSurface,
-                action: { onSave(nil) }
+                action: { onSave(nil, .png) }
             ) { _ in
                 ToolbarSaveTrayIcon()
                     .stroke(
@@ -206,17 +209,45 @@ struct AnnotationToolbarView: View {
                 width: 14,
                 height: 28,
                 cornerRadius: 6,
-                isActive: false,
+                isActive: showSavePopover,
                 isDisabled: false,
                 activeFill: palette.accentPrimaryColor,
                 isDarkSurface: palette.isDarkSurface,
-                action: { presentSaveModeMenu() }
+                action: { showSavePopover.toggle() }
             ) { _ in
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(palette.textPrimaryColor.opacity(0.72))
+                    .foregroundStyle(showSavePopover ? palette.accentForegroundColor : palette.textPrimaryColor.opacity(0.72))
             }
-            .darkTooltip(t("切换本次保存方式", "Choose Save Mode"), edge: .top)
+            .darkTooltip(t("保存格式与方式", "Save Format & Mode"), edge: .top)
+            .compactPopover(isPresented: $showSavePopover, palette: palette, edge: .top) {
+                UnifiedExportPopoverView(
+                    initialMode: defaultSaveMode,
+                    defaultDirectoryDisplay: defaultSaveDisplayPath,
+                    options: [
+                        UnifiedExportOption(
+                            id: "shot-png",
+                            symbol: "photo",
+                            title: t("无损原图", "Lossless"),
+                            extensionBadge: ".png"
+                        ) { mode in
+                            onSave(mode, .png)
+                        },
+                        UnifiedExportOption(
+                            id: "shot-jpg",
+                            symbol: "photo.stack",
+                            title: t("压缩图片", "Compressed"),
+                            extensionBadge: ".jpg"
+                        ) { mode in
+                            onSave(mode, .jpeg)
+                        }
+                    ],
+                    palette: palette,
+                    language: lang
+                ) {
+                    showSavePopover = false
+                }
+            }
         }
     }
 
@@ -237,15 +268,6 @@ struct AnnotationToolbarView: View {
                 .foregroundStyle(isActive ? palette.accentForegroundColor : palette.textPrimaryColor)
         }
         .darkTooltip(t("原地文字标注", "Inline Text Annotation"), edge: .top)
-    }
-
-    private func presentSaveModeMenu() {
-        let onSaveAction = onSave
-        let items: [(title: String, action: () -> Void)] = [
-            (t("一键存至默认路径 (\(defaultSaveDisplayPath))", "Save to Default Folder (\(defaultSaveDisplayPath))"), { onSaveAction(.defaultDirectory) }),
-            (t("自选路径另存为… (⇧⌘S)", "Save As… (⇧⌘S)"), { onSaveAction(.askEveryTime) })
-        ]
-        ToolbarPopupMenuHelper.popUp(items: items, menuID: "saveMode", palette: palette)
     }
 
     private func toolButton(_ tool: AnnotationToolKind, symbol: String, help: String) -> some View {

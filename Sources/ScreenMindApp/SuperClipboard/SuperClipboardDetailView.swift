@@ -12,6 +12,7 @@ struct SuperClipboardDetailView: View {
     @ObservedObject var settingsStore: SettingsStore
 
     @State private var isHoveringPreviewImage = false
+    @State private var showExportPopover = false
 
     private var palette: ThemePalette {
         settingsStore.settings.resolvedPalette
@@ -66,6 +67,116 @@ struct SuperClipboardDetailView: View {
             Rectangle()
                 .fill(palette.subtleBorderColor)
                 .frame(width: 1)
+        }
+        .onChange(of: viewModel.selectedID) { _, _ in
+            showExportPopover = false
+        }
+    }
+
+    private func clipboardExportPopover(for record: ClipboardRecord) -> some View {
+        let category: ExportCategory = record.isImageRecord ? .screenshot : .ocrText
+        var options: [UnifiedExportOption] = []
+
+        if record.isImageRecord {
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-png",
+                    symbol: "photo",
+                    title: L10n.text("原始图片", "Image", language: lang),
+                    extensionBadge: ".png"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .imagePNG, overrideMode: mode)
+                }
+            )
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-jpg",
+                    symbol: "photo.stack",
+                    title: L10n.text("压缩图片", "JPEG", language: lang),
+                    extensionBadge: ".jpg"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .imageJPEG, overrideMode: mode)
+                }
+            )
+            if let ocr = record.ocrText, !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                options.append(
+                    UnifiedExportOption(
+                        id: "clip-ocr-md",
+                        symbol: "doc.richtext",
+                        title: L10n.text("图内 OCR", "OCR", language: lang),
+                        extensionBadge: ".md"
+                    ) { mode in
+                        viewModel.exportRecord(record, format: .ocrMarkdown, overrideMode: mode)
+                    }
+                )
+                options.append(
+                    UnifiedExportOption(
+                        id: "clip-ocr-txt",
+                        symbol: "doc.plaintext",
+                        title: L10n.text("图内 OCR", "OCR", language: lang),
+                        extensionBadge: ".txt"
+                    ) { mode in
+                        viewModel.exportRecord(record, format: .ocrPlainText, overrideMode: mode)
+                    }
+                )
+            }
+        } else if record.contentKind == .file {
+            let firstPath = (record.textContent ?? "")
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            let ext = firstPath.map { URL(fileURLWithPath: $0).pathExtension }.flatMap { $0.isEmpty ? nil : ".\($0)" } ?? ""
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-file",
+                    symbol: "doc",
+                    title: L10n.text("保存文件", "Save File", language: lang),
+                    extensionBadge: ext
+                ) { mode in
+                    viewModel.exportRecord(record, format: .fileCopy, overrideMode: mode)
+                }
+            )
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-file-txt",
+                    symbol: "doc.plaintext",
+                    title: L10n.text("路径文本", "Path List", language: lang),
+                    extensionBadge: ".txt"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .textPlainText, overrideMode: mode)
+                }
+            )
+        } else {
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-md",
+                    symbol: "doc.richtext",
+                    title: "Markdown",
+                    extensionBadge: ".md"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .textMarkdown, overrideMode: mode)
+                }
+            )
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-txt",
+                    symbol: "doc.plaintext",
+                    title: L10n.text("纯文本", "Plain Text", language: lang),
+                    extensionBadge: ".txt"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .textPlainText, overrideMode: mode)
+                }
+            )
+        }
+
+        return UnifiedExportPopoverView(
+            initialMode: settingsStore.settings.exportSaveMode,
+            defaultDirectoryDisplay: settingsStore.settings.displayPath(for: category),
+            options: options,
+            palette: palette,
+            language: lang
+        ) {
+            showExportPopover = false
         }
     }
 
@@ -125,6 +236,21 @@ struct SuperClipboardDetailView: View {
                 .background(palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                 .fixedSize(horizontal: true, vertical: false)
+            }
+
+            ThemedToolbarIconButton(
+                symbol: "square.and.arrow.down",
+                palette: palette,
+                isActive: showExportPopover,
+                size: 24,
+                iconFontSize: 11.8,
+                cornerRadius: 6
+            ) {
+                showExportPopover.toggle()
+            }
+            .darkTooltip(L10n.text("保存 / 导出", "Save / Export", language: lang), edge: .bottom)
+            .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .bottom) {
+                clipboardExportPopover(for: record)
             }
 
             ThemedToolbarIconButton(

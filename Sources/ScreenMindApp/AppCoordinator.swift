@@ -375,8 +375,8 @@ final class AppCoordinator: ObservableObject {
             }
         }
 
-        pinWindowManager.onRequestSaveAsset = { [weak self] asset, overrideMode, panel in
-            self?.saveAssetToDisk(asset, overrideMode: overrideMode, associatedPin: panel)
+        pinWindowManager.onRequestSaveAsset = { [weak self] asset, overrideMode, format, panel in
+            self?.saveAssetToDisk(asset, overrideMode: overrideMode, format: format, associatedPin: panel)
         }
 
         pinWindowManager.onRequestOCRAsset = { [weak self] asset in
@@ -470,9 +470,9 @@ final class AppCoordinator: ObservableObject {
             lastStatusBanner = msg
             ToastHUD.shared.show(msg, systemImage: "doc.on.doc", palette: palette)
 
-        case let .saveLocal(asset, overrideMode):
+        case let .saveLocal(asset, overrideMode, format):
             if let region = asset.region { captureService.saveLastRegion(region) }
-            saveAssetToDisk(asset, overrideMode: overrideMode, associatedPin: nil)
+            saveAssetToDisk(asset, overrideMode: overrideMode, format: format, associatedPin: nil)
 
         case let .handoffOCR(asset):
             if let region = asset.region { captureService.saveLastRegion(region) }
@@ -504,13 +504,22 @@ final class AppCoordinator: ObservableObject {
     private func saveAssetToDisk(
         _ asset: CapturedImageAsset,
         overrideMode: ExportSaveMode?,
+        format: ImageExportFormat = .png,
         associatedPin: PinnedImagePanel?
     ) {
         let palette = settingsStore.settings.resolvedPalette
         let lang = settingsStore.settings.language
-        guard let pngData = asset.pngData() else {
+        let encodedData: Data?
+        switch format {
+        case .png:
+            encodedData = asset.pngData()
+        case .jpeg:
+            encodedData = asset.jpegData(compressionQuality: 0.90)
+        }
+        guard let imageData = encodedData else {
+            let label = format == .jpeg ? "JPEG" : "PNG"
             ToastHUD.shared.show(
-                L10n.text("PNG 编码失败，无法保存图像", "Failed to encode PNG image", language: lang),
+                L10n.text("\(label) 编码失败，无法保存图像", "Failed to encode \(label) image", language: lang),
                 systemImage: "exclamationmark.triangle",
                 palette: palette
             )
@@ -520,14 +529,14 @@ final class AppCoordinator: ObservableObject {
         do {
             guard let targetURL = try exportManager.resolveExportFileURL(
                 category: .screenshot,
-                suggestedFileName: Self.timestampedScreenshotFileName(),
-                allowedContentTypes: [.png],
+                suggestedFileName: Self.timestampedScreenshotFileName(extension: format.fileExtension),
+                allowedContentTypes: [format.contentType],
                 settings: settingsStore.settings,
                 overrideMode: overrideMode
             ) else {
                 return
             }
-            try pngData.write(to: targetURL, options: .atomic)
+            try imageData.write(to: targetURL, options: .atomic)
             associatedPin?.updateSavedFileURL(targetURL)
             lastStatusBanner = L10n.text("已保存截图：\(targetURL.lastPathComponent)", "Saved screenshot: \(targetURL.lastPathComponent)", language: lang)
             ToastHUD.shared.show(
@@ -801,10 +810,10 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    private static func timestampedScreenshotFileName() -> String {
+    private static func timestampedScreenshotFileName(extension ext: String = "png") -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return "ScreenMind-\(formatter.string(from: Date())).png"
+        return "ScreenMind-\(formatter.string(from: Date())).\(ext)"
     }
 
     // MARK: - Settings & Stubs

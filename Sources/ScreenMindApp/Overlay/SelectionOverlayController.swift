@@ -226,12 +226,12 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         finish(with: .copyOnly(asset))
     }
 
-    func canvasDidRequestSave(on canvas: SelectionCanvasView, overrideMode: ExportSaveMode?) {
+    func canvasDidRequestSave(on canvas: SelectionCanvasView, overrideMode: ExportSaveMode?, format: ImageExportFormat) {
         guard let asset = canvas.renderFinalCapturedAsset() else {
             finish(with: .cancelled)
             return
         }
-        finish(with: .saveLocal(asset, overrideMode: overrideMode))
+        finish(with: .saveLocal(asset, overrideMode: overrideMode, format: format))
     }
 
     func canvasDidRequestInstantOCR(on canvas: SelectionCanvasView) {
@@ -269,6 +269,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
             editorState: state,
             mode: .selectionOverlay,
             defaultSaveDisplayPath: settings.displayPath(for: .screenshot),
+            defaultSaveMode: settings.exportSaveMode,
             completeActionPinAndCopy: settings.completeActionPinAndCopy,
             onPin: { [weak self] in
                 guard let self, let active = self.activeCanvas,
@@ -301,9 +302,9 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
             onCancel: { [weak self] in
                 self?.finish(with: .cancelled)
             },
-            onSave: { [weak self] mode in
+            onSave: { [weak self] mode, format in
                 guard let self, let active = self.activeCanvas else { return }
-                self.canvasDidRequestSave(on: active, overrideMode: mode)
+                self.canvasDidRequestSave(on: active, overrideMode: mode, format: format)
             },
             onCopyOnly: { [weak self] in
                 guard let self, let active = self.activeCanvas else { return }

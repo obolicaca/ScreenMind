@@ -12,6 +12,8 @@ struct RecordingExportPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
+    @State private var showExportPopover = false
+
     private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
@@ -645,25 +647,7 @@ struct RecordingExportPaneView: View {
 
                     Button {
                         guard !viewModel.isExporting else { return }
-                        ToolbarPopupMenuHelper.popUp(
-                            items: [
-                                (L10n.text("一键存至默认路径", "Save to Default Folder", language: lang), {
-                                    viewModel.exportToDisk(overrideMode: .defaultDirectory)
-                                }),
-                                (L10n.text("自选路径保存…（弹出保存窗口）", "Save As… (Choose Location)", language: lang), {
-                                    viewModel.exportToDisk(overrideMode: .askEveryTime)
-                                }),
-                                (L10n.text("更改默认录屏目录…", "Change Default Folder…", language: lang), {
-                                    coordinator.pickCustomDirectory(for: .recording)
-                                }),
-                                (L10n.text("在偏好设置中配置导出策略…", "Export Preferences…", language: lang), {
-                                    coordinator.openSettings(tab: .capture)
-                                })
-                            ],
-                            separatorIndices: [2],
-                            menuID: "recordingExportMode",
-                            palette: palette
-                        )
+                        showExportPopover.toggle()
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10.5, weight: .bold))
@@ -673,6 +657,42 @@ struct RecordingExportPaneView: View {
                     }
                     .buttonStyle(.plain)
                     .allowsHitTesting(!viewModel.isExporting)
+                    .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .top) {
+                        UnifiedExportPopoverView(
+                            initialMode: settingsStore.settings.exportSaveMode,
+                            defaultDirectoryDisplay: settingsStore.settings.displayPath(for: .recording),
+                            options: [
+                                UnifiedExportOption(
+                                    id: "rec-video",
+                                    symbol: "film",
+                                    title: L10n.text("视频文件", "Video", language: lang),
+                                    extensionBadge: ".\(viewModel.videoOptions.format.fileExtension)"
+                                ) { mode in
+                                    viewModel.exportVideo(overrideMode: mode)
+                                },
+                                UnifiedExportOption(
+                                    id: "rec-gif",
+                                    symbol: "photo.on.rectangle.angled",
+                                    title: L10n.text("GIF 动图", "GIF", language: lang),
+                                    extensionBadge: ".gif"
+                                ) { mode in
+                                    viewModel.exportGIF(overrideMode: mode)
+                                },
+                                UnifiedExportOption(
+                                    id: "rec-still",
+                                    symbol: "camera",
+                                    title: L10n.text("当前静帧", "Still Frame", language: lang),
+                                    extensionBadge: ".png"
+                                ) { mode in
+                                    viewModel.exportCurrentStillFrame(overrideMode: mode)
+                                }
+                            ],
+                            palette: palette,
+                            language: lang
+                        ) {
+                            showExportPopover = false
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)

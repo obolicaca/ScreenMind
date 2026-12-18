@@ -9,7 +9,7 @@ protocol PinnedImagePanelDelegate: AnyObject {
     func pinPanelDidClose(_ panel: PinnedImagePanel)
     func pinPanelDidChangeClickThrough(_ panel: PinnedImagePanel)
     func pinPanel(_ panel: PinnedImagePanel, didRequestCopy asset: CapturedImageAsset)
-    func pinPanel(_ panel: PinnedImagePanel, didRequestSave asset: CapturedImageAsset, overrideMode: ExportSaveMode?)
+    func pinPanel(_ panel: PinnedImagePanel, didRequestSave asset: CapturedImageAsset, overrideMode: ExportSaveMode?, format: ImageExportFormat)
     func pinPanel(_ panel: PinnedImagePanel, didRequestOCR asset: CapturedImageAsset)
     func pinPanel(_ panel: PinnedImagePanel, didRequestAI asset: CapturedImageAsset)
     func pinPanel(_ panel: PinnedImagePanel, didRequestDuplicatePin asset: CapturedImageAsset, offsetFrom origin: NSPoint)
@@ -197,6 +197,7 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
             editorState: state,
             mode: .pinInlineEdit,
             defaultSaveDisplayPath: settings.displayPath(for: .screenshot),
+            defaultSaveMode: settings.exportSaveMode,
             completeActionPinAndCopy: settings.completeActionPinAndCopy,
             onPin: { [weak self] in
                 guard let self else { return }
@@ -233,10 +234,10 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
             onCancel: { [weak self] in
                 self?.exitInlineEditing(commit: false)
             },
-            onSave: { [weak self] overrideMode in
+            onSave: { [weak self] overrideMode, format in
                 guard let self else { return }
                 self.exitInlineEditing(commit: true, showSavedToast: false)
-                self.pinDelegate?.pinPanel(self, didRequestSave: self.makeCurrentExportAsset(), overrideMode: overrideMode)
+                self.pinDelegate?.pinPanel(self, didRequestSave: self.makeCurrentExportAsset(), overrideMode: overrideMode, format: format)
             },
             onCopyOnly: { [weak self] in
                 guard let self else { return }

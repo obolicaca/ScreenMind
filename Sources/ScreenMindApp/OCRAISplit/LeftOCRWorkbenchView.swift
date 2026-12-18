@@ -194,9 +194,7 @@ struct LeftOCRWorkbenchView: View {
                     }
                     toolbarIconButton(
                         symbol: "square.and.arrow.down",
-                        tooltip: (viewModel.capturedAsset != nil || viewModel.capturedPNGData != nil)
-                            ? L10n.text("导出图片 (.png) 或文本 (.md / .txt)", "Export Image (.png) or Text (.md / .txt)", language: lang)
-                            : L10n.text("导出文本 (.md / .txt)", "Export Text (.md / .txt)", language: lang),
+                        tooltip: L10n.text("保存 / 导出", "Save / Export", language: lang),
                         active: showExportPopover
                     ) {
                         showExportPopover.toggle()
@@ -371,93 +369,48 @@ struct LeftOCRWorkbenchView: View {
 
     private var exportOptionsPopover: some View {
         let hasImage = viewModel.capturedAsset != nil || viewModel.capturedPNGData != nil
-        let defaultPath = settingsStore.settings.displayPath(for: .ocrText)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(
-                hasImage
-                    ? L10n.text("导出图片与 OCR 文本", "Export Image & OCR Text", language: lang)
-                    : L10n.text("导出 OCR 文本", "Export OCR Text", language: lang)
+        var options: [UnifiedExportOption] = []
+        if hasImage {
+            options.append(
+                UnifiedExportOption(
+                    id: "ocr-png",
+                    symbol: "photo",
+                    title: L10n.text("原始图片", "Image", language: lang),
+                    extensionBadge: ".png"
+                ) { mode in
+                    viewModel.exportCapturedImage(overrideMode: mode)
+                }
             )
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(palette.textPrimaryColor)
-            .padding(.horizontal, 6)
-            Text(L10n.text("默认目录：\(defaultPath)", "Default: \(defaultPath)", language: lang))
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(palette.textSecondaryColor)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 6)
-
-            if hasImage {
-                Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
-
-                exportMenuRow(
-                    title: L10n.text("一键保存原始图片 (.png)", "Quick Save Image (.png)", language: lang),
-                    subtitle: L10n.text("按全局截图目录直接保存", "Uses default screenshot export mode", language: lang),
-                    icon: "photo"
-                ) {
-                    showExportPopover = false
-                    viewModel.exportCapturedImage(overrideMode: nil)
-                }
-                exportMenuRow(
-                    title: L10n.text("另存为图片 (.png)…", "Save Image As…", language: lang),
-                    subtitle: L10n.text("自由选择本机保存路径", "Choose any folder", language: lang),
-                    icon: "photo.on.rectangle.angled"
-                ) {
-                    showExportPopover = false
-                    viewModel.exportCapturedImage(overrideMode: .askEveryTime)
-                }
-            }
-
-            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
-
-            exportMenuRow(
-                title: L10n.text("一键保存为 Markdown (.md)", "Quick Save as Markdown (.md)", language: lang),
-                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
-                icon: "doc.richtext"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "md", overrideMode: nil)
-            }
-            exportMenuRow(
-                title: L10n.text("一键保存为纯文本 (.txt)", "Quick Save as Plain Text (.txt)", language: lang),
-                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
-                icon: "doc.plaintext"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "txt", overrideMode: nil)
-            }
-            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
-            exportMenuRow(
-                title: L10n.text("另存为 .md…", "Save As .md…", language: lang),
-                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
-                icon: "folder"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "md", overrideMode: .askEveryTime)
-            }
-            exportMenuRow(
-                title: L10n.text("另存为 .txt…", "Save As .txt…", language: lang),
-                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
-                icon: "folder"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "txt", overrideMode: .askEveryTime)
-            }
         }
-        .padding(10)
-        .frame(width: 256)
-        .themedPopoverChrome(palette: palette)
-    }
-
-    private func exportMenuRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
-        ExportPopoverHoverRow(
-            title: title,
-            subtitle: subtitle,
-            icon: icon,
-            palette: palette,
-            action: action
+        options.append(
+            UnifiedExportOption(
+                id: "ocr-md",
+                symbol: "doc.richtext",
+                title: "Markdown",
+                extensionBadge: ".md"
+            ) { mode in
+                viewModel.exportOCRText(fileExtension: "md", overrideMode: mode)
+            }
         )
+        options.append(
+            UnifiedExportOption(
+                id: "ocr-txt",
+                symbol: "doc.plaintext",
+                title: L10n.text("纯文本", "Plain Text", language: lang),
+                extensionBadge: ".txt"
+            ) { mode in
+                viewModel.exportOCRText(fileExtension: "txt", overrideMode: mode)
+            }
+        )
+        return UnifiedExportPopoverView(
+            initialMode: settingsStore.settings.exportSaveMode,
+            defaultDirectoryDisplay: settingsStore.settings.displayPath(for: .ocrText),
+            options: options,
+            palette: palette,
+            language: lang
+        ) {
+            showExportPopover = false
+        }
     }
 
     // MARK: - Collapsible Drawers
@@ -800,52 +753,5 @@ struct LeftOCRWorkbenchView: View {
                 .padding(.horizontal, 24)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-private struct ExportPopoverHoverRow: View {
-    let title: String
-    let subtitle: String
-    let icon: String
-    let palette: ThemePalette
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 12))
-                    .frame(width: 16)
-                    .foregroundStyle(isHovered ? palette.accentInkColor : palette.textSecondaryColor)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 12.2, weight: .medium))
-                        .foregroundStyle(palette.textPrimaryColor)
-                    Text(subtitle)
-                        .font(.system(size: 10.2))
-                        .foregroundStyle(palette.textSecondaryColor)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
-                    .fill(
-                        isHovered
-                            ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.22 : 0.14)
-                            : Color.clear
-                    )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.10)) {
-                isHovered = hovering
-            }
-        }
     }
 }

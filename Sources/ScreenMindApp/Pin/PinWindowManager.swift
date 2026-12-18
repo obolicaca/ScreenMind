@@ -17,7 +17,7 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
 
     var onPinStateChanged: ((Int, Bool, Int) -> Void)?
     var onRequestCopyAsset: ((CapturedImageAsset) -> Void)?
-    var onRequestSaveAsset: ((CapturedImageAsset, ExportSaveMode?, PinnedImagePanel) -> Void)?
+    var onRequestSaveAsset: ((CapturedImageAsset, ExportSaveMode?, ImageExportFormat, PinnedImagePanel) -> Void)?
     var onRequestOCRAsset: ((CapturedImageAsset) -> Void)?
     var onRequestAIAsset: ((CapturedImageAsset) -> Void)?
     var onRequestRecordRegion: ((CaptureRegionDescriptor) -> Void)?
@@ -127,8 +127,8 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
         onRequestCopyAsset?(asset)
     }
 
-    func pinPanel(_ panel: PinnedImagePanel, didRequestSave asset: CapturedImageAsset, overrideMode: ExportSaveMode?) {
-        onRequestSaveAsset?(asset, overrideMode, panel)
+    func pinPanel(_ panel: PinnedImagePanel, didRequestSave asset: CapturedImageAsset, overrideMode: ExportSaveMode?, format: ImageExportFormat) {
+        onRequestSaveAsset?(asset, overrideMode, format, panel)
     }
 
     func pinPanel(_ panel: PinnedImagePanel, didRequestOCR asset: CapturedImageAsset) {

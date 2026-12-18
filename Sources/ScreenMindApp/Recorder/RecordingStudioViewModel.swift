@@ -458,6 +458,54 @@ final class RecordingStudioViewModel: ObservableObject {
         runExport(clip: clip, destinationURL: destinationURL, copyAfterExport: false, lang: lang, palette: palette)
     }
 
+    func exportVideo(overrideMode: ExportSaveMode) {
+        guard !isExporting else { return }
+        studioMode = .video
+        exportToDisk(overrideMode: overrideMode)
+    }
+
+    func exportGIF(overrideMode: ExportSaveMode) {
+        guard !isExporting else { return }
+        studioMode = .gif
+        exportToDisk(overrideMode: overrideMode)
+    }
+
+    func exportCurrentStillFrame(overrideMode: ExportSaveMode) {
+        let settings = coordinator.settingsStore.settings
+        let lang = settings.language
+        let palette = settings.resolvedPalette
+        extractCurrentFrameAndRoute { [weak self] asset in
+            guard let self else { return }
+            guard let pngData = asset.pngData() else {
+                ToastHUD.shared.show(
+                    L10n.text("静帧 PNG 编码失败", "Failed to encode still frame PNG", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
+                return
+            }
+            do {
+                guard let targetURL = try self.coordinator.exportManager.resolveExportFileURL(
+                    category: .screenshot,
+                    suggestedFileName: Self.timestampedExportFileName(extension: "png"),
+                    allowedContentTypes: [.png],
+                    settings: settings,
+                    overrideMode: overrideMode
+                ) else {
+                    return
+                }
+                try pngData.write(to: targetURL, options: .atomic)
+                ToastHUD.shared.show(
+                    L10n.text("已保存 \(targetURL.lastPathComponent)", "Saved \(targetURL.lastPathComponent)", language: lang),
+                    systemImage: "square.and.arrow.down",
+                    palette: palette
+                )
+            } catch {
+                self.errorBanner = error.localizedDescription
+            }
+        }
+    }
+
     func copyExportedToClipboard() {
         guard let clip, !isExporting else { return }
         let settings = coordinator.settingsStore.settings

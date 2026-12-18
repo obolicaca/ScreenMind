@@ -22,7 +22,7 @@ protocol SelectionCanvasDelegate: AnyObject {
     func canvasDidClearSelection(on canvas: SelectionCanvasView)
     func canvasDidRequestComplete(on canvas: SelectionCanvasView)
     func canvasDidRequestCopyOnly(on canvas: SelectionCanvasView)
-    func canvasDidRequestSave(on canvas: SelectionCanvasView, overrideMode: ExportSaveMode?)
+    func canvasDidRequestSave(on canvas: SelectionCanvasView, overrideMode: ExportSaveMode?, format: ImageExportFormat)
     func canvasDidRequestInstantOCR(on canvas: SelectionCanvasView)
     func canvasDidPickColor(_ color: SampledColor, format: ColorCopyFormat, finishSession: Bool)
     func canvasDidRequestCancel()
@@ -643,7 +643,7 @@ final class SelectionCanvasView: NSView {
                 return
             case "s":
                 if phase == .selected {
-                    delegate?.canvasDidRequestSave(on: self, overrideMode: flags.contains(.shift) ? .askEveryTime : nil)
+                    delegate?.canvasDidRequestSave(on: self, overrideMode: flags.contains(.shift) ? .askEveryTime : nil, format: .png)
                 }
                 return
             default:
