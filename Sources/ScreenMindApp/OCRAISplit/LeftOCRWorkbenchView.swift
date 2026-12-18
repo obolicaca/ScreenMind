@@ -660,19 +660,21 @@ struct LeftOCRWorkbenchView: View {
 
                 case .markdown:
                     ScrollView {
-                        if viewModel.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            emptyTextPlaceholder
-                        } else {
-                            NativeMarkdownView(
-                                markdown: viewModel.ocrText,
-                                palette: palette,
-                                baseFontSize: viewModel.fontSize,
-                                language: lang
-                            )
-                            .padding(14)
+                        Group {
+                            if viewModel.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                emptyTextPlaceholder
+                            } else {
+                                NativeMarkdownView(
+                                    markdown: viewModel.ocrText,
+                                    palette: palette,
+                                    baseFontSize: viewModel.fontSize,
+                                    language: lang
+                                )
+                                .padding(14)
+                            }
                         }
+                        .themedReadingSlimScrollbar(palette: palette)
                     }
-                    .themedReadingSlimScrollbar(palette: palette)
                 }
 
                 if viewModel.isRunningLocalOCR {

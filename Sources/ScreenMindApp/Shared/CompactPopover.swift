@@ -114,6 +114,7 @@ private struct CompactPopoverShellView<Content: View>: View {
 
     var body: some View {
         content
+            .themedWindowSlimScrollbars(palette: palette)
             .background(backdrop)
             .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.cornerRadius, style: .continuous))
             .overlay(

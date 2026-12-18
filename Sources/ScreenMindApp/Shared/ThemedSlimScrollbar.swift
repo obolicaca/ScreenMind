@@ -510,15 +510,7 @@ private struct ThemedSlimScrollbarEnforcer: NSViewRepresentable {
 
         private func applyNow(from hostView: NSView) {
             if scopeToNearestScrollView {
-                if let container = hostView.superview,
-                   let descendant = findFirstScrollView(in: container) {
-                    SlimScrollbarStyler.apply(
-                        to: descendant,
-                        palette: palette,
-                        useReadingSurfacePolarity: readingSurface
-                    )
-                    return
-                }
+                // 1. Prefer the exact enclosing NSScrollView when the introspector is placed inside a ScrollView.
                 var cursor: NSView? = hostView.superview
                 while let current = cursor {
                     if let scrollView = current as? NSScrollView {
@@ -531,22 +523,20 @@ private struct ThemedSlimScrollbarEnforcer: NSViewRepresentable {
                     }
                     cursor = current.superview
                 }
+                // 2. Otherwise walk the window's contentView recursively so newly mounted SwiftUI ScrollViews
+                //    (such as detail panes or popovers) never fall back to thick system scrollbars.
+                if let contentView = hostView.window?.contentView {
+                    SlimScrollbarStyler.applyRecursively(
+                        in: contentView,
+                        palette: palette
+                    )
+                }
             } else if let contentView = hostView.window?.contentView {
                 SlimScrollbarStyler.applyRecursively(
                     in: contentView,
                     palette: palette
                 )
             }
-        }
-
-        private func findFirstScrollView(in root: NSView) -> NSScrollView? {
-            if let sv = root as? NSScrollView { return sv }
-            for sub in root.subviews {
-                if let found = findFirstScrollView(in: sub) {
-                    return found
-                }
-            }
-            return nil
         }
     }
 }
@@ -569,20 +559,29 @@ extension View {
         )
     }
 
-    /// Marks the nearest enclosing/child `ScrollView` as a reading-surface scrollbar
-    /// so its thumb polarity follows `palette.isReadSurfaceDark`.
-    func themedReadingSlimScrollbar(
-        palette: ThemePalette
+    /// Ensures this `ScrollView` (and any sibling newly mounted `ScrollView`s) immediately uses
+    /// the unified slim single-bar scrollbar matching the current theme.
+    func themedSlimScrollbar(
+        palette: ThemePalette,
+        readingSurface: Bool = false
     ) -> some View {
         background(
             ThemedSlimScrollbarEnforcer(
                 palette: palette,
-                readingSurface: true,
-                scopeToNearestScrollView: true,
+                readingSurface: readingSurface,
+                scopeToNearestScrollView: readingSurface,
                 triggerToken: palette.isReadSurfaceDark ? 1 : 0
             )
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         )
+    }
+
+    /// Marks the nearest enclosing/child `ScrollView` as a reading-surface scrollbar
+    /// so its thumb polarity follows `palette.isReadSurfaceDark`.
+    func themedReadingSlimScrollbar(
+        palette: ThemePalette
+    ) -> some View {
+        themedSlimScrollbar(palette: palette, readingSurface: true)
     }
 }

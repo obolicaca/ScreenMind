@@ -54,6 +54,7 @@ struct RecordingExportPaneView: View {
                     beautificationCard
                 }
                 .padding(.bottom, 2)
+                .themedSlimScrollbar(palette: palette)
             }
 
             // 3. Pinned Bottom Export Card (Prototype Image 1)

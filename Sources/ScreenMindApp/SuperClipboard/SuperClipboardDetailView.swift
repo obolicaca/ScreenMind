@@ -450,6 +450,7 @@ struct SuperClipboardDetailView: View {
                         .padding(14)
                     }
                 }
+                .themedReadingSlimScrollbar(palette: palette)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if !(record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
@@ -482,7 +483,7 @@ struct SuperClipboardDetailView: View {
     }
 
     private func textPreviewBody(_ record: ClipboardRecord, isMonospace: Bool) -> some View {
-        ScrollView([.vertical, .horizontal]) {
+        ScrollView(isMonospace ? [.vertical, .horizontal] : .vertical) {
             let content = record.textContent ?? record.ocrText ?? ""
             Text(
                 SuperClipboardViewModel.highlightedAttributedString(
@@ -502,6 +503,7 @@ struct SuperClipboardDetailView: View {
             .textSelection(.enabled)
             .frame(maxWidth: isMonospace ? nil : 428, alignment: .leading)
             .padding(14)
+            .themedReadingSlimScrollbar(palette: palette)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -538,6 +540,7 @@ struct SuperClipboardDetailView: View {
                     .foregroundStyle(linkAccent)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .themedReadingSlimScrollbar(palette: palette)
             }
         }
         .padding(14)
@@ -587,6 +590,7 @@ struct SuperClipboardDetailView: View {
                         }
                     }
                 }
+                .themedReadingSlimScrollbar(palette: palette)
             }
         }
         .padding(14)

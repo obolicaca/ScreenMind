@@ -182,6 +182,7 @@ private struct MarkdownCodeBlockView: View {
                     .foregroundStyle(palette.readTextPrimaryColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
+                    .themedReadingSlimScrollbar(palette: palette)
             }
         }
         .background(palette.codeBlockColor)
@@ -241,6 +242,7 @@ private struct MarkdownTableView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(palette.readSubtleBorderColor, lineWidth: 1)
             )
+            .themedReadingSlimScrollbar(palette: palette)
         }
     }
 }

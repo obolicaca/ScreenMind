@@ -92,6 +92,7 @@ struct SettingsWindowView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
+            .themedSlimScrollbar(palette: palette)
         }
         .clipped()
         .frame(width: 192)
@@ -118,6 +119,7 @@ struct SettingsWindowView: View {
                 }
             }
             .frame(maxWidth: 540, alignment: .leading)
+            .themedSlimScrollbar(palette: palette)
             .padding(.horizontal, 22)
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)

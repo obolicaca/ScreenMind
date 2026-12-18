@@ -299,6 +299,7 @@ struct MCPWriteApprovalSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(8)
+                        .themedSlimScrollbar(palette: palette)
                 }
                 .frame(height: 120)
                 .background(palette.controlFillColor)

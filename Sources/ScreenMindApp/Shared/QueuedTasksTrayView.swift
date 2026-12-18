@@ -37,6 +37,7 @@ struct QueuedTasksTrayView: View {
                         }
                     }
                 }
+                .themedSlimScrollbar(palette: palette)
             }
             .frame(maxHeight: queue.count == 1 ? 34 : 106)
             .background(palette.isGlass ? palette.cardSurfaceColor : Color(hex: palette.bgWindowHex).opacity(0.84))
