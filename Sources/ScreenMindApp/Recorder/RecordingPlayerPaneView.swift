@@ -36,22 +36,32 @@ struct RecordingPlayerPaneView: View {
     let lang: AppLanguage
 
     @State private var isShowingSpeedPopover = false
+    @State private var isHoveringScrubber = false
+    @State private var isScrubbingProgress = false
 
     var body: some View {
         VStack(spacing: 10) {
-            // 1. Live Beautified Video Preview Stage
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(palette.cardSurfaceColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(palette.cardBorderColor, lineWidth: 1)
-                    )
-
+            // 1. Live Beautified Video Preview Stage + Interactive Scrubber Progress Bar
+            VStack(spacing: 0) {
                 beautifiedVideoStage
-                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 14)
+                    .padding(.bottom, 6)
+
+                videoPlaybackScrubberBar
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.cardSurfaceColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
+            )
 
             // 2. Playback Control Strip (matching prototype Image 1)
             playbackControlStrip
@@ -108,6 +118,66 @@ struct RecordingPlayerPaneView: View {
             .onTapGesture {
                 viewModel.togglePlayPause()
             }
+    }
+
+    private var videoPlaybackScrubberBar: some View {
+        let duration = max(0.001, viewModel.timeline.stitchedDuration)
+        let progress = CGFloat(min(max(0, viewModel.stitchedCurrentSeconds / duration), 1))
+        let expanded = isHoveringScrubber || isScrubbingProgress
+        let trackHeight: CGFloat = expanded ? 5.5 : 4
+        let thumbSize: CGFloat = expanded ? 12 : 10
+
+        return GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let filledWidth = max(0, min(width, width * progress))
+            let thumbX = min(max(thumbSize / 2, filledWidth), width - thumbSize / 2)
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(palette.isDarkSurface ? Color.white.opacity(0.16) : Color.black.opacity(0.11))
+                    .frame(height: trackHeight)
+
+                Capsule(style: .continuous)
+                    .fill(palette.accentPrimaryColor)
+                    .frame(width: filledWidth, height: trackHeight)
+
+                Circle()
+                    .fill(Color.white)
+                    .overlay(
+                        Circle()
+                            .stroke(palette.accentPrimaryColor, lineWidth: 1.6)
+                    )
+                    .shadow(color: Color.black.opacity(0.22), radius: 2, y: 1)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .position(x: thumbX, y: geo.size.height / 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isScrubbingProgress {
+                            isScrubbingProgress = true
+                            if viewModel.isPlaying {
+                                viewModel.pausePlayback()
+                            }
+                        }
+                        let fraction = min(max(0, Double(value.location.x / width)), 1)
+                        viewModel.seek(toStitchedSeconds: fraction * duration)
+                    }
+                    .onEnded { value in
+                        let fraction = min(max(0, Double(value.location.x / width)), 1)
+                        viewModel.seek(toStitchedSeconds: fraction * duration)
+                        isScrubbingProgress = false
+                    }
+            )
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHoveringScrubber = hovering
+                }
+            }
+        }
+        .frame(height: 18)
     }
 
     private var playbackControlStrip: some View {

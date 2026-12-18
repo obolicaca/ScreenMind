@@ -148,44 +148,11 @@ struct SettingsWindowView: View {
                     ThemeMiniCard(
                         candidate: candidate,
                         isSelected: settingsStore.settings.theme == candidate,
-                        readingMode: settingsStore.settings.liquidCrystalReadingMode,
                         activePalette: palette,
                         language: lang
                     ) {
                         coordinator.setTheme(candidate)
                     }
-                }
-            }
-
-            if settingsStore.settings.theme == .liquidCrystal {
-                SettingsSectionLabel(
-                    text: L10n.text("液态冰晶正文阅读托底", "Liquid Crystal Reading Surface", language: lang),
-                    palette: palette
-                )
-                SettingsGroupedCard(palette: palette) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.text("OCR 与 AI 长文阅读底板", "OCR & AI Reading Surface", language: lang))
-                                .font(.system(size: 12.8))
-                                .foregroundStyle(palette.textPrimaryColor)
-                            Text(settingsStore.settings.liquidCrystalReadingMode.localizedDescription(for: lang))
-                                .font(.system(size: 11.2))
-                                .foregroundStyle(palette.textSecondaryColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 8)
-                        SettingsSegmentedControl(
-                            options: GlassReadingSurfaceMode.allCases.map {
-                                .init(value: $0, title: $0.localizedTitle(for: lang))
-                            },
-                            selection: Binding(
-                                get: { settingsStore.settings.liquidCrystalReadingMode },
-                                set: { coordinator.setLiquidCrystalReadingMode($0) }
-                            ),
-                            palette: palette
-                        )
-                    }
-                    .padding(.vertical, 6)
                 }
             }
 
@@ -843,7 +810,6 @@ struct SettingsWindowView: View {
 private struct ThemeMiniCard: View {
     let candidate: AppTheme
     let isSelected: Bool
-    let readingMode: GlassReadingSurfaceMode
     let activePalette: ThemePalette
     let language: AppLanguage
     let action: () -> Void
@@ -1035,8 +1001,8 @@ private struct ThemeMiniCard: View {
                     .fill(Color.white.opacity(0.14))
                     .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color(hex: 0x4CC2FF, opacity: 0.88), lineWidth: 0.9))
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(readingMode == .pureGlass ? Color(hex: 0x1A2321, opacity: 0.34) : Color(hex: 0xF8FAFC, opacity: 0.92))
-                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(readingMode == .pureGlass ? 0.36 : 0.88), lineWidth: 0.8))
+                    .fill(Color(hex: 0x1A2321, opacity: 0.34))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(0.36), lineWidth: 0.8))
             }
             .frame(height: 18)
         case .mistFrosted:

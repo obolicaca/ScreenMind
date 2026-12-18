@@ -180,7 +180,8 @@ public struct AppSettings: Equatable, Codable, Sendable {
     public var rememberWindowGeometry: Bool = true
 
     public var resolvedPalette: ThemePalette {
-        theme.palette(readingMode: liquidCrystalReadingMode)
+        // Liquid Crystal always uses unified frosted glass (`.pureGlass`); Soft White Card option has been retired.
+        theme.palette(readingMode: .pureGlass)
     }
 
     // 2. 大模型（非敏感配置，API Key 走 KeychainStore；DEBUG 隔离遵循 ADR-0004）

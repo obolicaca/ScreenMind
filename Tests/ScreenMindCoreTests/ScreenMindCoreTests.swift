@@ -375,7 +375,11 @@ struct ScreenMindCoreTests {
 
         #expect(AppTheme.liquidCrystal.isGlass == true)
         #expect(AppTheme.liquidCrystal.isDarkSurface == true)
-        #expect(AppTheme.liquidCrystal.supportsReadingSurfaceToggle == true)
+        #expect(AppTheme.liquidCrystal.supportsReadingSurfaceToggle == false)
+        var legacyLiquidSettings = AppSettings()
+        legacyLiquidSettings.theme = .liquidCrystal
+        legacyLiquidSettings.liquidCrystalReadingMode = .ivoryCard
+        #expect(legacyLiquidSettings.resolvedPalette == AppTheme.liquidCrystal.palette(readingMode: .pureGlass))
 
         #expect(AppTheme.mistFrosted.isGlass == true)
         #expect(AppTheme.mistFrosted.isDarkSurface == false)
@@ -466,7 +470,7 @@ struct ScreenMindCoreTests {
                 let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
                 #expect(decoded.theme == theme)
                 #expect(decoded.liquidCrystalReadingMode == mode)
-                #expect(decoded.resolvedPalette == theme.palette(readingMode: mode))
+                #expect(decoded.resolvedPalette == theme.palette(readingMode: .pureGlass))
             }
         }
     }

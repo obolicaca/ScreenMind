@@ -107,7 +107,7 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 
     public var supportsReadingSurfaceToggle: Bool {
-        self == .liquidCrystal
+        false
     }
 
     public var displayName: String {
