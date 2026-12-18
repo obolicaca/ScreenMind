@@ -11,6 +11,8 @@ struct SuperClipboardDetailView: View {
     @ObservedObject var viewModel: SuperClipboardViewModel
     @ObservedObject var settingsStore: SettingsStore
 
+    @State private var isHoveringPreviewImage = false
+
     private var palette: ThemePalette {
         settingsStore.settings.resolvedPalette
     }
@@ -191,23 +193,73 @@ struct SuperClipboardDetailView: View {
     private func imagePreviewBody(_ record: ClipboardRecord) -> some View {
         if viewModel.imageDetailTab == .original {
             VStack(spacing: 0) {
-                ZStack {
-                    palette.codeBlockColor.opacity(0.65)
-                    if let full = viewModel.selectedFullImage ?? viewModel.thumbnailImage(for: record) {
-                        Image(nsImage: full)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
+                Button {
+                    viewModel.onRequestPreviewFullImage?(record)
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        ZStack {
+                            palette.codeBlockColor.opacity(0.65)
+                            if let full = viewModel.selectedFullImage ?? viewModel.thumbnailImage(for: record) {
+                                Image(nsImage: full)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .padding(10)
+                            } else {
+                                VStack(spacing: 6) {
+                                    ProgressView().controlSize(.small)
+                                    Text(L10n.text("正在加载原图…", "Loading image…", language: lang))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(palette.readTextSecondaryColor)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(
+                                    isHoveringPreviewImage ? palette.accentPrimaryColor.opacity(0.65) : Color.clear,
+                                    lineWidth: 1.5
+                                )
+                                .padding(4)
+                        )
+
+                        if isHoveringPreviewImage {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus.magnifyingglass")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(L10n.text("点击放大预览", "Click to Zoom", language: lang))
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .foregroundStyle(palette.accentForegroundColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(palette.accentPrimaryColor.opacity(0.92))
+                            .clipShape(Capsule())
                             .padding(10)
-                    } else {
-                        VStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text(L10n.text("正在加载原图…", "Loading image…", language: lang))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(palette.readTextSecondaryColor)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         }
                     }
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    guard hovering != isHoveringPreviewImage else { return }
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        isHoveringPreviewImage = hovering
+                    }
+                    if hovering {
+                        NSCursor.pointingHand.push()
+                    } else {
+                        NSCursor.pop()
+                    }
+                }
+                .onDisappear {
+                    if isHoveringPreviewImage {
+                        isHoveringPreviewImage = false
+                        NSCursor.pop()
+                    }
+                }
+                .darkTooltip(L10n.text("点击放大查看高清原图", "Click to inspect full-resolution image", language: lang), edge: .bottom)
 
                 Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
 

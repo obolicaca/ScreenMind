@@ -74,6 +74,7 @@ final class SuperClipboardViewModel: ObservableObject {
     var onRequestPinImage: ((ClipboardRecord, Data) -> Void)?
     var onRequestOCRorTranslate: ((ClipboardRecord, Data?) -> Void)?
     var onRequestSendToAI: ((MergedClipboardAIContext, Data?) -> Void)?
+    var onRequestPreviewFullImage: ((ClipboardRecord) -> Void)?
     var onHideWindowForPaste: (@MainActor @Sendable () -> Void)?
     var onReactivatePreviousAppForPaste: (@Sendable () async -> Void)?
 

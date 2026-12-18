@@ -159,7 +159,7 @@ extension AppCoordinator {
         )
     }
 
-    private func makeCapturedAsset(from pngData: Data, sourceTitle: String) -> CapturedImageAsset? {
+    func makeCapturedAsset(from pngData: Data, sourceTitle: String) -> CapturedImageAsset? {
         guard let nsImage = NSImage(data: pngData),
               let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil

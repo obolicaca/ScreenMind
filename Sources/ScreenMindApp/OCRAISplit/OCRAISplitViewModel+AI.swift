@@ -213,6 +213,62 @@ extension OCRAISplitViewModel {
         }
     }
 
+    /// Loads any clipboard item (image / text / code / link / file) directly into the left OCR preview pane.
+    func loadClipboardSnippetIntoLeftOCR(_ snippet: ClipboardReferenceSnippet) {
+        let lang = settings.language
+        if snippet.isImage, let mediaPath = snippet.mediaRelativePath {
+            Task { [weak self] in
+                guard let self else { return }
+                guard let pngData = try? await self.coordinator.clipboardService.loadMediaData(relativePath: mediaPath),
+                      let asset = self.coordinator.makeCapturedAsset(from: pngData, sourceTitle: snippet.sourceAppName) else {
+                    ToastHUD.shared.show(
+                        L10n.text("剪贴板原图加载失败", "Failed to load clipboard image", language: lang),
+                        systemImage: "exclamationmark.triangle",
+                        palette: self.palette
+                    )
+                    return
+                }
+                let record = try? await self.coordinator.clipboardService.fetchItem(id: snippet.id)
+                let existingOCR = record?.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                self.capturedAsset = asset
+                self.capturedPNGData = pngData
+                self.showOriginalImageDrawer = true
+                self.ocrErrorBanner = nil
+
+                if !existingOCR.isEmpty {
+                    self.initialRawOCRText = existingOCR
+                    self.ocrText = existingOCR
+                    self.isLineBreakMerged = false
+                    self.textViewMode = .plainText
+                    self.ocrEngineLabel = L10n.text("剪贴板 OCR", "Clipboard OCR", language: lang)
+                    self.ocrDurationMs = 0
+                } else {
+                    self.initialRawOCRText = ""
+                    self.ocrText = ""
+                    await self.runLocalOCRForCurrentImage()
+                }
+            }
+            return
+        }
+
+        // Text / Code / Link / File -> load directly into left OCR text workbench
+        Task { [weak self] in
+            guard let self else { return }
+            let record = try? await self.coordinator.clipboardService.fetchItem(id: snippet.id)
+            let rawText = record?.textContent ?? snippet.fullText
+            self.capturedAsset = nil
+            self.capturedPNGData = nil
+            self.showOriginalImageDrawer = false
+            self.ocrErrorBanner = nil
+            self.initialRawOCRText = rawText
+            self.ocrText = rawText
+            self.isLineBreakMerged = false
+            self.textViewMode = (snippet.contentType == "code") ? .code : .plainText
+            self.ocrEngineLabel = L10n.text("剪贴板 · \(snippet.sourceAppName)", "Clipboard · \(snippet.sourceAppName)", language: lang)
+            self.ocrDurationMs = 0
+        }
+    }
+
     func removeInlineReference(_ id: UUID) {
         inlineComposerReferences.removeAll { $0.id == id }
     }

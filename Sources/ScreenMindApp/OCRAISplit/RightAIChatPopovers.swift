@@ -420,6 +420,8 @@ struct RightAIChatClipboardPopover: View {
     @ObservedObject var viewModel: OCRAISplitViewModel
     let palette: ThemePalette
     var language: AppLanguage = .zhHans
+    var headerTitle: String? = nil
+    var onSelectSnippet: ((ClipboardReferenceSnippet) -> Void)? = nil
     let onDismiss: () -> Void
 
     @State private var selectedFilter: String = "all"
@@ -446,7 +448,7 @@ struct RightAIChatClipboardPopover: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(
-                    L10n.text("最近剪贴板记录（点击插入提问）", "Recent Clipboard (Click to Attach)", language: language),
+                    headerTitle ?? L10n.text("最近剪贴板记录（点击插入提问）", "Recent Clipboard (Click to Attach)", language: language),
                     systemImage: "clipboard"
                 )
                 .font(.system(size: 12, weight: .semibold))
@@ -493,7 +495,11 @@ struct RightAIChatClipboardPopover: View {
                         ForEach(filteredItems) { item in
                             let isHovered = hoveredItemID == item.id
                             Button {
-                                viewModel.attachClipboardSnippet(item)
+                                if let onSelectSnippet {
+                                    onSelectSnippet(item)
+                                } else {
+                                    viewModel.attachClipboardSnippet(item)
+                                }
                                 onDismiss()
                             } label: {
                                 HStack(spacing: 8) {

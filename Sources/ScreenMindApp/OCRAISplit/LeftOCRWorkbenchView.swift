@@ -13,6 +13,7 @@ struct LeftOCRWorkbenchView: View {
 
     @State private var showSearchPopover = false
     @State private var showExportPopover = false
+    @State private var showClipboardPopover = false
     @State private var isHoveringOriginalImage = false
     @FocusState private var isFindFieldFocused: Bool
 
@@ -204,10 +205,25 @@ struct LeftOCRWorkbenchView: View {
 
                     toolbarIconButton(
                         symbol: "clipboard",
-                        tooltip: L10n.text("打开超级剪贴板 (⇧⌘V)", "Open Super Clipboard (⇧⌘V)", language: lang),
-                        active: false
+                        tooltip: L10n.text("从最近剪贴板载入左侧预览", "Load Recent Clipboard into OCR Preview", language: lang),
+                        active: showClipboardPopover
                     ) {
-                        viewModel.onRequestOpenSuperClipboard?()
+                        Task { await viewModel.refreshRecentClipboardItems() }
+                        showClipboardPopover.toggle()
+                    }
+                    .compactPopover(isPresented: $showClipboardPopover, palette: palette, edge: .bottom) {
+                        RightAIChatClipboardPopover(
+                            viewModel: viewModel,
+                            palette: palette,
+                            language: lang,
+                            headerTitle: L10n.text("最近剪贴板记录（点击载入左侧预览）", "Recent Clipboard (Click to Preview Left)", language: lang),
+                            onSelectSnippet: { snippet in
+                                viewModel.loadClipboardSnippetIntoLeftOCR(snippet)
+                            },
+                            onDismiss: {
+                                showClipboardPopover = false
+                            }
+                        )
                     }
                 }
                 .padding(.vertical, 2)

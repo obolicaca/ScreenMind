@@ -1,6 +1,7 @@
 import AppKit
 import ClipboardEngine
 import ScreenMindCore
+import ScreenMindStorage
 import SwiftUI
 
 /// Controls the Super Clipboard floating `NSPanel` (`480pt` collapsed <-> `960pt` strict 1:1 split preview).
@@ -10,6 +11,7 @@ import SwiftUI
 final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     let viewModel: SuperClipboardViewModel
     private unowned let coordinator: AppCoordinator
+    private let imagePreviewController: ImagePreviewLightboxController
 
     private var panel: NSPanel?
     private var keyEventMonitor: Any?
@@ -18,6 +20,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
         self.viewModel = SuperClipboardViewModel(coordinator: coordinator)
+        self.imagePreviewController = ImagePreviewLightboxController(settingsStore: coordinator.settingsStore)
         super.init()
 
         viewModel.onDetailExpansionChanged = { [weak self] expanded in
@@ -29,7 +32,11 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         viewModel.onRequestOpenSettingsClipboard = { [weak self] in
             self?.coordinator.openSettings(tab: .clipboard)
         }
+        viewModel.onRequestPreviewFullImage = { [weak self] record in
+            self?.presentFullImagePreview(for: record)
+        }
         viewModel.onHideWindowForPaste = { [weak self] in
+            self?.imagePreviewController.close()
             self?.viewModel.isPanelVisible = false
             self?.removeKeyEventMonitor()
             self?.panel?.orderOut(nil)
@@ -89,10 +96,23 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func closeWindow() {
+        imagePreviewController.close()
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         removeKeyEventMonitor()
         panel?.orderOut(nil)
+    }
+
+    private func presentFullImagePreview(for record: ClipboardRecord) {
+        guard record.isImageRecord, let mediaPath = record.mediaRelativePath else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            guard let pngData = try? await self.coordinator.clipboardService.loadMediaData(relativePath: mediaPath),
+                  let asset = self.coordinator.makeCapturedAsset(from: pngData, sourceTitle: record.sourceAppName) else {
+                return
+            }
+            self.imagePreviewController.present(asset: asset, anchorWindow: self.panel)
+        }
     }
 
     func shutdown() {
@@ -141,13 +161,16 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
+        let resolved = palette ?? coordinator.settingsStore.settings.resolvedPalette
         if let panel {
-            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: panel, customTitlebar: true)
+            ThemeWindowStyler.apply(theme: theme, palette: resolved, to: panel, customTitlebar: true)
         }
+        imagePreviewController.applyThemeAppearance(theme, palette: resolved)
     }
 
     func applyLanguage(_ language: AppLanguage) {
         panel?.title = L10n.text("超级剪贴板", "Super Clipboard", language: language)
+        imagePreviewController.applyLanguage(language)
     }
 
     private func applyWindowWidthConstraints(for width: CGFloat, on window: NSWindow) {
@@ -250,6 +273,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        imagePreviewController.close()
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         removeKeyEventMonitor()
