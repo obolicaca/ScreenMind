@@ -4,6 +4,17 @@ import Foundation
 import ScreenMindCore
 import ScreenMindStorage
 import SwiftUI
+import UniformTypeIdentifiers
+
+enum ClipboardExportFormat: Sendable {
+    case imagePNG
+    case imageJPEG
+    case ocrMarkdown
+    case ocrPlainText
+    case textMarkdown
+    case textPlainText
+    case fileCopy
+}
 
 enum SuperClipboardImageTab: String, CaseIterable, Identifiable {
     case original
@@ -74,6 +85,7 @@ final class SuperClipboardViewModel: ObservableObject {
     var onRequestPinImage: ((ClipboardRecord, Data) -> Void)?
     var onRequestOCRorTranslate: ((ClipboardRecord, Data?) -> Void)?
     var onRequestSendToAI: ((MergedClipboardAIContext, Data?) -> Void)?
+    var onRequestPreviewFullImage: ((ClipboardRecord) -> Void)?
     var onHideWindowForPaste: (@MainActor @Sendable () -> Void)?
     var onReactivatePreviousAppForPaste: (@Sendable () async -> Void)?
 
@@ -92,9 +104,17 @@ final class SuperClipboardViewModel: ObservableObject {
 
     var settings: AppSettings { coordinator.settingsStore.settings }
     var palette: ThemePalette { settings.resolvedPalette }
-    var pinnedItems: [ClipboardRecord] { items.filter(\.isPinned) }
-    var regularItems: [ClipboardRecord] { items.filter { !$0.isPinned } }
-    var orderedItems: [ClipboardRecord] { pinnedItems + regularItems }
+    var pinnedItems: [ClipboardRecord] {
+        items.filter(\.isPinned).sorted { $0.firstCopiedAt > $1.firstCopiedAt }
+    }
+    var regularItems: [ClipboardRecord] {
+        items.filter { !$0.isPinned }.sorted { $0.firstCopiedAt > $1.firstCopiedAt }
+    }
+    /// Strictly chronological order by addition time (`firstCopiedAt`) so clicking/copying
+    /// an existing item never teleports it to the top of the list.
+    var orderedItems: [ClipboardRecord] {
+        items.sorted { $0.firstCopiedAt > $1.firstCopiedAt }
+    }
 
     var selectedRecord: ClipboardRecord? {
         guard let selectedID else { return orderedItems.first }
@@ -301,7 +321,7 @@ final class SuperClipboardViewModel: ObservableObject {
 
     func triggerRegularQuickShortcut(oneBasedIndex: Int) {
         let idx = oneBasedIndex - 1
-        let list = regularItems
+        let list = orderedItems
         guard idx >= 0, idx < list.count else { return }
         let target = list[idx]
         selectItem(target)
@@ -635,6 +655,174 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.selectedFullImageData = nil
             }
         }
+    }
+
+    func exportRecord(
+        _ record: ClipboardRecord,
+        format: ClipboardExportFormat,
+        overrideMode: ExportSaveMode
+    ) {
+        let settings = coordinator.settingsStore.settings
+        let lang = settings.language
+        let palette = settings.resolvedPalette
+        let stamp = Self.exportFileStamp()
+
+        switch format {
+        case .imagePNG, .imageJPEG:
+            guard let path = record.mediaRelativePath else {
+                ToastHUD.shared.show(
+                    L10n.text("当前记录没有可导出的图片", "No image available to export", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
+                return
+            }
+            let cachedData = (selectedID == record.id) ? selectedFullImageData : nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                do {
+                    let pngData: Data
+                    if let cachedData {
+                        pngData = cachedData
+                    } else {
+                        pngData = try await self.coordinator.clipboardService.loadMediaData(relativePath: path)
+                    }
+                    let outputData: Data
+                    let ext: String
+                    let contentType: UTType
+                    if format == .imageJPEG {
+                        guard let rep = NSBitmapImageRep(data: pngData),
+                              let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.90]) else {
+                            ToastHUD.shared.show(
+                                L10n.text("JPEG 编码失败", "Failed to encode JPEG", language: lang),
+                                systemImage: "exclamationmark.triangle",
+                                palette: palette
+                            )
+                            return
+                        }
+                        outputData = jpeg
+                        ext = "jpg"
+                        contentType = .jpeg
+                    } else {
+                        outputData = pngData
+                        ext = "png"
+                        contentType = .png
+                    }
+                    guard let targetURL = try self.coordinator.exportManager.resolveExportFileURL(
+                        category: .screenshot,
+                        suggestedFileName: "ScreenMind_Clip_\(stamp).\(ext)",
+                        allowedContentTypes: [contentType],
+                        settings: settings,
+                        overrideMode: overrideMode
+                    ) else {
+                        return
+                    }
+                    try outputData.write(to: targetURL, options: .atomic)
+                    ToastHUD.shared.show(
+                        L10n.text("已保存 \(targetURL.lastPathComponent)", "Saved \(targetURL.lastPathComponent)", language: lang),
+                        systemImage: "square.and.arrow.down",
+                        palette: palette
+                    )
+                } catch {
+                    ToastHUD.shared.show(
+                        L10n.text("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)", language: lang),
+                        systemImage: "exclamationmark.triangle",
+                        palette: palette
+                    )
+                }
+            }
+
+        case .ocrMarkdown, .ocrPlainText, .textMarkdown, .textPlainText:
+            let content: String
+            switch format {
+            case .ocrMarkdown, .ocrPlainText:
+                content = record.ocrText ?? ""
+            default:
+                content = record.textContent ?? ""
+            }
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                ToastHUD.shared.show(
+                    L10n.text("当前记录没有可导出的文本", "No text available to export", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
+                return
+            }
+            let isMarkdown = (format == .ocrMarkdown || format == .textMarkdown)
+            let ext = isMarkdown ? "md" : "txt"
+            let contentType: UTType = isMarkdown
+                ? (UTType(filenameExtension: "md") ?? .plainText)
+                : .plainText
+            do {
+                guard let targetURL = try coordinator.exportManager.resolveExportFileURL(
+                    category: .ocrText,
+                    suggestedFileName: "ScreenMind_Clip_\(stamp).\(ext)",
+                    allowedContentTypes: [contentType],
+                    settings: settings,
+                    overrideMode: overrideMode
+                ) else {
+                    return
+                }
+                try Data(content.utf8).write(to: targetURL, options: .atomic)
+                ToastHUD.shared.show(
+                    L10n.text("已保存 \(targetURL.lastPathComponent)", "Saved \(targetURL.lastPathComponent)", language: lang),
+                    systemImage: "square.and.arrow.down",
+                    palette: palette
+                )
+            } catch {
+                ToastHUD.shared.show(
+                    L10n.text("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
+            }
+
+        case .fileCopy:
+            let firstPath = (record.textContent ?? "")
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            guard let firstPath, FileManager.default.fileExists(atPath: firstPath) else {
+                exportRecord(record, format: .textPlainText, overrideMode: overrideMode)
+                return
+            }
+            let sourceURL = URL(fileURLWithPath: firstPath)
+            let ext = sourceURL.pathExtension
+            let allowedTypes: [UTType] = ext.isEmpty ? [.data] : [UTType(filenameExtension: ext) ?? .data]
+            do {
+                guard let targetURL = try coordinator.exportManager.resolveExportFileURL(
+                    category: .ocrText,
+                    suggestedFileName: sourceURL.lastPathComponent,
+                    allowedContentTypes: allowedTypes,
+                    settings: settings,
+                    overrideMode: overrideMode
+                ) else {
+                    return
+                }
+                if FileManager.default.fileExists(atPath: targetURL.path) {
+                    try FileManager.default.removeItem(at: targetURL)
+                }
+                try FileManager.default.copyItem(at: sourceURL, to: targetURL)
+                ToastHUD.shared.show(
+                    L10n.text("已保存 \(targetURL.lastPathComponent)", "Saved \(targetURL.lastPathComponent)", language: lang),
+                    systemImage: "square.and.arrow.down",
+                    palette: palette
+                )
+            } catch {
+                ToastHUD.shared.show(
+                    L10n.text("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
+            }
+        }
+    }
+
+    private static func exportFileStamp() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd_HHmmss"
+        return f.string(from: Date())
     }
 
     private func replaceRecordInPlace(_ updated: ClipboardRecord) {

@@ -193,8 +193,47 @@ public struct CapturedImageAsset: @unchecked Sendable {
         return data as Data
     }
 
+    public func jpegData(compressionQuality: Double = 0.90) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data as CFMutableData,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: compressionQuality
+        ]
+        CGImageDestinationAddImage(destination, cgImage, options as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            return nil
+        }
+        return data as Data
+    }
+
     public func makeNSImage() -> NSImage {
         NSImage(cgImage: cgImage, size: logicalSize)
+    }
+}
+
+public enum ImageExportFormat: String, Sendable, Equatable {
+    case png
+    case jpeg
+
+    public var fileExtension: String {
+        switch self {
+        case .png: return "png"
+        case .jpeg: return "jpg"
+        }
+    }
+
+    public var contentType: UTType {
+        switch self {
+        case .png: return .png
+        case .jpeg: return .jpeg
+        }
     }
 }
 
@@ -215,7 +254,7 @@ public enum CaptureCompletionAction: @unchecked Sendable {
     case pinAndCopy(CapturedImageAsset)
     case pinOnly(CapturedImageAsset)
     case copyOnly(CapturedImageAsset)
-    case saveLocal(CapturedImageAsset, overrideMode: ExportSaveMode?)
+    case saveLocal(CapturedImageAsset, overrideMode: ExportSaveMode?, format: ImageExportFormat = .png)
     case handoffOCR(CapturedImageAsset)
     case handoffAI(CapturedImageAsset)
     case handoffRecorder(CaptureRegionDescriptor)

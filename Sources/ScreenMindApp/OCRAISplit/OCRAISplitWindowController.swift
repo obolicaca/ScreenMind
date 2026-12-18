@@ -9,6 +9,7 @@ import SwiftUI
 final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     let viewModel: OCRAISplitViewModel
     private unowned let coordinator: AppCoordinator
+    private let imagePreviewController: ImagePreviewLightboxController
     private var window: NSWindow?
     private var savedSplitFrameSize: NSSize = NSSize(width: 1080, height: 700)
     private var keyEventMonitor: Any?
@@ -16,6 +17,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
         self.viewModel = OCRAISplitViewModel(coordinator: coordinator)
+        self.imagePreviewController = ImagePreviewLightboxController(settingsStore: coordinator.settingsStore)
         super.init()
 
         viewModel.onPinnedStateChanged = { [weak self] pinned in
@@ -26,6 +28,10 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         }
         viewModel.onRightPaneVisibilityChanged = { [weak self] visible in
             self?.animateWindowWidth(forRightPaneVisible: visible)
+        }
+        viewModel.onRequestPreviewOriginalImage = { [weak self] asset in
+            guard let self else { return }
+            self.imagePreviewController.present(asset: asset, anchorWindow: self.window)
         }
     }
 
@@ -57,6 +63,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         if autoTriggerTranslation && initialRightMode == .translation {
             viewModel.triggerTranslation()
         }
+        imagePreviewController.updateAssetIfVisible(asset)
         showWindow()
     }
 
@@ -88,6 +95,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     func closeWindow() {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        imagePreviewController.close()
         viewModel.stopAllTasks()
         removeKeyEventMonitor()
         window?.close()
@@ -128,13 +136,16 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     }
 
     func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette? = nil) {
+        let resolved = palette ?? coordinator.settingsStore.settings.resolvedPalette
         if let window {
-            ThemeWindowStyler.apply(theme: theme, palette: palette ?? coordinator.settingsStore.settings.resolvedPalette, to: window, customTitlebar: true)
+            ThemeWindowStyler.apply(theme: theme, palette: resolved, to: window, customTitlebar: true)
         }
+        imagePreviewController.applyThemeAppearance(theme, palette: resolved)
     }
 
     func applyLanguage(_ language: AppLanguage) {
         window?.title = L10n.text("识别结果", "OCR & AI Workbench", language: language)
+        imagePreviewController.applyLanguage(language)
     }
 
     private func installLocalKeyboardShortcuts(for targetWindow: NSWindow) {
@@ -163,6 +174,10 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
                 return nil
             }
             if event.keyCode == 53 { // Escape
+                if CompactPopoverRegistry.shared.isAnyPresented {
+                    CompactPopoverRegistry.shared.dismissTopmost()
+                    return nil
+                }
                 if self.viewModel.isShowingInlineSettings {
                     self.viewModel.toggleInlineSettings()
                     return nil
@@ -257,6 +272,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        imagePreviewController.close()
         removeKeyEventMonitor()
         viewModel.stopAllTasks()
     }

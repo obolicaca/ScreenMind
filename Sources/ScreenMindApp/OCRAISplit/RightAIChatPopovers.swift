@@ -340,6 +340,8 @@ struct RightAIChatHistoryPopover: View {
     var language: AppLanguage = .zhHans
     let onDismiss: () -> Void
 
+    @State private var hoveredID: UUID?
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text("历史对话记录", "Conversation History", language: language))
@@ -388,8 +390,19 @@ struct RightAIChatHistoryPopover: View {
                             }
                             .padding(.horizontal, 7)
                             .padding(.vertical, 5)
-                            .background(isCurrent ? palette.controlFillColor : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .background(
+                                isCurrent
+                                    ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.24 : 0.16)
+                                    : (hoveredID == conv.id
+                                        ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.16 : 0.10)
+                                        : Color.clear)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
+                            .onHover { hovering in
+                                withAnimation(.easeOut(duration: 0.10)) {
+                                    hoveredID = hovering ? conv.id : (hoveredID == conv.id ? nil : hoveredID)
+                                }
+                            }
                         }
                     }
                 }
@@ -407,56 +420,161 @@ struct RightAIChatClipboardPopover: View {
     @ObservedObject var viewModel: OCRAISplitViewModel
     let palette: ThemePalette
     var language: AppLanguage = .zhHans
+    var headerTitle: String? = nil
+    var onSelectSnippet: ((ClipboardReferenceSnippet) -> Void)? = nil
     let onDismiss: () -> Void
+
+    @State private var selectedFilter: String = "all"
+    @State private var hoveredItemID: UUID?
+    @State private var isHoveringFooter = false
+
+    private var filterOptions: [(id: String, title: String)] {
+        [
+            ("all", L10n.text("全部", "All", language: language)),
+            ("image", L10n.text("图片", "Images", language: language)),
+            ("text", L10n.text("文本", "Text", language: language)),
+            ("code", L10n.text("代码", "Code", language: language)),
+            ("link", L10n.text("链接", "Links", language: language)),
+            ("file", L10n.text("文件", "Files", language: language))
+        ]
+    }
+
+    private var filteredItems: [ClipboardReferenceSnippet] {
+        guard selectedFilter != "all" else { return viewModel.recentClipboardItems }
+        return viewModel.recentClipboardItems.filter { $0.contentType == selectedFilter }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(
-                L10n.text("最近剪贴板记录（点击插入提问）", "Recent Clipboard (Click to Attach)", language: language),
-                systemImage: "clipboard"
-            )
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(palette.textPrimaryColor)
+            HStack {
+                Label(
+                    headerTitle ?? L10n.text("最近剪贴板记录（点击插入提问）", "Recent Clipboard (Click to Attach)", language: language),
+                    systemImage: "clipboard"
+                )
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(palette.textPrimaryColor)
+                Spacer()
+            }
+
+            // Compact format filter pills (All / Image / Text / Code / Link / File)
+            HStack(spacing: 4) {
+                ForEach(filterOptions, id: \.id) { opt in
+                    let active = selectedFilter == opt.id
+                    Button {
+                        selectedFilter = opt.id
+                    } label: {
+                        Text(opt.title)
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? palette.accentForegroundColor : palette.textSecondaryColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(active ? palette.accentPrimaryColor : palette.controlFillColor)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
-            if viewModel.recentClipboardItems.isEmpty {
-                Text(L10n.text("暂无近期剪贴板文本记录。", "No recent clipboard text entries.", language: language))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textSecondaryColor)
-                    .padding(.vertical, 6)
+            if filteredItems.isEmpty {
+                Text(
+                    selectedFilter == "all"
+                        ? L10n.text("暂无近期剪贴板记录。", "No recent clipboard entries.", language: language)
+                        : L10n.text("当前分类下暂无近期记录。", "No recent entries in this category.", language: language)
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(palette.textSecondaryColor)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 14)
             } else {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(viewModel.recentClipboardItems) { item in
-                        Button {
-                            viewModel.attachClipboardSnippet(item)
-                            onDismiss()
-                        } label: {
-                            HStack(spacing: 8) {
-                                sourceAppIconView(for: item)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack {
-                                        Text(item.sourceAppName)
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(palette.textSecondaryColor)
-                                        Spacer()
-                                        Text(item.metaSummary)
-                                            .font(.system(size: 9.8, design: .monospaced))
-                                            .foregroundStyle(palette.textSecondaryColor)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(filteredItems) { item in
+                            let isHovered = hoveredItemID == item.id
+                            Button {
+                                if let onSelectSnippet {
+                                    onSelectSnippet(item)
+                                } else {
+                                    viewModel.attachClipboardSnippet(item)
+                                }
+                                onDismiss()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    leadingPreviewView(for: item)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 5) {
+                                            Text(item.sourceAppName)
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundStyle(isHovered ? palette.accentInkColor : palette.textSecondaryColor)
+                                                .lineLimit(1)
+
+                                            if let badge = formatBadgeLabel(for: item) {
+                                                Text(badge)
+                                                    .font(.system(size: 9, weight: .semibold))
+                                                    .foregroundStyle(palette.accentInkColor)
+                                                    .padding(.horizontal, 4)
+                                                    .padding(.vertical, 1)
+                                                    .background(palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.22 : 0.14))
+                                                    .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                                            }
+
+                                            Spacer(minLength: 4)
+
+                                            Text(item.metaSummary)
+                                                .font(.system(size: 9.6, design: .monospaced))
+                                                .foregroundStyle(palette.textSecondaryColor)
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+
+                                        Text(item.previewText)
+                                            .font(.system(size: 11.6))
+                                            .foregroundStyle(palette.textPrimaryColor)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
                                     }
-                                    Text(item.previewText)
-                                        .font(.system(size: 11.8))
-                                        .foregroundStyle(palette.textPrimaryColor)
-                                        .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 5.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
+                                        .fill(
+                                            isHovered
+                                                ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.22 : 0.14)
+                                                : Color.clear
+                                        )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
+                                        .stroke(
+                                            isHovered ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.34 : 0.28) : Color.clear,
+                                            lineWidth: 0.9
+                                        )
+                                )
+                                .shadow(
+                                    color: isHovered ? Color.black.opacity(palette.isDarkSurface ? 0.22 : 0.06) : Color.clear,
+                                    radius: isHovered ? 3 : 0,
+                                    y: isHovered ? 1 : 0
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovering in
+                                withAnimation(.easeOut(duration: 0.10)) {
+                                    hoveredItemID = hovering ? item.id : (hoveredItemID == item.id ? nil : hoveredItemID)
                                 }
                             }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                     }
+                    .padding(.vertical, 1)
                 }
+                .frame(maxHeight: 276)
+                .themedWindowSlimScrollbars(palette: palette)
             }
 
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
@@ -473,12 +591,71 @@ struct RightAIChatClipboardPopover: View {
                         .font(.system(size: 10))
                 }
                 .foregroundStyle(palette.accentInkColor)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
+                        .fill(
+                            isHoveringFooter
+                                ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.20 : 0.12)
+                                : Color.clear
+                        )
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.10)) {
+                    isHoveringFooter = hovering
+                }
+            }
         }
         .padding(11)
-        .frame(width: 296)
+        .frame(width: 332)
         .themedPopoverChrome(palette: palette)
+    }
+
+    @ViewBuilder
+    private func leadingPreviewView(for item: ClipboardReferenceSnippet) -> some View {
+        if item.isImage {
+            if let data = item.thumbnailData, let nsImage = NSImage(data: data) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 44, height: 30)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .stroke(palette.cardBorderColor, lineWidth: 0.8)
+                    )
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(palette.controlFillColor)
+                    Image(systemName: "photo")
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.textSecondaryColor)
+                }
+                .frame(width: 44, height: 30)
+            }
+        } else {
+            sourceAppIconView(for: item)
+        }
+    }
+
+    private func formatBadgeLabel(for item: ClipboardReferenceSnippet) -> String? {
+        switch item.contentType {
+        case "image":
+            return item.hasOCRText ? "OCR" : L10n.text("图片", "IMG", language: language)
+        case "code":
+            return L10n.text("代码", "CODE", language: language)
+        case "link":
+            return L10n.text("链接", "LINK", language: language)
+        case "file":
+            return L10n.text("文件", "FILE", language: language)
+        default:
+            return nil
+        }
     }
 
     @ViewBuilder
@@ -487,15 +664,21 @@ struct RightAIChatClipboardPopover: View {
            let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
                 .resizable()
-                .frame(width: 20, height: 20)
-                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .frame(width: 22, height: 22)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         } else {
-            Image(systemName: item.contentType == "image" ? "photo" : "doc.text")
+            let symbol: String = switch item.contentType {
+            case "code": "chevron.left.forwardslash.chevron.right"
+            case "link": "link"
+            case "file": "doc"
+            default: "doc.text"
+            }
+            Image(systemName: symbol)
                 .font(.system(size: 11.5))
                 .foregroundStyle(palette.textSecondaryColor)
-                .frame(width: 20, height: 20)
+                .frame(width: 22, height: 22)
                 .background(palette.controlFillColor)
-                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
     }
 }

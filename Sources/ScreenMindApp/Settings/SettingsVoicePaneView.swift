@@ -72,10 +72,10 @@ struct SettingsVoicePaneView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPaneHeader(
                 icon: "waveform.and.mic",
-                title: L10n.text("语音输入与转写", "Voice Input & Dictation", language: lang),
+                title: L10n.text("语音输入", "Voice Input", language: lang),
                 subtitle: L10n.text(
-                    "在双栏 AI 问答与 ⌥⌘A 抓窗口悬浮窗中直接语音下达指令（窗口内快捷键 ⇧⌘M）。",
-                    "Dictate prompts directly in the Split AI workbench and ⌥⌘A floating AI card (in-window shortcut ⇧⌘M).",
+                    "AI 对话语音转文字引擎与快捷键 (⇧⌘M)。",
+                    "Voice dictation engine and shortcut (⇧⌘M).",
                     language: lang
                 ),
                 palette: palette
@@ -119,19 +119,19 @@ struct SettingsVoicePaneView: View {
                 title: L10n.text("Apple 原生语音识别", "Apple Native Speech", language: lang),
                 badge: L10n.text("推荐 · 实时上屏", "Recommended · Live", language: lang),
                 subtitle: L10n.text(
-                    "零费用、低延迟边说边出字，优先走端侧离线识别，适合日常中文/英文快速追问。",
-                    "Free, low-latency live streaming dictation with on-device priority for fast daily prompts.",
+                    "免费低延迟，优先端侧离线识别，边说边上屏。",
+                    "Free, low-latency live dictation with on-device priority.",
                     language: lang
                 )
             )
             engineChoiceTile(
                 kind: .openAIWhisper,
                 icon: "cloud",
-                title: L10n.text("云端 Whisper 接口", "Cloud Whisper API", language: lang),
+                title: L10n.text("Whisper 接口", "Whisper API", language: lang),
                 badge: "/audio/transcriptions",
                 subtitle: L10n.text(
-                    "兼容 OpenAI、Groq、LocalProxy 及本地 whisper.cpp 端点，复杂专业术语与中英混说准确度更高。",
-                    "Compatible with OpenAI, Groq, LocalProxy & local whisper.cpp endpoints for complex terminology.",
+                    "兼容 OpenAI / Groq / 本地 whisper.cpp，专业术语更准。",
+                    "OpenAI, Groq & local whisper.cpp for higher accuracy.",
                     language: lang
                 )
             )
@@ -221,8 +221,8 @@ struct SettingsVoicePaneView: View {
             if settingsStore.settings.voiceInputEngine == .appleSpeech {
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("优先使用端侧离线识别", "Prefer On-Device Recognition", language: lang),
-                    subtitle: L10n.text("若当前 macOS 已下载离线语言包则完全本地转写，更低延迟且不上传音频", "Uses local Apple Speech pack when installed for faster, private dictation", language: lang),
+                    title: L10n.text("优先离线识别", "Prefer On-Device", language: lang),
+                    subtitle: L10n.text("使用本地语言包，低延迟不上传音频", "Uses local pack for faster private dictation", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.voicePreferOnDevice
                 )
@@ -232,20 +232,20 @@ struct SettingsVoicePaneView: View {
 
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.text("静音自动停止录音", "Auto-Stop on Silence", language: lang))
+                    Text(L10n.text("静音自动停止", "Auto-Stop on Silence", language: lang))
                         .font(.system(size: 12.8))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                    Text(L10n.text("检测到说话后，持续静音超过设定时长自动结束录音并落入文本", "Automatically finishes dictation after continuous silence following speech", language: lang))
+                    Text(L10n.text("持续静音超过设定时长自动结束录音", "Stops recording after continuous silence", language: lang))
                         .font(.system(size: 11.2))
                         .foregroundStyle(palette.textSecondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Picker("", selection: normalizedSilenceBinding) {
-                    Text(L10n.text("关闭（手动停止）", "Off (Manual Stop)", language: lang)).tag(0.0)
-                    Text(L10n.text("1.5 秒（紧凑）", "1.5s (Fast)", language: lang)).tag(1.5)
-                    Text(L10n.text("2.5 秒（推荐）", "2.5s (Recommended)", language: lang)).tag(2.5)
-                    Text(L10n.text("4.0 秒（思考留白）", "4.0s (Relaxed)", language: lang)).tag(4.0)
+                    Text(L10n.text("关闭", "Off", language: lang)).tag(0.0)
+                    Text(L10n.text("1.5 秒", "1.5s", language: lang)).tag(1.5)
+                    Text(L10n.text("2.5 秒（推荐）", "2.5s (Default)", language: lang)).tag(2.5)
+                    Text(L10n.text("4.0 秒", "4.0s", language: lang)).tag(4.0)
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
@@ -256,8 +256,8 @@ struct SettingsVoicePaneView: View {
             SettingsCardDivider(palette: palette)
 
             SettingsToggleRow(
-                title: L10n.text("识别结束后自动发送给 AI", "Auto-Send After Dictation", language: lang),
-                subtitle: L10n.text("关闭时仅追加填入输入框供核对后按回车发送；开启后说完即自动提问", "When off, appends text for review before pressing Enter; when on, sends immediately", language: lang),
+                title: L10n.text("说完后自动发送", "Auto-Send After Dictation", language: lang),
+                subtitle: L10n.text("关闭时仅填入输入框，开启后说完即提问", "Sends immediately instead of waiting for Enter", language: lang),
                 palette: palette,
                 isOn: $settingsStore.settings.voiceAutoSendAfterRecognition
             )

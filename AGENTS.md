@@ -24,6 +24,11 @@ macOS 原生菜单栏效率工具（Swift 6 + SwiftUI + AppKit，macOS 14.0+，�
 - **Secrets**: API keys live exclusively in macOS Keychain — never write secrets to UserDefaults, SQLite, or plain files.
 - **App lifecycle**: Menu bar app (`LSUIElement = true`) using `NSPanel` for floating overlays/windows.
 
+## Git 工作流规范
+
+- **默认本地提交**：每次完成代码修改并验证通过后，默认自动在当前本地分支提交 `git commit`（使用清晰的提交信息），无需等待用户再次提醒。
+- **不自动推送与合并**：上述自动提交仅限当前本地分支；除非用户明确指令，不得自动执行 `git push` 或合并回 `main`。
+
 ## 项目目录与文件管理
 
 详细规范见 `docs/PROJECT_STRUCTURE.md`，以下为所有会话长期生效的核心规则：

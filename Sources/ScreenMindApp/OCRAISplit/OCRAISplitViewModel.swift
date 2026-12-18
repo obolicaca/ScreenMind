@@ -83,6 +83,8 @@ struct ChatDisplayMessage: Identifiable, Equatable {
     var toolCalls: [ChatDisplayToolCall]
     var isStreaming: Bool
     var errorMessage: String?
+    var usage: AIResponseUsage?
+    var completedAt: Date
     let createdAt: Date
 
     init(
@@ -94,6 +96,8 @@ struct ChatDisplayMessage: Identifiable, Equatable {
         toolCalls: [ChatDisplayToolCall] = [],
         isStreaming: Bool = false,
         errorMessage: String? = nil,
+        usage: AIResponseUsage? = nil,
+        completedAt: Date? = nil,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -104,6 +108,8 @@ struct ChatDisplayMessage: Identifiable, Equatable {
         self.toolCalls = toolCalls
         self.isStreaming = isStreaming
         self.errorMessage = errorMessage
+        self.usage = usage
+        self.completedAt = completedAt ?? createdAt
         self.createdAt = createdAt
     }
 }
@@ -116,6 +122,40 @@ struct ClipboardReferenceSnippet: Identifiable, Equatable {
     let previewText: String
     let fullText: String
     let metaSummary: String
+    let thumbnailData: Data?
+    let mediaRelativePath: String?
+    let isPinned: Bool
+    let hasOCRText: Bool
+
+    init(
+        id: UUID,
+        sourceAppBundleID: String?,
+        sourceAppName: String,
+        contentType: String,
+        previewText: String,
+        fullText: String,
+        metaSummary: String,
+        thumbnailData: Data? = nil,
+        mediaRelativePath: String? = nil,
+        isPinned: Bool = false,
+        hasOCRText: Bool = false
+    ) {
+        self.id = id
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
+        self.contentType = contentType
+        self.previewText = previewText
+        self.fullText = fullText
+        self.metaSummary = metaSummary
+        self.thumbnailData = thumbnailData
+        self.mediaRelativePath = mediaRelativePath
+        self.isPinned = isPinned
+        self.hasOCRText = hasOCRText
+    }
+
+    var isImage: Bool {
+        contentType == "image"
+    }
 }
 
 /// Idempotent continuation guard for MCP write-tool approval so dismissal/cancellation can never
@@ -179,6 +219,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     // MARK: - TTS State
     @Published var isSpeakingLeft: Bool = false
     @Published var isSpeakingTranslation: Bool = false
+    @Published var speakingMessageID: UUID?
     let speechSynthesizer = AVSpeechSynthesizer()
 
     // MARK: - Right AI Chat State
@@ -233,6 +274,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
 
     var onRequestRecaptureOCR: (() -> Void)?
     var onRequestOpenSuperClipboard: (() -> Void)?
+    var onRequestPreviewOriginalImage: ((CapturedImageAsset) -> Void)?
     var onPinnedStateChanged: ((Bool) -> Void)?
     var onInlineSettingsToggled: ((Bool) -> Void)?
     var onRightPaneVisibilityChanged: ((Bool) -> Void)?
@@ -603,6 +645,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         speechSynthesizer.stopSpeaking(at: .immediate)
         isSpeakingLeft = false
         isSpeakingTranslation = false
+        speakingMessageID = nil
         isRunningLocalOCR = false
         isStreamingChat = false
         isRunningVLMOCR = false
@@ -626,6 +669,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         Task { @MainActor [weak self] in
             self?.isSpeakingLeft = false
             self?.isSpeakingTranslation = false
+            self?.speakingMessageID = nil
         }
     }
 
@@ -633,6 +677,7 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         Task { @MainActor [weak self] in
             self?.isSpeakingLeft = false
             self?.isSpeakingTranslation = false
+            self?.speakingMessageID = nil
         }
     }
 }

@@ -241,36 +241,38 @@ final class SlimThemedScroller: NSScroller {
         let edgeMargin: CGFloat = 1.5
         let endInset: CGFloat = 5.0
         let isVertical = bounds.height >= bounds.width
+        // Use `contentsAreFlipped()` rather than `isGeometryFlipped`: inside SwiftUI's
+        // `NSHostingView`, the ancestor layer is already geometry-flipped, so `hostLayer`
+        // inherits top-down coordinates even while `hostLayer.isGeometryFlipped == false`.
+        let isLayerTopDown = hostLayer.contentsAreFlipped()
 
         let pillFrame: CGRect
         if isVertical {
-            let maxAvail = max(0, bounds.height - endInset * 2)
-            let h = min(maxAvail, max(26.0, rawKnob.height - endInset * 2))
-            guard h > 2.0 else {
+            guard let frame = SlimScrollbarLayoutMath.verticalThumbFrame(
+                bounds: bounds,
+                rawKnob: rawKnob,
+                thickness: thickness,
+                edgeMargin: edgeMargin,
+                endInset: endInset,
+                isLayerTopDown: isLayerTopDown
+            ) else {
                 thumbLayer.isHidden = true
                 return
             }
-            let clampedTopY = min(
-                max(rawKnob.minY + endInset, endInset),
-                max(endInset, bounds.height - h - endInset)
-            )
-            let finalY = hostLayer.isGeometryFlipped ? clampedTopY : (bounds.height - clampedTopY - h)
-            let x = max(0, bounds.maxX - edgeMargin - thickness)
-            pillFrame = CGRect(x: x, y: finalY, width: thickness, height: h)
+            pillFrame = frame
         } else {
-            let maxAvail = max(0, bounds.width - endInset * 2)
-            let w = min(maxAvail, max(26.0, rawKnob.width - endInset * 2))
-            guard w > 2.0 else {
+            guard let frame = SlimScrollbarLayoutMath.horizontalThumbFrame(
+                bounds: bounds,
+                rawKnob: rawKnob,
+                thickness: thickness,
+                edgeMargin: edgeMargin,
+                endInset: endInset,
+                isLayerTopDown: isLayerTopDown
+            ) else {
                 thumbLayer.isHidden = true
                 return
             }
-            let clampedX = min(
-                max(rawKnob.minX + endInset, endInset),
-                max(endInset, bounds.width - w - endInset)
-            )
-            let topOffset = max(0, bounds.maxY - edgeMargin - thickness)
-            let finalY = hostLayer.isGeometryFlipped ? topOffset : edgeMargin
-            pillFrame = CGRect(x: clampedX, y: finalY, width: w, height: thickness)
+            pillFrame = frame
         }
 
         thumbLayer.isHidden = false
@@ -309,6 +311,12 @@ enum SlimScrollbarStyler {
             scrollView.autohidesScrollers = true
             didChangeStructure = true
         }
+        // Always use overlay scroller style so slim scrollers float cleanly over content
+        // instead of carving an asymmetric 11pt right gutter into chat and reading panes.
+        if scrollView.scrollerStyle != .overlay {
+            scrollView.scrollerStyle = .overlay
+            didChangeStructure = true
+        }
         if scrollView.appearance?.name != style.appearanceName {
             scrollView.appearance = NSAppearance(named: style.appearanceName)
         }
@@ -323,11 +331,14 @@ enum SlimScrollbarStyler {
                 )
                 if let previous = scrollView.verticalScroller {
                     replacement.controlSize = previous.controlSize
-                    replacement.scrollerStyle = previous.scrollerStyle
                 }
+                replacement.scrollerStyle = .overlay
                 scrollView.verticalScroller = replacement
                 scroller = replacement
                 didChangeStructure = true
+            }
+            if scroller.scrollerStyle != .overlay {
+                scroller.scrollerStyle = .overlay
             }
             scroller.usesReadingSurfacePolarity = resolvedReadingPolarity
             scroller.style = style
@@ -344,11 +355,14 @@ enum SlimScrollbarStyler {
                 )
                 if let previous = scrollView.horizontalScroller {
                     replacement.controlSize = previous.controlSize
-                    replacement.scrollerStyle = previous.scrollerStyle
                 }
+                replacement.scrollerStyle = .overlay
                 scrollView.horizontalScroller = replacement
                 scroller = replacement
                 didChangeStructure = true
+            }
+            if scroller.scrollerStyle != .overlay {
+                scroller.scrollerStyle = .overlay
             }
             scroller.usesReadingSurfacePolarity = resolvedReadingPolarity
             scroller.style = style
@@ -496,15 +510,7 @@ private struct ThemedSlimScrollbarEnforcer: NSViewRepresentable {
 
         private func applyNow(from hostView: NSView) {
             if scopeToNearestScrollView {
-                if let container = hostView.superview,
-                   let descendant = findFirstScrollView(in: container) {
-                    SlimScrollbarStyler.apply(
-                        to: descendant,
-                        palette: palette,
-                        useReadingSurfacePolarity: readingSurface
-                    )
-                    return
-                }
+                // 1. Prefer the exact enclosing NSScrollView when the introspector is placed inside a ScrollView.
                 var cursor: NSView? = hostView.superview
                 while let current = cursor {
                     if let scrollView = current as? NSScrollView {
@@ -517,22 +523,20 @@ private struct ThemedSlimScrollbarEnforcer: NSViewRepresentable {
                     }
                     cursor = current.superview
                 }
+                // 2. Otherwise walk the window's contentView recursively so newly mounted SwiftUI ScrollViews
+                //    (such as detail panes or popovers) never fall back to thick system scrollbars.
+                if let contentView = hostView.window?.contentView {
+                    SlimScrollbarStyler.applyRecursively(
+                        in: contentView,
+                        palette: palette
+                    )
+                }
             } else if let contentView = hostView.window?.contentView {
                 SlimScrollbarStyler.applyRecursively(
                     in: contentView,
                     palette: palette
                 )
             }
-        }
-
-        private func findFirstScrollView(in root: NSView) -> NSScrollView? {
-            if let sv = root as? NSScrollView { return sv }
-            for sub in root.subviews {
-                if let found = findFirstScrollView(in: sub) {
-                    return found
-                }
-            }
-            return nil
         }
     }
 }
@@ -555,20 +559,29 @@ extension View {
         )
     }
 
-    /// Marks the nearest enclosing/child `ScrollView` as a reading-surface scrollbar
-    /// so its thumb polarity follows `palette.isReadSurfaceDark`.
-    func themedReadingSlimScrollbar(
-        palette: ThemePalette
+    /// Ensures this `ScrollView` (and any sibling newly mounted `ScrollView`s) immediately uses
+    /// the unified slim single-bar scrollbar matching the current theme.
+    func themedSlimScrollbar(
+        palette: ThemePalette,
+        readingSurface: Bool = false
     ) -> some View {
         background(
             ThemedSlimScrollbarEnforcer(
                 palette: palette,
-                readingSurface: true,
-                scopeToNearestScrollView: true,
+                readingSurface: readingSurface,
+                scopeToNearestScrollView: readingSurface,
                 triggerToken: palette.isReadSurfaceDark ? 1 : 0
             )
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
         )
+    }
+
+    /// Marks the nearest enclosing/child `ScrollView` as a reading-surface scrollbar
+    /// so its thumb polarity follows `palette.isReadSurfaceDark`.
+    func themedReadingSlimScrollbar(
+        palette: ThemePalette
+    ) -> some View {
+        themedSlimScrollbar(palette: palette, readingSurface: true)
     }
 }

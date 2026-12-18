@@ -92,6 +92,7 @@ struct SettingsWindowView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
+            .themedSlimScrollbar(palette: palette)
         }
         .clipped()
         .frame(width: 192)
@@ -118,6 +119,7 @@ struct SettingsWindowView: View {
                 }
             }
             .frame(maxWidth: 540, alignment: .leading)
+            .themedSlimScrollbar(palette: palette)
             .padding(.horizontal, 22)
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -133,10 +135,10 @@ struct SettingsWindowView: View {
         return VStack(alignment: .leading, spacing: 13) {
             SettingsPaneHeader(
                 icon: "sun.max",
-                title: L10n.text("外观、主题与界面语言", "Appearance & Language", language: lang),
+                title: L10n.text("外观与主题", "Appearance", language: lang),
                 subtitle: L10n.text(
-                    "点击下方小卡片即时切换 6 套内置主题（2 套经典纯色 + 4 套毛玻璃折射），并支持中英文实时切换。",
-                    "Click any compact card to switch across 6 built-in themes (2 solid + 4 liquid glass) and live language.",
+                    "6 套内置主题与界面语言实时切换。",
+                    "6 built-in themes and live language switching.",
                     language: lang
                 ),
                 palette: palette
@@ -148,7 +150,6 @@ struct SettingsWindowView: View {
                     ThemeMiniCard(
                         candidate: candidate,
                         isSelected: settingsStore.settings.theme == candidate,
-                        readingMode: settingsStore.settings.liquidCrystalReadingMode,
                         activePalette: palette,
                         language: lang
                     ) {
@@ -157,40 +158,8 @@ struct SettingsWindowView: View {
                 }
             }
 
-            if settingsStore.settings.theme == .liquidCrystal {
-                SettingsSectionLabel(
-                    text: L10n.text("液态冰晶正文阅读托底", "Liquid Crystal Reading Surface", language: lang),
-                    palette: palette
-                )
-                SettingsGroupedCard(palette: palette) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.text("OCR 与 AI 长文阅读底板", "OCR & AI Reading Surface", language: lang))
-                                .font(.system(size: 12.8))
-                                .foregroundStyle(palette.textPrimaryColor)
-                            Text(settingsStore.settings.liquidCrystalReadingMode.localizedDescription(for: lang))
-                                .font(.system(size: 11.2))
-                                .foregroundStyle(palette.textSecondaryColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 8)
-                        SettingsSegmentedControl(
-                            options: GlassReadingSurfaceMode.allCases.map {
-                                .init(value: $0, title: $0.localizedTitle(for: lang))
-                            },
-                            selection: Binding(
-                                get: { settingsStore.settings.liquidCrystalReadingMode },
-                                set: { coordinator.setLiquidCrystalReadingMode($0) }
-                            ),
-                            palette: palette
-                        )
-                    }
-                    .padding(.vertical, 6)
-                }
-            }
-
             SettingsSectionLabel(
-                text: L10n.text("应用 Logo 与菜单栏图标", "App Logo & Menu Bar Icon", language: lang),
+                text: L10n.text("应用 Logo", "App Logo", language: lang),
                 palette: palette
             )
             HStack(spacing: 10) {
@@ -209,16 +178,16 @@ struct SettingsWindowView: View {
             }
 
             SettingsSectionLabel(
-                text: L10n.text("界面语言 / Interface Language", "Interface Language / 界面语言", language: lang),
+                text: L10n.text("界面语言", "Language", language: lang),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("界面与右键菜单显示语言", "Display & Context Menu Language", language: lang))
+                        Text(L10n.text("显示语言", "Display Language", language: lang))
                             .font(.system(size: 12.8))
                             .foregroundStyle(palette.textPrimaryColor)
-                        Text(L10n.text("立即生效于菜单栏、窗口顶栏、右键菜单与提示文案", "Applies immediately to menu bar, titlebars, menus, and tooltips", language: lang))
+                        Text(L10n.text("实时切换界面与右键菜单语言", "Applies immediately across windows and menus", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -237,13 +206,13 @@ struct SettingsWindowView: View {
             }
 
             SettingsSectionLabel(
-                text: L10n.text("窗口与常驻行为", "Window & Launch Behavior", language: lang),
+                text: L10n.text("窗口与启动", "Window & Startup", language: lang),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
                 SettingsToggleRow(
-                    title: L10n.text("应用图标跟随主题自动切换", "Sync App Icon with Theme", language: lang),
-                    subtitle: L10n.text("切换外观时同步更换应用图标与菜单栏弹出面板图标", "Updates the app icon and menu bar header icon whenever you change theme", language: lang),
+                    title: L10n.text("图标跟随主题切换", "Sync Icon with Theme", language: lang),
+                    subtitle: L10n.text("同步更新应用与菜单栏图标配色", "Matches app and menu bar icon to active theme", language: lang),
                     palette: palette,
                     isOn: Binding(
                         get: { settingsStore.settings.syncIconWithTheme },
@@ -255,8 +224,8 @@ struct SettingsWindowView: View {
                 )
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("开机自动启动并常驻顶部菜单栏", "Launch at Login in Menu Bar", language: lang),
-                    subtitle: L10n.text("轻量后台运行（LSUIElement），不占用程序坞空间", "Runs quietly in the menu bar without cluttering the macOS Dock", language: lang),
+                    title: L10n.text("开机自启并常驻菜单栏", "Launch at Login", language: lang),
+                    subtitle: L10n.text("后台轻量运行，不占程序坞", "Runs quietly in the menu bar without a Dock icon", language: lang),
                     palette: palette,
                     isOn: Binding(
                         get: { settingsStore.settings.launchAtLogin },
@@ -265,8 +234,8 @@ struct SettingsWindowView: View {
                 )
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("记住窗口上次尺寸与分栏位置", "Remember Window Size & Split Ratio", language: lang),
-                    subtitle: L10n.text("适用于双栏 OCR / 翻译窗口与超级剪贴板浮窗", "Restores your preferred geometry for Split OCR/AI and Super Clipboard", language: lang),
+                    title: L10n.text("记住窗口尺寸与分栏位置", "Remember Window Geometry", language: lang),
+                    subtitle: L10n.text("恢复 OCR/AI 与超级剪贴板上次布局", "Restores layout for Split OCR/AI and Super Clipboard", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.rememberWindowGeometry
                 )
@@ -294,25 +263,25 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPaneHeader(
                 icon: "text.viewfinder",
-                title: L10n.text("OCR 识字与双栏翻译", "OCR & Split Translation", language: lang),
+                title: L10n.text("OCR 与翻译", "OCR & Translation", language: lang),
                 subtitle: L10n.text(
-                    "默认离线调用 Apple Vision 毫秒级识字，复杂排版或公式可随时一键升级 AI 视觉精校。",
-                    "Fast offline Apple Vision OCR by default, with one-click AI Vision refinement for complex layouts or formulas.",
+                    "离线 Apple Vision 识字与双栏翻译配置。",
+                    "Offline Apple Vision OCR and translation settings.",
                     language: lang
                 ),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
                 SettingsToggleRow(
-                    title: L10n.text("识别完成后自动复制到剪贴板", "Auto-Copy Recognized Text", language: lang),
-                    subtitle: L10n.text("框选即复制，同时记录到超级剪贴板历史", "Copies recognized text immediately and stores it in Super Clipboard history", language: lang),
+                    title: L10n.text("识别后自动复制", "Auto-Copy OCR Text", language: lang),
+                    subtitle: L10n.text("同步写入系统剪贴板与历史记录", "Copies text and saves to clipboard history", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.autoCopyAfterOCR
                 )
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("默认智能合并段落断行", "Smart Merge Paragraph Line Breaks", language: lang),
-                    subtitle: L10n.text("修复 PDF 或论文截图产生的多余硬换行", "Cleans up unwanted hard line wraps from PDFs and academic papers", language: lang),
+                    title: L10n.text("默认合并段落断行", "Merge Paragraph Line Breaks", language: lang),
+                    subtitle: L10n.text("清理 PDF 与论文截图中的多余换行", "Removes hard line wraps from PDFs and documents", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.mergeOCRLineBreaksByDefault
                 )
@@ -405,26 +374,26 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPaneHeader(
                 icon: "record.circle",
-                title: L10n.text("截图、贴图与屏幕录制", "Capture, Pin & Screen Recording", language: lang),
+                title: L10n.text("截图与录制", "Capture & Recording", language: lang),
                 subtitle: L10n.text(
-                    "统一管理标注贴图、录屏编码以及全局双模式本地导出路径。",
-                    "Configure screenshot annotations, desktop pins, screen recording presets, and global save folders.",
+                    "导出路径、贴图行为与录屏默认参数。",
+                    "Export folders, pin behavior, and recording defaults.",
                     language: lang
                 ),
                 palette: palette
             )
 
             SettingsSectionLabel(
-                text: L10n.text("导出方式与默认保存路径（全局生效）", "Export Mode & Default Folders (Global)", language: lang),
+                text: L10n.text("导出与保存路径", "Export & Folders", language: lang),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("所有导出按钮的默认保存方式", "Default Save Behavior", language: lang))
+                        Text(L10n.text("默认保存方式", "Default Save Mode", language: lang))
                             .font(.system(size: 12.8, weight: .semibold))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("支持一键存至默认路径，或每次弹出 macOS 原生路径窗口自选", "Save directly to default folders or prompt with a native save dialog each time", language: lang))
+                        Text(L10n.text("一键存至默认目录，或每次手动选择位置", "Save directly or choose a folder each time", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -479,30 +448,30 @@ struct SettingsWindowView: View {
             }
 
             SettingsSectionLabel(
-                text: L10n.text("截图、贴图与录屏默认参数", "Capture, Pin & Recording Defaults", language: lang),
+                text: L10n.text("默认参数", "Defaults", language: lang),
                 palette: palette
             )
             SettingsGroupedCard(palette: palette) {
                 SettingsToggleRow(
-                    title: L10n.text("点击「✓ 完成」同时贴图到桌面并写入剪贴板", "Pin & Copy on Complete (✓)", language: lang),
-                    subtitle: L10n.text("一步完成置顶参照与粘贴分享，并同步后台 OCR", "Pins the screenshot to desktop and copies it to clipboard in one step", language: lang),
+                    title: L10n.text("完成截图时同时贴图并复制", "Pin & Copy on Complete", language: lang),
+                    subtitle: L10n.text("点击 ✓ 一步贴图并写入剪贴板", "Pins to desktop and copies in one step", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.completeActionPinAndCopy
                 )
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("贴图状态按 Space 键原地二次标注", "Press Space on Pin for Inline Edit", language: lang),
-                    subtitle: L10n.text("不出现全屏暗色遮罩，直接在桌面贴图上增删标注", "Edit annotations directly on a pinned image without dimming the desktop", language: lang),
+                    title: L10n.text("贴图按 Space 原地标注", "Press Space on Pin to Annotate", language: lang),
+                    subtitle: L10n.text("无遮罩直接编辑桌面贴图标注", "Edit pin annotations directly without dimming screen", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.enablePinSpaceInlineEdit
                 )
                 SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("默认隐私打码样式", "Default Privacy Mask Style", language: lang))
+                        Text(L10n.text("默认打码样式", "Default Blur Style", language: lang))
                             .font(.system(size: 12.8))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("标注工具栏模糊打码的默认渲染算法", "Default effect used by the blur / mosaic annotation tool", language: lang))
+                        Text(L10n.text("模糊打码工具的默认效果", "Default effect for the blur tool", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                     }
@@ -516,18 +485,18 @@ struct SettingsWindowView: View {
                 .padding(.vertical, 6)
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
-                    title: L10n.text("录屏时默认采集系统音频", "Capture System Audio by Default", language: lang),
-                    subtitle: L10n.text("基于 ScreenCaptureKit 原生内录，无需虚拟声卡", "Native ScreenCaptureKit system audio capture with no virtual audio driver needed", language: lang),
+                    title: L10n.text("录屏默认录制系统音频", "Record System Audio", language: lang),
+                    subtitle: L10n.text("原生内录，无需虚拟声卡", "Native capture with no virtual driver", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.captureSystemAudioByDefault
                 )
                 SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("默认录屏帧率", "Default Recording Frame Rate", language: lang))
+                        Text(L10n.text("默认录屏帧率", "Default Frame Rate", language: lang))
                             .font(.system(size: 12.8))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("录前选区将默认采用此帧率采集画面", "Initial frame rate used in the pre-recording setup bar", language: lang))
+                        Text(L10n.text("录前准备栏默认帧率", "Initial frame rate for screen recording", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                     }
@@ -545,10 +514,10 @@ struct SettingsWindowView: View {
                 SettingsCardDivider(palette: palette)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("默认录屏导出格式", "Default Recording Export Format", language: lang))
+                        Text(L10n.text("默认导出格式", "Default Export Format", language: lang))
                             .font(.system(size: 12.8))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        Text(L10n.text("剪辑工作台默认采用的硬件编码视频或 GIF 封装格式", "Initial codec and container selected in the Recording Export Studio", language: lang))
+                        Text(L10n.text("剪辑工作台默认编码封装", "Initial codec in Recording Studio", language: lang))
                             .font(.system(size: 11.2))
                             .foregroundStyle(palette.textSecondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
@@ -579,10 +548,10 @@ struct SettingsWindowView: View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsPaneHeader(
                 icon: "keyboard",
-                title: L10n.text("全局快捷键", "Global Shortcuts", language: lang),
+                title: L10n.text("快捷键", "Shortcuts", language: lang),
                 subtitle: L10n.text(
-                    "基于 Carbon 原生全局热键注册，无需辅助功能权限即可在任意软件下直接唤出。",
-                    "Registered via native Carbon hotkeys — works instantly in any app without requiring Accessibility permission.",
+                    "全局原生热键，任意应用下均可直接唤出。",
+                    "Global native hotkeys available from any app.",
                     language: lang
                 ),
                 palette: palette
@@ -719,10 +688,10 @@ struct SettingsWindowView: View {
             HStack(alignment: .top, spacing: 10) {
                 SettingsPaneHeader(
                     icon: "checkmark.shield",
-                    title: L10n.text("macOS 系统权限", "macOS Permissions", language: lang),
+                    title: L10n.text("系统权限", "Permissions", language: lang),
                     subtitle: L10n.text(
-                        "严格按需申请权限；未授权辅助功能时，剪贴板自动降级为复制模式。",
-                        "Requested strictly on demand. Without Accessibility, Super Clipboard safely falls back to copy-only mode.",
+                        "按需授权；未开辅助功能时剪贴板自动降级为复制模式。",
+                        "Requested on demand. Clipboard falls back to copy-only without Accessibility.",
                         language: lang
                     ),
                     palette: palette
@@ -731,35 +700,35 @@ struct SettingsWindowView: View {
                 SettingsSecondaryButton(palette: palette, action: {
                     coordinator.refreshRuntimeStatus()
                 }) {
-                    Text(L10n.text("刷新状态", "Refresh", language: lang))
+                    Text(L10n.text("刷新", "Refresh", language: lang))
                 }
             }
 
             SettingsGroupedCard(palette: palette) {
                 permissionRow(
-                    title: L10n.text("屏幕录制（Screen Recording）", "Screen Recording", language: lang),
-                    subtitle: L10n.text("用于区域截图、窗口吸附、录屏、内录音频与抓窗口问 AI", "Required for area capture, window snapping, screen recording, system audio, and Ask Active Window", language: lang),
+                    title: L10n.text("屏幕录制", "Screen Recording", language: lang),
+                    subtitle: L10n.text("截图、录屏、内录音频与抓窗口问 AI", "Capture, recording, system audio & Ask Window", language: lang),
                     granted: coordinator.permissions.screenRecording,
                     kind: .screenRecording
                 )
                 SettingsCardDivider(palette: palette)
                 permissionRow(
-                    title: L10n.text("辅助功能（Accessibility）", "Accessibility", language: lang),
-                    subtitle: L10n.text("用于超级剪贴板回车后直接 ⌘V 粘贴至前一个应用", "Optional: allows Super Clipboard to auto-paste (⌘V) directly into the previous app", language: lang),
+                    title: L10n.text("辅助功能", "Accessibility", language: lang),
+                    subtitle: L10n.text("剪贴板回车直接粘贴到前一个应用（可选）", "Auto-paste from Super Clipboard (optional)", language: lang),
                     granted: coordinator.permissions.accessibility,
                     kind: .accessibility
                 )
                 SettingsCardDivider(palette: palette)
                 permissionRow(
-                    title: L10n.text("麦克风（Microphone）", "Microphone", language: lang),
-                    subtitle: L10n.text("用于 AI 语音输入指令与录屏人声解说", "Used for AI voice dictation and microphone commentary during screen recording", language: lang),
+                    title: L10n.text("麦克风", "Microphone", language: lang),
+                    subtitle: L10n.text("AI 语音输入与录屏麦克风解说", "Voice dictation & recording microphone", language: lang),
                     granted: coordinator.permissions.microphone,
                     kind: .microphone
                 )
                 SettingsCardDivider(palette: palette)
                 permissionRow(
-                    title: L10n.text("语音识别（Speech Recognition）", "Speech Recognition", language: lang),
-                    subtitle: L10n.text("用于 Apple 原生实时语音转文字（使用云端 Whisper 模式时可选）", "Used for Apple native live speech dictation (optional when using Cloud Whisper)", language: lang),
+                    title: L10n.text("语音识别", "Speech Recognition", language: lang),
+                    subtitle: L10n.text("Apple 离线语音转文字（云端 Whisper 可选）", "Apple offline dictation (optional for Whisper)", language: lang),
                     granted: coordinator.permissions.speechRecognition,
                     kind: .speechRecognition
                 )
@@ -767,13 +736,13 @@ struct SettingsWindowView: View {
 
             SettingsGroupedCard(palette: palette) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(L10n.text("更新新版后权限未生效？", "Permissions Not Taking Effect After Update?", language: lang))
+                    Text(L10n.text("更新后权限未生效？", "Permissions Stuck After Update?", language: lang))
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
                     Text(
                         L10n.text(
-                            "若系统设置中 ScreenMind.app 开关已开启但仍提示无权限，请先选中它点左下角「−」移除，再把下方当前路径的 App 重新拖入列表并点击「重启 ScreenMind」。",
-                            "If ScreenMind.app is toggled on in System Settings yet macOS still reports missing access, remove the stale entry with \"−\", drag the app at the path below back in, and click \"Relaunch ScreenMind\".",
+                            "在系统设置中先点「−」移除旧条目，重新拖入下方路径的 App 并重启即可。",
+                            "Remove the old entry with \"−\" in System Settings, re-add the app below, and relaunch.",
                             language: lang
                         )
                     )
@@ -789,10 +758,10 @@ struct SettingsWindowView: View {
                         SettingsSecondaryButton(palette: palette, action: {
                             coordinator.revealCurrentAppInFinder()
                         }) {
-                            Text(L10n.text("在 Finder 中显示当前 App", "Reveal App in Finder", language: lang))
+                            Text(AppCopy.revealInFinder(lang))
                         }
                         SettingsPrimaryButton(
-                            title: L10n.text("重启 ScreenMind 使权限生效", "Relaunch ScreenMind", language: lang),
+                            title: L10n.text("重启生效", "Relaunch", language: lang),
                             palette: palette
                         ) {
                             coordinator.relaunchSelf()
@@ -843,7 +812,6 @@ struct SettingsWindowView: View {
 private struct ThemeMiniCard: View {
     let candidate: AppTheme
     let isSelected: Bool
-    let readingMode: GlassReadingSurfaceMode
     let activePalette: ThemePalette
     let language: AppLanguage
     let action: () -> Void
@@ -1035,8 +1003,8 @@ private struct ThemeMiniCard: View {
                     .fill(Color.white.opacity(0.14))
                     .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color(hex: 0x4CC2FF, opacity: 0.88), lineWidth: 0.9))
                 RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                    .fill(readingMode == .pureGlass ? Color(hex: 0x1A2321, opacity: 0.34) : Color(hex: 0xF8FAFC, opacity: 0.92))
-                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(readingMode == .pureGlass ? 0.36 : 0.88), lineWidth: 0.8))
+                    .fill(Color(hex: 0x1A2321, opacity: 0.34))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5, style: .continuous).stroke(Color.white.opacity(0.36), lineWidth: 0.8))
             }
             .frame(height: 18)
         case .mistFrosted:

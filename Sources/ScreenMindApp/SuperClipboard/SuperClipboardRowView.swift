@@ -31,9 +31,12 @@ struct SuperClipboardRowView: View {
     let onPinImage: () -> Void
     let onOCRorTranslate: () -> Void
     let onSendToAI: () -> Void
+    let defaultExportMode: ExportSaveMode
+    let onExport: (ClipboardExportFormat, ExportSaveMode) -> Void
     let onDelete: () -> Void
 
     @State private var isHovered = false
+    @State private var lastTapUptime: TimeInterval = 0
 
     private var isImage: Bool { record.isImageRecord }
 
@@ -93,7 +96,7 @@ struct SuperClipboardRowView: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.lastCopiedAt, language: language))")
+                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.firstCopiedAt, language: language))")
                             .font(.system(size: 10.2))
                             .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
                             .lineLimit(1)
@@ -110,12 +113,21 @@ struct SuperClipboardRowView: View {
                 Spacer(minLength: 4)
             }
             .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                onDoubleClick()
-            }
-            .onTapGesture(count: 1) {
-                let cmdHeld = NSEvent.modifierFlags.contains(.command)
-                onSingleClick(cmdHeld)
+            .onTapGesture {
+                // Single tap fires immediately (0ms latency instead of SwiftUI's 350–500ms
+                // dual-gesture disambiguation wait). A rapid second tap within the system
+                // double-click interval promotes cleanly to double-click detail expand.
+                let now = ProcessInfo.processInfo.systemUptime
+                let clickCount = NSApp.currentEvent?.clickCount ?? 1
+                let isDouble = clickCount >= 2 || (now - lastTapUptime) <= NSEvent.doubleClickInterval
+                if isDouble {
+                    lastTapUptime = 0
+                    onDoubleClick()
+                } else {
+                    lastTapUptime = now
+                    let cmdHeld = NSEvent.modifierFlags.contains(.command)
+                    onSingleClick(cmdHeld)
+                }
             }
 
             if isCopiedFlash {
@@ -183,22 +195,61 @@ struct SuperClipboardRowView: View {
             isHovered = hovering
         }
         .contextMenu {
-            Button(L10n.text("复制到剪贴板", "Copy to Clipboard", language: language)) { onCopy() }
-            Button(L10n.text("复制纯文本", "Copy as Plain Text", language: language)) { onCopyPlainText() }
-            Button(L10n.text("直接粘贴至前一个应用 (↵)", "Paste into Previous App (↵)", language: language)) { onPaste() }
+            Button(AppCopy.copy(language)) { onCopy() }
+            Button(AppCopy.copyPlainText(language)) { onCopyPlainText() }
+            Button(L10n.text("直接粘贴 (↵)", "Paste (↵)", language: language)) { onPaste() }
             Divider()
-            Button(
-                record.isPinned
-                    ? L10n.text("取消置顶收藏", "Unpin Item", language: language)
-                    : L10n.text("置顶收藏", "Pin Item", language: language)
-            ) { onTogglePin() }
-            if isImage {
-                Button(L10n.text("贴图置顶到桌面 (Pin)", "Pin Image to Desktop", language: language)) { onPinImage() }
+            Button(AppCopy.download(language)) {
+                if isImage {
+                    onExport(.imagePNG, defaultExportMode)
+                } else if record.contentKind == .file {
+                    onExport(.fileCopy, defaultExportMode)
+                } else {
+                    onExport(.textPlainText, defaultExportMode)
+                }
             }
-            Button(L10n.text("送入双栏 OCR / 翻译", "Send to OCR / Translate", language: language)) { onOCRorTranslate() }
-            Button(L10n.text("送入双栏 AI 问答", "Send to AI Chat", language: language)) { onSendToAI() }
+            Menu(AppCopy.saveAs(language)) {
+                if isImage {
+                    Button(L10n.text("原图 (.png)…", "Image (.png)…", language: language)) {
+                        onExport(.imagePNG, .askEveryTime)
+                    }
+                    Button(L10n.text("压缩图 (.jpg)…", "JPEG (.jpg)…", language: language)) {
+                        onExport(.imageJPEG, .askEveryTime)
+                    }
+                    if let ocr = record.ocrText, !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Divider()
+                        Button("OCR (.md)…") {
+                            onExport(.ocrMarkdown, .askEveryTime)
+                        }
+                        Button("OCR (.txt)…") {
+                            onExport(.ocrPlainText, .askEveryTime)
+                        }
+                    }
+                } else if record.contentKind == .file {
+                    Button(L10n.text("文件副本…", "File Copy…", language: language)) {
+                        onExport(.fileCopy, .askEveryTime)
+                    }
+                    Button(L10n.text("路径 (.txt)…", "Path (.txt)…", language: language)) {
+                        onExport(.textPlainText, .askEveryTime)
+                    }
+                } else {
+                    Button("Markdown (.md)…") {
+                        onExport(.textMarkdown, .askEveryTime)
+                    }
+                    Button(L10n.text("纯文本 (.txt)…", "Plain Text (.txt)…", language: language)) {
+                        onExport(.textPlainText, .askEveryTime)
+                    }
+                }
+            }
             Divider()
-            Button(L10n.text("删除此条记录", "Delete Entry", language: language), role: .destructive) { onDelete() }
+            Button(record.isPinned ? AppCopy.unpinItem(language) : AppCopy.pinItem(language)) { onTogglePin() }
+            if isImage {
+                Button(AppCopy.pin(language)) { onPinImage() }
+            }
+            Button(AppCopy.ocrAndTranslate(language)) { onOCRorTranslate() }
+            Button(AppCopy.askAI(language)) { onSendToAI() }
+            Divider()
+            Button(AppCopy.delete(language), role: .destructive) { onDelete() }
         }
     }
 

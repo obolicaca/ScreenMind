@@ -375,7 +375,11 @@ struct ScreenMindCoreTests {
 
         #expect(AppTheme.liquidCrystal.isGlass == true)
         #expect(AppTheme.liquidCrystal.isDarkSurface == true)
-        #expect(AppTheme.liquidCrystal.supportsReadingSurfaceToggle == true)
+        #expect(AppTheme.liquidCrystal.supportsReadingSurfaceToggle == false)
+        var legacyLiquidSettings = AppSettings()
+        legacyLiquidSettings.theme = .liquidCrystal
+        legacyLiquidSettings.liquidCrystalReadingMode = .ivoryCard
+        #expect(legacyLiquidSettings.resolvedPalette == AppTheme.liquidCrystal.palette(readingMode: .pureGlass))
 
         #expect(AppTheme.mistFrosted.isGlass == true)
         #expect(AppTheme.mistFrosted.isDarkSurface == false)
@@ -466,7 +470,7 @@ struct ScreenMindCoreTests {
                 let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
                 #expect(decoded.theme == theme)
                 #expect(decoded.liquidCrystalReadingMode == mode)
-                #expect(decoded.resolvedPalette == theme.palette(readingMode: mode))
+                #expect(decoded.resolvedPalette == theme.palette(readingMode: .pureGlass))
             }
         }
     }
@@ -762,6 +766,222 @@ struct ScreenMindCoreTests {
             #expect(warningOnCard >= 4.5, "statusWarningHex on card too low for \(theme.rawValue): \(warningOnCard)")
             #expect(warningOnControl >= 4.5, "statusWarningHex on controlFill too low for \(theme.rawValue): \(warningOnControl)")
         }
+    }
+
+    @Test("SlimScrollbarLayoutMath places thumb at bottom when scrolled to bottom and at top when scrolled to top")
+    func slimScrollbarVerticalAndHorizontalOrientationMapping() {
+        let trackBounds = CGRect(x: 0, y: 0, width: 11, height: 300)
+        let topRawKnob = CGRect(x: 0, y: 0, width: 11, height: 60)
+        let bottomRawKnob = CGRect(x: 0, y: 240, width: 11, height: 60)
+
+        // Top-down layer (both SwiftUI NSHostingView-inherited flipped & AppKit flipped NSScroller):
+        // y=0 is visual top, y=bounds.height is visual bottom.
+        let topThumb = SlimScrollbarLayoutMath.verticalThumbFrame(
+            bounds: trackBounds,
+            rawKnob: topRawKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: true
+        )
+        let bottomThumb = SlimScrollbarLayoutMath.verticalThumbFrame(
+            bounds: trackBounds,
+            rawKnob: bottomRawKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: true
+        )
+
+        #expect(topThumb != nil)
+        #expect(bottomThumb != nil)
+        if let topThumb, let bottomThumb {
+            #expect(topThumb.minY == 5.0)
+            #expect(bottomThumb.maxY == trackBounds.height - 5.0)
+            #expect(bottomThumb.minY > topThumb.minY)
+        }
+
+        // Non-flipped layer (y=0 is visual bottom, y=bounds.height is visual top):
+        let bottomThumbNonFlipped = SlimScrollbarLayoutMath.verticalThumbFrame(
+            bounds: trackBounds,
+            rawKnob: bottomRawKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: false
+        )
+        #expect(bottomThumbNonFlipped?.minY == 5.0)
+
+        // Horizontal scroller hugs visual bottom edge in both coordinate polarities
+        let hBounds = CGRect(x: 0, y: 0, width: 300, height: 11)
+        let hRightKnob = CGRect(x: 240, y: 0, width: 60, height: 11)
+        let hThumbTopDown = SlimScrollbarLayoutMath.horizontalThumbFrame(
+            bounds: hBounds,
+            rawKnob: hRightKnob,
+            thickness: 7.0,
+            edgeMargin: 1.5,
+            endInset: 5.0,
+            isLayerTopDown: true
+        )
+        #expect(hThumbTopDown?.maxX == 295.0)
+        #expect(hThumbTopDown?.minY == 2.5)
+    }
+
+    @Test("ImagePreviewZoomMath fits large images inside screen bounds, avoids upscaling small images, and clamps zoom/pan")
+    func imagePreviewLightboxZoomAndWindowMath() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+
+        // Large Retina screenshot (2880 x 1800 @2x = 1440 x 900 logical) stays within 86% x 84% of screen
+        let largeFrame = ImagePreviewZoomMath.initialWindowFrame(
+            imagePixelSize: CGSize(width: 2880, height: 1800),
+            backingScale: 2.0,
+            visibleScreenFrame: screen
+        )
+        #expect(largeFrame.width <= floor(screen.width * 0.86))
+        #expect(largeFrame.height <= floor(screen.height * 0.84))
+        #expect(largeFrame.minX >= screen.minX + 12)
+        #expect(largeFrame.maxX <= screen.maxX - 12)
+        #expect(largeFrame.minY >= screen.minY + 12)
+        #expect(largeFrame.maxY <= screen.maxY - 12)
+
+        // Small image never upscales beyond 1.0 on fit
+        let smallFit = ImagePreviewZoomMath.fitScale(
+            imageSize: CGSize(width: 300, height: 200),
+            viewportSize: CGSize(width: 900, height: 600)
+        )
+        #expect(smallFit == 1.0)
+
+        // Large image fits proportionally
+        let bigFit = ImagePreviewZoomMath.fitScale(
+            imageSize: CGSize(width: 2000, height: 1000),
+            viewportSize: CGSize(width: 1000, height: 800)
+        )
+        #expect(bigFit == 0.5)
+
+        // Scale clamping & stepped zoom
+        #expect(ImagePreviewZoomMath.clampScale(0.05) == ImagePreviewZoomMath.minScale)
+        #expect(ImagePreviewZoomMath.clampScale(12.0) == ImagePreviewZoomMath.maxScale)
+        #expect(ImagePreviewZoomMath.steppedScale(from: 1.0, zoomIn: true) == 1.25)
+        #expect(ImagePreviewZoomMath.steppedScale(from: 1.0, zoomIn: false) == 0.8)
+
+        // Pan clamping: fits -> zero offset; oversized -> clamped to half overflow
+        let noOverflowPan = ImagePreviewZoomMath.clampPanOffset(
+            CGSize(width: 100, height: -80),
+            scaledImageSize: CGSize(width: 400, height: 300),
+            viewportSize: CGSize(width: 600, height: 500)
+        )
+        #expect(noOverflowPan == .zero)
+
+        let overflowPan = ImagePreviewZoomMath.clampPanOffset(
+            CGSize(width: 500, height: -500),
+            scaledImageSize: CGSize(width: 1000, height: 800),
+            viewportSize: CGSize(width: 600, height: 400)
+        )
+        #expect(overflowPan == CGSize(width: 200, height: -200))
+    }
+
+    @Test("MarkdownPlainTextStripper removes Markdown syntax while preserving readable structure and code lines")
+    func markdownPlainTextStripping() {
+        let md = """
+        ## 核心要点
+
+        - **触发时机**：每次 `git commit` 后[查看文档](https://example.com)
+        - *斜体*与~~删除线~~
+
+        > 引用说明
+
+        ```swift
+        let x = 1 + 2
+        ```
+        """
+        let plain = MarkdownPlainTextStripper.strip(md)
+        #expect(plain.contains("核心要点"))
+        #expect(!plain.contains("##"))
+        #expect(plain.contains("• 触发时机：每次 git commit 后查看文档"))
+        #expect(!plain.contains("**"))
+        #expect(!plain.contains("https://example.com"))
+        #expect(plain.contains("斜体与删除线"))
+        #expect(plain.contains("引用说明"))
+        #expect(!plain.contains("```"))
+        #expect(plain.contains("let x = 1 + 2"))
+    }
+
+    @Test("ChatTimestampFormatter formats today, yesterday, and older dates bilingually")
+    func chatTimestampFormatting() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let now = cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 14, minute: 30))!
+        let todayDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 18, hour: 9, minute: 5))!
+        let yesterdayDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 16, minute: 57))!
+        let olderDate = cal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 8, minute: 12))!
+
+        #expect(ChatTimestampFormatter.format(todayDate, relativeTo: now, calendar: cal, language: .zhHans) == "今天 09:05")
+        #expect(ChatTimestampFormatter.format(yesterdayDate, relativeTo: now, calendar: cal, language: .zhHans) == "昨天 16:57")
+        #expect(ChatTimestampFormatter.format(olderDate, relativeTo: now, calendar: cal, language: .zhHans) == "12/15 08:12")
+        #expect(ChatTimestampFormatter.format(todayDate, relativeTo: now, calendar: cal, language: .en) == "Today 09:05")
+        #expect(ChatTimestampFormatter.format(yesterdayDate, relativeTo: now, calendar: cal, language: .en) == "Yesterday 16:57")
+    }
+
+    @Test("CompactPopoverLayoutMath enforces 10pt tokens, 6-theme harmonized surfaces (no stark white/black), flips when clipped, and clamps inside multi-display screens")
+    func compactPopoverLayoutMathAndTokens() {
+        #expect(CompactPopoverTokens.cornerRadius == 10.0)
+        #expect(CompactPopoverTokens.itemCornerRadius == 6.5)
+
+        // All 6 themes must have theme-harmonized popover surfaces (never stark pure white/black) with >= 7:1 text contrast
+        for theme in AppTheme.allCases {
+            let p = theme.palette
+            #expect(p.popoverSurfaceHex != 0xFFFFFF, "\(theme.rawValue) popover surface should be theme-tinted, not stark white")
+            #expect(p.popoverSurfaceHex != 0x000000, "\(theme.rawValue) popover surface should be theme-tinted, not pure black")
+            let ratio = Self.contrastRatio(p.textPrimaryHex, p.popoverSurfaceHex)
+            #expect(ratio >= 7.0, "\(theme.rawValue) popover primary text contrast too low: \(ratio)")
+        }
+
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let content = CGSize(width: 200, height: 140)
+
+        // Centered anchor with plenty of room below -> places below with 6pt gap
+        let midAnchor = CGRect(x: 620, y: 500, width: 30, height: 24)
+        let below = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: midAnchor,
+            contentSize: content,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(below.maxY == midAnchor.minY - CompactPopoverTokens.anchorGap)
+        #expect(below.minX >= screen.minX + CompactPopoverTokens.screenMargin)
+        #expect(below.maxX <= screen.maxX - CompactPopoverTokens.screenMargin)
+
+        // Anchor near bottom edge -> flips automatically above anchor
+        let lowAnchor = CGRect(x: 620, y: 40, width: 30, height: 24)
+        let flippedUp = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: lowAnchor,
+            contentSize: content,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(flippedUp.minY == lowAnchor.maxY + CompactPopoverTokens.anchorGap)
+
+        // Anchor near top-right corner -> flips down and clamps inside right edge
+        let topRightAnchor = CGRect(x: 1400, y: 860, width: 24, height: 24)
+        let topRight = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: topRightAnchor,
+            contentSize: content,
+            preferredEdge: .top,
+            visibleScreenFrame: screen
+        )
+        #expect(topRight.maxY <= topRightAnchor.minY)
+        #expect(topRight.maxX == screen.maxX - CompactPopoverTokens.screenMargin)
+
+        // Secondary display with negative X coordinates
+        let leftScreen = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let leftEdgeAnchor = CGRect(x: -1910, y: 600, width: 24, height: 24)
+        let clampedLeft = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: leftEdgeAnchor,
+            contentSize: content,
+            preferredEdge: .bottom,
+            visibleScreenFrame: leftScreen
+        )
+        #expect(clampedLeft.minX == leftScreen.minX + CompactPopoverTokens.screenMargin)
     }
 
     private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {

@@ -13,6 +13,8 @@ struct LeftOCRWorkbenchView: View {
 
     @State private var showSearchPopover = false
     @State private var showExportPopover = false
+    @State private var showClipboardPopover = false
+    @State private var isHoveringOriginalImage = false
     @FocusState private var isFindFieldFocused: Bool
 
     private var palette: ThemePalette {
@@ -75,7 +77,7 @@ struct LeftOCRWorkbenchView: View {
                     }
                     toolbarIconButton(
                         symbol: "chevron.left.forwardslash.chevron.right",
-                        tooltip: t("代码块等宽视图", "Monospace Code View"),
+                        tooltip: t("代码视图", "Code View"),
                         active: viewModel.textViewMode == .code
                     ) {
                         viewModel.textViewMode = .code
@@ -87,22 +89,22 @@ struct LeftOCRWorkbenchView: View {
                     toolbarIconButton(
                         symbol: "text.line.first.and.arrowtriangle.forward",
                         tooltip: viewModel.isLineBreakMerged
-                            ? t("恢复原始换行", "Restore Original Line Breaks")
-                            : t("智能合并段落断行", "Smart Merge Line Breaks"),
+                            ? t("恢复换行", "Restore Line Breaks")
+                            : t("合并断行", "Merge Line Breaks"),
                         active: viewModel.isLineBreakMerged
                     ) {
                         viewModel.toggleMergeLineBreaks()
                     }
                     toolbarIconButton(
                         symbol: "wand.and.rays",
-                        tooltip: t("智能清理多余空格", "Clean Extra Whitespace"),
+                        tooltip: t("清理空格", "Clean Whitespace"),
                         active: false
                     ) {
                         viewModel.cleanExtraWhitespace()
                     }
                     toolbarIconButton(
                         symbol: "textformat.size",
-                        tooltip: t("循环切换字号（当前 \(Int(viewModel.fontSize))pt）", "Cycle Font Size (\(Int(viewModel.fontSize))pt)"),
+                        tooltip: t("字号 (\(Int(viewModel.fontSize))pt)", "Font Size (\(Int(viewModel.fontSize))pt)"),
                         active: false
                     ) {
                         viewModel.cycleFontSize()
@@ -110,15 +112,15 @@ struct LeftOCRWorkbenchView: View {
                     toolbarIconButton(
                         symbol: viewModel.isSpeakingLeft ? "speaker.slash.fill" : "speaker.wave.2",
                         tooltip: viewModel.isSpeakingLeft
-                            ? t("停止系统语音朗读", "Stop Speaking")
-                            : t("系统 TTS 语音朗读", "Speak Text"),
+                            ? t("停止朗读", "Stop Speaking")
+                            : t("朗读", "Speak"),
                         active: viewModel.isSpeakingLeft
                     ) {
                         viewModel.toggleSpeakLeftOCR()
                     }
                     toolbarIconButton(
                         symbol: "doc.text.magnifyingglass",
-                        tooltip: t("页内查找 (⌘F)", "Find in Text (⌘F)"),
+                        tooltip: t("查找 (⌘F)", "Find (⌘F)"),
                         active: viewModel.showFindDrawer
                     ) {
                         let willShow = !viewModel.showFindDrawer
@@ -137,7 +139,7 @@ struct LeftOCRWorkbenchView: View {
                     // 3. Original image & re-capture
                     toolbarIconButton(
                         symbol: "photo",
-                        tooltip: t("展开 / 折叠原始截图对照抽屉", "Toggle Original Screenshot Preview"),
+                        tooltip: t("原图对照", "Original Image"),
                         active: viewModel.showOriginalImageDrawer && viewModel.capturedAsset != nil,
                         disabled: viewModel.capturedAsset == nil
                     ) {
@@ -148,7 +150,7 @@ struct LeftOCRWorkbenchView: View {
 
                     toolbarIconButton(
                         symbol: "viewfinder",
-                        tooltip: t("重新框选识别 (⇧⌘O)", "Recapture & OCR (⇧⌘O)"),
+                        tooltip: t("重新识别 (⇧⌘O)", "Recapture (⇧⌘O)"),
                         active: false
                     ) {
                         viewModel.onRequestRecaptureOCR?()
@@ -159,54 +161,69 @@ struct LeftOCRWorkbenchView: View {
                     // 4. Selection multi-engine search
                     toolbarIconButton(
                         symbol: "magnifyingglass",
-                        tooltip: t("划词多搜索引擎直达", "Search Selection Across Engines"),
+                        tooltip: t("划词搜索", "Search Selection"),
                         active: showSearchPopover
                     ) {
                         showSearchPopover.toggle()
                     }
-                    .popover(isPresented: $showSearchPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    .compactPopover(isPresented: $showSearchPopover, palette: palette, edge: .bottom) {
                         selectionSearchPopover
                     }
 
                     // 5. Output & handoff
                     toolbarIconButton(
                         symbol: "doc.on.doc",
-                        tooltip: t("复制全部文字 (⌘C)", "Copy All Text (⌘C)"),
+                        tooltip: t("复制全文 (⌘C)", "Copy All (⌘C)"),
                         active: false
                     ) {
                         viewModel.copyAllOCRText()
                     }
                     toolbarIconButton(
                         symbol: "character.book.closed",
-                        tooltip: t("送去右侧翻译对照", "Translate in Right Pane"),
+                        tooltip: t("翻译", "Translate"),
                         active: false
                     ) {
                         viewModel.sendToRightTranslation()
                     }
                     toolbarIconButton(
                         symbol: "bubble.left.and.text.bubble.right",
-                        tooltip: t("送去右侧 AI 问答", "Ask AI in Right Pane"),
+                        tooltip: AppCopy.askAI(lang),
                         active: false
                     ) {
                         viewModel.sendToRightAIChat()
                     }
                     toolbarIconButton(
                         symbol: "square.and.arrow.down",
-                        tooltip: L10n.text("导出文本 (.md / .txt，支持默认路径与路径窗口)", "Export Text (.md / .txt)", language: lang),
+                        tooltip: L10n.text("保存 / 导出", "Save / Export", language: lang),
                         active: showExportPopover
                     ) {
                         showExportPopover.toggle()
                     }
-                    .popover(isPresented: $showExportPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .bottom) {
                         exportOptionsPopover
                     }
 
                     toolbarIconButton(
                         symbol: "clipboard",
-                        tooltip: L10n.text("打开超级剪贴板 (⇧⌘V)", "Open Super Clipboard (⇧⌘V)", language: lang),
-                        active: false
+                        tooltip: L10n.text("剪贴板载入", "Load Clipboard", language: lang),
+                        active: showClipboardPopover
                     ) {
-                        viewModel.onRequestOpenSuperClipboard?()
+                        Task { await viewModel.refreshRecentClipboardItems() }
+                        showClipboardPopover.toggle()
+                    }
+                    .compactPopover(isPresented: $showClipboardPopover, palette: palette, edge: .bottom) {
+                        RightAIChatClipboardPopover(
+                            viewModel: viewModel,
+                            palette: palette,
+                            language: lang,
+                            headerTitle: L10n.text("剪贴板（点击载入）", "Clipboard (Click to Load)", language: lang),
+                            onSelectSnippet: { snippet in
+                                viewModel.loadClipboardSnippetIntoLeftOCR(snippet)
+                            },
+                            onDismiss: {
+                                showClipboardPopover = false
+                            }
+                        )
                     }
                 }
                 .padding(.vertical, 2)
@@ -236,11 +253,7 @@ struct LeftOCRWorkbenchView: View {
             .buttonStyle(.plain)
             .disabled(vlmDisabled)
             .darkTooltip(
-                L10n.text(
-                    "AI 增强识别（VLM 精准还原公式 / 表格 / 代码块为 Markdown）",
-                    "AI Visual OCR (VLM restores formulas, tables & code as Markdown)",
-                    language: lang
-                ),
+                L10n.text("AI 视觉精校 (VLM)", "AI Vision OCR (VLM)", language: lang),
                 edge: .bottom
             )
         }
@@ -351,82 +364,49 @@ struct LeftOCRWorkbenchView: View {
     }
 
     private var exportOptionsPopover: some View {
-        let defaultPath = settingsStore.settings.displayPath(for: .ocrText)
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(L10n.text("导出 OCR 文本", "Export OCR Text", language: lang))
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(palette.textPrimaryColor)
-                .padding(.horizontal, 6)
-            Text(L10n.text("默认目录：\(defaultPath)", "Default: \(defaultPath)", language: lang))
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(palette.textSecondaryColor)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 6)
-
-            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
-
-            exportMenuRow(
-                title: L10n.text("一键保存为 Markdown (.md)", "Quick Save as Markdown (.md)", language: lang),
-                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
-                icon: "doc.richtext"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "md", overrideMode: nil)
-            }
-            exportMenuRow(
-                title: L10n.text("一键保存为纯文本 (.txt)", "Quick Save as Plain Text (.txt)", language: lang),
-                subtitle: L10n.text("按全局导出方式保存", "Uses default export mode", language: lang),
-                icon: "doc.plaintext"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "txt", overrideMode: nil)
-            }
-            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
-            exportMenuRow(
-                title: L10n.text("另存为 .md（弹出路径窗口）…", "Save As .md…", language: lang),
-                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
-                icon: "folder"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "md", overrideMode: .askEveryTime)
-            }
-            exportMenuRow(
-                title: L10n.text("另存为 .txt（弹出路径窗口）…", "Save As .txt…", language: lang),
-                subtitle: L10n.text("自由选择本机目录", "Choose any folder", language: lang),
-                icon: "folder"
-            ) {
-                showExportPopover = false
-                viewModel.exportOCRText(fileExtension: "txt", overrideMode: .askEveryTime)
-            }
-        }
-        .padding(10)
-        .frame(width: 256)
-        .themedPopoverChrome(palette: palette)
-    }
-
-    private func exportMenuRow(title: String, subtitle: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 12))
-                    .frame(width: 16)
-                    .foregroundStyle(palette.textSecondaryColor)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(.system(size: 12.2, weight: .medium))
-                        .foregroundStyle(palette.textPrimaryColor)
-                    Text(subtitle)
-                        .font(.system(size: 10.2))
-                        .foregroundStyle(palette.textSecondaryColor)
+        let hasImage = viewModel.capturedAsset != nil || viewModel.capturedPNGData != nil
+        var options: [UnifiedExportOption] = []
+        if hasImage {
+            options.append(
+                UnifiedExportOption(
+                    id: "ocr-png",
+                    symbol: "photo",
+                    title: L10n.text("原始图片", "Image", language: lang),
+                    extensionBadge: ".png"
+                ) { mode in
+                    viewModel.exportCapturedImage(overrideMode: mode)
                 }
-                Spacer()
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
+            )
         }
-        .buttonStyle(.plain)
+        options.append(
+            UnifiedExportOption(
+                id: "ocr-md",
+                symbol: "doc.richtext",
+                title: "Markdown",
+                extensionBadge: ".md"
+            ) { mode in
+                viewModel.exportOCRText(fileExtension: "md", overrideMode: mode)
+            }
+        )
+        options.append(
+            UnifiedExportOption(
+                id: "ocr-txt",
+                symbol: "doc.plaintext",
+                title: L10n.text("纯文本", "Plain Text", language: lang),
+                extensionBadge: ".txt"
+            ) { mode in
+                viewModel.exportOCRText(fileExtension: "txt", overrideMode: mode)
+            }
+        )
+        return UnifiedExportPopoverView(
+            initialMode: settingsStore.settings.exportSaveMode,
+            defaultDirectoryDisplay: settingsStore.settings.displayPath(for: .ocrText),
+            options: options,
+            palette: palette,
+            language: lang
+        ) {
+            showExportPopover = false
+        }
     }
 
     // MARK: - Collapsible Drawers
@@ -530,7 +510,7 @@ struct LeftOCRWorkbenchView: View {
 
     private func originalImageDrawer(asset: CapturedImageAsset) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 6) {
                 let w = Int(asset.pixelSize.width)
                 let h = Int(asset.pixelSize.height)
                 Label(
@@ -544,6 +524,18 @@ struct LeftOCRWorkbenchView: View {
                 .foregroundStyle(palette.textSecondaryColor)
                 Spacer()
                 Button {
+                    viewModel.onRequestPreviewOriginalImage?(asset)
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.textSecondaryColor)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(t("放大预览原图", "Zoom Original Image"), edge: .bottom)
+
+                Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         viewModel.showOriginalImageDrawer = false
                     }
@@ -551,17 +543,70 @@ struct LeftOCRWorkbenchView: View {
                     Image(systemName: "chevron.up")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.textSecondaryColor)
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .darkTooltip(t("折叠原图", "Collapse Preview"), edge: .bottom)
             }
 
-            Image(nsImage: asset.makeNSImage())
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(maxWidth: .infinity, maxHeight: 158)
-                .background(palette.controlFillColor)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Button {
+                viewModel.onRequestPreviewOriginalImage?(asset)
+            } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    Image(nsImage: asset.makeNSImage())
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 158)
+                        .background(palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(
+                                    isHoveringOriginalImage
+                                        ? palette.accentPrimaryColor.opacity(0.65)
+                                        : palette.subtleBorderColor.opacity(0.6),
+                                    lineWidth: isHoveringOriginalImage ? 1.5 : 1
+                                )
+                        )
+
+                    if isHoveringOriginalImage {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.magnifyingglass")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(t("点击放大预览", "Click to Zoom"))
+                                .font(.system(size: 10.5, weight: .medium))
+                        }
+                        .foregroundStyle(palette.accentForegroundColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(palette.accentPrimaryColor.opacity(0.92))
+                        .clipShape(Capsule())
+                        .padding(8)
+                        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                guard hovering != isHoveringOriginalImage else { return }
+                withAnimation(.easeOut(duration: 0.14)) {
+                    isHoveringOriginalImage = hovering
+                }
+                if hovering {
+                    NSCursor.pointingHand.push()
+                } else {
+                    NSCursor.pop()
+                }
+            }
+            .onDisappear {
+                if isHoveringOriginalImage {
+                    isHoveringOriginalImage = false
+                    NSCursor.pop()
+                }
+            }
+            .darkTooltip(t("点击放大查看高清原图", "Click to inspect full-resolution image"), edge: .bottom)
         }
         .padding(9)
         .background(palette.cardSurfaceColor)
@@ -615,19 +660,21 @@ struct LeftOCRWorkbenchView: View {
 
                 case .markdown:
                     ScrollView {
-                        if viewModel.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            emptyTextPlaceholder
-                        } else {
-                            NativeMarkdownView(
-                                markdown: viewModel.ocrText,
-                                palette: palette,
-                                baseFontSize: viewModel.fontSize,
-                                language: lang
-                            )
-                            .padding(14)
+                        Group {
+                            if viewModel.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                emptyTextPlaceholder
+                            } else {
+                                NativeMarkdownView(
+                                    markdown: viewModel.ocrText,
+                                    palette: palette,
+                                    baseFontSize: viewModel.fontSize,
+                                    language: lang
+                                )
+                                .padding(14)
+                            }
                         }
+                        .themedReadingSlimScrollbar(palette: palette)
                     }
-                    .themedReadingSlimScrollbar(palette: palette)
                 }
 
                 if viewModel.isRunningLocalOCR {
@@ -656,10 +703,10 @@ struct LeftOCRWorkbenchView: View {
                 .fill(palette.readSubtleBorderColor)
                 .frame(height: 1)
 
-            // Bottom Minimal Status Bar
+            // Bottom Minimal Status Bar (compact 23pt height)
             HStack(spacing: 8) {
                 Text(viewModel.statusBarSummary)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(palette.readTextSecondaryColor)
                     .lineLimit(1)
                 Spacer()
@@ -667,20 +714,20 @@ struct LeftOCRWorkbenchView: View {
                     viewModel.restoreInitialOCRText()
                 } label: {
                     Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(
                             viewModel.canRestoreInitialOCRText
                                 ? palette.readTextPrimaryColor
                                 : palette.readTextSecondaryColor.opacity(0.45)
                         )
-                        .frame(width: 22, height: 22)
+                        .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
                 .disabled(!viewModel.canRestoreInitialOCRText)
                 .darkTooltip(t("还原初始识别原文", "Restore Initial OCR Text"), edge: .top)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
+            .padding(.horizontal, 11)
+            .frame(height: 23)
             .background(palette.isGlass ? (palette.isReadSurfaceDark ? Color.white.opacity(0.04) : Color.black.opacity(0.03)) : Color(hex: palette.bgPaneAltHex))
         }
         .background(palette.surfaceReadColor)
@@ -697,7 +744,7 @@ struct LeftOCRWorkbenchView: View {
             Image(systemName: "text.viewfinder")
                 .font(.system(size: 22))
                 .foregroundStyle(palette.readTextSecondaryColor.opacity(0.55))
-            Text(t("暂未识别到文字，可点击上方 ✨ 使用 VLM 视觉增强或直接键入内容", "No text recognized yet. Click ✨ above for VLM Vision OCR or start typing."))
+            Text(t("未识别到文字，可点击 ✨ 精校或直接输入", "No text found. Click ✨ for AI OCR or type here."))
                 .font(.system(size: 12))
                 .foregroundStyle(palette.readTextSecondaryColor)
                 .multilineTextAlignment(.center)

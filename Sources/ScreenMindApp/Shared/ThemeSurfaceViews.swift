@@ -473,11 +473,9 @@ extension View {
         }
     }
 
-    /// Applies unified 6-theme popover backdrop, color scheme, and accent tint so SwiftUI popovers
-    /// never suffer mismatched light/dark contrast or stray system-blue highlights.
+    /// Applies unified 6-theme color scheme and accent tint for popover content hosted inside `CompactPopover`.
     func themedPopoverChrome(palette: ThemePalette) -> some View {
-        background(palette.isGlass ? palette.chromeTintColor : Color(hex: palette.bgWindowHex))
-            .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
+        preferredColorScheme(palette.isDarkSurface ? .dark : .light)
             .tint(palette.accentPrimaryColor)
     }
 

@@ -255,6 +255,7 @@ public struct OpenAICompatibleProvider: AIProvider {
         var payload: [String: Any] = [
             "model": model,
             "stream": true,
+            "stream_options": ["include_usage": true],
             "messages": encodedMessages
         ]
 
@@ -390,11 +391,32 @@ private struct OpenAIStreamAccumulator {
             throw ScreenMindError.aiNetworkFailed(message)
         }
 
-        guard let choices = json["choices"] as? [[String: Any]], let first = choices.first else {
-            return []
+        var events: [ProviderStreamEvent] = []
+
+        if let usageDict = json["usage"] as? [String: Any] {
+            let inputTokens = (usageDict["prompt_tokens"] as? Int) ?? (usageDict["input_tokens"] as? Int)
+            let outputTokens = (usageDict["completion_tokens"] as? Int) ?? (usageDict["output_tokens"] as? Int)
+            var cachedTokens = (usageDict["cache_read_input_tokens"] as? Int)
+            if cachedTokens == nil,
+               let promptDetails = usageDict["prompt_tokens_details"] as? [String: Any] {
+                cachedTokens = promptDetails["cached_tokens"] as? Int
+            }
+            let cacheWriteTokens = usageDict["cache_creation_input_tokens"] as? Int
+            let modelName = (json["model"] as? String) ?? ""
+            if inputTokens != nil || outputTokens != nil || cachedTokens != nil {
+                events.append(.usage(AIResponseUsage(
+                    modelName: modelName,
+                    inputTokens: inputTokens,
+                    outputTokens: outputTokens,
+                    cachedInputTokens: cachedTokens,
+                    cacheWriteTokens: cacheWriteTokens
+                )))
+            }
         }
 
-        var events: [ProviderStreamEvent] = []
+        guard let choices = json["choices"] as? [[String: Any]], let first = choices.first else {
+            return events
+        }
 
         if let delta = first["delta"] as? [String: Any] {
             if let reasoning = delta["reasoning_content"] as? String, !reasoning.isEmpty {

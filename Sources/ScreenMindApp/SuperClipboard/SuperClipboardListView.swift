@@ -134,10 +134,10 @@ struct SuperClipboardListView: View {
                 .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
                 .darkTooltip(
                     hasMultiSelected
-                        ? t("删除已勾选的 \(viewModel.multiSelectedIDs.count) 条记录", "Delete \(viewModel.multiSelectedIDs.count) selected items")
+                        ? t("删除已选 \(viewModel.multiSelectedIDs.count) 项", "Delete \(viewModel.multiSelectedIDs.count) items")
                         : (viewModel.isMultiSelectMode
-                            ? t("点击退出多选模式（先勾选条目可批量删除）", "Exit multi-select mode")
-                            : t("进入多选模式勾选并批量清理", "Enter multi-select mode to batch delete")),
+                            ? t("退出多选", "Exit Multi-Select")
+                            : t("多选清理", "Batch Delete")),
                     edge: .bottom
                 )
 
@@ -163,8 +163,8 @@ struct SuperClipboardListView: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel.items.isEmpty)
                 .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
-                .darkTooltip(t("一键清空历史（可选保留置顶收藏或彻底清空）", "Clear history (keep pinned or erase all)"), edge: .bottom, alignment: .trailing)
-                .popover(isPresented: $showClearAllPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                .darkTooltip(t("清空历史", "Clear History"), edge: .bottom, alignment: .trailing)
+                .compactPopover(isPresented: $showClearAllPopover, palette: palette, edge: .bottom) {
                     clearAllConfirmationPopover
                 }
             }
@@ -273,33 +273,10 @@ struct SuperClipboardListView: View {
                     if viewModel.items.isEmpty && !viewModel.isLoading {
                         emptyStateView
                     } else {
-                        let pinned = viewModel.pinnedItems
-                        let regular = viewModel.regularItems
-
-                        if !pinned.isEmpty {
-                            sectionTitle(t("置顶收藏", "Pinned"), count: pinned.count)
-                            ForEach(Array(pinned.enumerated()), id: \.element.id) { idx, item in
-                                rowView(for: item, shortcutLabel: idx == 0 ? "⌥P" : nil)
-                                    .id(item.id)
-                            }
-                        }
-
-                        if !pinned.isEmpty && !regular.isEmpty {
-                            Rectangle()
-                                .fill(palette.subtleBorderColor)
-                                .frame(height: 1)
-                                .padding(.vertical, 5)
-                                .padding(.horizontal, 4)
-                        }
-
-                        if !regular.isEmpty {
-                            if !pinned.isEmpty {
-                                sectionTitle(t("最近历史", "Recent"), count: regular.count)
-                            }
-                            ForEach(Array(regular.enumerated()), id: \.element.id) { idx, item in
-                                rowView(for: item, shortcutLabel: idx < 9 ? "⌥\(idx + 1)" : nil)
-                                    .id(item.id)
-                            }
+                        let sorted = viewModel.orderedItems
+                        ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, item in
+                            rowView(for: item, shortcutLabel: idx < 9 ? "⌥\(idx + 1)" : nil)
+                                .id(item.id)
                         }
                     }
                 }
@@ -364,6 +341,10 @@ struct SuperClipboardListView: View {
             onSendToAI: {
                 viewModel.selectItem(item)
                 viewModel.sendSelectionToAI()
+            },
+            defaultExportMode: settingsStore.settings.exportSaveMode,
+            onExport: { format, mode in
+                viewModel.exportRecord(item, format: format, overrideMode: mode)
             },
             onDelete: {
                 viewModel.deleteItems([item.id])

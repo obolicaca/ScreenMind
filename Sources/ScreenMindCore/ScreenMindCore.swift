@@ -107,7 +107,7 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     }
 
     public var supportsReadingSurfaceToggle: Bool {
-        self == .liquidCrystal
+        false
     }
 
     public var displayName: String {
@@ -416,19 +416,19 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 controlActiveHex: 0xFFFFFF,
                 controlActiveAlpha: 0.92,
                 surfaceReadHex: 0xFFFFFF,
-                surfaceReadAlpha: 0.88,
+                surfaceReadAlpha: 0.66,
                 surfaceReadBorderHex: 0x0F172A,
                 surfaceReadBorderAlpha: 0.09,
                 readTextPrimaryHex: 0x141A1F,
                 readTextSecondaryHex: 0x4D5964,
                 readTextSecondaryAlpha: 1.0,
-                codeBlockHex: 0xF1F5F9,
-                codeBlockAlpha: 0.92,
+                codeBlockHex: 0xEEF4FA,
+                codeBlockAlpha: 0.76,
                 bubbleUserHex: 0x0A84FF,
                 bubbleUserAlpha: 0.14,
                 bubbleUserTextHex: 0x141A1F,
-                bubbleAIHex: 0xFFFFFF,
-                bubbleAIAlpha: 0.88,
+                bubbleAIHex: 0xF5FAFF,
+                bubbleAIAlpha: 0.68,
                 bubbleAITextHex: 0x141A1F,
                 accentForegroundHex: 0xFFFFFF,
                 accentSoftAlpha: 0.14,
@@ -542,19 +542,19 @@ public enum AppTheme: String, CaseIterable, Codable, Sendable, Identifiable {
                 controlActiveHex: 0xFFFFFF,
                 controlActiveAlpha: 0.88,
                 surfaceReadHex: 0xFFFFFF,
-                surfaceReadAlpha: 0.82,
+                surfaceReadAlpha: 0.48,
                 surfaceReadBorderHex: 0xDB7098,
                 surfaceReadBorderAlpha: 0.14,
                 readTextPrimaryHex: 0x2B1821,
                 readTextSecondaryHex: 0x684857,
                 readTextSecondaryAlpha: 1.0,
-                codeBlockHex: 0xFFF5F9,
-                codeBlockAlpha: 0.88,
+                codeBlockHex: 0xFFF2F7,
+                codeBlockAlpha: 0.72,
                 bubbleUserHex: 0xF28BB0,
                 bubbleUserAlpha: 0.24,
                 bubbleUserTextHex: 0x2B1821,
-                bubbleAIHex: 0xFFFFFF,
-                bubbleAIAlpha: 0.82,
+                bubbleAIHex: 0xFFF5F9,
+                bubbleAIAlpha: 0.56,
                 bubbleAITextHex: 0x2B1821,
                 accentForegroundHex: 0x3D1627,
                 accentSoftAlpha: 0.24,
@@ -696,6 +696,46 @@ public struct ThemePalette: Equatable, Sendable {
         let b = Double(accentForegroundHex & 0xFF) / 255.0
         let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
         return luminance < 0.5
+    }
+
+    /// Theme-harmonized floating popover/menu surface hex across all 6 built-in themes
+    /// (avoids stark pure-white or pure-black popovers that clash with tinted or glass themes).
+    public var popoverSurfaceHex: UInt32 {
+        if isDarkSurface {
+            return hasLuminousRim ? 0x2F3F44 : 0x1E293B
+        }
+        if accentPrimaryHex == 0xEA580C {
+            return 0xFFF6EE // Citrus Frost warm apricot cream
+        }
+        if accentPrimaryHex == 0x0A84FF {
+            return 0xEAF3FC // Mist Frosted cool glacier mist
+        }
+        if accentPrimaryHex == 0xF28BB0 {
+            return 0xFFECF4 // Sakura Mist soft blush pink
+        }
+        return 0xF5F5F7 // Apple Monochrome soft gallery stone
+    }
+
+    public var popoverSurfaceAlpha: Double {
+        if !isGlass { return 0.985 }
+        return isDarkSurface ? (hasLuminousRim ? 0.84 : 0.88) : 0.90
+    }
+
+    public var popoverBorderHex: UInt32 {
+        if isDarkSurface {
+            return hasLuminousRim ? 0xFFFFFF : 0x94A3B8
+        }
+        if accentPrimaryHex == 0xEA580C { return 0xEED0B8 }
+        if accentPrimaryHex == 0x0A84FF { return 0xB8D4F0 }
+        if accentPrimaryHex == 0xF28BB0 { return 0xF0B2CA }
+        return 0xD2D2D8
+    }
+
+    public var popoverBorderAlpha: Double {
+        if isDarkSurface {
+            return hasLuminousRim ? 0.26 : 0.30
+        }
+        return isGlass ? 0.80 : 0.92
     }
 
     public init(

@@ -64,6 +64,10 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
                 return event
             }
             if event.keyCode == AppKeyCode.escape {
+                if CompactPopoverRegistry.shared.isAnyPresented {
+                    CompactPopoverRegistry.shared.dismissTopmost()
+                    return nil
+                }
                 if self.viewModel.voiceSession.state.isBusy {
                     self.viewModel.voiceSession.cancel()
                 } else {
@@ -431,8 +435,10 @@ final class ActiveWindowAIViewModel: ObservableObject {
                 return await self.requestUserToolApproval(req)
             }
 
+            let turnStartedAt = Date()
             var accumulatedText = ""
             var accumulatedReasoning = ""
+            var accumulatedUsage = AIResponseUsage(modelName: config.modelName)
 
             do {
                 let stream = self.coordinator.aiService.runAgentChat(
@@ -490,6 +496,22 @@ final class ActiveWindowAIViewModel: ObservableObject {
                                 msg.toolCalls[idx].resultSummary = String(result.content.prefix(160))
                             }
                         }
+                    case let .usage(incoming):
+                        if !incoming.modelName.isEmpty {
+                            accumulatedUsage.modelName = incoming.modelName
+                        }
+                        if let incIn = incoming.inputTokens {
+                            accumulatedUsage.inputTokens = (accumulatedUsage.inputTokens ?? 0) + incIn
+                        }
+                        if let incOut = incoming.outputTokens {
+                            accumulatedUsage.outputTokens = (accumulatedUsage.outputTokens ?? 0) + incOut
+                        }
+                        if let incCached = incoming.cachedInputTokens {
+                            accumulatedUsage.cachedInputTokens = (accumulatedUsage.cachedInputTokens ?? 0) + incCached
+                        }
+                        if let incWrite = incoming.cacheWriteTokens {
+                            accumulatedUsage.cacheWriteTokens = (accumulatedUsage.cacheWriteTokens ?? 0) + incWrite
+                        }
                     case let .agentEnd(finalText, reasoningText, citations):
                         self.mutateAssistant(id: assistantID) { msg in
                             if !shouldStream {
@@ -505,6 +527,12 @@ final class ActiveWindowAIViewModel: ObservableObject {
                     }
                 }
                 guard self.turnGeneration == runGen else { return }
+                let completedAt = Date()
+                accumulatedUsage.durationSeconds = max(0.05, completedAt.timeIntervalSince(turnStartedAt))
+                if accumulatedUsage.modelName.isEmpty {
+                    accumulatedUsage.modelName = config.modelName
+                }
+                let finalUsage = accumulatedUsage
                 self.mutateAssistant(id: assistantID) { msg in
                     msg.isStreaming = false
                     if !shouldStream && msg.content.isEmpty && !accumulatedText.isEmpty {
@@ -513,6 +541,8 @@ final class ActiveWindowAIViewModel: ObservableObject {
                     if !shouldStream && msg.reasoningContent.isEmpty && !accumulatedReasoning.isEmpty {
                         msg.reasoningContent = accumulatedReasoning
                     }
+                    msg.usage = finalUsage
+                    msg.completedAt = completedAt
                 }
                 self.activeAssistantID = nil
                 self.updateAdaptiveHeight()
@@ -730,6 +760,38 @@ private struct ActiveWindowAIPanelView: View {
                                     palette: palette,
                                     fontSize: 12.4,
                                     language: language,
+                                    actions: ChatMessageActionHandlers(
+                                        onCopyPlainText: {
+                                            let plain = msg.role == .assistant
+                                                ? MarkdownPlainTextStripper.strip(msg.content)
+                                                : msg.content
+                                            coordinator.copyTextToPasteboardAndSave(plain, pinned: false)
+                                            ToastHUD.shared.show(
+                                                L10n.text("已复制纯文本", "Copied text", language: language),
+                                                systemImage: "doc.on.doc",
+                                                palette: palette
+                                            )
+                                        },
+                                        onCopyMarkdown: msg.role == .assistant ? {
+                                            coordinator.copyTextToPasteboardAndSave(msg.content, pinned: false)
+                                            ToastHUD.shared.show(
+                                                L10n.text("已复制 Markdown", "Copied Markdown", language: language),
+                                                systemImage: "doc.richtext",
+                                                palette: palette
+                                            )
+                                        } : nil,
+                                        onPinToClipboard: {
+                                            coordinator.copyTextToPasteboardAndSave(msg.content, pinned: true)
+                                            ToastHUD.shared.show(
+                                                L10n.text("已置顶收藏", "Pinned to Clipboard", language: language),
+                                                systemImage: "bookmark.fill",
+                                                palette: palette
+                                            )
+                                        },
+                                        onDelete: {
+                                            viewModel.messages.removeAll { $0.id == msg.id }
+                                        }
+                                    ),
                                     onOpenModelSettings: { coordinator.openSettings(tab: .models) }
                                 )
                                 .id(msg.id)
@@ -784,8 +846,8 @@ private struct ActiveWindowAIPanelView: View {
                     ComposerMultilineTextView(
                         text: $viewModel.inputText,
                         placeholder: viewModel.isStreaming
-                            ? L10n.text("输入下一条指令…（回车排队，⌘/⇧+回车换行）", "Queue follow-up… (↵ queue, ⇧↵ newline)", language: language)
-                            : L10n.text("针对当前窗口继续提问…（回车发送，⌘/⇧+回车换行）", "Ask about this window… (↵ send, ⇧↵ newline)", language: language),
+                            ? L10n.text("继续输入…（↵ 排队，⇧↵ 换行）", "Queue follow-up… (↵ queue, ⇧↵ newline)", language: language)
+                            : L10n.text("针对当前窗口提问…（↵ 发送，⇧↵ 换行）", "Ask about this window… (↵ send, ⇧↵ newline)", language: language),
                         fontSize: 12.5,
                         minHeight: 24,
                         maxHeight: 92,
@@ -813,7 +875,7 @@ private struct ActiveWindowAIPanelView: View {
                         ) {
                             viewModel.copyLatestAnswer()
                         }
-                        .darkTooltip(L10n.text("复制最新回答", "Copy Latest Reply", language: language), edge: .top)
+                        .darkTooltip(L10n.text("复制回复", "Copy Reply", language: language), edge: .top)
 
                         VoiceMicButton(
                             session: viewModel.voiceSession,

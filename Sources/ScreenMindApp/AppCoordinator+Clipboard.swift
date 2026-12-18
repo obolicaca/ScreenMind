@@ -68,6 +68,23 @@ extension AppCoordinator {
         }
     }
 
+    func copyTextToPasteboardAndSave(
+        _ text: String,
+        pinned: Bool = false,
+        writeToSystemPasteboard: Bool = true
+    ) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Task { [clipboardService] in
+            _ = await clipboardService.copyAndPersistText(
+                text,
+                sourceAppName: AppConstants.appName,
+                writeToSystemPasteboard: writeToSystemPasteboard,
+                pinned: pinned
+            )
+        }
+    }
+
     func pinClipboardImage(record: ClipboardRecord, pngData: Data) {
         let palette = settingsStore.settings.resolvedPalette
         let lang = settingsStore.settings.language
@@ -142,7 +159,7 @@ extension AppCoordinator {
         )
     }
 
-    private func makeCapturedAsset(from pngData: Data, sourceTitle: String) -> CapturedImageAsset? {
+    func makeCapturedAsset(from pngData: Data, sourceTitle: String) -> CapturedImageAsset? {
         guard let nsImage = NSImage(data: pngData),
               let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return nil

@@ -41,10 +41,10 @@ struct SettingsMCPPaneView: View {
             HStack(alignment: .top, spacing: 10) {
                 SettingsPaneHeader(
                     icon: "point.3.connected.trianglepath.dotted",
-                    title: L10n.text("MCP 工具扩展", "MCP Tool Extensions", language: lang),
+                    title: L10n.text("MCP 扩展", "MCP Extensions", language: lang),
                     subtitle: L10n.text(
-                        "零依赖原生 JSON-RPC 2.0 客户端，支持 STDIO 与 Streamable HTTP / SSE，Token 自动托管 macOS Keychain。",
-                        "Zero-dependency native JSON-RPC 2.0 client for STDIO & Streamable HTTP/SSE with automatic Keychain token storage.",
+                        "支持 STDIO 与 HTTP / SSE，密钥自动托管钥匙串。",
+                        "STDIO & HTTP/SSE servers with Keychain secret storage.",
                         language: lang
                     ),
                     palette: palette
@@ -84,8 +84,8 @@ struct SettingsMCPPaneView: View {
 
             SettingsGroupedCard(palette: palette) {
                 SettingsToggleRow(
-                    title: L10n.text("执行写入 / 修改类 MCP 工具前弹窗确认", "Confirm Before Running Write / Mutating MCP Tools", language: lang),
-                    subtitle: L10n.text("只读检索自动执行；写文件、发请求、改状态等副作用操作须经用户确认", "Read-only queries run automatically; file writes, mutations, and side effects ask first", language: lang),
+                    title: L10n.text("写入类工具执行前确认", "Confirm Write Tools", language: lang),
+                    subtitle: L10n.text("只读自动执行，修改类操作先弹窗确认", "Read-only tools run automatically; writes ask first", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.confirmBeforeWriteMCPTool
                 )
@@ -105,8 +105,8 @@ struct SettingsMCPPaneView: View {
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
                         Text(
                             L10n.text(
-                                "点击右上角「导入 mcp.json…」直接兼容导入 Claude Desktop / Cursor 配置，或手动添加 STDIO / HTTP 服务。",
-                                "Click \"Import mcp.json…\" to import Claude Desktop / Cursor configs, or click \"Add Server\" for STDIO / HTTP.",
+                                "可导入 mcp.json（兼容 Claude / Cursor）或手动添加服务。",
+                                "Import mcp.json (Claude / Cursor) or add a server manually.",
                                 language: lang
                             )
                         )

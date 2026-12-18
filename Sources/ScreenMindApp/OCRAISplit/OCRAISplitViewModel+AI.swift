@@ -1,5 +1,6 @@
 import AIEngine
 import AppKit
+import AVFoundation
 import Foundation
 import ScreenMindCore
 import ScreenMindStorage
@@ -111,23 +112,59 @@ extension OCRAISplitViewModel {
 
     func refreshRecentClipboardItems() async {
         var snippets: [ClipboardReferenceSnippet] = []
+        let lang = settings.language
         do {
-            // Read exclusively from privacy-filtered ClipboardService storage so concealed/blacklisted secrets never leak
-            let stored = try await coordinator.clipboardService.recentItems(limit: 5)
+            // Read exclusively from privacy-filtered ClipboardService storage and sort strictly newest-first by date
+            let stored = try await coordinator.clipboardService.recentItems(limit: 40)
+                .sorted { $0.firstCopiedAt > $1.firstCopiedAt }
+                .prefix(15)
             for record in stored {
-                let full = record.textContent ?? record.ocrText ?? record.metaSummary
-                guard !full.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                let rawText = (record.textContent ?? record.ocrText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let isImage = record.isImageRecord
+                let hasOCR = isImage && !(record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+
+                let preview: String
+                let full: String
+                if isImage {
+                    if !rawText.isEmpty {
+                        preview = String(rawText.replacingOccurrences(of: "\n", with: " ").prefix(84))
+                        full = "[\(L10n.text("剪贴板图片 OCR", "Clipboard Image OCR", language: lang)) · \(record.metaSummary)]\n\(rawText)"
+                    } else {
+                        let fallbackTitle = L10n.text("图片截图 · \(record.metaSummary)", "Image · \(record.metaSummary)", language: lang)
+                        preview = fallbackTitle
+                        full = "[\(fallbackTitle)]"
+                    }
+                } else if record.contentType == "file" {
+                    let path = rawText.isEmpty ? record.metaSummary : rawText
+                    let fileName = URL(fileURLWithPath: path).lastPathComponent
+                    preview = fileName.isEmpty ? path : fileName
+                    full = "[\(L10n.text("剪贴板文件", "Clipboard File", language: lang)) · \(record.metaSummary)]\n\(path)"
+                } else {
+                    guard !rawText.isEmpty else { continue }
+                    preview = String(rawText.replacingOccurrences(of: "\n", with: " ").prefix(84))
+                    full = rawText
+                }
+
+                var thumbData: Data?
+                if isImage, let path = record.thumbRelativePath ?? record.mediaRelativePath {
+                    thumbData = try? await coordinator.clipboardService.loadMediaData(relativePath: path)
+                }
+
                 snippets.append(
                     ClipboardReferenceSnippet(
                         id: record.id,
                         sourceAppBundleID: record.sourceAppBundleID,
                         sourceAppName: record.sourceAppName.isEmpty
-                            ? L10n.text("剪贴板", "Clipboard", language: settings.language)
+                            ? L10n.text("剪贴板", "Clipboard", language: lang)
                             : record.sourceAppName,
                         contentType: record.contentType,
-                        previewText: String(full.replacingOccurrences(of: "\n", with: " ").prefix(84)),
+                        previewText: preview,
                         fullText: full,
-                        metaSummary: record.metaSummary
+                        metaSummary: record.metaSummary,
+                        thumbnailData: thumbData,
+                        mediaRelativePath: record.mediaRelativePath,
+                        isPinned: record.isPinned,
+                        hasOCRText: hasOCR
                     )
                 )
             }
@@ -135,15 +172,22 @@ extension OCRAISplitViewModel {
             AppLogger.storage.error("Failed querying recent clipboard items: \(error.localizedDescription, privacy: .public)")
         }
 
-        recentClipboardItems = Array(snippets.prefix(5))
+        recentClipboardItems = snippets
     }
 
     func attachClipboardSnippet(_ snippet: ClipboardReferenceSnippet) {
         guard !inlineComposerReferences.contains(where: { $0.id == snippet.id }) else { return }
         let cleanedPreview = snippet.previewText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chipTitle = cleanedPreview.isEmpty
-            ? snippet.sourceAppName
-            : String(cleanedPreview.prefix(28))
+        let chipTitle: String
+        if snippet.isImage {
+            chipTitle = cleanedPreview.isEmpty
+                ? L10n.text("图片 · \(snippet.metaSummary)", "Image · \(snippet.metaSummary)", language: settings.language)
+                : String(cleanedPreview.prefix(24))
+        } else {
+            chipTitle = cleanedPreview.isEmpty
+                ? snippet.sourceAppName
+                : String(cleanedPreview.prefix(28))
+        }
         let ref = ComposerInlineReference(
             id: snippet.id,
             title: chipTitle,
@@ -151,9 +195,126 @@ extension OCRAISplitViewModel {
             sourceAppBundleID: snippet.sourceAppBundleID,
             sourceAppName: snippet.sourceAppName,
             contentType: snippet.contentType,
-            metaSummary: snippet.metaSummary
+            metaSummary: snippet.metaSummary,
+            mediaRelativePath: snippet.mediaRelativePath,
+            imagePNGData: nil
         )
         pendingInlineInsertion = ComposerInsertionRequest(reference: ref)
+
+        // Preload full-resolution PNG data asynchronously for image clips so sending to a Vision model includes the actual image.
+        if snippet.isImage, let mediaPath = snippet.mediaRelativePath {
+            let refID = snippet.id
+            Task { [weak self] in
+                guard let self else { return }
+                if let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: mediaPath) {
+                    if let idx = self.inlineComposerReferences.firstIndex(where: { $0.id == refID }) {
+                        self.inlineComposerReferences[idx].imagePNGData = data
+                    }
+                }
+            }
+        }
+    }
+
+    /// Attaches an image pasted directly via `⌘V` into the AI composer as an inline multimodal chip.
+    func attachPastedImage(pngData: Data, pixelSize: CGSize, fileName: String?) {
+        let lang = settings.language
+        let w = Int(pixelSize.width)
+        let h = Int(pixelSize.height)
+        let meta = "\(w)×\(h)"
+        let title: String
+        if let fileName, !fileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            title = String(fileName.prefix(26))
+        } else {
+            title = L10n.text("图片 · \(meta)", "Image · \(meta)", language: lang)
+        }
+        let ref = ComposerInlineReference(
+            title: title,
+            fullText: "",
+            sourceAppBundleID: nil,
+            sourceAppName: L10n.text("剪贴板", "Clipboard", language: lang),
+            contentType: "image",
+            metaSummary: meta,
+            mediaRelativePath: nil,
+            imagePNGData: pngData
+        )
+        pendingInlineInsertion = ComposerInsertionRequest(reference: ref)
+    }
+
+    /// Opens the shared zoomable `ImagePreviewLightboxController` when clicking an inline image chip in the composer.
+    func previewInlineImageReference(_ reference: ComposerInlineReference) {
+        let resolved = inlineComposerReferences.first(where: { $0.id == reference.id }) ?? reference
+        let title = resolved.title
+        if let pngData = resolved.imagePNGData,
+           let asset = coordinator.makeCapturedAsset(from: pngData, sourceTitle: title) {
+            onRequestPreviewOriginalImage?(asset)
+            return
+        }
+        if let mediaPath = resolved.mediaRelativePath {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard let data = try? await self.coordinator.clipboardService.loadMediaData(relativePath: mediaPath),
+                      let asset = self.coordinator.makeCapturedAsset(from: data, sourceTitle: title) else {
+                    return
+                }
+                self.onRequestPreviewOriginalImage?(asset)
+            }
+        }
+    }
+
+    /// Loads any clipboard item (image / text / code / link / file) directly into the left OCR preview pane.
+    func loadClipboardSnippetIntoLeftOCR(_ snippet: ClipboardReferenceSnippet) {
+        let lang = settings.language
+        if snippet.isImage, let mediaPath = snippet.mediaRelativePath {
+            Task { [weak self] in
+                guard let self else { return }
+                guard let pngData = try? await self.coordinator.clipboardService.loadMediaData(relativePath: mediaPath),
+                      let asset = self.coordinator.makeCapturedAsset(from: pngData, sourceTitle: snippet.sourceAppName) else {
+                    ToastHUD.shared.show(
+                        L10n.text("剪贴板原图加载失败", "Failed to load clipboard image", language: lang),
+                        systemImage: "exclamationmark.triangle",
+                        palette: self.palette
+                    )
+                    return
+                }
+                let record = try? await self.coordinator.clipboardService.fetchItem(id: snippet.id)
+                let existingOCR = record?.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                self.capturedAsset = asset
+                self.capturedPNGData = pngData
+                self.showOriginalImageDrawer = true
+                self.ocrErrorBanner = nil
+
+                if !existingOCR.isEmpty {
+                    self.initialRawOCRText = existingOCR
+                    self.ocrText = existingOCR
+                    self.isLineBreakMerged = false
+                    self.textViewMode = .plainText
+                    self.ocrEngineLabel = L10n.text("剪贴板 OCR", "Clipboard OCR", language: lang)
+                    self.ocrDurationMs = 0
+                } else {
+                    self.initialRawOCRText = ""
+                    self.ocrText = ""
+                    await self.runLocalOCRForCurrentImage()
+                }
+            }
+            return
+        }
+
+        // Text / Code / Link / File -> load directly into left OCR text workbench
+        Task { [weak self] in
+            guard let self else { return }
+            let record = try? await self.coordinator.clipboardService.fetchItem(id: snippet.id)
+            let rawText = record?.textContent ?? snippet.fullText
+            self.capturedAsset = nil
+            self.capturedPNGData = nil
+            self.showOriginalImageDrawer = false
+            self.ocrErrorBanner = nil
+            self.initialRawOCRText = rawText
+            self.ocrText = rawText
+            self.isLineBreakMerged = false
+            self.textViewMode = (snippet.contentType == "code") ? .code : .plainText
+            self.ocrEngineLabel = L10n.text("剪贴板 · \(snippet.sourceAppName)", "Clipboard · \(snippet.sourceAppName)", language: lang)
+            self.ocrDurationMs = 0
+        }
     }
 
     func removeInlineReference(_ id: UUID) {
@@ -180,14 +341,33 @@ extension OCRAISplitViewModel {
             ? L10n.text("请结合引用的剪贴板内容进行分析说明。", "Please analyze and explain the referenced clipboard content.", language: settings.language)
             : rawPrompt
 
+        let attachedImageData = refs.first(where: { $0.imagePNGData != nil })?.imagePNGData
+        let attachedMediaPath = attachedImageData == nil
+            ? refs.first(where: { $0.contentType == "image" && $0.mediaRelativePath != nil })?.mediaRelativePath
+            : nil
+
         composerText = ""
         inlineComposerReferences.removeAll()
         pendingInlineInsertion = nil
 
         if isStreamingChat {
             enqueueTask(prompt: prompt, references: refs)
+        } else if let attachedMediaPath {
+            Task { [weak self] in
+                guard let self else { return }
+                let loaded = try? await self.coordinator.clipboardService.loadMediaData(relativePath: attachedMediaPath)
+                self.sendChatTurn(
+                    userPrompt: prompt,
+                    clipboardSnippets: refs.map(\.fullText),
+                    attachedImagePNGData: loaded
+                )
+            }
         } else {
-            sendChatTurn(userPrompt: prompt, clipboardSnippets: refs.map(\.fullText))
+            sendChatTurn(
+                userPrompt: prompt,
+                clipboardSnippets: refs.map(\.fullText),
+                attachedImagePNGData: attachedImageData
+            )
         }
     }
 
@@ -267,7 +447,12 @@ extension OCRAISplitViewModel {
         activeStreamingAssistantID = nil
     }
 
-    func sendChatTurn(userPrompt: String, clipboardSnippets: [String] = [], isSteering: Bool = false) {
+    func sendChatTurn(
+        userPrompt: String,
+        clipboardSnippets: [String] = [],
+        attachedImagePNGData: Data? = nil,
+        isSteering: Bool = false
+    ) {
         chatTurnGeneration &+= 1
         let runGen = chatTurnGeneration
         chatTask?.cancel()
@@ -313,7 +498,7 @@ extension OCRAISplitViewModel {
             )
         }
 
-        let imagePayload: Data? = selectedModelSupportsVision ? capturedPNGData : nil
+        let imagePayload: Data? = selectedModelSupportsVision ? (attachedImagePNGData ?? capturedPNGData) : nil
         let contextInput = AgentContextInput(
             ocrText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ocrText,
             imagePNGData: imagePayload,
@@ -360,9 +545,11 @@ extension OCRAISplitViewModel {
                 return await self.requestUserToolApproval(request)
             }
 
+            let turnStartedAt = Date()
             var finalText = ""
             var finalReasoning = ""
             var finalCitations: [SearchCitation] = []
+            var accumulatedUsage = AIResponseUsage(modelName: config.modelName)
 
             do {
                 let stream = self.coordinator.aiService.runAgentChat(
@@ -382,11 +569,18 @@ extension OCRAISplitViewModel {
                         streamIncrementally: shouldStream,
                         finalText: &finalText,
                         finalReasoning: &finalReasoning,
-                        finalCitations: &finalCitations
+                        finalCitations: &finalCitations,
+                        accumulatedUsage: &accumulatedUsage
                     )
                 }
 
                 guard self.chatTurnGeneration == runGen else { return }
+                let completedAt = Date()
+                accumulatedUsage.durationSeconds = max(0.05, completedAt.timeIntervalSince(turnStartedAt))
+                if accumulatedUsage.modelName.isEmpty {
+                    accumulatedUsage.modelName = config.modelName
+                }
+                let finalUsage = accumulatedUsage
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
                     if !shouldStream {
@@ -396,6 +590,8 @@ extension OCRAISplitViewModel {
                         msg.content = finalText
                     }
                     msg.citations = finalCitations
+                    msg.usage = finalUsage
+                    msg.completedAt = completedAt
                 }
                 self.activeStreamingAssistantID = nil
 
@@ -447,12 +643,29 @@ extension OCRAISplitViewModel {
         streamIncrementally: Bool,
         finalText: inout String,
         finalReasoning: inout String,
-        finalCitations: inout [SearchCitation]
+        finalCitations: inout [SearchCitation],
+        accumulatedUsage: inout AIResponseUsage
     ) {
         let lang = settings.language
         switch event {
         case .agentStart, .turnEnd:
             break
+        case let .usage(incoming):
+            if !incoming.modelName.isEmpty {
+                accumulatedUsage.modelName = incoming.modelName
+            }
+            if let incIn = incoming.inputTokens {
+                accumulatedUsage.inputTokens = (accumulatedUsage.inputTokens ?? 0) + incIn
+            }
+            if let incOut = incoming.outputTokens {
+                accumulatedUsage.outputTokens = (accumulatedUsage.outputTokens ?? 0) + incOut
+            }
+            if let incCached = incoming.cachedInputTokens {
+                accumulatedUsage.cachedInputTokens = (accumulatedUsage.cachedInputTokens ?? 0) + incCached
+            }
+            if let incWrite = incoming.cacheWriteTokens {
+                accumulatedUsage.cacheWriteTokens = (accumulatedUsage.cacheWriteTokens ?? 0) + incWrite
+            }
         case let .turnStart(turn):
             if turn > 1 {
                 activeStatusHint = L10n.text("正在汇总工具结果（第 \(turn) 轮）…", "Synthesizing tool results (turn \(turn))…", language: lang)
@@ -534,6 +747,158 @@ extension OCRAISplitViewModel {
         let lastUserPrompt = messages[lastUserIndex].content
         messages = Array(messages.prefix(lastUserIndex))
         sendChatTurn(userPrompt: lastUserPrompt)
+    }
+
+    // MARK: - Per-Message Actions (Plan A Action Bar)
+
+    func copyMessagePlainText(_ message: ChatDisplayMessage) {
+        let plain = message.role == .assistant
+            ? MarkdownPlainTextStripper.strip(message.content)
+            : message.content
+        guard !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        coordinator.copyTextToPasteboardAndSave(plain, pinned: false)
+        ToastHUD.shared.show(
+            L10n.text("已复制纯文本", "Copied text", language: settings.language),
+            systemImage: "doc.on.doc",
+            palette: palette
+        )
+    }
+
+    func copyMessageMarkdown(_ message: ChatDisplayMessage) {
+        let text = message.content
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        coordinator.copyTextToPasteboardAndSave(text, pinned: false)
+        ToastHUD.shared.show(
+            L10n.text("已复制 Markdown", "Copied Markdown", language: settings.language),
+            systemImage: "doc.richtext",
+            palette: palette
+        )
+    }
+
+    func pinMessageToSuperClipboard(_ message: ChatDisplayMessage) {
+        let text = message.content
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        coordinator.copyTextToPasteboardAndSave(text, pinned: true, writeToSystemPasteboard: true)
+        ToastHUD.shared.show(
+            L10n.text("已置顶收藏", "Pinned to Clipboard", language: settings.language),
+            systemImage: "bookmark.fill",
+            palette: palette
+        )
+    }
+
+    func quoteMessageIntoComposer(_ message: ChatDisplayMessage) {
+        let clean = MarkdownPlainTextStripper.strip(message.content)
+        guard !clean.isEmpty else { return }
+        let singleLine = clean
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let roleTag = message.role == .user
+            ? L10n.text("引用提问", "Quoted Prompt", language: settings.language)
+            : L10n.text("引用回复", "Quoted Reply", language: settings.language)
+        let preview = "\(roleTag)：\(String(singleLine.prefix(28)))"
+        let ref = ComposerInlineReference(
+            id: UUID(),
+            title: preview,
+            fullText: "[\(roleTag)]\n\(message.content)",
+            sourceAppBundleID: AppConstants.bundleIdentifier,
+            sourceAppName: AppConstants.appName,
+            contentType: "text",
+            metaSummary: roleTag
+        )
+        inlineComposerReferences.append(ref)
+        composerFocusTrigger &+= 1
+        ToastHUD.shared.show(
+            L10n.text("已加入引用", "Quoted", language: settings.language),
+            systemImage: "text.quote",
+            palette: palette
+        )
+    }
+
+    func toggleSpeakChatMessage(_ message: ChatDisplayMessage) {
+        if speakingMessageID == message.id, speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            speakingMessageID = nil
+            return
+        }
+        speechSynthesizer.stopSpeaking(at: .immediate)
+        isSpeakingLeft = false
+        isSpeakingTranslation = false
+
+        let text = MarkdownPlainTextStripper.strip(message.content)
+        guard !text.isEmpty else { return }
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        speakingMessageID = message.id
+        speechSynthesizer.speak(utterance)
+    }
+
+    func retryAssistantMessage(_ message: ChatDisplayMessage) {
+        if isStreamingChat {
+            stopStreamingChat()
+        }
+        guard let targetIdx = messages.firstIndex(where: { $0.id == message.id }) else { return }
+        guard let promptIdx = messages[..<targetIdx].lastIndex(where: { $0.role == .user }) else {
+            regenerateLastReply()
+            return
+        }
+        let prompt = messages[promptIdx].content
+        messages = Array(messages.prefix(promptIdx))
+        sendChatTurn(userPrompt: prompt)
+    }
+
+    func editAndResendUserMessage(_ message: ChatDisplayMessage) {
+        if isStreamingChat {
+            stopStreamingChat()
+        }
+        if let idx = messages.firstIndex(where: { $0.id == message.id }) {
+            messages = Array(messages.prefix(idx))
+        }
+        composerText = message.content
+        composerFocusTrigger &+= 1
+    }
+
+    func sendUserMessageToTranslation(_ message: ChatDisplayMessage) {
+        let trimmed = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        ocrText = trimmed
+        rightMode = .translation
+        triggerTranslation()
+    }
+
+    func exportAssistantMessageMarkdown(_ message: ChatDisplayMessage) {
+        let text = message.content
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let lang = settings.language
+        let panel = NSSavePanel()
+        panel.title = L10n.text("导出 AI 回复为 Markdown", "Export AI Reply as Markdown", language: lang)
+        panel.nameFieldStringValue = "ScreenMind-Reply-\(Int(Date().timeIntervalSince1970)).md"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                ToastHUD.shared.show(
+                    L10n.text("已导出 \(url.lastPathComponent)", "Exported \(url.lastPathComponent)", language: lang),
+                    systemImage: "arrow.down.doc.fill",
+                    palette: palette
+                )
+            } catch {
+                ToastHUD.shared.show(
+                    L10n.text("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: palette
+                )
+            }
+        }
+    }
+
+    func deleteChatMessage(_ message: ChatDisplayMessage) {
+        if speakingMessageID == message.id {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+            speakingMessageID = nil
+        }
+        messages.removeAll { $0.id == message.id }
     }
 
     func clearConversation() {

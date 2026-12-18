@@ -11,6 +11,7 @@ public enum AgentEvent: Equatable, Sendable {
     case toolCallRequested(serverName: String, toolCall: AIToolCallRequest, isMutating: Bool)
     case toolApprovalRequired(MCPToolApprovalRequest)
     case toolExecutionFinished(serverName: String, toolCallID: String, toolName: String, result: MCPToolCallResult)
+    case usage(AIResponseUsage)
     case turnEnd(Int)
     case agentEnd(finalText: String, reasoningText: String, citations: [SearchCitation])
 }

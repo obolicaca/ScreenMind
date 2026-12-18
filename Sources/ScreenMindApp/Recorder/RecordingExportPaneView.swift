@@ -12,6 +12,8 @@ struct RecordingExportPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
+    @State private var showExportPopover = false
+
     private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     private var lang: AppLanguage { settingsStore.settings.language }
 
@@ -52,6 +54,7 @@ struct RecordingExportPaneView: View {
                     beautificationCard
                 }
                 .padding(.bottom, 2)
+                .themedSlimScrollbar(palette: palette)
             }
 
             // 3. Pinned Bottom Export Card (Prototype Image 1)
@@ -68,19 +71,19 @@ struct RecordingExportPaneView: View {
             // Group 1: Re-record / Grab Frame / Pin Frame (compact left-aligned like Image 4)
             toolbarIconButton(
                 icon: "arrow.uturn.backward",
-                tooltip: L10n.text("重新录制 (⇧⌘R)", "Record Again (⇧⌘R)", language: lang)
+                tooltip: L10n.text("重录 (⇧⌘R)", "Record Again (⇧⌘R)", language: lang)
             ) {
                 viewModel.onRequestRestartRecording?()
             }
             toolbarIconButton(
-                icon: "camera.fill",
-                tooltip: L10n.text("截取当前帧存为 PNG / 复制", "Copy Current Frame PNG", language: lang)
+                icon: "camera",
+                tooltip: L10n.text("截取当前帧", "Capture Frame", language: lang)
             ) {
                 viewModel.captureCurrentFramePNG()
             }
             toolbarIconButton(
-                icon: "pin.fill",
-                tooltip: L10n.text("当前帧置顶贴图 (Pin)", "Pin Current Frame to Desktop", language: lang)
+                icon: "pin",
+                tooltip: L10n.text("贴图当前帧", "Pin Frame", language: lang)
             ) {
                 viewModel.pinCurrentFrame()
             }
@@ -91,47 +94,47 @@ struct RecordingExportPaneView: View {
             // Group 2: OCR Frame / Split / Open Folder / Trash Popover
             toolbarIconButton(
                 icon: "text.viewfinder",
-                tooltip: L10n.text("提取当前帧 OCR（打开双栏识别）", "OCR Current Frame", language: lang)
+                tooltip: L10n.text("OCR 当前帧", "OCR Frame", language: lang)
             ) {
                 viewModel.ocrCurrentFrame()
             }
             toolbarIconButton(
                 icon: "scissors",
-                tooltip: L10n.text("在红线处分割片段 (S)", "Split at Playhead (S)", language: lang)
+                tooltip: L10n.text("分割片段 (S)", "Split (S)", language: lang)
             ) {
                 viewModel.splitAtPlayhead()
             }
             toolbarIconButton(
-                icon: "folder.fill",
-                tooltip: L10n.text("在 Finder 中打开当前录屏保存目录", "Reveal Recording Folder in Finder", language: lang)
+                icon: "folder",
+                tooltip: AppCopy.revealInFinder(lang)
             ) {
                 viewModel.openRecordingDirectoryInFinder()
             }
 
             ThemedToolbarIconButton(
-                symbol: "trash.fill",
+                symbol: "trash",
                 palette: palette,
                 isActive: viewModel.isShowingDeletePopover,
                 isDestructive: true,
-                size: 28,
-                iconFontSize: 12.5,
+                size: 24,
+                iconFontSize: 12.2,
                 cornerRadius: 6
             ) {
                 viewModel.isShowingDeletePopover.toggle()
             }
-            .darkTooltip(L10n.text("删除已导出文件或彻底删除本次录屏", "Delete Exported File or Entire Recording", language: lang), edge: .bottom)
-            .popover(isPresented: $viewModel.isShowingDeletePopover, arrowEdge: .bottom) {
+            .darkTooltip(L10n.text("删除录屏", "Delete Recording", language: lang), edge: .bottom)
+            .compactPopover(isPresented: $viewModel.isShowingDeletePopover, palette: palette, edge: .bottom) {
                 deleteConfirmationPopover
             }
 
             Spacer(minLength: 8)
 
-            // Group 3: Primary Square `✦` AI Icon Button pinned right
+            // Group 3: Primary Square `sparkles` AI Icon Button pinned right (matching OCR workbench)
             Button {
                 viewModel.askAIWithCurrentFrame()
             } label: {
-                Image(systemName: "sparkle")
-                    .font(.system(size: 13.5, weight: .semibold))
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(palette.accentForegroundColor)
                     .frame(width: 28, height: 28)
                     .background(palette.accentPrimaryColor)
@@ -139,7 +142,7 @@ struct RecordingExportPaneView: View {
             }
             .buttonStyle(.plain)
             .darkTooltip(
-                L10n.text("发给 AI 分析这段录屏", "Send Current Frame to AI Analysis", language: lang),
+                AppCopy.askAI(lang),
                 edge: .bottom,
                 alignment: .trailing
             )
@@ -156,7 +159,7 @@ struct RecordingExportPaneView: View {
 
     private var deleteConfirmationPopover: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.text("安全移入废纸篓", "Move to macOS Trash", language: lang))
+            Text(L10n.text("移入废纸篓", "Move to Trash", language: lang))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
 
@@ -168,12 +171,12 @@ struct RecordingExportPaneView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.statusDangerHex) : palette.textSecondaryColor)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("删除已导出的 GIF / 视频", "Trash Last Exported File", language: lang))
+                        Text(L10n.text("删除导出文件", "Trash Exported File", language: lang))
                             .font(.system(size: 11.8, weight: .medium))
                             .foregroundStyle(viewModel.hasTrashableExportedFile ? Color(hex: palette.textPrimaryHex) : palette.textSecondaryColor)
                         Text(
                             viewModel.lastExportedURL?.lastPathComponent
-                                ?? L10n.text("本次会话尚未导出成品文件", "No exported file in this session yet", language: lang)
+                                ?? L10n.text("尚未导出文件", "No exported file yet", language: lang)
                         )
                         .font(.system(size: 10.2))
                         .foregroundStyle(palette.textSecondaryColor)
@@ -192,14 +195,14 @@ struct RecordingExportPaneView: View {
                 viewModel.trashEntireCurrentRecordingAndRestart()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "trash.fill")
+                    Image(systemName: "trash")
                         .font(.system(size: 13))
                         .foregroundStyle(Color(hex: palette.statusDangerHex))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.text("彻底删除本次录屏", "Trash Entire Recording", language: lang))
+                        Text(L10n.text("删除本次录屏", "Trash Recording", language: lang))
                             .font(.system(size: 11.8, weight: .semibold))
                             .foregroundStyle(Color(hex: palette.statusDangerHex))
-                        Text(L10n.text("将原始录屏移入废纸篓并返回选区", "Move master clip to Trash & return to setup", language: lang))
+                        Text(L10n.text("移入废纸篓并返回选区", "Move clip to Trash & restart", language: lang))
                             .font(.system(size: 10.2))
                             .foregroundStyle(palette.textSecondaryColor)
                     }
@@ -223,8 +226,8 @@ struct RecordingExportPaneView: View {
             HStack {
                 Text(
                     viewModel.studioMode == .gif
-                        ? L10n.text("GIF 动图编码参数", "GIF Encoding Settings", language: lang)
-                        : L10n.text("视频封装与编码参数", "Video Container & Encoding", language: lang)
+                        ? L10n.text("GIF 参数", "GIF Settings", language: lang)
+                        : L10n.text("视频参数", "Video Settings", language: lang)
                 )
                 .font(.system(size: 12.8, weight: .semibold))
                 .foregroundStyle(Color(hex: palette.textPrimaryHex))
@@ -645,25 +648,7 @@ struct RecordingExportPaneView: View {
 
                     Button {
                         guard !viewModel.isExporting else { return }
-                        ToolbarPopupMenuHelper.popUp(
-                            items: [
-                                (L10n.text("一键存至默认路径", "Save to Default Folder", language: lang), {
-                                    viewModel.exportToDisk(overrideMode: .defaultDirectory)
-                                }),
-                                (L10n.text("自选路径保存…（弹出保存窗口）", "Save As… (Choose Location)", language: lang), {
-                                    viewModel.exportToDisk(overrideMode: .askEveryTime)
-                                }),
-                                (L10n.text("更改默认录屏目录…", "Change Default Folder…", language: lang), {
-                                    coordinator.pickCustomDirectory(for: .recording)
-                                }),
-                                (L10n.text("在偏好设置中配置导出策略…", "Export Preferences…", language: lang), {
-                                    coordinator.openSettings(tab: .capture)
-                                })
-                            ],
-                            separatorIndices: [2],
-                            menuID: "recordingExportMode",
-                            palette: palette
-                        )
+                        showExportPopover.toggle()
                     } label: {
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10.5, weight: .bold))
@@ -673,6 +658,42 @@ struct RecordingExportPaneView: View {
                     }
                     .buttonStyle(.plain)
                     .allowsHitTesting(!viewModel.isExporting)
+                    .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .top) {
+                        UnifiedExportPopoverView(
+                            initialMode: settingsStore.settings.exportSaveMode,
+                            defaultDirectoryDisplay: settingsStore.settings.displayPath(for: .recording),
+                            options: [
+                                UnifiedExportOption(
+                                    id: "rec-video",
+                                    symbol: "film",
+                                    title: L10n.text("视频文件", "Video", language: lang),
+                                    extensionBadge: ".\(viewModel.videoOptions.format.fileExtension)"
+                                ) { mode in
+                                    viewModel.exportVideo(overrideMode: mode)
+                                },
+                                UnifiedExportOption(
+                                    id: "rec-gif",
+                                    symbol: "photo.on.rectangle.angled",
+                                    title: L10n.text("GIF 动图", "GIF", language: lang),
+                                    extensionBadge: ".gif"
+                                ) { mode in
+                                    viewModel.exportGIF(overrideMode: mode)
+                                },
+                                UnifiedExportOption(
+                                    id: "rec-still",
+                                    symbol: "camera",
+                                    title: L10n.text("当前静帧", "Still Frame", language: lang),
+                                    extensionBadge: ".png"
+                                ) { mode in
+                                    viewModel.exportCurrentStillFrame(overrideMode: mode)
+                                }
+                            ],
+                            palette: palette,
+                            language: lang
+                        ) {
+                            showExportPopover = false
+                        }
+                    }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 36)
@@ -737,8 +758,8 @@ struct RecordingExportPaneView: View {
         ThemedToolbarIconButton(
             symbol: icon,
             palette: palette,
-            size: 28,
-            iconFontSize: 12.5,
+            size: 24,
+            iconFontSize: 12.2,
             cornerRadius: 6,
             action: action
         )

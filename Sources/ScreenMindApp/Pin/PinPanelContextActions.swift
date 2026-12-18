@@ -13,12 +13,12 @@ extension PinnedImagePanel {
 
     @objc func menuSaveDefault() {
         if isInlineEditing { exitInlineEditing(commit: true, showSavedToast: false) }
-        pinDelegate?.pinPanel(self, didRequestSave: makeCurrentExportAsset(), overrideMode: .defaultDirectory)
+        pinDelegate?.pinPanel(self, didRequestSave: makeCurrentExportAsset(), overrideMode: .defaultDirectory, format: .png)
     }
 
     @objc func menuSaveAskPath() {
         if isInlineEditing { exitInlineEditing(commit: true, showSavedToast: false) }
-        pinDelegate?.pinPanel(self, didRequestSave: makeCurrentExportAsset(), overrideMode: .askEveryTime)
+        pinDelegate?.pinPanel(self, didRequestSave: makeCurrentExportAsset(), overrideMode: .askEveryTime, format: .png)
     }
 
     @objc func menuSendToOCR() {

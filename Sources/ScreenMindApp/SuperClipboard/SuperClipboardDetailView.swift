@@ -11,6 +11,9 @@ struct SuperClipboardDetailView: View {
     @ObservedObject var viewModel: SuperClipboardViewModel
     @ObservedObject var settingsStore: SettingsStore
 
+    @State private var isHoveringPreviewImage = false
+    @State private var showExportPopover = false
+
     private var palette: ThemePalette {
         settingsStore.settings.resolvedPalette
     }
@@ -64,6 +67,116 @@ struct SuperClipboardDetailView: View {
             Rectangle()
                 .fill(palette.subtleBorderColor)
                 .frame(width: 1)
+        }
+        .onChange(of: viewModel.selectedID) { _, _ in
+            showExportPopover = false
+        }
+    }
+
+    private func clipboardExportPopover(for record: ClipboardRecord) -> some View {
+        let category: ExportCategory = record.isImageRecord ? .screenshot : .ocrText
+        var options: [UnifiedExportOption] = []
+
+        if record.isImageRecord {
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-png",
+                    symbol: "photo",
+                    title: L10n.text("原始图片", "Image", language: lang),
+                    extensionBadge: ".png"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .imagePNG, overrideMode: mode)
+                }
+            )
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-jpg",
+                    symbol: "photo.stack",
+                    title: L10n.text("压缩图片", "JPEG", language: lang),
+                    extensionBadge: ".jpg"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .imageJPEG, overrideMode: mode)
+                }
+            )
+            if let ocr = record.ocrText, !ocr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                options.append(
+                    UnifiedExportOption(
+                        id: "clip-ocr-md",
+                        symbol: "doc.richtext",
+                        title: L10n.text("图内 OCR", "OCR", language: lang),
+                        extensionBadge: ".md"
+                    ) { mode in
+                        viewModel.exportRecord(record, format: .ocrMarkdown, overrideMode: mode)
+                    }
+                )
+                options.append(
+                    UnifiedExportOption(
+                        id: "clip-ocr-txt",
+                        symbol: "doc.plaintext",
+                        title: L10n.text("图内 OCR", "OCR", language: lang),
+                        extensionBadge: ".txt"
+                    ) { mode in
+                        viewModel.exportRecord(record, format: .ocrPlainText, overrideMode: mode)
+                    }
+                )
+            }
+        } else if record.contentKind == .file {
+            let firstPath = (record.textContent ?? "")
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            let ext = firstPath.map { URL(fileURLWithPath: $0).pathExtension }.flatMap { $0.isEmpty ? nil : ".\($0)" } ?? ""
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-file",
+                    symbol: "doc",
+                    title: L10n.text("保存文件", "Save File", language: lang),
+                    extensionBadge: ext
+                ) { mode in
+                    viewModel.exportRecord(record, format: .fileCopy, overrideMode: mode)
+                }
+            )
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-file-txt",
+                    symbol: "doc.plaintext",
+                    title: L10n.text("路径文本", "Path List", language: lang),
+                    extensionBadge: ".txt"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .textPlainText, overrideMode: mode)
+                }
+            )
+        } else {
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-md",
+                    symbol: "doc.richtext",
+                    title: "Markdown",
+                    extensionBadge: ".md"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .textMarkdown, overrideMode: mode)
+                }
+            )
+            options.append(
+                UnifiedExportOption(
+                    id: "clip-txt",
+                    symbol: "doc.plaintext",
+                    title: L10n.text("纯文本", "Plain Text", language: lang),
+                    extensionBadge: ".txt"
+                ) { mode in
+                    viewModel.exportRecord(record, format: .textPlainText, overrideMode: mode)
+                }
+            )
+        }
+
+        return UnifiedExportPopoverView(
+            initialMode: settingsStore.settings.exportSaveMode,
+            defaultDirectoryDisplay: settingsStore.settings.displayPath(for: category),
+            options: options,
+            palette: palette,
+            language: lang
+        ) {
+            showExportPopover = false
         }
     }
 
@@ -126,6 +239,21 @@ struct SuperClipboardDetailView: View {
             }
 
             ThemedToolbarIconButton(
+                symbol: "square.and.arrow.down",
+                palette: palette,
+                isActive: showExportPopover,
+                size: 24,
+                iconFontSize: 11.8,
+                cornerRadius: 6
+            ) {
+                showExportPopover.toggle()
+            }
+            .darkTooltip(L10n.text("保存 / 导出", "Save / Export", language: lang), edge: .bottom)
+            .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .bottom) {
+                clipboardExportPopover(for: record)
+            }
+
+            ThemedToolbarIconButton(
                 symbol: record.isPinned ? "pin.fill" : "pin",
                 palette: palette,
                 isActive: record.isPinned,
@@ -136,9 +264,7 @@ struct SuperClipboardDetailView: View {
                 viewModel.togglePin(record)
             }
             .darkTooltip(
-                record.isPinned
-                    ? L10n.text("取消置顶收藏", "Unpin Item", language: lang)
-                    : L10n.text("置顶收藏此条", "Pin Item", language: lang),
+                record.isPinned ? AppCopy.unpinItem(lang) : AppCopy.pinItem(lang),
                 edge: .bottom
             )
 
@@ -152,7 +278,7 @@ struct SuperClipboardDetailView: View {
             ) {
                 viewModel.deleteItems([record.id])
             }
-            .darkTooltip(L10n.text("删除此条历史记录", "Delete History Item", language: lang), edge: .bottom)
+            .darkTooltip(AppCopy.delete(lang), edge: .bottom)
         }
         .padding(.horizontal, 12)
         .frame(height: 40)
@@ -191,23 +317,73 @@ struct SuperClipboardDetailView: View {
     private func imagePreviewBody(_ record: ClipboardRecord) -> some View {
         if viewModel.imageDetailTab == .original {
             VStack(spacing: 0) {
-                ZStack {
-                    palette.codeBlockColor.opacity(0.65)
-                    if let full = viewModel.selectedFullImage ?? viewModel.thumbnailImage(for: record) {
-                        Image(nsImage: full)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
+                Button {
+                    viewModel.onRequestPreviewFullImage?(record)
+                } label: {
+                    ZStack(alignment: .bottomTrailing) {
+                        ZStack {
+                            palette.codeBlockColor.opacity(0.65)
+                            if let full = viewModel.selectedFullImage ?? viewModel.thumbnailImage(for: record) {
+                                Image(nsImage: full)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .padding(10)
+                            } else {
+                                VStack(spacing: 6) {
+                                    ProgressView().controlSize(.small)
+                                    Text(L10n.text("正在加载原图…", "Loading image…", language: lang))
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(palette.readTextSecondaryColor)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(
+                                    isHoveringPreviewImage ? palette.accentPrimaryColor.opacity(0.65) : Color.clear,
+                                    lineWidth: 1.5
+                                )
+                                .padding(4)
+                        )
+
+                        if isHoveringPreviewImage {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus.magnifyingglass")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text(L10n.text("点击放大预览", "Click to Zoom", language: lang))
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .foregroundStyle(palette.accentForegroundColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(palette.accentPrimaryColor.opacity(0.92))
+                            .clipShape(Capsule())
                             .padding(10)
-                    } else {
-                        VStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text(L10n.text("正在加载原图…", "Loading image…", language: lang))
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(palette.readTextSecondaryColor)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
                         }
                     }
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    guard hovering != isHoveringPreviewImage else { return }
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        isHoveringPreviewImage = hovering
+                    }
+                    if hovering {
+                        NSCursor.pointingHand.push()
+                    } else {
+                        NSCursor.pop()
+                    }
+                }
+                .onDisappear {
+                    if isHoveringPreviewImage {
+                        isHoveringPreviewImage = false
+                        NSCursor.pop()
+                    }
+                }
+                .darkTooltip(L10n.text("点击放大预览", "Click to Zoom", language: lang), edge: .bottom)
 
                 Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
 
@@ -232,8 +408,8 @@ struct SuperClipboardDetailView: View {
                     } else {
                         Text(
                             settingsStore.settings.clipboardBackgroundImageOCR
-                                ? L10n.text("暂未检测到图内文字（或后台离线 Vision OCR 正在队列中）", "No text detected yet (or offline Vision OCR is queued)", language: settingsStore.settings.language)
-                                : L10n.text("后台图片自动 OCR 已关闭（可在设置开启）", "Background image OCR is disabled in Settings", language: settingsStore.settings.language)
+                                ? L10n.text("未检测到图内文字（或正在识别）", "No text detected (or OCR pending)", language: settingsStore.settings.language)
+                                : L10n.text("后台图片 OCR 已关闭", "Background image OCR is off", language: settingsStore.settings.language)
                         )
                         .font(.system(size: 11))
                         .foregroundStyle(palette.readTextSecondaryColor)
@@ -274,6 +450,7 @@ struct SuperClipboardDetailView: View {
                         .padding(14)
                     }
                 }
+                .themedReadingSlimScrollbar(palette: palette)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if !(record.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
@@ -306,7 +483,7 @@ struct SuperClipboardDetailView: View {
     }
 
     private func textPreviewBody(_ record: ClipboardRecord, isMonospace: Bool) -> some View {
-        ScrollView([.vertical, .horizontal]) {
+        ScrollView(isMonospace ? [.vertical, .horizontal] : .vertical) {
             let content = record.textContent ?? record.ocrText ?? ""
             Text(
                 SuperClipboardViewModel.highlightedAttributedString(
@@ -326,6 +503,7 @@ struct SuperClipboardDetailView: View {
             .textSelection(.enabled)
             .frame(maxWidth: isMonospace ? nil : 428, alignment: .leading)
             .padding(14)
+            .themedReadingSlimScrollbar(palette: palette)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -362,6 +540,7 @@ struct SuperClipboardDetailView: View {
                     .foregroundStyle(linkAccent)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .themedReadingSlimScrollbar(palette: palette)
             }
         }
         .padding(14)
@@ -383,7 +562,7 @@ struct SuperClipboardDetailView: View {
                     Button {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first)])
                     } label: {
-                        Text(L10n.text("在 Finder 中显示", "Reveal in Finder", language: lang))
+                        Text(L10n.text("在访达中显示", "Reveal in Finder", language: lang))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(palette.readTextPrimaryColor)
                             .padding(.horizontal, 9)
@@ -411,6 +590,7 @@ struct SuperClipboardDetailView: View {
                         }
                     }
                 }
+                .themedReadingSlimScrollbar(palette: palette)
             }
         }
         .padding(14)
@@ -492,8 +672,8 @@ struct SuperClipboardDetailView: View {
             if isImage {
                 compactActionButton(
                     symbol: "pin",
-                    title: L10n.text("贴图 Pin", "Pin", language: lang),
-                    tooltip: L10n.text("将此历史截图作为无边框贴图置顶到桌面", "Pin this screenshot floating above windows", language: lang),
+                    title: AppCopy.pin(lang),
+                    tooltip: L10n.text("贴图到桌面", "Pin to Desktop", language: lang),
                     compactPadding: isCompactEnglish
                 ) {
                     viewModel.sendSelectedToPin()
@@ -502,10 +682,10 @@ struct SuperClipboardDetailView: View {
 
             compactActionButton(
                 symbol: "character.book.closed",
-                title: isImage ? L10n.text("OCR / 翻译", "OCR / Translate", language: lang) : L10n.text("翻译", "Translate", language: lang),
+                title: isImage ? AppCopy.ocrAndTranslate(lang) : L10n.text("翻译", "Translate", language: lang),
                 tooltip: isImage
-                    ? L10n.text("送入双栏工作台执行 OCR 与翻译对照", "Open in Split Workbench for OCR & Translation", language: lang)
-                    : L10n.text("送入双栏翻译对照", "Open in Split Translation Workbench", language: lang),
+                    ? L10n.text("送入 OCR 与翻译", "Send to OCR & Translate", language: lang)
+                    : L10n.text("送入翻译对照", "Send to Translate", language: lang),
                 compactPadding: isCompactEnglish
             ) {
                 viewModel.sendSelectedToOCRorTranslate()

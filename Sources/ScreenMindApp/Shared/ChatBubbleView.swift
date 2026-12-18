@@ -11,30 +11,47 @@ struct ChatBubbleView: View {
     let palette: ThemePalette
     var fontSize: CGFloat = 13.2
     var language: AppLanguage = .zhHans
+    var isSpeaking: Bool = false
+    var actions: ChatMessageActionHandlers?
     var onOpenModelSettings: (() -> Void)?
 
     @State private var showReasoning = false
 
     var body: some View {
         if message.role == .user {
-            HStack {
-                Spacer(minLength: 40)
-                Text(message.content)
-                    .font(.system(size: fontSize - 0.2))
-                    .lineSpacing(3.5)
-                    .foregroundStyle(palette.bubbleUserTextColor)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8.5)
-                    .background(palette.bubbleUserColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(palette.isGlass ? palette.accentPrimaryColor.opacity(0.32) : Color.clear, lineWidth: 1)
+            VStack(alignment: .trailing, spacing: 3) {
+                HStack {
+                    Spacer(minLength: 40)
+                    Text(message.content)
+                        .font(.system(size: fontSize - 0.2))
+                        .lineSpacing(3.5)
+                        .foregroundStyle(palette.bubbleUserTextColor)
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8.5)
+                        .background(palette.bubbleUserColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(palette.isGlass ? palette.accentPrimaryColor.opacity(0.32) : Color.clear, lineWidth: 1)
+                        )
+                }
+
+                if let actions, !message.content.isEmpty {
+                    ChatMessageActionBar(
+                        role: .user,
+                        usage: nil,
+                        completedAt: message.completedAt,
+                        isSpeaking: false,
+                        palette: palette,
+                        language: language,
+                        handlers: actions
                     )
+                }
             }
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
                 if !message.reasoningContent.isEmpty {
                     DisclosureGroup(isExpanded: $showReasoning) {
                         Text(message.reasoningContent)
@@ -168,16 +185,29 @@ struct ChatBubbleView: View {
                         }
                     }
                 }
+                }
+                .padding(11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.bubbleAIColor)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(palette.surfaceReadBorderColor, lineWidth: 1)
+                )
+                .environment(\.colorScheme, palette.isReadSurfaceDark ? .dark : .light)
+
+                if let actions, !message.isStreaming, (!message.content.isEmpty || message.errorMessage != nil) {
+                    ChatMessageActionBar(
+                        role: .assistant,
+                        usage: message.usage,
+                        completedAt: message.completedAt,
+                        isSpeaking: isSpeaking,
+                        palette: palette,
+                        language: language,
+                        handlers: actions
+                    )
+                }
             }
-            .padding(11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.bubbleAIColor)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(palette.surfaceReadBorderColor, lineWidth: 1)
-            )
-            .environment(\.colorScheme, palette.isReadSurfaceDark ? .dark : .light)
         }
     }
 
@@ -269,6 +299,7 @@ struct MCPWriteApprovalSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .padding(8)
+                        .themedSlimScrollbar(palette: palette)
                 }
                 .frame(height: 120)
                 .background(palette.controlFillColor)

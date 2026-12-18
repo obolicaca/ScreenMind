@@ -211,6 +211,46 @@ extension OCRAISplitViewModel {
         }
     }
 
+    func exportCapturedImage(overrideMode: ExportSaveMode?) {
+        let lang = settings.language
+        guard let pngData = capturedPNGData ?? capturedAsset?.pngData() else {
+            ToastHUD.shared.show(
+                L10n.text("当前无原始图片可导出", "No image available to export", language: lang),
+                systemImage: "exclamationmark.triangle",
+                palette: palette
+            )
+            return
+        }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let suggested = "ScreenMind-Capture-\(formatter.string(from: Date())).png"
+
+        do {
+            guard let targetURL = try coordinator.exportManager.resolveExportFileURL(
+                category: .screenshot,
+                suggestedFileName: suggested,
+                allowedContentTypes: [.png],
+                settings: settings,
+                overrideMode: overrideMode
+            ) else {
+                return
+            }
+            try pngData.write(to: targetURL, options: .atomic)
+            ToastHUD.shared.show(
+                L10n.text("已导出图片 \(targetURL.lastPathComponent)", "Exported image \(targetURL.lastPathComponent)", language: lang),
+                systemImage: "photo.badge.arrow.down",
+                palette: palette
+            )
+        } catch {
+            ToastHUD.shared.show(
+                L10n.text("图片导出失败：\(error.localizedDescription)", "Image export failed: \(error.localizedDescription)", language: lang),
+                systemImage: "exclamationmark.triangle",
+                palette: palette
+            )
+        }
+    }
+
     // MARK: - VLM Visual Enhancement
 
     func runVLMVisualEnhance() {

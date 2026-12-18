@@ -82,8 +82,8 @@ struct MenuBarPopoverView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(
                             coordinator.isRecordingPaused
-                                ? L10n.text("录屏已暂停", "Recording Paused", language: lang)
-                                : L10n.text("正在录屏中", "Recording Active", language: lang)
+                                ? L10n.text("已暂停", "Paused", language: lang)
+                                : L10n.text("录屏中", "Recording", language: lang)
                         )
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)
@@ -105,8 +105,8 @@ struct MenuBarPopoverView: View {
                     .buttonStyle(.plain)
                     .darkTooltip(
                         coordinator.isRecordingPaused
-                            ? L10n.text("继续录制", "Resume Recording", language: lang)
-                            : L10n.text("暂停录制", "Pause Recording", language: lang),
+                            ? L10n.text("继续", "Resume", language: lang)
+                            : L10n.text("暂停", "Pause", language: lang),
                         edge: .top
                     )
 
@@ -114,7 +114,7 @@ struct MenuBarPopoverView: View {
                         coordinator.onClosePopover?()
                         coordinator.stopActiveRecordingAndOpenStudio()
                     } label: {
-                        Text(L10n.text("停止并导出", "Stop", language: lang))
+                        Text(AppCopy.stop(lang))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(palette.accentForegroundColor)
                             .padding(.horizontal, 9)
@@ -123,7 +123,7 @@ struct MenuBarPopoverView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip(L10n.text("停止录制并打开剪辑导出工作台 (⇧⌘R)", "Stop & Open Studio (⇧⌘R)", language: lang), edge: .top, alignment: .trailing)
+                    .darkTooltip(L10n.text("停止并打开工作台 (⇧⌘R)", "Stop & Open Studio (⇧⌘R)", language: lang), edge: .top, alignment: .trailing)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -177,8 +177,8 @@ struct MenuBarPopoverView: View {
                 ? L10n.text("桌面", "Desktop", language: lang)
                 : coordinator.frontmostAppName
             MenuBarHeroStripButton(
-                title: L10n.text("抓取当前窗口并问 AI", "Capture Window & Ask AI", language: lang),
-                subtitle: L10n.text("当前活动窗口：\(displayFrontmostApp)", "Frontmost: \(displayFrontmostApp)", language: lang),
+                title: L10n.text("抓当前窗口问 AI", "Ask AI on Window", language: lang),
+                subtitle: displayFrontmostApp,
                 shortcut: "⌥⌘A",
                 palette: palette
             ) {
@@ -190,8 +190,8 @@ struct MenuBarPopoverView: View {
                 utilityPill(
                     icon: coordinator.pinsVisible ? "pin" : "pin.slash",
                     label: coordinator.pinsVisible
-                        ? L10n.text("贴图显示 (\(coordinator.activePinCount))", "Pins On (\(coordinator.activePinCount))", language: lang)
-                        : L10n.text("贴图已隐藏 (\(coordinator.activePinCount))", "Pins Hidden (\(coordinator.activePinCount))", language: lang),
+                        ? L10n.text("贴图 (\(coordinator.activePinCount))", "Pins (\(coordinator.activePinCount))", language: lang)
+                        : L10n.text("已隐藏 (\(coordinator.activePinCount))", "Hidden (\(coordinator.activePinCount))", language: lang),
                     isHighlighted: coordinator.activePinCount > 0 && coordinator.pinsVisible
                 ) {
                     coordinator.trigger(.togglePins)
@@ -221,7 +221,7 @@ struct MenuBarPopoverView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "cursorarrow.click")
                             .font(.system(size: 11, weight: .semibold))
-                        Text(L10n.text("恢复穿透中的贴图 (\(coordinator.clickThroughPinCount))", "Restore Click-Through Pins (\(coordinator.clickThroughPinCount))", language: lang))
+                        Text(L10n.text("穿透贴图 (\(coordinator.clickThroughPinCount))", "Click-Through (\(coordinator.clickThroughPinCount))", language: lang))
                             .font(.system(size: 11.2, weight: .medium))
                         Spacer()
                         Text(L10n.text("退出穿透", "Exit", language: lang))

@@ -1,6 +1,7 @@
 import AppKit
 import ScreenMindCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Lightweight payload stored inside an inline `NSTextAttachment` reference chip in the AI composer.
 struct ComposerInlineReference: Identifiable, Equatable {
@@ -11,6 +12,8 @@ struct ComposerInlineReference: Identifiable, Equatable {
     let sourceAppName: String
     let contentType: String
     let metaSummary: String
+    let mediaRelativePath: String?
+    var imagePNGData: Data?
 
     init(
         id: UUID = UUID(),
@@ -19,7 +22,9 @@ struct ComposerInlineReference: Identifiable, Equatable {
         sourceAppBundleID: String? = nil,
         sourceAppName: String = "剪贴板",
         contentType: String = "text",
-        metaSummary: String = ""
+        metaSummary: String = "",
+        mediaRelativePath: String? = nil,
+        imagePNGData: Data? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,6 +33,8 @@ struct ComposerInlineReference: Identifiable, Equatable {
         self.sourceAppName = sourceAppName
         self.contentType = contentType
         self.metaSummary = metaSummary
+        self.mediaRelativePath = mediaRelativePath
+        self.imagePNGData = imagePNGData
     }
 }
 
@@ -62,6 +69,8 @@ struct ComposerMultilineTextView: View {
     let palette: ThemePalette
     let focusTrigger: Int
     let onConsumeInsertion: () -> Void
+    let onPasteImage: ((Data, CGSize, String?) -> Void)?
+    let onPreviewReference: ((ComposerInlineReference) -> Void)?
     let onSubmit: () -> Void
 
     @State private var measuredHeight: CGFloat = 24
@@ -77,6 +86,8 @@ struct ComposerMultilineTextView: View {
         palette: ThemePalette,
         focusTrigger: Int = 0,
         onConsumeInsertion: @escaping () -> Void = {},
+        onPasteImage: ((Data, CGSize, String?) -> Void)? = nil,
+        onPreviewReference: ((ComposerInlineReference) -> Void)? = nil,
         onSubmit: @escaping () -> Void
     ) {
         self._text = text
@@ -89,6 +100,8 @@ struct ComposerMultilineTextView: View {
         self.palette = palette
         self.focusTrigger = focusTrigger
         self.onConsumeInsertion = onConsumeInsertion
+        self.onPasteImage = onPasteImage
+        self.onPreviewReference = onPreviewReference
         self.onSubmit = onSubmit
         self._measuredHeight = State(initialValue: minHeight)
     }
@@ -116,6 +129,8 @@ struct ComposerMultilineTextView: View {
                 palette: palette,
                 focusTrigger: focusTrigger,
                 onConsumeInsertion: onConsumeInsertion,
+                onPasteImage: onPasteImage,
+                onPreviewReference: onPreviewReference,
                 onSubmit: onSubmit
             )
             .frame(height: min(max(minHeight, measuredHeight), maxHeight))
@@ -166,6 +181,7 @@ private enum InlineChipMetrics {
 private final class InlineReferenceAttachment: NSTextAttachment, @unchecked Sendable {
     let reference: ComposerInlineReference
     var isHovered: Bool = false
+    var isHoveringRemoveZone: Bool = false
     var isDarkSurface: Bool = false
 
     @MainActor
@@ -222,10 +238,25 @@ private final class InlineReferenceAttachmentCell: NSTextAttachmentCell {
         (ownerAttachment.isHovered ? InlineChipMetrics.bgHover(isDark: isDark) : InlineChipMetrics.bgNormal(isDark: isDark)).setFill()
         path.fill()
 
-        // Leading icon: document icon normally, switches in-place to `×` when hovered
-        let symbolName = ownerAttachment.isHovered ? "xmark" : "doc.text"
-        let weight: NSFont.Weight = ownerAttachment.isHovered ? .semibold : .regular
-        let pointSize: CGFloat = ownerAttachment.isHovered ? 10.5 : 11.5
+        // Leading icon: for image chips, only turns into `×` when hovering the leading icon zone
+        // (clicking the chip body opens the full-size lightbox preview); for text chips, hovering anywhere shows `×`.
+        let showRemoveIcon = ownerAttachment.reference.contentType == "image"
+            ? ownerAttachment.isHoveringRemoveZone
+            : ownerAttachment.isHovered
+        let symbolName: String
+        if showRemoveIcon {
+            symbolName = "xmark"
+        } else {
+            switch ownerAttachment.reference.contentType {
+            case "image": symbolName = "photo"
+            case "code": symbolName = "chevron.left.forwardslash.chevron.right"
+            case "link": symbolName = "link"
+            case "file": symbolName = "doc"
+            default: symbolName = "doc.text"
+            }
+        }
+        let weight: NSFont.Weight = showRemoveIcon ? .semibold : .regular
+        let pointSize: CGFloat = showRemoveIcon ? 10.5 : 11.5
         if let baseSymbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
             let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
                 .applying(.init(paletteColors: [InlineChipMetrics.fgMint(isDark: isDark)]))
@@ -269,6 +300,8 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
     let palette: ThemePalette
     let focusTrigger: Int
     let onConsumeInsertion: () -> Void
+    let onPasteImage: ((Data, CGSize, String?) -> Void)?
+    let onPreviewReference: ((ComposerInlineReference) -> Void)?
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -313,6 +346,12 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onAttachmentsMutated = { [weak coordinator = context.coordinator] in
             coordinator?.syncFromTextView()
+        }
+        textView.onPasteImageAction = { [weak coordinator = context.coordinator] data, size, fileName in
+            coordinator?.parent.onPasteImage?(data, size, fileName)
+        }
+        textView.onPreviewReferenceAction = { [weak coordinator = context.coordinator] reference in
+            coordinator?.parent.onPreviewReference?(reference)
         }
 
         context.coordinator.textView = textView
@@ -365,6 +404,12 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onAttachmentsMutated = { [weak coordinator = context.coordinator] in
             coordinator?.syncFromTextView()
+        }
+        textView.onPasteImageAction = { [weak coordinator = context.coordinator] data, size, fileName in
+            coordinator?.parent.onPasteImage?(data, size, fileName)
+        }
+        textView.onPreviewReferenceAction = { [weak coordinator = context.coordinator] reference in
+            coordinator?.parent.onPreviewReference?(reference)
         }
 
         // 1. Handle explicit inline insertion request at current cursor position
@@ -592,6 +637,8 @@ private final class MultilineComposerNSTextView: NSTextView {
     var baseTextColor: NSColor = .labelColor
     var onSubmitAction: (() -> Void)?
     var onAttachmentsMutated: (() -> Void)?
+    var onPasteImageAction: ((Data, CGSize, String?) -> Void)?
+    var onPreviewReferenceAction: ((ComposerInlineReference) -> Void)?
 
     private weak var hoveredAttachment: InlineReferenceAttachment?
     private var hoverTrackingArea: NSTrackingArea?
@@ -624,15 +671,19 @@ private final class MultilineComposerNSTextView: NSTextView {
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
-        let hit = inlineAttachment(at: point)?.attachment
+        let hit = inlineAttachment(at: point)
+        let hitAttachment = hit?.attachment
+        let inRemoveZone = (hit?.localX ?? .greatestFiniteMagnitude) <= 22
 
-        if hit !== hoveredAttachment {
+        if hitAttachment !== hoveredAttachment || (hitAttachment?.isHoveringRemoveZone ?? false) != inRemoveZone {
             hoveredAttachment?.isHovered = false
-            hoveredAttachment = hit
-            hit?.isHovered = true
+            hoveredAttachment?.isHoveringRemoveZone = false
+            hoveredAttachment = hitAttachment
+            hitAttachment?.isHovered = true
+            hitAttachment?.isHoveringRemoveZone = inRemoveZone
             needsDisplay = true
         }
-        if hit != nil {
+        if hitAttachment != nil {
             NSCursor.pointingHand.set()
         } else {
             NSCursor.iBeam.set()
@@ -643,6 +694,7 @@ private final class MultilineComposerNSTextView: NSTextView {
         super.mouseExited(with: event)
         if hoveredAttachment != nil {
             hoveredAttachment?.isHovered = false
+            hoveredAttachment?.isHoveringRemoveZone = false
             hoveredAttachment = nil
             needsDisplay = true
         }
@@ -651,8 +703,17 @@ private final class MultilineComposerNSTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if let hit = inlineAttachment(at: point), let storage = textStorage {
-            // Clicking the hovered chip (leading `×` icon or chip body) removes the reference cleanly
+            // For image chips: clicking the chip body opens the zoomable lightbox preview;
+            // clicking the leading `×` icon zone (left 22pt) removes the chip.
+            if hit.attachment.reference.contentType == "image",
+               hit.localX > 22,
+               let onPreviewReferenceAction {
+                onPreviewReferenceAction(hit.attachment.reference)
+                return
+            }
+
             hit.attachment.isHovered = false
+            hit.attachment.isHoveringRemoveZone = false
             if hoveredAttachment === hit.attachment {
                 hoveredAttachment = nil
             }
@@ -674,13 +735,62 @@ private final class MultilineComposerNSTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
+        if let onPasteImageAction, let pasted = Self.extractImageFromPasteboard(.general) {
+            onPasteImageAction(pasted.pngData, pasted.pixelSize, pasted.fileName)
+            return
+        }
         // Force plain-text paste so styled HTML/RTF never pollutes the composer font/colors
         pasteAsPlainText(sender)
+    }
+
+    private static func extractImageFromPasteboard(_ pasteboard: NSPasteboard) -> (pngData: Data, pixelSize: CGSize, fileName: String?)? {
+        // 1. Direct PNG data (screenshots, ScreenMind copy, browser copy image)
+        if let pngData = pasteboard.data(forType: .png),
+           let rep = NSBitmapImageRep(data: pngData),
+           rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            return (pngData, CGSize(width: rep.pixelsWide, height: rep.pixelsHigh), nil)
+        }
+
+        // 2. Direct TIFF image data (Preview, macOS apps) -> encode to PNG
+        if let tiffData = pasteboard.data(forType: .tiff),
+           let rep = NSBitmapImageRep(data: tiffData),
+           rep.pixelsWide > 0, rep.pixelsHigh > 0,
+           let pngData = rep.representation(using: .png, properties: [:]) {
+            return (pngData, CGSize(width: rep.pixelsWide, height: rep.pixelsHigh), nil)
+        }
+
+        // 3. Copied image file URL from Finder (.png, .jpg, .webp, .heic, etc.)
+        if let urls = pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] {
+            for url in urls {
+                let ext = url.pathExtension
+                guard !ext.isEmpty,
+                      let utType = UTType(filenameExtension: ext),
+                      utType.conforms(to: .image),
+                      let image = NSImage(contentsOf: url),
+                      let tiff = image.tiffRepresentation,
+                      let rep = NSBitmapImageRep(data: tiff),
+                      rep.pixelsWide > 0, rep.pixelsHigh > 0,
+                      let pngData = rep.representation(using: .png, properties: [:]) else {
+                    continue
+                }
+                return (pngData, CGSize(width: rep.pixelsWide, height: rep.pixelsHigh), url.lastPathComponent)
+            }
+        }
+
+        return nil
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self else {
             return super.performKeyEquivalent(with: event)
+        }
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if mods == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+            paste(nil)
+            return true
         }
         let action = classify(event: event)
         switch action {
@@ -718,7 +828,7 @@ private final class MultilineComposerNSTextView: NSTextView {
         }
     }
 
-    private func inlineAttachment(at viewPoint: NSPoint) -> (charIndex: Int, attachment: InlineReferenceAttachment)? {
+    private func inlineAttachment(at viewPoint: NSPoint) -> (charIndex: Int, attachment: InlineReferenceAttachment, localX: CGFloat)? {
         guard let layoutManager, let textContainer, let storage = textStorage, storage.length > 0 else {
             return nil
         }
@@ -741,7 +851,7 @@ private final class MultilineComposerNSTextView: NSTextView {
         guard glyphRect.insetBy(dx: -2, dy: -2).contains(containerPoint) else {
             return nil
         }
-        return (charIndex, attachment)
+        return (charIndex, attachment, containerPoint.x - glyphRect.minX)
     }
 
     private func classify(event: NSEvent) -> ComposerReturnKeyAction {

@@ -36,22 +36,32 @@ struct RecordingPlayerPaneView: View {
     let lang: AppLanguage
 
     @State private var isShowingSpeedPopover = false
+    @State private var isHoveringScrubber = false
+    @State private var isScrubbingProgress = false
 
     var body: some View {
         VStack(spacing: 10) {
-            // 1. Live Beautified Video Preview Stage
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(palette.cardSurfaceColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(palette.cardBorderColor, lineWidth: 1)
-                    )
-
+            // 1. Live Beautified Video Preview Stage + Interactive Scrubber Progress Bar
+            VStack(spacing: 0) {
                 beautifiedVideoStage
-                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 14)
+                    .padding(.bottom, 6)
+
+                videoPlaybackScrubberBar
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.cardSurfaceColor)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
+            )
 
             // 2. Playback Control Strip (matching prototype Image 1)
             playbackControlStrip
@@ -110,6 +120,66 @@ struct RecordingPlayerPaneView: View {
             }
     }
 
+    private var videoPlaybackScrubberBar: some View {
+        let duration = max(0.001, viewModel.timeline.stitchedDuration)
+        let progress = CGFloat(min(max(0, viewModel.stitchedCurrentSeconds / duration), 1))
+        let expanded = isHoveringScrubber || isScrubbingProgress
+        let trackHeight: CGFloat = expanded ? 5.5 : 4
+        let thumbSize: CGFloat = expanded ? 12 : 10
+
+        return GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let filledWidth = max(0, min(width, width * progress))
+            let thumbX = min(max(thumbSize / 2, filledWidth), width - thumbSize / 2)
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(palette.isDarkSurface ? Color.white.opacity(0.16) : Color.black.opacity(0.11))
+                    .frame(height: trackHeight)
+
+                Capsule(style: .continuous)
+                    .fill(palette.accentPrimaryColor)
+                    .frame(width: filledWidth, height: trackHeight)
+
+                Circle()
+                    .fill(Color.white)
+                    .overlay(
+                        Circle()
+                            .stroke(palette.accentPrimaryColor, lineWidth: 1.6)
+                    )
+                    .shadow(color: Color.black.opacity(0.22), radius: 2, y: 1)
+                    .frame(width: thumbSize, height: thumbSize)
+                    .position(x: thumbX, y: geo.size.height / 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isScrubbingProgress {
+                            isScrubbingProgress = true
+                            if viewModel.isPlaying {
+                                viewModel.pausePlayback()
+                            }
+                        }
+                        let fraction = min(max(0, Double(value.location.x / width)), 1)
+                        viewModel.seek(toStitchedSeconds: fraction * duration)
+                    }
+                    .onEnded { value in
+                        let fraction = min(max(0, Double(value.location.x / width)), 1)
+                        viewModel.seek(toStitchedSeconds: fraction * duration)
+                        isScrubbingProgress = false
+                    }
+            )
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHoveringScrubber = hovering
+                }
+            }
+        }
+        .frame(height: 18)
+    }
+
     private var playbackControlStrip: some View {
         HStack(spacing: 6) {
             // Play / Pause rounded-square dark/accent button
@@ -126,8 +196,8 @@ struct RecordingPlayerPaneView: View {
             .buttonStyle(.plain)
             .darkTooltip(
                 viewModel.isPlaying
-                    ? L10n.text("暂停回放 (Space)", "Pause (Space)", language: lang)
-                    : L10n.text("播放拼接回放 (Space)", "Play Stitched Preview (Space)", language: lang),
+                    ? L10n.text("暂停 (Space)", "Pause (Space)", language: lang)
+                    : L10n.text("播放 (Space)", "Play (Space)", language: lang),
                 edge: .top,
                 alignment: .center
             )
@@ -184,7 +254,7 @@ struct RecordingPlayerPaneView: View {
                     L10n.text("全部倍速（0.5x / 0.75x / 1x / 1.25x / 1.5x / 1.75x / 2x / 3x / 4x）", "All Speeds (0.5x – 4x)", language: lang),
                     edge: .top
                 )
-                .popover(isPresented: $isShowingSpeedPopover, arrowEdge: .top) {
+                .compactPopover(isPresented: $isShowingSpeedPopover, palette: palette, edge: .top) {
                     speedPickerPopover
                 }
             }
@@ -196,7 +266,7 @@ struct RecordingPlayerPaneView: View {
             HStack(spacing: 4) {
                 // Beautify preview toggle
                 ThemedToolbarIconButton(
-                    symbol: viewModel.showBeautifyPreview ? "inset.filled.center.rectangle" : "rectangle",
+                    symbol: "photo.artframe",
                     palette: palette,
                     isActive: viewModel.showBeautifyPreview,
                     size: 24,
@@ -205,7 +275,7 @@ struct RecordingPlayerPaneView: View {
                 ) {
                     viewModel.showBeautifyPreview.toggle()
                 }
-                .darkTooltip(L10n.text("切换画框美化实时预览", "Toggle Beautify Preview", language: lang), edge: .top)
+                .darkTooltip(L10n.text("画框预览", "Frame Preview", language: lang), edge: .top)
 
                 // Loop toggle
                 ThemedToolbarIconButton(
@@ -213,20 +283,20 @@ struct RecordingPlayerPaneView: View {
                     palette: palette,
                     isActive: viewModel.isLoopEnabled,
                     size: 24,
-                    iconFontSize: 11.8,
+                    iconFontSize: 12.2,
                     cornerRadius: 6
                 ) {
                     viewModel.isLoopEnabled.toggle()
                 }
-                .darkTooltip(L10n.text("循环播放拼接片段", "Loop Playback", language: lang), edge: .top)
+                .darkTooltip(L10n.text("循环播放", "Loop", language: lang), edge: .top)
 
                 // Mute toggle
                 ThemedToolbarIconButton(
-                    symbol: viewModel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    symbol: viewModel.isMuted ? "speaker.slash" : "speaker.wave.2",
                     palette: palette,
                     isActive: !viewModel.isMuted,
                     size: 24,
-                    iconFontSize: 11.4,
+                    iconFontSize: 12.2,
                     cornerRadius: 6
                 ) {
                     viewModel.toggleMute()
@@ -243,14 +313,14 @@ struct RecordingPlayerPaneView: View {
                     symbol: "arrow.up.left.and.arrow.down.right",
                     palette: palette,
                     size: 24,
-                    iconFontSize: 11.4,
+                    iconFontSize: 12.2,
                     cornerRadius: 6
                 ) {
                     withAnimation(.easeInOut(duration: 0.16)) {
                         viewModel.isShowingFullscreenCinema = true
                     }
                 }
-                .darkTooltip(L10n.text("全屏沉浸影院回放 (F)", "Fullscreen Cinema Playback (F)", language: lang), edge: .top, alignment: .trailing)
+                .darkTooltip(L10n.text("全屏预览 (F)", "Fullscreen (F)", language: lang), edge: .top, alignment: .trailing)
             }
         }
         .padding(.horizontal, 9)
