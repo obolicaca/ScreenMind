@@ -196,7 +196,7 @@ struct RecordingPlayerPaneView: View {
             HStack(spacing: 4) {
                 // Beautify preview toggle
                 ThemedToolbarIconButton(
-                    symbol: viewModel.showBeautifyPreview ? "inset.filled.center.rectangle" : "rectangle",
+                    symbol: "photo.artframe",
                     palette: palette,
                     isActive: viewModel.showBeautifyPreview,
                     size: 24,
@@ -213,7 +213,7 @@ struct RecordingPlayerPaneView: View {
                     palette: palette,
                     isActive: viewModel.isLoopEnabled,
                     size: 24,
-                    iconFontSize: 11.8,
+                    iconFontSize: 12.2,
                     cornerRadius: 6
                 ) {
                     viewModel.isLoopEnabled.toggle()
@@ -222,11 +222,11 @@ struct RecordingPlayerPaneView: View {
 
                 // Mute toggle
                 ThemedToolbarIconButton(
-                    symbol: viewModel.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    symbol: viewModel.isMuted ? "speaker.slash" : "speaker.wave.2",
                     palette: palette,
                     isActive: !viewModel.isMuted,
                     size: 24,
-                    iconFontSize: 11.4,
+                    iconFontSize: 12.2,
                     cornerRadius: 6
                 ) {
                     viewModel.toggleMute()
@@ -243,7 +243,7 @@ struct RecordingPlayerPaneView: View {
                     symbol: "arrow.up.left.and.arrow.down.right",
                     palette: palette,
                     size: 24,
-                    iconFontSize: 11.4,
+                    iconFontSize: 12.2,
                     cornerRadius: 6
                 ) {
                     withAnimation(.easeInOut(duration: 0.16)) {

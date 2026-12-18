@@ -75,13 +75,13 @@ struct RecordingExportPaneView: View {
                 viewModel.onRequestRestartRecording?()
             }
             toolbarIconButton(
-                icon: "camera.fill",
+                icon: "camera",
                 tooltip: L10n.text("截取当前帧存为 PNG / 复制", "Copy Current Frame PNG", language: lang)
             ) {
                 viewModel.captureCurrentFramePNG()
             }
             toolbarIconButton(
-                icon: "pin.fill",
+                icon: "pin",
                 tooltip: L10n.text("当前帧置顶贴图 (Pin)", "Pin Current Frame to Desktop", language: lang)
             ) {
                 viewModel.pinCurrentFrame()
@@ -104,19 +104,19 @@ struct RecordingExportPaneView: View {
                 viewModel.splitAtPlayhead()
             }
             toolbarIconButton(
-                icon: "folder.fill",
+                icon: "folder",
                 tooltip: L10n.text("在 Finder 中打开当前录屏保存目录", "Reveal Recording Folder in Finder", language: lang)
             ) {
                 viewModel.openRecordingDirectoryInFinder()
             }
 
             ThemedToolbarIconButton(
-                symbol: "trash.fill",
+                symbol: "trash",
                 palette: palette,
                 isActive: viewModel.isShowingDeletePopover,
                 isDestructive: true,
-                size: 28,
-                iconFontSize: 12.5,
+                size: 24,
+                iconFontSize: 12.2,
                 cornerRadius: 6
             ) {
                 viewModel.isShowingDeletePopover.toggle()
@@ -128,12 +128,12 @@ struct RecordingExportPaneView: View {
 
             Spacer(minLength: 8)
 
-            // Group 3: Primary Square `✦` AI Icon Button pinned right
+            // Group 3: Primary Square `sparkles` AI Icon Button pinned right (matching OCR workbench)
             Button {
                 viewModel.askAIWithCurrentFrame()
             } label: {
-                Image(systemName: "sparkle")
-                    .font(.system(size: 13.5, weight: .semibold))
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(palette.accentForegroundColor)
                     .frame(width: 28, height: 28)
                     .background(palette.accentPrimaryColor)
@@ -194,7 +194,7 @@ struct RecordingExportPaneView: View {
                 viewModel.trashEntireCurrentRecordingAndRestart()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "trash.fill")
+                    Image(systemName: "trash")
                         .font(.system(size: 13))
                         .foregroundStyle(Color(hex: palette.statusDangerHex))
                     VStack(alignment: .leading, spacing: 2) {
@@ -757,8 +757,8 @@ struct RecordingExportPaneView: View {
         ThemedToolbarIconButton(
             symbol: icon,
             palette: palette,
-            size: 28,
-            iconFontSize: 12.5,
+            size: 24,
+            iconFontSize: 12.2,
             cornerRadius: 6,
             action: action
         )
