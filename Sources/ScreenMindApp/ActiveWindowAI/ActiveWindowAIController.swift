@@ -64,6 +64,10 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
                 return event
             }
             if event.keyCode == AppKeyCode.escape {
+                if CompactPopoverRegistry.shared.isAnyPresented {
+                    CompactPopoverRegistry.shared.dismissTopmost()
+                    return nil
+                }
                 if self.viewModel.voiceSession.state.isBusy {
                     self.viewModel.voiceSession.cancel()
                 } else {

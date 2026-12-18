@@ -918,6 +918,59 @@ struct ScreenMindCoreTests {
         #expect(ChatTimestampFormatter.format(yesterdayDate, relativeTo: now, calendar: cal, language: .en) == "Yesterday 16:57")
     }
 
+    @Test("CompactPopoverLayoutMath enforces 8pt tokens, flips when clipped on preferred edge, and clamps inside multi-display screens")
+    func compactPopoverLayoutMathAndTokens() {
+        #expect(CompactPopoverTokens.cornerRadius == 8.0)
+        #expect(CompactPopoverTokens.itemCornerRadius == 5.5)
+
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let content = CGSize(width: 200, height: 140)
+
+        // Centered anchor with plenty of room below -> places below with 6pt gap
+        let midAnchor = CGRect(x: 620, y: 500, width: 30, height: 24)
+        let below = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: midAnchor,
+            contentSize: content,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(below.maxY == midAnchor.minY - CompactPopoverTokens.anchorGap)
+        #expect(below.minX >= screen.minX + CompactPopoverTokens.screenMargin)
+        #expect(below.maxX <= screen.maxX - CompactPopoverTokens.screenMargin)
+
+        // Anchor near bottom edge -> flips automatically above anchor
+        let lowAnchor = CGRect(x: 620, y: 40, width: 30, height: 24)
+        let flippedUp = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: lowAnchor,
+            contentSize: content,
+            preferredEdge: .bottom,
+            visibleScreenFrame: screen
+        )
+        #expect(flippedUp.minY == lowAnchor.maxY + CompactPopoverTokens.anchorGap)
+
+        // Anchor near top-right corner -> flips down and clamps inside right edge
+        let topRightAnchor = CGRect(x: 1400, y: 860, width: 24, height: 24)
+        let topRight = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: topRightAnchor,
+            contentSize: content,
+            preferredEdge: .top,
+            visibleScreenFrame: screen
+        )
+        #expect(topRight.maxY <= topRightAnchor.minY)
+        #expect(topRight.maxX == screen.maxX - CompactPopoverTokens.screenMargin)
+
+        // Secondary display with negative X coordinates
+        let leftScreen = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let leftEdgeAnchor = CGRect(x: -1910, y: 600, width: 24, height: 24)
+        let clampedLeft = CompactPopoverLayoutMath.frame(
+            anchorScreenRect: leftEdgeAnchor,
+            contentSize: content,
+            preferredEdge: .bottom,
+            visibleScreenFrame: leftScreen
+        )
+        #expect(clampedLeft.minX == leftScreen.minX + CompactPopoverTokens.screenMargin)
+    }
+
     private static func alphaComposite(foreground: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
         let a = min(max(alpha, 0), 1)
         func blend(_ fg: UInt32, _ bg: UInt32) -> UInt32 {

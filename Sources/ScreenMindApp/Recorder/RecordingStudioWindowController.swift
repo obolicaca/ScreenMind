@@ -111,6 +111,10 @@ final class RecordingStudioWindowController: NSObject, NSWindowDelegate {
                     ToolbarPopupMenuHelper.dismiss()
                     return nil
                 }
+                if CompactPopoverRegistry.shared.isAnyPresented {
+                    CompactPopoverRegistry.shared.dismissTopmost()
+                    return nil
+                }
                 if self.viewModel.isShowingFullscreenCinema {
                     withAnimation(.easeInOut(duration: 0.14)) {
                         self.viewModel.isShowingFullscreenCinema = false

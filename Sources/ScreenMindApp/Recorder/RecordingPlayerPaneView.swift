@@ -184,7 +184,7 @@ struct RecordingPlayerPaneView: View {
                     L10n.text("全部倍速（0.5x / 0.75x / 1x / 1.25x / 1.5x / 1.75x / 2x / 3x / 4x）", "All Speeds (0.5x – 4x)", language: lang),
                     edge: .top
                 )
-                .popover(isPresented: $isShowingSpeedPopover, arrowEdge: .top) {
+                .compactPopover(isPresented: $isShowingSpeedPopover, palette: palette, edge: .top) {
                     speedPickerPopover
                 }
             }

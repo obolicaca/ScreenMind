@@ -104,7 +104,7 @@ struct ChatMessageActionBar: View {
                 } glyph: {
                     MoreDotsGlyph()
                 }
-                .popover(isPresented: $showMorePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                .compactPopover(isPresented: $showMorePopover, palette: palette, edge: .bottom) {
                     moreActionsPopover(isAssistant: false)
                 }
             }
@@ -200,7 +200,7 @@ struct ChatMessageActionBar: View {
                 } glyph: {
                     MoreDotsGlyph()
                 }
-                .popover(isPresented: $showMorePopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                .compactPopover(isPresented: $showMorePopover, palette: palette, edge: .top) {
                     moreActionsPopover(isAssistant: true)
                 }
             }
@@ -219,13 +219,6 @@ struct ChatMessageActionBar: View {
     }
 
     // MARK: - More Actions Popover (Clean, Compact, Opaque-Readable Across All 6 Themes)
-
-    private var popoverMenuBackground: Color {
-        if palette.isDarkSurface {
-            return Color(hex: palette.surfaceReadHex).opacity(0.96)
-        }
-        return Color(hex: palette.cardSurfaceHex).opacity(0.98)
-    }
 
     private func moreActionsPopover(isAssistant: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -289,8 +282,6 @@ struct ChatMessageActionBar: View {
         }
         .padding(5)
         .frame(minWidth: 132)
-        .background(popoverMenuBackground)
-        .environment(\.colorScheme, palette.isDarkSurface ? .dark : .light)
     }
 
     private func triggerCopyFeedback(_ kind: CopiedKind) {
@@ -331,7 +322,7 @@ private struct PlanAActionIconButton<Glyph: View>: View {
             }
             .frame(width: 25, height: 25)
             .background(backgroundColor)
-            .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -385,7 +376,7 @@ private struct PopoverMenuHoverRow<Glyph: View>: View {
                     ? (isDanger ? Color(hex: palette.statusDangerHex).opacity(0.12) : palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.22 : 0.14))
                     : Color.clear
             )
-            .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -431,7 +422,7 @@ private struct UsageWaveformTrigger: View {
                 .foregroundStyle((isHovering || showPopover) ? palette.accentInkColor : palette.textSecondaryColor.opacity(0.80))
                 .frame(width: 25, height: 25)
                 .background((isHovering || showPopover) ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.18 : 0.14) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -452,7 +443,12 @@ private struct UsageWaveformTrigger: View {
                 }
             }
         }
-        .popover(isPresented: $showPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+        .compactPopover(
+            isPresented: $showPopover,
+            palette: palette,
+            edge: .top,
+            darkSurfaceOverride: true
+        ) {
             CompactUsageHUDCard(usage: usage, language: language)
                 .onHover { hovering in
                     if hovering {
@@ -519,8 +515,6 @@ private struct CompactUsageHUDCard: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
         .frame(minWidth: 204)
-        .background(Color(hex: 0x1B1B1D))
-        .environment(\.colorScheme, .dark)
     }
 
     private var formattedDurationAndSpeed: String {

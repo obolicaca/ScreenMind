@@ -539,7 +539,7 @@ private struct FloatingPopupMenuContentView: View {
                     .frame(height: 24)
                     .frame(minWidth: 118, alignment: .leading)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
                             .fill(isHovered ? palette.accentPrimaryColor : Color.clear)
                     )
                     .contentShape(Rectangle())
@@ -552,25 +552,14 @@ private struct FloatingPopupMenuContentView: View {
         }
         .padding(5)
         .background(
-            Group {
-                if palette.isGlass {
-                    ZStack {
-                        VisualEffectBackdropView(
-                            material: palette.isDarkSurface ? .hudWindow : .popover,
-                            blendingMode: .behindWindow,
-                            appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
-                        )
-                        palette.chromeTintColor
-                    }
-                } else {
-                    Color(hex: palette.bgWindowHex).opacity(0.99)
-                }
-            }
+            palette.isDarkSurface
+                ? Color(hex: palette.surfaceReadHex).opacity(0.97)
+                : Color(hex: palette.cardSurfaceHex).opacity(0.985)
         )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.cornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.16), lineWidth: 1)
+            RoundedRectangle(cornerRadius: CompactPopoverTokens.cornerRadius, style: .continuous)
+                .strokeBorder(palette.isDarkSurface ? Color.white.opacity(0.15) : palette.cardBorderColor.opacity(0.95), lineWidth: 1)
         )
         .preferredColorScheme(palette.isDarkSurface ? .dark : .light)
         .fixedSize()

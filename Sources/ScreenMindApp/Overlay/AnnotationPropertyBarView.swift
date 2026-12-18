@@ -662,7 +662,7 @@ struct AnnotationPropertyBarView: View {
             }
             .buttonStyle(.plain)
             .darkTooltip(t("更多颜色、系统取色器与 HEX 输入", "More Colors, System Picker & HEX"), edge: .bottom)
-            .popover(isPresented: $editorState.colorPopoverVisible, arrowEdge: .bottom) {
+            .compactPopover(isPresented: $editorState.colorPopoverVisible, palette: palette, edge: .bottom, allowsKeyboardFocus: true) {
                 ColorPalettePopoverView(
                     selectedColor: editorState.style.color,
                     palette: palette,

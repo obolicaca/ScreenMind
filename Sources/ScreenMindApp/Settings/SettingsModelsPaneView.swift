@@ -158,7 +158,7 @@ struct SettingsModelsPaneView: View {
                             }
                             .buttonStyle(.plain)
                             .darkTooltip(L10n.text("搜索并选择已拉取的模型", "Search & Select Fetched Model", language: lang), edge: .bottom)
-                            .popover(isPresented: $showModelPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                            .compactPopover(isPresented: $showModelPopover, palette: palette, edge: .bottom, allowsKeyboardFocus: true) {
                                 ModelSelectorPopoverView(
                                     models: fetchedModelInfos,
                                     activeModelID: settingsStore.settings.defaultAIModelName,

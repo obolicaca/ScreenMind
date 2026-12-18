@@ -167,9 +167,9 @@ struct ModelSelectorPopoverView: View {
         .padding(.horizontal, 10)
         .frame(height: 34)
         .background(palette.controlFillColor)
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(
                     isSearchFocused
                         ? palette.accentPrimaryColor.opacity(0.65)
@@ -218,9 +218,9 @@ struct ModelSelectorPopoverView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(palette.cardSurfaceColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
                             .stroke(palette.cardBorderColor, lineWidth: 1)
                     )
                 }
@@ -258,9 +258,9 @@ struct ModelSelectorPopoverView: View {
                     }
                     .frame(width: 24, height: 24)
                     .background(palette.cardSurfaceColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
                             .stroke(palette.cardBorderColor, lineWidth: 1)
                     )
                 }
@@ -385,9 +385,9 @@ struct ModelSelectorPopoverView: View {
                     isHovered: isHovered
                 )
             )
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
                     .stroke(
                         isSelected
                             ? palette.accentPrimaryColor.opacity(0.35)
@@ -395,7 +395,7 @@ struct ModelSelectorPopoverView: View {
                         lineWidth: 1
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -480,7 +480,7 @@ struct ModelSelectorPopoverView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(palette.accentPrimaryColor)
-                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -495,7 +495,7 @@ struct ModelSelectorPopoverView: View {
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
                             .background(palette.controlFillColor)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -515,7 +515,7 @@ struct ModelSelectorPopoverView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(palette.accentPrimaryColor)
-                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .disabled(isFetchingModels)
@@ -532,7 +532,7 @@ struct ModelSelectorPopoverView: View {
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
                                 .background(palette.controlFillColor)
-                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }

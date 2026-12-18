@@ -107,10 +107,14 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
                 return event
             }
             if event.keyCode == AppKeyCode.escape {
-                // 1. Dismiss any open custom toolbar dropdown (Font / Font Size / Save Mode) first so
+                // 1. Dismiss any open custom toolbar dropdown or compact popover first so
                 //    active inline text or the active selection is never disrupted.
                 if ToolbarPopupMenuHelper.isPresented {
                     ToolbarPopupMenuHelper.dismiss()
+                    return nil
+                }
+                if CompactPopoverRegistry.shared.isAnyPresented {
+                    CompactPopoverRegistry.shared.dismissTopmost()
                     return nil
                 }
                 // 2. If the toolbar Color Palette popover is open, dismiss ONLY the popover so active

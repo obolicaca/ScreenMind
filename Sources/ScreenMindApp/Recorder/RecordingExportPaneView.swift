@@ -120,7 +120,7 @@ struct RecordingExportPaneView: View {
                 viewModel.isShowingDeletePopover.toggle()
             }
             .darkTooltip(L10n.text("删除已导出文件或彻底删除本次录屏", "Delete Exported File or Entire Recording", language: lang), edge: .bottom)
-            .popover(isPresented: $viewModel.isShowingDeletePopover, arrowEdge: .bottom) {
+            .compactPopover(isPresented: $viewModel.isShowingDeletePopover, palette: palette, edge: .bottom) {
                 deleteConfirmationPopover
             }
 

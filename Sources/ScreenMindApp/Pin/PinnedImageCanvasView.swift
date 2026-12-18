@@ -280,6 +280,8 @@ final class PinnedImageCanvasView: NSView {
         if event.keyCode == AppKeyCode.escape {
             if ToolbarPopupMenuHelper.isPresented {
                 ToolbarPopupMenuHelper.dismiss()
+            } else if CompactPopoverRegistry.shared.isAnyPresented {
+                CompactPopoverRegistry.shared.dismissTopmost()
             } else if let editor = inlineEditorState, editor.colorPopoverVisible {
                 editor.colorPopoverVisible = false
                 needsDisplay = true

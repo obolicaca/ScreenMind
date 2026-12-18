@@ -174,6 +174,10 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
                 return nil
             }
             if event.keyCode == 53 { // Escape
+                if CompactPopoverRegistry.shared.isAnyPresented {
+                    CompactPopoverRegistry.shared.dismissTopmost()
+                    return nil
+                }
                 if self.viewModel.isShowingInlineSettings {
                     self.viewModel.toggleInlineSettings()
                     return nil

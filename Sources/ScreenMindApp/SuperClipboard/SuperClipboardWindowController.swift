@@ -183,8 +183,12 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
 
-            // Escape: clear search first, then close window
+            // Escape: dismiss any open popover first, then clear search, then close window
             if event.keyCode == 53 {
+                if CompactPopoverRegistry.shared.isAnyPresented {
+                    CompactPopoverRegistry.shared.dismissTopmost()
+                    return nil
+                }
                 if !self.viewModel.searchQuery.isEmpty {
                     self.viewModel.searchQuery = ""
                 } else {

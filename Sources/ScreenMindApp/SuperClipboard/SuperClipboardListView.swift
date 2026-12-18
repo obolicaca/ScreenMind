@@ -164,7 +164,7 @@ struct SuperClipboardListView: View {
                 .disabled(viewModel.items.isEmpty)
                 .opacity(viewModel.items.isEmpty ? 0.42 : 1.0)
                 .darkTooltip(t("一键清空历史（可选保留置顶收藏或彻底清空）", "Clear history (keep pinned or erase all)"), edge: .bottom, alignment: .trailing)
-                .popover(isPresented: $showClearAllPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                .compactPopover(isPresented: $showClearAllPopover, palette: palette, edge: .bottom) {
                     clearAllConfirmationPopover
                 }
             }

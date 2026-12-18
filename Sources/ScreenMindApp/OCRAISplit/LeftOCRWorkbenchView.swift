@@ -165,7 +165,7 @@ struct LeftOCRWorkbenchView: View {
                     ) {
                         showSearchPopover.toggle()
                     }
-                    .popover(isPresented: $showSearchPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    .compactPopover(isPresented: $showSearchPopover, palette: palette, edge: .bottom) {
                         selectionSearchPopover
                     }
 
@@ -198,7 +198,7 @@ struct LeftOCRWorkbenchView: View {
                     ) {
                         showExportPopover.toggle()
                     }
-                    .popover(isPresented: $showExportPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .bottom) {
                         exportOptionsPopover
                     }
 

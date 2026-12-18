@@ -77,7 +77,7 @@ struct RightAIChatPaneView: View {
                     ) {
                         showWebSearchPopover.toggle()
                     }
-                    .popover(isPresented: $showWebSearchPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    .compactPopover(isPresented: $showWebSearchPopover, palette: palette, edge: .bottom) {
                         RightAIChatWebSearchPopover(viewModel: viewModel, settingsStore: settingsStore, palette: palette)
                     }
 
@@ -105,7 +105,7 @@ struct RightAIChatPaneView: View {
                     ) {
                         showPromptManagerPopover.toggle()
                     }
-                    .popover(isPresented: $showPromptManagerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                    .compactPopover(isPresented: $showPromptManagerPopover, palette: palette, edge: .bottom, allowsKeyboardFocus: true) {
                         RightAIChatPromptManagerPopover(viewModel: viewModel, palette: palette, language: language)
                     }
                 }
@@ -122,7 +122,7 @@ struct RightAIChatPaneView: View {
                 ) {
                     showHistoryPopover.toggle()
                 }
-                .popover(isPresented: $showHistoryPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                .compactPopover(isPresented: $showHistoryPopover, palette: palette, edge: .bottom) {
                     RightAIChatHistoryPopover(viewModel: viewModel, palette: palette, language: language) {
                         showHistoryPopover = false
                     }
@@ -193,7 +193,7 @@ struct RightAIChatPaneView: View {
             ),
             edge: .bottom
         )
-        .popover(isPresented: $showMCPPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+        .compactPopover(isPresented: $showMCPPopover, palette: palette, edge: .bottom) {
             RightAIChatMCPPopover(viewModel: viewModel, palette: palette, language: language) {
                 showMCPPopover = false
             }
@@ -258,7 +258,7 @@ struct RightAIChatPaneView: View {
         .buttonStyle(.plain)
         .fixedSize(horizontal: true, vertical: false)
         .darkTooltip(L10n.text("搜索与切换 AI 模型 / 提供商", "Search & Switch AI Model / Provider", language: language), edge: .bottom)
-        .popover(isPresented: $showModelPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+        .compactPopover(isPresented: $showModelPopover, palette: palette, edge: .bottom, allowsKeyboardFocus: true) {
             ModelSelectorPopoverView(
                 models: viewModel.availableModelInfos,
                 activeModelID: viewModel.activeModelName,
@@ -510,7 +510,7 @@ struct RightAIChatPaneView: View {
                         showClipboardPopover.toggle()
                     }
                     .darkTooltip(L10n.text("引用剪贴板历史（点击插入行内标签）", "Insert clipboard reference inline", language: language), edge: .top)
-                    .popover(isPresented: $showClipboardPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                    .compactPopover(isPresented: $showClipboardPopover, palette: palette, edge: .top) {
                         RightAIChatClipboardPopover(viewModel: viewModel, palette: palette, language: language) {
                             showClipboardPopover = false
                         }
