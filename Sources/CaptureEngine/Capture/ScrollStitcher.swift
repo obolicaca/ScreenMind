@@ -2,24 +2,35 @@ import Accelerate
 import CoreGraphics
 import Foundation
 
-/// Configuration parameters for vertical scrolling screenshot stitching.
+/// Scrolling direction for `ScrollStitcher`.
+public enum ScrollStitchDirection: String, CaseIterable, Sendable, Equatable {
+    /// Scroll vertically downward (accumulates height).
+    case vertical
+    /// Scroll horizontally (content moves leftwards to reveal new content on the right; accumulates width).
+    case horizontal
+}
+
+/// Configuration parameters for scrolling screenshot stitching (vertical or horizontal).
 public struct ScrollStitcherConfig: Sendable, Equatable {
-    /// Width of the right-hand scrollbar margin excluded from matching & sticky detection (in pixels).
+    /// Stitching direction (`.vertical` default, or `.horizontal`).
+    public var direction: ScrollStitchDirection
+    /// Width of the scrollbar margin excluded from matching & sticky detection (right edge in vertical mode, bottom edge in horizontal mode).
     public var scrollbarExclusionPx: Int
-    /// Maximum total stitched height in pixels before stopping to protect memory.
+    /// Maximum total stitched extent (height in vertical mode, width in horizontal mode) in pixels before stopping to protect memory.
     public var maxHeightPx: Int
-    /// Minimum vertical shift (in pixels) required to accept a new scrolled frame.
+    /// Minimum shift (in pixels) required to accept a new scrolled frame.
     public var minShiftPx: Int
-    /// Maximum fraction of scrollable body height a single frame shift may span (leaves overlap for matching).
+    /// Maximum fraction of scrollable body extent a single frame shift may span (leaves overlap for matching).
     public var maxShiftFraction: Double
     /// Maximum mean absolute luminance difference (0...255) to accept an overlap alignment.
     public var maxAcceptedMAD: Double
-    /// Row mean absolute difference threshold below which a top/bottom row is considered stationary (sticky).
+    /// Row/column mean absolute difference threshold below which a leading/trailing margin is considered stationary (sticky).
     public var stickyRowMADThreshold: Double
-    /// Maximum fraction of frame height that can be classified as sticky header or sticky footer.
+    /// Maximum fraction of frame extent that can be classified as sticky header/footer or left/right sidebar.
     public var maxStickyFraction: Double
 
     public init(
+        direction: ScrollStitchDirection = .vertical,
         scrollbarExclusionPx: Int = 36,
         maxHeightPx: Int = 24_000,
         minShiftPx: Int = 4,
@@ -28,6 +39,7 @@ public struct ScrollStitcherConfig: Sendable, Equatable {
         stickyRowMADThreshold: Double = 2.6,
         maxStickyFraction: Double = 0.36
     ) {
+        self.direction = direction
         self.scrollbarExclusionPx = scrollbarExclusionPx
         self.maxHeightPx = maxHeightPx
         self.minShiftPx = minShiftPx
@@ -38,13 +50,13 @@ public struct ScrollStitcherConfig: Sendable, Equatable {
     }
 }
 
-/// Outcome of attempting to stitch a newly captured frame into the running long screenshot.
+/// Outcome of attempting to stitch a newly captured frame into the running scrolling screenshot.
 public enum ScrollStitchOutcome: Equatable, Sendable {
     /// First frame seeded the stitcher.
     case initialized(totalHeightPx: Int)
-    /// Frame aligned and appended `deltaY` new pixels.
+    /// Frame aligned and appended `deltaY` new pixels along the active scroll axis.
     case appended(deltaY: Int, totalHeightPx: Int, stickyTop: Int, stickyBottom: Int, confidence: Double)
-    /// Frame is identical (or nearly identical) to the previous frame — user paused or reached the bottom.
+    /// Frame is identical (or nearly identical) to the previous frame — user paused or reached the end.
     case unchanged
     /// Frame shifted too fast or changed drastically; rejected to avoid tearing/corruption.
     case lowConfidence(bestMAD: Double)
@@ -54,10 +66,10 @@ public enum ScrollStitchOutcome: Equatable, Sendable {
     case dimensionMismatch
 }
 
-/// High-precision, zero-dependency vertical scrolling screenshot stitcher.
+/// High-precision, zero-dependency scrolling screenshot stitcher supporting both vertical and horizontal scrolling.
 ///
 /// Uses coarse-to-fine multi-scale strip matching with automatic scrollbar exclusion,
-/// sticky header/footer deduplication, slice-based O(1) per-frame memory accumulation,
+/// sticky header/footer (or left/right sidebar) deduplication, slice-based O(1) per-frame memory accumulation,
 /// and strict low-confidence rejection so fast scrolls never produce torn output.
 public final class ScrollStitcher: @unchecked Sendable {
     public let config: ScrollStitcherConfig
@@ -65,38 +77,48 @@ public final class ScrollStitcher: @unchecked Sendable {
     private struct FrameAnalysis {
         let width: Int
         let height: Int
-        /// Active matching width after excluding the rightmost scrollbar strip.
-        let activeWidth: Int
-        /// Full-resolution grayscale luminance (`width * height`).
+        /// Primary axis extent (`height` in vertical mode, `width` in horizontal mode).
+        let primaryExtent: Int
+        /// Cross-axis active extent after excluding the scrollbar strip.
+        let activeCross: Int
+        /// Full-resolution grayscale luminance laid out as `[primary * activeCross + cross]`.
         let luma: [UInt8]
-        /// 4x horizontally downsampled luminance (`coarseWidth * height`) for fast coarse search.
-        let coarseWidth: Int
+        /// 4x cross-axis downsampled & 3-line primary-smoothed luminance `[primary * coarseCross + c]`.
+        let coarseCross: Int
         let coarseLuma: [UInt8]
     }
 
     private struct SliceEntry {
         let image: CGImage
-        let height: Int
+        /// Extent along the stitching axis (`height` in vertical mode, `width` in horizontal mode).
+        let extent: Int
     }
 
     private var frameWidth: Int = 0
     private var frameHeight: Int = 0
     private var lastAnalysis: FrameAnalysis?
 
-    /// Accumulated image slices from top to bottom (excluding the live trailing sticky footer).
+    /// Accumulated image slices along the stitching axis (excluding live trailing sticky footer/sidebar).
     private var slices: [SliceEntry] = []
-    /// Height sum of `slices` in pixels.
-    private var bodyHeightPx: Int = 0
-    /// Currently active sticky footer image (if the target page has a fixed bottom bar).
-    private var trailingFooter: SliceEntry?
-    /// Sticky footer height carried over from the most recent frame.
-    private var activeStickyBottom: Int = 0
+    /// Accumulated extent sum of `slices` along the stitching axis.
+    private var bodyExtentPx: Int = 0
+    /// Currently active trailing sticky margin slice (bottom footer in vertical, right sidebar in horizontal).
+    private var trailingSticky: SliceEntry?
+    /// Trailing sticky extent carried over from the most recent frame.
+    private var activeStickyTrailing: Int = 0
 
     /// Total stitched output pixel dimensions.
-    public var totalWidthPx: Int { frameWidth }
-    public var totalHeightPx: Int { bodyHeightPx + (trailingFooter?.height ?? 0) }
+    public var totalWidthPx: Int {
+        config.direction == .horizontal ? (bodyExtentPx + (trailingSticky?.extent ?? 0)) : frameWidth
+    }
+    public var totalHeightPx: Int {
+        config.direction == .vertical ? (bodyExtentPx + (trailingSticky?.extent ?? 0)) : frameHeight
+    }
+    public var totalPrimaryExtentPx: Int {
+        bodyExtentPx + (trailingSticky?.extent ?? 0)
+    }
     public var frameCount: Int { slices.count }
-    public var hasReachedMaxHeight: Bool { totalHeightPx >= config.maxHeightPx }
+    public var hasReachedMaxHeight: Bool { totalPrimaryExtentPx >= config.maxHeightPx }
 
     public init(config: ScrollStitcherConfig = ScrollStitcherConfig()) {
         self.config = config
@@ -108,12 +130,12 @@ public final class ScrollStitcher: @unchecked Sendable {
         frameHeight = 0
         lastAnalysis = nil
         slices.removeAll()
-        bodyHeightPx = 0
-        trailingFooter = nil
-        activeStickyBottom = 0
+        bodyExtentPx = 0
+        trailingSticky = nil
+        activeStickyTrailing = 0
     }
 
-    /// Processes a new frame from the live capture region and appends only the newly revealed vertical strip.
+    /// Processes a new frame from the live capture region and appends only the newly revealed strip.
     public func append(frame: CGImage) -> ScrollStitchOutcome {
         let width = frame.width
         let height = frame.height
@@ -121,7 +143,8 @@ public final class ScrollStitcher: @unchecked Sendable {
             return .dimensionMismatch
         }
 
-        // Seed with the initial frame
+        let framePrimary = config.direction == .vertical ? height : width
+
         guard let prev = lastAnalysis else {
             guard let analysis = analyze(frame: frame) else {
                 return .dimensionMismatch
@@ -129,46 +152,46 @@ public final class ScrollStitcher: @unchecked Sendable {
             frameWidth = width
             frameHeight = height
             lastAnalysis = analysis
-            slices = [SliceEntry(image: frame, height: height)]
-            bodyHeightPx = height
-            trailingFooter = nil
-            activeStickyBottom = 0
-            return .initialized(totalHeightPx: height)
+            slices = [SliceEntry(image: frame, extent: framePrimary)]
+            bodyExtentPx = framePrimary
+            trailingSticky = nil
+            activeStickyTrailing = 0
+            return .initialized(totalHeightPx: totalPrimaryExtentPx)
         }
 
         guard width == frameWidth, height == frameHeight else {
             return .dimensionMismatch
         }
 
-        if totalHeightPx >= config.maxHeightPx {
-            return .reachedMaxHeight(totalHeightPx: totalHeightPx)
+        if totalPrimaryExtentPx >= config.maxHeightPx {
+            return .reachedMaxHeight(totalHeightPx: totalPrimaryExtentPx)
         }
 
         guard let curr = analyze(frame: frame) else {
             return .dimensionMismatch
         }
 
-        // 1. Check whether the frame is stationary (unchanged / reached bottom)
+        // 1. Stationary / bottom-reached check
         let overallMAD = computeOverallMAD(prev: prev, curr: curr)
         if overallMAD < 1.15 {
             return .unchanged
         }
 
-        // 2. Detect stationary sticky header & sticky footer rows between consecutive frames
-        let (stickyTop, stickyBottom) = detectStickyMargins(prev: prev, curr: curr)
-        let bodyTop = stickyTop
-        let bodyBottom = height - stickyBottom
-        let bodyH = bodyBottom - bodyTop
-        guard bodyH >= max(24, config.minShiftPx * 3) else {
+        // 2. Sticky leading & trailing margins (header/footer or left/right sidebar)
+        let (stickyLead, stickyTrail) = detectStickyMargins(prev: prev, curr: curr)
+        let bodyStart = stickyLead
+        let bodyEnd = framePrimary - stickyTrail
+        let bodyLen = bodyEnd - bodyStart
+        guard bodyLen >= max(24, config.minShiftPx * 3) else {
             return .unchanged
         }
 
-        // 3. Coarse-to-fine vertical shift search inside the scrolling body
-        guard let match = findBestDownwardShift(
+        // 3. Coarse-to-fine forward shift search inside scrolling body
+        guard let match = findBestForwardShift(
             prev: prev,
             curr: curr,
-            bodyTop: bodyTop,
-            bodyBottom: bodyBottom
+            bodyStart: bodyStart,
+            bodyEnd: bodyEnd
         ) else {
             return .lowConfidence(bestMAD: 255.0)
         }
@@ -177,78 +200,82 @@ public final class ScrollStitcher: @unchecked Sendable {
             return .lowConfidence(bestMAD: match.mad)
         }
 
-        // Uniqueness ratio guard: on mostly-white pages, unrelated frames can still have low average MAD (~8–12).
-        // A true alignment must stand out sharply below the median coarse MAD unless it is a near-exact pixel match.
+        // Uniqueness ratio guard for mostly-white pages
         if match.mad > 1.8 && match.medianCoarseMAD > 0 && match.mad > match.medianCoarseMAD * 0.55 {
             return .lowConfidence(bestMAD: match.mad)
         }
 
-        // Guard against matching across a completely blank / uniform solid region
         if match.overlapVariance < 1.5 && match.mad > 0.5 {
             return .lowConfidence(bestMAD: match.mad)
         }
 
-        let dy = match.dy
-        let remainingBudget = max(0, config.maxHeightPx - totalHeightPx)
+        let delta = match.dy
+        let remainingBudget = max(0, config.maxHeightPx - totalPrimaryExtentPx)
         if remainingBudget == 0 {
-            return .reachedMaxHeight(totalHeightPx: totalHeightPx)
+            return .reachedMaxHeight(totalHeightPx: totalPrimaryExtentPx)
         }
-        let clampedDY = min(dy, remainingBudget)
-        guard clampedDY >= config.minShiftPx else {
-            return .reachedMaxHeight(totalHeightPx: totalHeightPx)
+        let clampedDelta = min(delta, remainingBudget)
+        guard clampedDelta >= config.minShiftPx else {
+            return .reachedMaxHeight(totalHeightPx: totalPrimaryExtentPx)
         }
 
-        // 4. Trim previous trailing sticky footer out of the initial full frame when first detected
-        if stickyBottom > 0 && activeStickyBottom == 0 && trailingFooter == nil {
-            trimBottomOfLastSlice(by: stickyBottom)
-        } else if stickyBottom != activeStickyBottom && trailingFooter != nil {
-            // If sticky footer height slightly shifted, adjust smoothly without duplicating rows
-            if stickyBottom > activeStickyBottom {
-                trimBottomOfLastSlice(by: stickyBottom - activeStickyBottom)
+        // 4. Trim previous trailing sticky margin when first detected
+        if stickyTrail > 0 && activeStickyTrailing == 0 && trailingSticky == nil {
+            trimTrailingOfLastSlice(by: stickyTrail)
+        } else if stickyTrail != activeStickyTrailing && trailingSticky != nil {
+            if stickyTrail > activeStickyTrailing {
+                trimTrailingOfLastSlice(by: stickyTrail - activeStickyTrailing)
             }
         }
 
-        // 5. Extract newly revealed scrolling body slice: rows [bodyBottom - clampedDY ..< bodyBottom]
-        let sliceRect = CGRect(
-            x: 0,
-            y: bodyBottom - clampedDY,
-            width: width,
-            height: clampedDY
-        )
+        // 5. Extract newly revealed scrolling body slice
+        let sliceRect: CGRect
+        switch config.direction {
+        case .vertical:
+            sliceRect = CGRect(x: 0, y: bodyEnd - clampedDelta, width: width, height: clampedDelta)
+        case .horizontal:
+            sliceRect = CGRect(x: bodyEnd - clampedDelta, y: 0, width: clampedDelta, height: height)
+        }
         guard let newSliceImage = frame.cropping(to: sliceRect) else {
             return .lowConfidence(bestMAD: match.mad)
         }
-        slices.append(SliceEntry(image: newSliceImage, height: clampedDY))
-        bodyHeightPx += clampedDY
+        slices.append(SliceEntry(image: newSliceImage, extent: clampedDelta))
+        bodyExtentPx += clampedDelta
 
-        // 6. Store latest sticky footer slice (rendered once at the very bottom)
-        if stickyBottom > 0 {
-            let footerRect = CGRect(x: 0, y: bodyBottom, width: width, height: stickyBottom)
-            if let footerImg = frame.cropping(to: footerRect) {
-                trailingFooter = SliceEntry(image: footerImg, height: stickyBottom)
-                activeStickyBottom = stickyBottom
+        // 6. Store latest trailing sticky margin slice (rendered once at the very end)
+        if stickyTrail > 0 {
+            let trailRect: CGRect
+            switch config.direction {
+            case .vertical:
+                trailRect = CGRect(x: 0, y: bodyEnd, width: width, height: stickyTrail)
+            case .horizontal:
+                trailRect = CGRect(x: bodyEnd, y: 0, width: stickyTrail, height: height)
+            }
+            if let trailImg = frame.cropping(to: trailRect) {
+                trailingSticky = SliceEntry(image: trailImg, extent: stickyTrail)
+                activeStickyTrailing = stickyTrail
             }
         } else {
-            trailingFooter = nil
-            activeStickyBottom = 0
+            trailingSticky = nil
+            activeStickyTrailing = 0
         }
 
         lastAnalysis = curr
 
         let confidence = max(0.0, min(1.0, 1.0 - (match.mad / max(1.0, config.maxAcceptedMAD * 2.0))))
-        if totalHeightPx >= config.maxHeightPx {
-            return .reachedMaxHeight(totalHeightPx: totalHeightPx)
+        if totalPrimaryExtentPx >= config.maxHeightPx {
+            return .reachedMaxHeight(totalHeightPx: totalPrimaryExtentPx)
         }
         return .appended(
-            deltaY: clampedDY,
-            totalHeightPx: totalHeightPx,
-            stickyTop: stickyTop,
-            stickyBottom: stickyBottom,
+            deltaY: clampedDelta,
+            totalHeightPx: totalPrimaryExtentPx,
+            stickyTop: stickyLead,
+            stickyBottom: stickyTrail,
             confidence: confidence
         )
     }
 
-    /// Renders the complete stitched Retina `CGImage` by compositing all accumulated slices plus the trailing footer.
+    /// Renders the complete stitched Retina `CGImage` by compositing all accumulated slices plus trailing sticky margin.
     public func renderStitchedImage() -> CGImage? {
         let outW = totalWidthPx
         let outH = totalHeightPx
@@ -268,16 +295,27 @@ public final class ScrollStitcher: @unchecked Sendable {
             return nil
         }
 
-        // CoreGraphics origin is bottom-left; draw slices from top (y = outH) downward.
-        var cursorFromTop = 0
-        for entry in slices {
-            let drawY = outH - cursorFromTop - entry.height
-            ctx.draw(entry.image, in: CGRect(x: 0, y: drawY, width: outW, height: entry.height))
-            cursorFromTop += entry.height
-        }
-        if let footer = trailingFooter {
-            let drawY = outH - cursorFromTop - footer.height
-            ctx.draw(footer.image, in: CGRect(x: 0, y: drawY, width: outW, height: footer.height))
+        switch config.direction {
+        case .vertical:
+            var cursorFromTop = 0
+            for entry in slices {
+                let drawY = outH - cursorFromTop - entry.extent
+                ctx.draw(entry.image, in: CGRect(x: 0, y: drawY, width: outW, height: entry.extent))
+                cursorFromTop += entry.extent
+            }
+            if let footer = trailingSticky {
+                let drawY = outH - cursorFromTop - footer.extent
+                ctx.draw(footer.image, in: CGRect(x: 0, y: drawY, width: outW, height: footer.extent))
+            }
+        case .horizontal:
+            var cursorFromLeft = 0
+            for entry in slices {
+                ctx.draw(entry.image, in: CGRect(x: cursorFromLeft, y: 0, width: entry.extent, height: outH))
+                cursorFromLeft += entry.extent
+            }
+            if let sidebar = trailingSticky {
+                ctx.draw(sidebar.image, in: CGRect(x: cursorFromLeft, y: 0, width: sidebar.extent, height: outH))
+            }
         }
         return ctx.makeImage()
     }
@@ -288,7 +326,13 @@ public final class ScrollStitcher: @unchecked Sendable {
         let outH = totalHeightPx
         guard outW > 0, outH > 0 else { return nil }
 
-        let scale = min(1.0, Double(maxWidthPx) / Double(outW))
+        let scale: Double
+        switch config.direction {
+        case .vertical:
+            scale = min(1.0, Double(maxWidthPx) / Double(outW))
+        case .horizontal:
+            scale = min(1.0, Double(maxWidthPx) / Double(outH))
+        }
         let dstW = max(1, Int((Double(outW) * scale).rounded()))
         let dstH = max(1, Int((Double(outH) * scale).rounded()))
 
@@ -307,36 +351,53 @@ public final class ScrollStitcher: @unchecked Sendable {
         }
         ctx.interpolationQuality = .low
 
-        var cursorFromTop: Double = 0
-        for entry in slices {
-            let scaledH = Double(entry.height) * scale
-            let drawY = Double(dstH) - cursorFromTop - scaledH
-            ctx.draw(entry.image, in: CGRect(x: 0, y: drawY, width: Double(dstW), height: scaledH))
-            cursorFromTop += scaledH
-        }
-        if let footer = trailingFooter {
-            let scaledH = Double(footer.height) * scale
-            let drawY = Double(dstH) - cursorFromTop - scaledH
-            ctx.draw(footer.image, in: CGRect(x: 0, y: drawY, width: Double(dstW), height: scaledH))
+        switch config.direction {
+        case .vertical:
+            var cursorFromTop: Double = 0
+            for entry in slices {
+                let scaledH = Double(entry.extent) * scale
+                let drawY = Double(dstH) - cursorFromTop - scaledH
+                ctx.draw(entry.image, in: CGRect(x: 0, y: drawY, width: Double(dstW), height: scaledH))
+                cursorFromTop += scaledH
+            }
+            if let footer = trailingSticky {
+                let scaledH = Double(footer.extent) * scale
+                let drawY = Double(dstH) - cursorFromTop - scaledH
+                ctx.draw(footer.image, in: CGRect(x: 0, y: drawY, width: Double(dstW), height: scaledH))
+            }
+        case .horizontal:
+            var cursorFromLeft: Double = 0
+            for entry in slices {
+                let scaledW = Double(entry.extent) * scale
+                ctx.draw(entry.image, in: CGRect(x: cursorFromLeft, y: 0, width: scaledW, height: Double(dstH)))
+                cursorFromLeft += scaledW
+            }
+            if let sidebar = trailingSticky {
+                let scaledW = Double(sidebar.extent) * scale
+                ctx.draw(sidebar.image, in: CGRect(x: cursorFromLeft, y: 0, width: scaledW, height: Double(dstH)))
+            }
         }
         return ctx.makeImage()
     }
 
     // MARK: - Internal Analysis & Matching
 
-    private func trimBottomOfLastSlice(by pixels: Int) {
+    private func trimTrailingOfLastSlice(by pixels: Int) {
         guard pixels > 0, !slices.isEmpty else { return }
         var remaining = pixels
         while remaining > 0, let last = slices.last {
-            if last.height <= remaining {
+            if last.extent <= remaining {
                 slices.removeLast()
-                bodyHeightPx -= last.height
-                remaining -= last.height
+                bodyExtentPx -= last.extent
+                remaining -= last.extent
             } else {
-                let keptHeight = last.height - remaining
-                if let cropped = last.image.cropping(to: CGRect(x: 0, y: 0, width: frameWidth, height: keptHeight)) {
-                    slices[slices.count - 1] = SliceEntry(image: cropped, height: keptHeight)
-                    bodyHeightPx -= remaining
+                let kept = last.extent - remaining
+                let cropRect: CGRect = config.direction == .vertical
+                    ? CGRect(x: 0, y: 0, width: frameWidth, height: kept)
+                    : CGRect(x: 0, y: 0, width: kept, height: frameHeight)
+                if let cropped = last.image.cropping(to: cropRect) {
+                    slices[slices.count - 1] = SliceEntry(image: cropped, extent: kept)
+                    bodyExtentPx -= remaining
                 }
                 remaining = 0
             }
@@ -369,55 +430,78 @@ public final class ScrollStitcher: @unchecked Sendable {
         }
         guard rendered else { return nil }
 
-        // Exclude rightmost scrollbar margin while keeping at least 75% of the width
-        let exclusion = min(config.scrollbarExclusionPx, width / 4)
-        let activeWidth = max(8, width - exclusion)
+        let primaryExtent = config.direction == .vertical ? height : width
+        let crossExtent = config.direction == .vertical ? width : height
+        let exclusion = min(config.scrollbarExclusionPx, crossExtent / 4)
+        let activeCross = max(8, crossExtent - exclusion)
 
-        var luma = [UInt8](repeating: 0, count: activeWidth * height)
+        var luma = [UInt8](repeating: 0, count: activeCross * primaryExtent)
         let coarseStep = 4
-        let coarseWidth = max(1, (activeWidth + coarseStep - 1) / coarseStep)
-        var coarseLuma = [UInt8](repeating: 0, count: coarseWidth * height)
+        let coarseCross = max(1, (activeCross + coarseStep - 1) / coarseStep)
+        var coarseLuma = [UInt8](repeating: 0, count: coarseCross * primaryExtent)
 
         rgba.withUnsafeBufferPointer { src in
             luma.withUnsafeMutableBufferPointer { dst in
                 coarseLuma.withUnsafeMutableBufferPointer { cDst in
-                    for y in 0..<height {
-                        let srcRowBase = y * bytesPerRow
-                        let dstRowBase = y * activeWidth
-                        let cRowBase = y * coarseWidth
-                        var cIdx = 0
-                        var x = 0
-                        while x < activeWidth {
-                            let p = srcRowBase + x * 4
-                            let r = Int(src[p])
-                            let g = Int(src[p + 1])
-                            let b = Int(src[p + 2])
-                            let yVal = UInt8((77 * r + 150 * g + 29 * b) >> 8)
-                            dst[dstRowBase + x] = yVal
-                            if (x & 3) == 0 {
-                                cDst[cRowBase + cIdx] = yVal
-                                cIdx += 1
+                    switch config.direction {
+                    case .vertical:
+                        for y in 0..<height {
+                            let srcRowBase = y * bytesPerRow
+                            let dstRowBase = y * activeCross
+                            let cRowBase = y * coarseCross
+                            var cIdx = 0
+                            var x = 0
+                            while x < activeCross {
+                                let p = srcRowBase + x * 4
+                                let r = Int(src[p])
+                                let g = Int(src[p + 1])
+                                let b = Int(src[p + 2])
+                                let yVal = UInt8((77 * r + 150 * g + 29 * b) >> 8)
+                                dst[dstRowBase + x] = yVal
+                                if (x & 3) == 0 {
+                                    cDst[cRowBase + cIdx] = yVal
+                                    cIdx += 1
+                                }
+                                x += 1
                             }
-                            x += 1
+                        }
+                    case .horizontal:
+                        for x in 0..<width {
+                            let dstColBase = x * activeCross
+                            let cColBase = x * coarseCross
+                            var cIdx = 0
+                            var y = 0
+                            while y < activeCross {
+                                let p = y * bytesPerRow + x * 4
+                                let r = Int(src[p])
+                                let g = Int(src[p + 1])
+                                let b = Int(src[p + 2])
+                                let yVal = UInt8((77 * r + 150 * g + 29 * b) >> 8)
+                                dst[dstColBase + y] = yVal
+                                if (y & 3) == 0 {
+                                    cDst[cColBase + cIdx] = yVal
+                                    cIdx += 1
+                                }
+                                y += 1
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Apply 3-row [1, 2, 1] vertical smoothing to coarseLuma so sharp 1–2px Retina text strokes
-        // form smooth basins and never fall between coarse search steps.
+        // 3-line [1, 2, 1] smoothing along the primary scroll axis so sharp 1–2px Retina strokes form smooth basins
         var smoothCoarse = coarseLuma
-        if height >= 3 {
+        if primaryExtent >= 3 {
             coarseLuma.withUnsafeBufferPointer { src in
                 smoothCoarse.withUnsafeMutableBufferPointer { dst in
-                    for y in 1..<(height - 1) {
-                        let prevRow = (y - 1) * coarseWidth
-                        let currRow = y * coarseWidth
-                        let nextRow = (y + 1) * coarseWidth
-                        for x in 0..<coarseWidth {
-                            let v = Int(src[prevRow + x]) + (Int(src[currRow + x]) << 1) + Int(src[nextRow + x])
-                            dst[currRow + x] = UInt8(v >> 2)
+                    for p in 1..<(primaryExtent - 1) {
+                        let prevLine = (p - 1) * coarseCross
+                        let currLine = p * coarseCross
+                        let nextLine = (p + 1) * coarseCross
+                        for c in 0..<coarseCross {
+                            let v = Int(src[prevLine + c]) + (Int(src[currLine + c]) << 1) + Int(src[nextLine + c])
+                            dst[currLine + c] = UInt8(v >> 2)
                         }
                     }
                 }
@@ -427,75 +511,75 @@ public final class ScrollStitcher: @unchecked Sendable {
         return FrameAnalysis(
             width: width,
             height: height,
-            activeWidth: activeWidth,
+            primaryExtent: primaryExtent,
+            activeCross: activeCross,
             luma: luma,
-            coarseWidth: coarseWidth,
+            coarseCross: coarseCross,
             coarseLuma: smoothCoarse
         )
     }
 
     private func computeOverallMAD(prev: FrameAnalysis, curr: FrameAnalysis) -> Double {
-        let h = prev.height
-        let cw = prev.coarseWidth
-        let rowStep = max(1, h / 64)
+        let pLen = prev.primaryExtent
+        let cc = prev.coarseCross
+        let step = max(1, pLen / 64)
         var totalDiff: Int64 = 0
         var count: Int64 = 0
 
         prev.coarseLuma.withUnsafeBufferPointer { pBuf in
             curr.coarseLuma.withUnsafeBufferPointer { cBuf in
-                var y = 0
-                while y < h {
-                    let base = y * cw
-                    for x in 0..<cw {
-                        totalDiff += Int64(abs(Int(pBuf[base + x]) - Int(cBuf[base + x])))
+                var p = 0
+                while p < pLen {
+                    let base = p * cc
+                    for c in 0..<cc {
+                        totalDiff += Int64(abs(Int(pBuf[base + c]) - Int(cBuf[base + c])))
                     }
-                    count += Int64(cw)
-                    y += rowStep
+                    count += Int64(cc)
+                    p += step
                 }
             }
         }
         return count > 0 ? Double(totalDiff) / Double(count) : 0
     }
 
-    private func rowMAD(prev: FrameAnalysis, curr: FrameAnalysis, y: Int) -> Double {
-        let cw = prev.coarseWidth
-        let base = y * cw
+    private func lineMAD(prev: FrameAnalysis, curr: FrameAnalysis, index: Int) -> Double {
+        let cc = prev.coarseCross
+        let base = index * cc
         var diff = 0
         prev.coarseLuma.withUnsafeBufferPointer { pBuf in
             curr.coarseLuma.withUnsafeBufferPointer { cBuf in
-                for x in 0..<cw {
-                    diff += abs(Int(pBuf[base + x]) - Int(cBuf[base + x]))
+                for c in 0..<cc {
+                    diff += abs(Int(pBuf[base + c]) - Int(cBuf[base + c]))
                 }
             }
         }
-        return Double(diff) / Double(cw)
+        return Double(diff) / Double(cc)
     }
 
-    private func detectStickyMargins(prev: FrameAnalysis, curr: FrameAnalysis) -> (top: Int, bottom: Int) {
-        let h = prev.height
-        let maxSticky = Int(Double(h) * config.maxStickyFraction)
+    private func detectStickyMargins(prev: FrameAnalysis, curr: FrameAnalysis) -> (lead: Int, trail: Int) {
+        let pLen = prev.primaryExtent
+        let maxSticky = Int(Double(pLen) * config.maxStickyFraction)
         let threshold = config.stickyRowMADThreshold
 
-        var stickyTop = 0
-        while stickyTop < maxSticky {
-            if rowMAD(prev: prev, curr: curr, y: stickyTop) > threshold {
+        var stickyLead = 0
+        while stickyLead < maxSticky {
+            if lineMAD(prev: prev, curr: curr, index: stickyLead) > threshold {
                 break
             }
-            stickyTop += 1
+            stickyLead += 1
         }
-        // Require a meaningful stationary header (>= 6px) to avoid jitter on single uniform border lines
-        if stickyTop < 6 { stickyTop = 0 }
+        if stickyLead < 6 { stickyLead = 0 }
 
-        var stickyBottom = 0
-        while stickyBottom < maxSticky && (h - 1 - stickyBottom) > stickyTop + 24 {
-            if rowMAD(prev: prev, curr: curr, y: h - 1 - stickyBottom) > threshold {
+        var stickyTrail = 0
+        while stickyTrail < maxSticky && (pLen - 1 - stickyTrail) > stickyLead + 24 {
+            if lineMAD(prev: prev, curr: curr, index: pLen - 1 - stickyTrail) > threshold {
                 break
             }
-            stickyBottom += 1
+            stickyTrail += 1
         }
-        if stickyBottom < 6 { stickyBottom = 0 }
+        if stickyTrail < 6 { stickyTrail = 0 }
 
-        return (stickyTop, stickyBottom)
+        return (stickyLead, stickyTrail)
     }
 
     private struct ShiftMatch {
@@ -505,72 +589,70 @@ public final class ScrollStitcher: @unchecked Sendable {
         let overlapVariance: Double
     }
 
-    private func findBestDownwardShift(
+    private func findBestForwardShift(
         prev: FrameAnalysis,
         curr: FrameAnalysis,
-        bodyTop: Int,
-        bodyBottom: Int
+        bodyStart: Int,
+        bodyEnd: Int
     ) -> ShiftMatch? {
-        let bodyH = bodyBottom - bodyTop
-        let minOverlap = max(24, min(64, bodyH / 5))
+        let bodyLen = bodyEnd - bodyStart
+        let minOverlap = max(24, min(64, bodyLen / 5))
         let minShift = config.minShiftPx
-        let maxShift = min(bodyH - minOverlap, Int(Double(bodyH) * config.maxShiftFraction))
+        let maxShift = min(bodyLen - minOverlap, Int(Double(bodyLen) * config.maxShiftFraction))
         guard maxShift >= minShift else { return nil }
 
-        // Coarse pass: step by 2px using vertically-smoothed 4x horizontally downsampled luminance
         let coarseStep = 2
         var topCandidates: [(dy: Int, mad: Double)] = []
         topCandidates.reserveCapacity(8)
         var coarseMADs: [Double] = []
         coarseMADs.reserveCapacity((maxShift - minShift) / coarseStep + 2)
 
-        var dy = minShift
-        while dy <= maxShift {
+        var delta = minShift
+        while delta <= maxShift {
             let mad = coarseOverlapMAD(
                 prev: prev,
                 curr: curr,
-                bodyTop: bodyTop,
-                bodyBottom: bodyBottom,
-                dy: dy
+                bodyStart: bodyStart,
+                bodyEnd: bodyEnd,
+                delta: delta
             )
             coarseMADs.append(mad)
-            insertTopCandidate(&topCandidates, dy: dy, mad: mad, limit: 6)
-            dy += coarseStep
+            insertTopCandidate(&topCandidates, dy: delta, mad: mad, limit: 6)
+            delta += coarseStep
         }
 
         let sortedCoarse = coarseMADs.sorted()
         let medianCoarseMAD = sortedCoarse.isEmpty ? 0 : sortedCoarse[sortedCoarse.count / 2]
 
-        // Fine pass: exact 1px refinement around the top coarse candidates
-        var bestDy = minShift
+        var bestDelta = minShift
         var bestMAD = Double.greatestFiniteMagnitude
         var evaluated = Set<Int>()
 
         for cand in topCandidates {
             let lo = max(minShift, cand.dy - coarseStep)
             let hi = min(maxShift, cand.dy + coarseStep)
-            for candidateDy in lo...hi where !evaluated.contains(candidateDy) {
-                evaluated.insert(candidateDy)
+            for candidateDelta in lo...hi where !evaluated.contains(candidateDelta) {
+                evaluated.insert(candidateDelta)
                 let mad = fineOverlapMAD(
                     prev: prev,
                     curr: curr,
-                    bodyTop: bodyTop,
-                    bodyBottom: bodyBottom,
-                    dy: candidateDy
+                    bodyStart: bodyStart,
+                    bodyEnd: bodyEnd,
+                    delta: candidateDelta
                 )
                 if mad < bestMAD {
                     bestMAD = mad
-                    bestDy = candidateDy
+                    bestDelta = candidateDelta
                 }
             }
         }
 
-        let variance = overlapRowVariance(
+        let variance = overlapVariance(
             curr: curr,
-            bodyTop: bodyTop,
-            overlapHeight: bodyH - bestDy
+            bodyStart: bodyStart,
+            overlapLength: bodyLen - bestDelta
         )
-        return ShiftMatch(dy: bestDy, mad: bestMAD, medianCoarseMAD: medianCoarseMAD, overlapVariance: variance)
+        return ShiftMatch(dy: bestDelta, mad: bestMAD, medianCoarseMAD: medianCoarseMAD, overlapVariance: variance)
     }
 
     private func insertTopCandidate(
@@ -591,15 +673,15 @@ public final class ScrollStitcher: @unchecked Sendable {
     private func coarseOverlapMAD(
         prev: FrameAnalysis,
         curr: FrameAnalysis,
-        bodyTop: Int,
-        bodyBottom: Int,
-        dy: Int
+        bodyStart: Int,
+        bodyEnd: Int,
+        delta: Int
     ) -> Double {
-        let overlapH = (bodyBottom - bodyTop) - dy
-        guard overlapH > 0 else { return 255.0 }
-        let cw = prev.coarseWidth
-        let sampleCount = min(40, overlapH)
-        let rowStep = max(1, overlapH / sampleCount)
+        let overlapLen = (bodyEnd - bodyStart) - delta
+        guard overlapLen > 0 else { return 255.0 }
+        let cc = prev.coarseCross
+        let sampleCount = min(40, overlapLen)
+        let step = max(1, overlapLen / sampleCount)
 
         var totalDiff: Int64 = 0
         var totalSamples: Int64 = 0
@@ -607,14 +689,14 @@ public final class ScrollStitcher: @unchecked Sendable {
         prev.coarseLuma.withUnsafeBufferPointer { pBuf in
             curr.coarseLuma.withUnsafeBufferPointer { cBuf in
                 var offset = 0
-                while offset < overlapH {
-                    let pBase = (bodyTop + dy + offset) * cw
-                    let cBase = (bodyTop + offset) * cw
-                    for x in 0..<cw {
-                        totalDiff += Int64(abs(Int(pBuf[pBase + x]) - Int(cBuf[cBase + x])))
+                while offset < overlapLen {
+                    let pBase = (bodyStart + delta + offset) * cc
+                    let cBase = (bodyStart + offset) * cc
+                    for c in 0..<cc {
+                        totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
                     }
-                    totalSamples += Int64(cw)
-                    offset += rowStep
+                    totalSamples += Int64(cc)
+                    offset += step
                 }
             }
         }
@@ -624,16 +706,16 @@ public final class ScrollStitcher: @unchecked Sendable {
     private func fineOverlapMAD(
         prev: FrameAnalysis,
         curr: FrameAnalysis,
-        bodyTop: Int,
-        bodyBottom: Int,
-        dy: Int
+        bodyStart: Int,
+        bodyEnd: Int,
+        delta: Int
     ) -> Double {
-        let overlapH = (bodyBottom - bodyTop) - dy
-        guard overlapH > 0 else { return 255.0 }
-        let aw = prev.activeWidth
-        let sampleCount = min(72, overlapH)
-        let rowStep = max(1, overlapH / sampleCount)
-        let colStep = aw > 800 ? 2 : 1
+        let overlapLen = (bodyEnd - bodyStart) - delta
+        guard overlapLen > 0 else { return 255.0 }
+        let ac = prev.activeCross
+        let sampleCount = min(72, overlapLen)
+        let step = max(1, overlapLen / sampleCount)
+        let crossStep = ac > 800 ? 2 : 1
 
         var totalDiff: Int64 = 0
         var totalSamples: Int64 = 0
@@ -641,27 +723,27 @@ public final class ScrollStitcher: @unchecked Sendable {
         prev.luma.withUnsafeBufferPointer { pBuf in
             curr.luma.withUnsafeBufferPointer { cBuf in
                 var offset = 0
-                while offset < overlapH {
-                    let pBase = (bodyTop + dy + offset) * aw
-                    let cBase = (bodyTop + offset) * aw
-                    var x = 0
-                    while x < aw {
-                        totalDiff += Int64(abs(Int(pBuf[pBase + x]) - Int(cBuf[cBase + x])))
+                while offset < overlapLen {
+                    let pBase = (bodyStart + delta + offset) * ac
+                    let cBase = (bodyStart + offset) * ac
+                    var c = 0
+                    while c < ac {
+                        totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
                         totalSamples += 1
-                        x += colStep
+                        c += crossStep
                     }
-                    offset += rowStep
+                    offset += step
                 }
             }
         }
         return totalSamples > 0 ? Double(totalDiff) / Double(totalSamples) : 255.0
     }
 
-    private func overlapRowVariance(curr: FrameAnalysis, bodyTop: Int, overlapHeight: Int) -> Double {
-        guard overlapHeight > 0 else { return 0 }
-        let cw = curr.coarseWidth
-        let sampleCount = min(32, overlapHeight)
-        let rowStep = max(1, overlapHeight / sampleCount)
+    private func overlapVariance(curr: FrameAnalysis, bodyStart: Int, overlapLength: Int) -> Double {
+        guard overlapLength > 0 else { return 0 }
+        let cc = curr.coarseCross
+        let sampleCount = min(32, overlapLength)
+        let step = max(1, overlapLength / sampleCount)
 
         var sum: Double = 0
         var sumSq: Double = 0
@@ -669,15 +751,15 @@ public final class ScrollStitcher: @unchecked Sendable {
 
         curr.coarseLuma.withUnsafeBufferPointer { cBuf in
             var offset = 0
-            while offset < overlapHeight {
-                let base = (bodyTop + offset) * cw
-                for x in 0..<cw {
-                    let v = Double(cBuf[base + x])
+            while offset < overlapLength {
+                let base = (bodyStart + offset) * cc
+                for c in 0..<cc {
+                    let v = Double(cBuf[base + c])
                     sum += v
                     sumSq += v * v
                 }
-                count += Double(cw)
-                offset += rowStep
+                count += Double(cc)
+                offset += step
             }
         }
         guard count > 0 else { return 0 }

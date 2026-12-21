@@ -11,7 +11,8 @@ enum ScrollCapturePhase {
 }
 
 enum ScrollCaptureStatusKind: Equatable {
-    case ready
+    case ready(ScrollStitchDirection)
+    case paused
     case scrolling
     case autoScrolling
     case tooFast
@@ -21,8 +22,15 @@ enum ScrollCaptureStatusKind: Equatable {
 
     func localizedText(language: AppLanguage) -> String {
         switch self {
-        case .ready:
-            L10n.text("向下滚动页面", "Scroll down to capture", language: language)
+        case let .ready(dir):
+            switch dir {
+            case .vertical:
+                L10n.text("向下滚动页面", "Scroll down to capture", language: language)
+            case .horizontal:
+                L10n.text("向左滑动页面", "Scroll horizontally to capture", language: language)
+            }
+        case .paused:
+            L10n.text("已暂停捕获", "Capture paused", language: language)
         case .scrolling:
             L10n.text("正在拼接…", "Stitching…", language: language)
         case .autoScrolling:
@@ -30,13 +38,18 @@ enum ScrollCaptureStatusKind: Equatable {
         case .tooFast:
             L10n.text("滚动过快，请稍慢一点", "Too fast — scroll slower", language: language)
         case .reachedBottom:
-            L10n.text("已到底部", "Reached bottom", language: language)
+            L10n.text("已滚动到底", "Reached end", language: language)
         case .reachedMaxHeight:
-            L10n.text("已达最大高度，点击完成", "Max height reached", language: language)
+            L10n.text("已达最大尺寸，点击完成", "Max size reached", language: language)
         case .accessibilityNeeded:
             L10n.text("需辅助功能权限，可继续手动滚动", "Accessibility needed · Manual scroll active", language: language)
         }
     }
+}
+
+enum LongImageStudioInitialTab: Equatable, Sendable {
+    case edit
+    case split
 }
 
 @MainActor
@@ -48,19 +61,25 @@ final class ScrollCaptureViewModel: ObservableObject {
     let defaultSaveMode: ExportSaveMode
 
     @Published var phase: ScrollCapturePhase = .capturing
+    @Published var direction: ScrollStitchDirection = .vertical
+    @Published var autoScrollIntervalMs: Int = 200
+    @Published var isCaptureEnabled: Bool = true
     @Published var isAutoScrolling: Bool = false
-    @Published var statusKind: ScrollCaptureStatusKind = .ready
+    @Published var statusKind: ScrollCaptureStatusKind = .ready(.vertical)
     @Published var totalWidthPx: Int = 0
     @Published var totalHeightPx: Int = 0
     @Published var frameCount: Int = 0
     @Published var previewImage: NSImage?
     @Published var previewVersion: Int = 0
 
+    static let supportedIntervalsMs: [Int] = [120, 200, 300, 500]
+
     var onCompletedAsset: ((CapturedImageAsset) -> Void)?
+    var onOpenStudioWithAsset: ((CapturedImageAsset, LongImageStudioInitialTab) -> Void)?
     var onError: ((String) -> Void)?
 
     private let capturer: LiveRegionCapturer
-    private let stitcher: ScrollStitcher
+    private var stitcher: ScrollStitcher
     private var captureLoopTask: Task<Void, Never>?
     private var autoScrollTask: Task<Void, Never>?
     private var consecutiveUnchangedDuringAuto: Int = 0
@@ -80,9 +99,14 @@ final class ScrollCaptureViewModel: ObservableObject {
         self.defaultSaveDisplayPath = defaultSaveDisplayPath
         self.defaultSaveMode = defaultSaveMode
         self.capturer = LiveRegionCapturer(region: region)
-        let scrollbarPx = max(18, Int((18.0 * max(1.0, region.backingScaleFactor)).rounded()))
-        self.stitcher = ScrollStitcher(
+        self.stitcher = Self.makeStitcher(direction: .vertical, scale: region.backingScaleFactor)
+    }
+
+    private static func makeStitcher(direction: ScrollStitchDirection, scale: CGFloat) -> ScrollStitcher {
+        let scrollbarPx = max(18, Int((18.0 * max(1.0, scale)).rounded()))
+        return ScrollStitcher(
             config: ScrollStitcherConfig(
+                direction: direction,
                 scrollbarExclusionPx: scrollbarPx,
                 maxHeightPx: 24_000
             )
@@ -98,6 +122,36 @@ final class ScrollCaptureViewModel: ObservableObject {
         return "\(totalWidthPx) × \(totalHeightPx) px"
     }
 
+    func setDirection(_ newDirection: ScrollStitchDirection) {
+        guard case .capturing = phase, direction != newDirection else { return }
+        stopAutoScroll(updateStatus: false)
+        direction = newDirection
+        stitcher = Self.makeStitcher(direction: newDirection, scale: region.backingScaleFactor)
+        totalWidthPx = 0
+        totalHeightPx = 0
+        frameCount = 0
+        previewImage = nil
+        statusKind = isCaptureEnabled ? .ready(newDirection) : .paused
+    }
+
+    func setCaptureEnabled(_ enabled: Bool) {
+        guard case .capturing = phase else { return }
+        isCaptureEnabled = enabled
+        if !enabled {
+            stopAutoScroll(updateStatus: false)
+            statusKind = .paused
+        } else {
+            statusKind = .ready(direction)
+        }
+    }
+
+    func setAutoScrollInterval(ms: Int) {
+        autoScrollIntervalMs = ms
+        if isAutoScrolling {
+            startAutoScroll()
+        }
+    }
+
     func start() {
         guard captureLoopTask == nil else { return }
         isStopped = false
@@ -111,16 +165,20 @@ final class ScrollCaptureViewModel: ObservableObject {
             }
 
             while !Task.isCancelled && !self.isStopped {
-                do {
-                    let cgFrame = try await self.capturer.captureFrame()
-                    if Task.isCancelled || self.isStopped { break }
-                    await self.processCapturedFrame(cgFrame)
-                } catch {
-                    if !Task.isCancelled && !self.isStopped {
-                        AppLogger.capture.warning("Scroll capture frame skipped: \(error.localizedDescription, privacy: .public)")
+                if self.isCaptureEnabled {
+                    do {
+                        let cgFrame = try await self.capturer.captureFrame()
+                        if Task.isCancelled || self.isStopped { break }
+                        if self.isCaptureEnabled {
+                            await self.processCapturedFrame(cgFrame)
+                        }
+                    } catch {
+                        if !Task.isCancelled && !self.isStopped {
+                            AppLogger.capture.warning("Scroll capture frame skipped: \(error.localizedDescription, privacy: .public)")
+                        }
                     }
                 }
-                try? await Task.sleep(nanoseconds: 120_000_000) // ~8.3 FPS steady cadence
+                try? await Task.sleep(nanoseconds: 120_000_000)
             }
         }
     }
@@ -140,6 +198,9 @@ final class ScrollCaptureViewModel: ObservableObject {
         if isAutoScrolling {
             stopAutoScroll(updateStatus: true)
             return
+        }
+        if !isCaptureEnabled {
+            isCaptureEnabled = true
         }
         guard AXIsProcessTrusted() else {
             statusKind = .accessibilityNeeded
@@ -161,10 +222,10 @@ final class ScrollCaptureViewModel: ObservableObject {
         totalHeightPx = 0
         frameCount = 0
         previewImage = nil
-        statusKind = .ready
+        statusKind = isCaptureEnabled ? .ready(direction) : .paused
     }
 
-    func finishCapture() {
+    func finishCapture(openStudioTab: LongImageStudioInitialTab? = nil) {
         guard case .capturing = phase else { return }
         stopAllLoops()
 
@@ -197,7 +258,12 @@ final class ScrollCaptureViewModel: ObservableObject {
             self.totalWidthPx = cgImage.width
             self.totalHeightPx = cgImage.height
             self.phase = .completed(asset)
-            self.onCompletedAsset?(asset)
+
+            if let tab = openStudioTab {
+                self.onOpenStudioWithAsset?(asset, tab)
+            } else {
+                self.onCompletedAsset?(asset)
+            }
         }
     }
 
@@ -231,7 +297,7 @@ final class ScrollCaptureViewModel: ObservableObject {
                 previewVersion += 1
             }
             if !isAutoScrolling && statusKind != .accessibilityNeeded {
-                statusKind = .ready
+                statusKind = .ready(direction)
             }
 
         case .appended:
@@ -279,7 +345,7 @@ final class ScrollCaptureViewModel: ObservableObject {
         tooFastResetTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             guard let self, !Task.isCancelled, self.statusKind == .tooFast else { return }
-            self.statusKind = self.isAutoScrolling ? .autoScrolling : .ready
+            self.statusKind = self.isAutoScrolling ? .autoScrolling : .ready(self.direction)
         }
     }
 
@@ -289,14 +355,12 @@ final class ScrollCaptureViewModel: ObservableObject {
         consecutiveUnchangedDuringAuto = 0
         statusKind = .autoScrolling
 
-        // Compute Quartz global screen center of the selection rect so wheel events target the underlying scroll view
         let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
             ?? NSScreen.main?.frame.height
             ?? 900
         let quartzRect = CoordinateMapper.appKitToQuartz(region.appKitRect, primaryScreenHeight: primaryHeight)
         let targetPoint = CGPoint(x: quartzRect.midX, y: quartzRect.midY)
 
-        // Move pointer once inside the selection center so macOS routes scroll wheel events to the target window
         if let moveEvent = CGEvent(
             mouseEventSource: nil,
             mouseType: .mouseMoved,
@@ -306,22 +370,41 @@ final class ScrollCaptureViewModel: ObservableObject {
             moveEvent.post(tap: .cghidEventTap)
         }
 
-        let stepPx = max(48, min(140, Int32(region.appKitRect.height * 0.22)))
+        let currentDirection = direction
+        let stepPx: Int32 = currentDirection == .vertical
+            ? max(48, min(140, Int32(region.appKitRect.height * 0.22)))
+            : max(48, min(160, Int32(region.appKitRect.width * 0.22)))
+        let intervalNs = UInt64(max(80, autoScrollIntervalMs)) * 1_000_000
+
         autoScrollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self, self.isAutoScrolling, !self.isStopped else { break }
-                if let wheelEvent = CGEvent(
-                    scrollWheelEvent2Source: nil,
-                    units: .pixel,
-                    wheelCount: 1,
-                    wheel1: -stepPx,
-                    wheel2: 0,
-                    wheel3: 0
-                ) {
+                let wheelEvent: CGEvent?
+                switch currentDirection {
+                case .vertical:
+                    wheelEvent = CGEvent(
+                        scrollWheelEvent2Source: nil,
+                        units: .pixel,
+                        wheelCount: 1,
+                        wheel1: -stepPx,
+                        wheel2: 0,
+                        wheel3: 0
+                    )
+                case .horizontal:
+                    wheelEvent = CGEvent(
+                        scrollWheelEvent2Source: nil,
+                        units: .pixel,
+                        wheelCount: 2,
+                        wheel1: 0,
+                        wheel2: -stepPx,
+                        wheel3: 0
+                    )
+                }
+                if let wheelEvent {
                     wheelEvent.location = targetPoint
                     wheelEvent.post(tap: .cghidEventTap)
                 }
-                try? await Task.sleep(nanoseconds: 150_000_000)
+                try? await Task.sleep(nanoseconds: intervalNs)
             }
         }
     }
@@ -332,7 +415,7 @@ final class ScrollCaptureViewModel: ObservableObject {
         autoScrollTask?.cancel()
         autoScrollTask = nil
         if updateStatus, statusKind == .autoScrolling {
-            statusKind = .ready
+            statusKind = isCaptureEnabled ? .ready(direction) : .paused
         }
     }
 }

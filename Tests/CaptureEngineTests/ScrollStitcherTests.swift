@@ -275,4 +275,39 @@ struct ScrollStitcherTests {
         #expect(stitcher.totalHeightPx == 280)
         #expect(stitcher.hasReachedMaxHeight == true)
     }
+
+    @Test("Stitches horizontally scrolled frames accurately with exact pixel deltaX")
+    func horizontalScrollStitching() {
+        let widePage = makeRichPage(width: 600, height: 220)
+        let stitcher = ScrollStitcher(
+            config: ScrollStitcherConfig(direction: .horizontal, scrollbarExclusionPx: 18)
+        )
+
+        let f0 = widePage.cropping(to: CGRect(x: 0, y: 0, width: 200, height: 220))!
+        let f1 = widePage.cropping(to: CGRect(x: 64, y: 0, width: 200, height: 220))!
+        let f2 = widePage.cropping(to: CGRect(x: 140, y: 0, width: 200, height: 220))!
+
+        #expect(stitcher.append(frame: f0) == .initialized(totalHeightPx: 200))
+
+        if case let .appended(dx, totalW, _, _, _) = stitcher.append(frame: f1) {
+            #expect(dx == 64)
+            #expect(totalW == 264)
+            #expect(stitcher.totalWidthPx == 264)
+            #expect(stitcher.totalHeightPx == 220)
+        } else {
+            Issue.record("Expected horizontal frame 1 to append cleanly")
+        }
+
+        if case let .appended(dx, totalW, _, _, _) = stitcher.append(frame: f2) {
+            #expect(dx == 76)
+            #expect(totalW == 340)
+            #expect(stitcher.totalWidthPx == 340)
+        } else {
+            Issue.record("Expected horizontal frame 2 to append cleanly")
+        }
+
+        let stitched = stitcher.renderStitchedImage()
+        #expect(stitched?.width == 340)
+        #expect(stitched?.height == 220)
+    }
 }

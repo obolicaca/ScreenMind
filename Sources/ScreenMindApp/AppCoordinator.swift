@@ -33,6 +33,7 @@ final class AppCoordinator: ObservableObject {
     let selectionOverlayController: SelectionOverlayController
     let scrollCaptureController: ScrollCaptureController
     private var scrollLightboxControllerStorage: ImagePreviewLightboxController?
+    private var longImageStudioControllerStorage: LongImageStudioWindowController?
     let pinWindowManager: PinWindowManager
 
     // Sub-PRD 03, 04 & 05 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
@@ -171,6 +172,7 @@ final class AppCoordinator: ObservableObject {
         selectionOverlayController.dismiss()
         scrollCaptureController.dismiss()
         scrollLightboxControllerStorage?.close()
+        longImageStudioControllerStorage?.close()
         pinWindowManager.closeAllPins()
         splitWindowControllerStorage?.closeWindow()
         activeWindowAIControllerStorage?.close()
@@ -242,6 +244,7 @@ final class AppCoordinator: ObservableObject {
         superClipboardControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         activeWindowAIControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         recordingStudioControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
+        longImageStudioControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         pinWindowManager.applyTheme(theme: resolvedTheme, palette: resolvedPalette, language: settingsStore.settings.language)
         if let moduleStubPanel {
             ThemeWindowStyler.apply(theme: resolvedTheme, palette: resolvedPalette, to: moduleStubPanel, customTitlebar: false)
@@ -583,11 +586,49 @@ final class AppCoordinator: ObservableObject {
                 case let .askAI(asset):
                     self.routeAssetToAI(asset)
 
+                case let .openStudio(asset, initialTab):
+                    self.openLongImageStudio(asset: asset, initialTab: initialTab)
+
                 case .cancelled:
                     break
                 }
             }
         )
+    }
+
+    func openLongImageStudio(asset: CapturedImageAsset, initialTab: LongImageStudioInitialTab) {
+        let controller = longImageStudioControllerStorage ?? {
+            let ctrl = LongImageStudioWindowController(settingsStore: settingsStore)
+            ctrl.onRequestCopy = { [weak self] edited in
+                guard let self else { return }
+                self.copyAssetToPasteboardAndIngest(edited)
+                let lang = self.settingsStore.settings.language
+                let msg = L10n.text("已复制图像到剪贴板", "Copied image to clipboard", language: lang)
+                ToastHUD.shared.show(msg, systemImage: "doc.on.doc", palette: self.settingsStore.settings.resolvedPalette)
+            }
+            ctrl.onRequestSave = { [weak self] edited, mode, format in
+                self?.saveAssetToDisk(edited, overrideMode: mode, format: format, associatedPin: nil)
+            }
+            ctrl.onRequestPin = { [weak self] edited in
+                guard let self else { return }
+                self.pinWindowManager.pin(asset: edited)
+                let lang = self.settingsStore.settings.language
+                ToastHUD.shared.show(
+                    L10n.text("已贴图置顶到桌面", "Pinned to desktop", language: lang),
+                    systemImage: "pin.fill",
+                    palette: self.settingsStore.settings.resolvedPalette
+                )
+            }
+            ctrl.onRequestOCR = { [weak self] edited in
+                self?.routeAssetToOCR(edited)
+            }
+            ctrl.onRequestAI = { [weak self] edited in
+                self?.routeAssetToAI(edited)
+            }
+            self.longImageStudioControllerStorage = ctrl
+            return ctrl
+        }()
+        controller.present(asset: asset, initialTab: initialTab)
     }
 
     private func saveAssetToDisk(

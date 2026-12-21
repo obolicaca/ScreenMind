@@ -9,6 +9,7 @@ enum ScrollCaptureResultAction {
     case pin(CapturedImageAsset)
     case ocr(CapturedImageAsset)
     case askAI(CapturedImageAsset)
+    case openStudio(CapturedImageAsset, initialTab: LongImageStudioInitialTab)
     case cancelled
 }
 
@@ -68,6 +69,11 @@ final class ScrollCaptureController {
             DispatchQueue.main.async { [weak self] in
                 self?.repositionHUDForCurrentContent(anchorRect: region.appKitRect)
             }
+        }
+        vm.onOpenStudioWithAsset = { [weak self] asset, tab in
+            guard let self else { return }
+            self.onAutoIngestCompleted?(asset)
+            self.finish(with: .openStudio(asset, initialTab: tab))
         }
         vm.onError = { [weak self] message in
             guard let self else { return }
@@ -209,6 +215,9 @@ final class ScrollCaptureController {
             onOpenLightbox: { [weak self] asset in
                 self?.onOpenLightbox?(asset)
             },
+            onOpenStudio: { [weak self] asset, tab in
+                self?.finish(with: .openStudio(asset, initialTab: tab))
+            },
             onCopy: { [weak self] asset in
                 self?.finish(with: .copy(asset))
             },
@@ -262,10 +271,11 @@ final class ScrollCaptureController {
 
         let screen = screenContaining(rect: anchorRect)
         let visible = screen.visibleFrame
-        let gap: CGFloat = 10
+        let gap: CGFloat = 8
         let margin: CGFloat = 10
 
-        var originX = anchorRect.midX - size.width * 0.5
+        // Right-aligned directly underneath the selection (exact same anchor as Fig 7 AnnotationToolbarView / Fig 4)
+        var originX = anchorRect.maxX - size.width
         originX = max(visible.minX + margin, min(originX, visible.maxX - size.width - margin))
 
         var originY = anchorRect.minY - gap - size.height
