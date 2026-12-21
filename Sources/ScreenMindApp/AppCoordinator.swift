@@ -596,7 +596,11 @@ final class AppCoordinator: ObservableObject {
         )
     }
 
-    func openLongImageStudio(asset: CapturedImageAsset, initialTab: LongImageStudioInitialTab) {
+    func openLongImageStudio(
+        asset: CapturedImageAsset,
+        initialTab: LongImageStudioInitialTab,
+        showRecaptureScrollButton: Bool = true
+    ) {
         let controller = longImageStudioControllerStorage ?? {
             let ctrl = LongImageStudioWindowController(settingsStore: settingsStore)
             ctrl.onRequestCopy = { [weak self] edited in
@@ -634,7 +638,11 @@ final class AppCoordinator: ObservableObject {
             self.longImageStudioControllerStorage = ctrl
             return ctrl
         }()
-        controller.present(asset: asset, initialTab: initialTab)
+        controller.present(
+            asset: asset,
+            initialTab: initialTab,
+            showRecaptureScrollButton: showRecaptureScrollButton
+        )
     }
 
     private func saveAssetToDisk(

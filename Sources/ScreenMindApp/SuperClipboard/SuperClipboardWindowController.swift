@@ -111,7 +111,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
                   let asset = self.coordinator.makeCapturedAsset(from: pngData, sourceTitle: record.sourceAppName) else {
                 return
             }
-            self.imagePreviewController.present(asset: asset, anchorWindow: self.panel)
+            self.coordinator.openLongImageStudio(asset: asset, initialTab: .edit, showRecaptureScrollButton: false)
         }
     }
 

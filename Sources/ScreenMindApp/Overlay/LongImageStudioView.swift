@@ -8,6 +8,7 @@ import SwiftUI
 /// - Tab 2: Image Splitter (Fig 1, Fig 2, Fig 3 — pixel rulers, draggable dashed cut lines, Smart/Equal/Exact/Grid, Overlap, PDF & Batch Save)
 struct LongImageStudioView: View {
     @ObservedObject var viewModel: LongImageStudioViewModel
+    var showRecaptureScrollButton: Bool = true
     let onToggleAlwaysOnTop: (Bool) -> Void
     let onOpenSettings: () -> Void
     let onNewScrollCapture: () -> Void
@@ -75,17 +76,19 @@ struct LongImageStudioView: View {
                     .fill(palette.subtleBorderColor)
                     .frame(width: 1, height: 14)
 
-                Button {
-                    onNewScrollCapture()
-                } label: {
-                    Image(systemName: "arrow.up.and.down.text.horizontal")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(palette.textSecondaryColor)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
+                if showRecaptureScrollButton {
+                    Button {
+                        onNewScrollCapture()
+                    } label: {
+                        Image(systemName: "arrow.up.and.down.text.horizontal")
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .darkTooltip(L10n.text("重新选区滚动截图", "New Scrolling Capture", language: lang), edge: .bottom)
                 }
-                .buttonStyle(.plain)
-                .darkTooltip(L10n.text("重新选区滚动截图", "New Scrolling Capture", language: lang), edge: .bottom)
 
                 Button {
                     onOpenSettings()

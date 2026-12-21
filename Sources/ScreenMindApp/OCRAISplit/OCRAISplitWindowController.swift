@@ -31,7 +31,7 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         }
         viewModel.onRequestPreviewOriginalImage = { [weak self] asset in
             guard let self else { return }
-            self.imagePreviewController.present(asset: asset, anchorWindow: self.window)
+            self.coordinator.openLongImageStudio(asset: asset, initialTab: .edit, showRecaptureScrollButton: false)
         }
     }
 

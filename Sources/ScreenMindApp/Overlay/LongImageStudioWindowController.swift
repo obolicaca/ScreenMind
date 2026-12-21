@@ -30,7 +30,11 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
         super.init()
     }
 
-    func present(asset: CapturedImageAsset, initialTab: LongImageStudioInitialTab) {
+    func present(
+        asset: CapturedImageAsset,
+        initialTab: LongImageStudioInitialTab,
+        showRecaptureScrollButton: Bool = true
+    ) {
         close()
 
         let vm = LongImageStudioViewModel(
@@ -69,6 +73,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
 
         let rootView = LongImageStudioView(
             viewModel: vm,
+            showRecaptureScrollButton: showRecaptureScrollButton,
             onToggleAlwaysOnTop: { [weak win] pinned in
                 win?.level = pinned ? .floating : .normal
             },
