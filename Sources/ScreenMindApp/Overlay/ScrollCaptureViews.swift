@@ -361,19 +361,13 @@ struct ScrollCaptureHUDView: View {
             Button {
                 viewModel.finishCapture()
             } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11.5, weight: .bold))
-                    Text(L10n.text("完成", "Done", language: lang))
-                        .font(.system(size: 11.8, weight: .semibold))
-                        .fixedSize()
-                }
-                .foregroundStyle(palette.accentForegroundColor)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(palette.accentPrimaryColor)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(Rectangle())
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(palette.accentForegroundColor)
+                    .frame(width: 28, height: 28)
+                    .background(palette.accentPrimaryColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .darkTooltip(L10n.text("完成滚动截图 (↵)", "Finish Scrolling Capture (↵)", language: lang), edge: .top)
@@ -515,27 +509,20 @@ struct ScrollCaptureHUDView: View {
                 }
             }
 
-            // Copy primary button
+            // Copy icon-only primary button (matches AnnotationToolbarView style)
             Button {
                 onCopy(asset)
             } label: {
-                HStack(spacing: 4) {
-                    CopySquaresIcon()
-                        .stroke(
-                            palette.accentForegroundColor,
-                            style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
-                        )
-                        .frame(width: 13.5, height: 13.5)
-                    Text(AppCopy.copy(lang))
-                        .font(.system(size: 11.8, weight: .semibold))
-                        .fixedSize()
-                }
-                .foregroundStyle(palette.accentForegroundColor)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(palette.accentPrimaryColor)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(Rectangle())
+                CopySquaresIcon()
+                    .stroke(
+                        palette.accentForegroundColor,
+                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+                    )
+                    .frame(width: 14.5, height: 14.5)
+                    .frame(width: 28, height: 28)
+                    .background(palette.accentPrimaryColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .darkTooltip(L10n.text("复制图像", "Copy Image", language: lang), edge: .top)
