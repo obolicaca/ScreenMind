@@ -1,5 +1,6 @@
 import AIEngine
 import AppKit
+import CaptureEngine
 import AVFoundation
 import Foundation
 import OCREngine
@@ -7,6 +8,18 @@ import ScreenMindCore
 import UniformTypeIdentifiers
 
 extension OCRAISplitViewModel {
+    func applyEditedOriginalImage(_ asset: CapturedImageAsset, rerunOCR: Bool) {
+        self.capturedAsset = asset
+        self.capturedPNGData = asset.pngData()
+        self.showOriginalImageDrawer = true
+        self.ocrErrorBanner = nil
+        if rerunOCR {
+            Task { [weak self] in
+                await self?.runLocalOCRForCurrentImage()
+            }
+        }
+    }
+
     func applyOCRResult(_ result: OCRResult) {
         ocrEngineLabel = result.usedAIEnhancement
             ? L10n.text("VLM 视觉增强", "VLM Vision", language: settings.language)

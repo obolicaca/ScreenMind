@@ -33,7 +33,8 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
     func present(
         asset: CapturedImageAsset,
         initialTab: LongImageStudioInitialTab,
-        showRecaptureScrollButton: Bool = true
+        showRecaptureScrollButton: Bool = true,
+        onConfirmEdit: ((CapturedImageAsset, Bool) -> Void)? = nil
     ) {
         close()
 
@@ -48,6 +49,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
         vm.onRequestOCR = { [weak self] a in self?.onRequestOCR?(a) }
         vm.onRequestAI = { [weak self] a in self?.onRequestAI?(a) }
         vm.onRequestClose = { [weak self] in self?.close() }
+        vm.onConfirmEdit = onConfirmEdit
         self.viewModel = vm
 
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)

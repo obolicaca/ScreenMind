@@ -31,7 +31,14 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         }
         viewModel.onRequestPreviewOriginalImage = { [weak self] asset in
             guard let self else { return }
-            self.coordinator.openLongImageStudio(asset: asset, initialTab: .edit, showRecaptureScrollButton: false)
+            self.coordinator.openLongImageStudio(
+                asset: asset,
+                initialTab: .edit,
+                showRecaptureScrollButton: false,
+                onConfirmEdit: { [weak self] edited, geometryChanged in
+                    self?.viewModel.applyEditedOriginalImage(edited, rerunOCR: geometryChanged)
+                }
+            )
         }
     }
 

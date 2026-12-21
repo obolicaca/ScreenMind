@@ -599,7 +599,8 @@ final class AppCoordinator: ObservableObject {
     func openLongImageStudio(
         asset: CapturedImageAsset,
         initialTab: LongImageStudioInitialTab,
-        showRecaptureScrollButton: Bool = true
+        showRecaptureScrollButton: Bool = true,
+        onConfirmEdit: ((CapturedImageAsset, Bool) -> Void)? = nil
     ) {
         let controller = longImageStudioControllerStorage ?? {
             let ctrl = LongImageStudioWindowController(settingsStore: settingsStore)
@@ -641,7 +642,8 @@ final class AppCoordinator: ObservableObject {
         controller.present(
             asset: asset,
             initialTab: initialTab,
-            showRecaptureScrollButton: showRecaptureScrollButton
+            showRecaptureScrollButton: showRecaptureScrollButton,
+            onConfirmEdit: onConfirmEdit
         )
     }
 

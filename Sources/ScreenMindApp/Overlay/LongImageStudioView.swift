@@ -396,11 +396,16 @@ struct LongImageStudioView: View {
                     },
                     onComplete: {
                         let asset = viewModel.makeExportAsset()
-                        if viewModel.settingsStore.settings.completeActionPinAndCopy {
-                            viewModel.onRequestPin?(asset)
+                        if let onConfirmEdit = viewModel.onConfirmEdit {
+                            onConfirmEdit(asset, viewModel.didTransformImageGeometry)
+                            viewModel.onRequestClose?()
+                        } else {
+                            if viewModel.settingsStore.settings.completeActionPinAndCopy {
+                                viewModel.onRequestPin?(asset)
+                            }
+                            viewModel.onRequestCopy?(asset)
+                            viewModel.onRequestClose?()
                         }
-                        viewModel.onRequestCopy?(asset)
-                        viewModel.onRequestClose?()
                     }
                 )
                 Spacer(minLength: 0)

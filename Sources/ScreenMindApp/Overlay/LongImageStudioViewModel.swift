@@ -48,6 +48,9 @@ final class LongImageStudioViewModel: ObservableObject {
     var onRequestOCR: ((CapturedImageAsset) -> Void)?
     var onRequestAI: ((CapturedImageAsset) -> Void)?
     var onRequestClose: (() -> Void)?
+    var onConfirmEdit: ((CapturedImageAsset, Bool) -> Void)?
+
+    var didTransformImageGeometry: Bool { !imageHistory.isEmpty }
 
     var palette: ThemePalette { settingsStore.settings.resolvedPalette }
     var theme: AppTheme { settingsStore.settings.theme }
