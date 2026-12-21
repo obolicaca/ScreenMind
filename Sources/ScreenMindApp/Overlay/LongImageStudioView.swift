@@ -31,18 +31,41 @@ struct LongImageStudioView: View {
                 imageSplitterBody
             }
         }
-        .background(ThemeWindowBackdrop(theme: theme, palette: palette))
+        .background(
+            ThemeWindowBackdrop(theme: theme, palette: palette)
+                .ignoresSafeArea()
+        )
+        .ignoresSafeArea(.container, edges: .top)
         .preferredColorScheme(theme.swiftUIColorScheme)
         .frame(minWidth: 920, minHeight: 620)
     }
 
-    // MARK: - Unified Titlebar (Matches Fig 1/2/3/5/8 + ScreenMind Split Window)
+    // MARK: - Unified Single-Row Titlebar (Matches OCRAISplitWindow 图2)
 
     private var titleBar: some View {
         ZStack {
-            HStack(spacing: 10) {
-                // Leave space for macOS traffic lights
-                Spacer().frame(width: 66)
+            HStack(spacing: 8) {
+                // Leave space for macOS traffic lights (same single row)
+                Spacer().frame(width: 72)
+
+                Text(
+                    viewModel.activeTab == .edit
+                        ? L10n.text("图像编辑", "Image Editor", language: lang)
+                        : L10n.text("图像分割", "Image Splitter", language: lang)
+                )
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(palette.textPrimaryColor)
+                .lineLimit(1)
+
+                Spacer()
+
+                Text(verbatim: "\(viewModel.workingCGImage.width) × \(viewModel.workingCGImage.height) px")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.textSecondaryColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(palette.controlFillColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 Button {
                     viewModel.isPinnedOnTop.toggle()
@@ -57,16 +80,6 @@ struct LongImageStudioView: View {
                 }
                 .buttonStyle(.plain)
                 .darkTooltip(L10n.text("窗口置顶", "Pin Window on Top", language: lang), edge: .bottom)
-
-                Spacer()
-
-                Text(verbatim: "\(viewModel.workingCGImage.width) × \(viewModel.workingCGImage.height) px")
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(palette.textSecondaryColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(palette.controlFillColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
             .padding(.horizontal, 14)
 
@@ -92,6 +105,7 @@ struct LongImageStudioView: View {
             )
         }
         .frame(height: 44)
+        .background(palette.isGlass ? Color.clear : palette.chromeTintColor)
     }
 
     private func titleTabButton(title: String, icon: String, tab: LongImageStudioInitialTab) -> some View {

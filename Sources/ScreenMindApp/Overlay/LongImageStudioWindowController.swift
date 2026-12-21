@@ -60,7 +60,8 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
         )
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
-        win.isMovableByWindowBackground = false
+        win.isMovableByWindowBackground = true
+        win.toolbarStyle = .unifiedCompact
         win.isReleasedWhenClosed = false
         win.delegate = self
 
