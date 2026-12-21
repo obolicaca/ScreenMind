@@ -417,6 +417,7 @@ struct LongImageStudioView: View {
             return NSImage(cgImage: cg, size: logicalSize)
         }()
 
+        let isPanMode = (viewModel.editorState.activeTool == nil && !viewModel.isCropping)
         return ZStack(alignment: .topLeading) {
             Image(nsImage: renderedImage)
                 .resizable()
@@ -554,7 +555,8 @@ struct LongImageStudioView: View {
                             viewModel.addAnnotation(draft)
                         }
                     }
-                }
+                },
+            including: isPanMode ? .none : .all
         )
     }
 
