@@ -84,6 +84,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         if let id = targetDisplayID, let panel = panels[id], let canvas = canvases[id] {
             panel.makeKeyAndOrderFront(nil)
             panel.makeFirstResponder(canvas)
+            panel.invalidateCursorRects(for: canvas)
             canvas.notifyInitialSelectionIfNeeded()
             canvas.refreshCursorAtCurrentMouse()
             NSCursor.crosshair.set()
@@ -95,6 +96,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
                     panel.makeKeyAndOrderFront(nil)
                     panel.makeFirstResponder(canvas)
                 }
+                panel.invalidateCursorRects(for: canvas)
                 if canvas.phase == .selecting {
                     NSCursor.crosshair.set()
                 }

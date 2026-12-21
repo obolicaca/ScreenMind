@@ -403,6 +403,7 @@ final class AppCoordinator: ObservableObject {
         recordingLaunchTask?.cancel()
         recordingLaunchTask = nil
         recordingSetupController.dismiss()
+        NSCursor.crosshair.set()
 
         captureSessionTask?.cancel()
         captureSessionTask = Task { @MainActor [weak self] in
@@ -424,6 +425,7 @@ final class AppCoordinator: ObservableObject {
                 return
             } catch let error as ScreenMindError {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 if case .permissionDenied(.screenRecording) = error {
                     self.permissions = self.permissionChecker.currentStatus()
                     self.presentScreenRecordingPermissionAlert()
@@ -433,6 +435,7 @@ final class AppCoordinator: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 AppLogger.app.error("Unexpected capture failure: \(error.localizedDescription, privacy: .public)")
                 ToastHUD.shared.show(
                     L10n.text("截屏启动失败：\(error.localizedDescription)", "Capture failed: \(error.localizedDescription)", language: self.settingsStore.settings.language),
@@ -610,6 +613,7 @@ final class AppCoordinator: ObservableObject {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 AppLogger.ocr.error("OCR recognition failed: \(error.localizedDescription, privacy: .public)")
                 self.splitWindowController.present(
                     asset: asset,
@@ -705,6 +709,7 @@ final class AppCoordinator: ObservableObject {
                 return
             } catch let error as ScreenMindError {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 if case .permissionDenied(.screenRecording) = error {
                     self.permissions = self.permissionChecker.currentStatus()
                     self.presentScreenRecordingPermissionAlert()
@@ -714,6 +719,7 @@ final class AppCoordinator: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 AppLogger.ai.error("Active window capture failed: \(error.localizedDescription, privacy: .public)")
                 ToastHUD.shared.show(
                     L10n.text("抓取活动窗口失败：\(error.localizedDescription)", "Active window capture failed: \(error.localizedDescription)", language: lang),

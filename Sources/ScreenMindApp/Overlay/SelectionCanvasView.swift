@@ -110,12 +110,34 @@ final class SelectionCanvasView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+            options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
         addTrackingArea(area)
         trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if case .colorPickerOnly = mode {
+            addCursorRect(bounds, cursor: .crosshair)
+        } else if phase == .selecting {
+            addCursorRect(bounds, cursor: .crosshair)
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if case .colorPickerOnly = mode {
+            NSCursor.crosshair.set()
+            return
+        }
+        if phase == .selecting {
+            NSCursor.crosshair.set()
+            return
+        }
+        let local = convert(event.locationInWindow, from: nil)
+        updateCursorForSelectedPhase(at: local)
     }
 
     // MARK: - Coordination API
@@ -149,9 +171,11 @@ final class SelectionCanvasView: NSView {
         currentMousePoint = flippedLocal
 
         if case .colorPickerOnly = mode {
+            NSCursor.crosshair.set()
             updateMagnifier(at: flippedLocal)
             needsDisplay = true
         } else if phase == .selecting {
+            NSCursor.crosshair.set()
             hoveredWindow = WindowHitDetector.hitTest(
                 globalPoint: globalMouse,
                 windowsFrontToBack: snapshot.windows,
