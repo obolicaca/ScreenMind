@@ -62,7 +62,6 @@ final class ScrollCaptureViewModel: ObservableObject {
 
     @Published var phase: ScrollCapturePhase = .capturing
     @Published var direction: ScrollStitchDirection = .vertical
-    @Published var autoScrollIntervalMs: Int = 200
     @Published var isCaptureEnabled: Bool = true
     @Published var isAutoScrolling: Bool = false
     @Published var statusKind: ScrollCaptureStatusKind = .ready(.vertical)
@@ -71,8 +70,6 @@ final class ScrollCaptureViewModel: ObservableObject {
     @Published var frameCount: Int = 0
     @Published var previewImage: NSImage?
     @Published var previewVersion: Int = 0
-
-    static let supportedIntervalsMs: [Int] = [120, 200, 300, 500]
 
     var onCompletedAsset: ((CapturedImageAsset) -> Void)?
     var onOpenStudioWithAsset: ((CapturedImageAsset, LongImageStudioInitialTab) -> Void)?
@@ -83,6 +80,8 @@ final class ScrollCaptureViewModel: ObservableObject {
     private var captureLoopTask: Task<Void, Never>?
     private var autoScrollTask: Task<Void, Never>?
     private var consecutiveUnchangedDuringAuto: Int = 0
+    private var consecutiveLowConfidence: Int = 0
+    private var lastPreviewRenderTime: CFAbsoluteTime = 0
     private var tooFastResetTask: Task<Void, Never>?
     private var isStopped: Bool = false
 
@@ -145,13 +144,6 @@ final class ScrollCaptureViewModel: ObservableObject {
         }
     }
 
-    func setAutoScrollInterval(ms: Int) {
-        autoScrollIntervalMs = ms
-        if isAutoScrolling {
-            startAutoScroll()
-        }
-    }
-
     func start() {
         guard captureLoopTask == nil else { return }
         isStopped = false
@@ -178,7 +170,8 @@ final class ScrollCaptureViewModel: ObservableObject {
                         }
                     }
                 }
-                try? await Task.sleep(nanoseconds: 120_000_000)
+                // High-frequency ~30 FPS cadence so fast trackpad/wheel scrolls maintain strong overlap without dropping frames
+                try? await Task.sleep(nanoseconds: 33_000_000)
             }
         }
     }
@@ -271,28 +264,42 @@ final class ScrollCaptureViewModel: ObservableObject {
 
     private func processCapturedFrame(_ frame: CGImage) async {
         let stitcherRef = stitcher
-        let result: (ScrollStitchOutcome, Int, Int, Int, CGImage?) = await Task.detached(priority: .userInitiated) {
-            let outcome = stitcherRef.append(frame: frame)
+        let now = CFAbsoluteTimeGetCurrent()
+        let allowPreviewRefresh = (now - lastPreviewRenderTime) >= 0.11
+        let lowConfCount = consecutiveLowConfidence
+
+        let result: (ScrollStitchOutcome, Int, Int, Int, CGImage?, Bool) = await Task.detached(priority: .userInitiated) {
+            var outcome = stitcherRef.append(frame: frame)
+            var didForceRecover = false
+            // Never permanently stall if user jumped past a full viewport (e.g. PageDown / scrollbar drag)
+            if case .lowConfidence = outcome, lowConfCount >= 6 {
+                outcome = stitcherRef.forceAppendAndReanchor(frame: frame)
+                didForceRecover = true
+            }
             let shouldRefreshPreview: Bool
             switch outcome {
-            case .initialized, .appended, .reachedMaxHeight:
+            case .initialized, .reachedMaxHeight:
                 shouldRefreshPreview = true
+            case .appended:
+                shouldRefreshPreview = allowPreviewRefresh || didForceRecover
             case .unchanged, .lowConfidence, .dimensionMismatch:
                 shouldRefreshPreview = false
             }
             let preview = shouldRefreshPreview ? stitcherRef.renderPreviewImage(maxWidthPx: 260) : nil
-            return (outcome, stitcherRef.totalWidthPx, stitcherRef.totalHeightPx, stitcherRef.frameCount, preview)
+            return (outcome, stitcherRef.totalWidthPx, stitcherRef.totalHeightPx, stitcherRef.frameCount, preview, didForceRecover)
         }.value
 
         guard !isStopped, case .capturing = phase else { return }
 
-        let (outcome, w, h, count, previewCG) = result
+        let (outcome, w, h, count, previewCG, _) = result
         switch outcome {
         case .initialized:
+            consecutiveLowConfidence = 0
             totalWidthPx = w
             totalHeightPx = h
             frameCount = count
             if let previewCG {
+                lastPreviewRenderTime = CFAbsoluteTimeGetCurrent()
                 previewImage = NSImage(cgImage: previewCG, size: NSSize(width: previewCG.width, height: previewCG.height))
                 previewVersion += 1
             }
@@ -302,10 +309,12 @@ final class ScrollCaptureViewModel: ObservableObject {
 
         case .appended:
             consecutiveUnchangedDuringAuto = 0
+            consecutiveLowConfidence = 0
             totalWidthPx = w
             totalHeightPx = h
             frameCount = count
             if let previewCG {
+                lastPreviewRenderTime = CFAbsoluteTimeGetCurrent()
                 previewImage = NSImage(cgImage: previewCG, size: NSSize(width: previewCG.width, height: previewCG.height))
                 previewVersion += 1
             }
@@ -314,21 +323,26 @@ final class ScrollCaptureViewModel: ObservableObject {
         case .unchanged:
             if isAutoScrolling {
                 consecutiveUnchangedDuringAuto += 1
-                if consecutiveUnchangedDuringAuto >= 8 {
+                if consecutiveUnchangedDuringAuto >= 22 {
                     stopAutoScroll(updateStatus: false)
                     statusKind = .reachedBottom
                 }
             }
 
         case .lowConfidence:
-            showTooFastHint()
+            consecutiveLowConfidence += 1
+            if consecutiveLowConfidence >= 3 {
+                showTooFastHint()
+            }
 
         case .reachedMaxHeight:
+            consecutiveLowConfidence = 0
             stopAutoScroll(updateStatus: false)
             totalWidthPx = w
             totalHeightPx = h
             frameCount = count
             if let previewCG {
+                lastPreviewRenderTime = CFAbsoluteTimeGetCurrent()
                 previewImage = NSImage(cgImage: previewCG, size: NSSize(width: previewCG.width, height: previewCG.height))
                 previewVersion += 1
             }
@@ -372,9 +386,9 @@ final class ScrollCaptureViewModel: ObservableObject {
 
         let currentDirection = direction
         let stepPx: Int32 = currentDirection == .vertical
-            ? max(48, min(140, Int32(region.appKitRect.height * 0.22)))
-            : max(48, min(160, Int32(region.appKitRect.width * 0.22)))
-        let intervalNs = UInt64(max(80, autoScrollIntervalMs)) * 1_000_000
+            ? max(42, min(110, Int32(region.appKitRect.height * 0.16)))
+            : max(42, min(120, Int32(region.appKitRect.width * 0.16)))
+        let intervalNs: UInt64 = 95_000_000 // smooth adaptive cadence (~10.5 steps/s) without manual delay tuning
 
         autoScrollTask = Task { [weak self] in
             while !Task.isCancelled {

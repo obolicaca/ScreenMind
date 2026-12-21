@@ -310,4 +310,38 @@ struct ScrollStitcherTests {
         #expect(stitched?.width == 340)
         #expect(stitched?.height == 220)
     }
+
+    @Test("Stitches split-pane page cleanly even when a 30% stationary sidebar stays fixed inside selection")
+    func splitPaneStationarySidebarImmunity() {
+        let mainPage = makeRichPage(width: 240, height: 500)
+        let sidebar = makeRichPage(width: 100, height: 220, seedOffset: 777)
+
+        func composeSplitFrame(scrollY: Int) -> CGImage {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let ctx = CGContext(
+                data: nil,
+                width: 340,
+                height: 220,
+                bitsPerComponent: 8,
+                bytesPerRow: 340 * 4,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            )!
+            let mainSlice = cropViewport(from: mainPage, y: scrollY, height: 220)
+            ctx.draw(mainSlice, in: CGRect(x: 0, y: 0, width: 240, height: 220))
+            ctx.draw(sidebar, in: CGRect(x: 240, y: 0, width: 100, height: 220))
+            return ctx.makeImage()!
+        }
+
+        let stitcher = ScrollStitcher(config: ScrollStitcherConfig(scrollbarExclusionPx: 16))
+        #expect(stitcher.append(frame: composeSplitFrame(scrollY: 0)) == .initialized(totalHeightPx: 220))
+
+        if case let .appended(dy, totalH, _, _, _) = stitcher.append(frame: composeSplitFrame(scrollY: 70)) {
+            #expect(dy == 70)
+            #expect(totalH == 290)
+        } else {
+            Issue.record("Expected split-pane frame with stationary 30% sidebar to align cleanly without false lowConfidence")
+        }
+    }
 }

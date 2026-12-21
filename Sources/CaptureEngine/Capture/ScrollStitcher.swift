@@ -35,7 +35,7 @@ public struct ScrollStitcherConfig: Sendable, Equatable {
         maxHeightPx: Int = 24_000,
         minShiftPx: Int = 4,
         maxShiftFraction: Double = 0.85,
-        maxAcceptedMAD: Double = 7.5,
+        maxAcceptedMAD: Double = 8.0,
         stickyRowMADThreshold: Double = 2.6,
         maxStickyFraction: Double = 0.36
     ) {
@@ -272,6 +272,42 @@ public final class ScrollStitcher: @unchecked Sendable {
             stickyTop: stickyLead,
             stickyBottom: stickyTrail,
             confidence: confidence
+        )
+    }
+
+    /// Appends the current frame directly and re-anchors matching when the user intentionally jumped
+    /// past a full viewport (e.g. PageDown or fast scrollbar drag) so capture never permanently stalls.
+    public func forceAppendAndReanchor(frame: CGImage) -> ScrollStitchOutcome {
+        guard frame.width == frameWidth, frame.height == frameHeight else {
+            return .dimensionMismatch
+        }
+        guard let curr = analyze(frame: frame) else {
+            return .dimensionMismatch
+        }
+        let framePrimary = config.direction == .vertical ? frame.height : frame.width
+        let remainingBudget = max(0, config.maxHeightPx - totalPrimaryExtentPx)
+        guard remainingBudget >= config.minShiftPx else {
+            return .reachedMaxHeight(totalHeightPx: totalPrimaryExtentPx)
+        }
+        let appendExtent = min(framePrimary, remainingBudget)
+        let sliceRect: CGRect = config.direction == .vertical
+            ? CGRect(x: 0, y: frame.height - appendExtent, width: frame.width, height: appendExtent)
+            : CGRect(x: frame.width - appendExtent, y: 0, width: appendExtent, height: frame.height)
+        guard let sliceImg = frame.cropping(to: sliceRect) else {
+            return .lowConfidence(bestMAD: 255.0)
+        }
+        slices.append(SliceEntry(image: sliceImg, extent: appendExtent))
+        bodyExtentPx += appendExtent
+        lastAnalysis = curr
+        if totalPrimaryExtentPx >= config.maxHeightPx {
+            return .reachedMaxHeight(totalHeightPx: totalPrimaryExtentPx)
+        }
+        return .appended(
+            deltaY: appendExtent,
+            totalHeightPx: totalPrimaryExtentPx,
+            stickyTop: 0,
+            stickyBottom: activeStickyTrailing,
+            confidence: 0.5
         )
     }
 
@@ -607,6 +643,10 @@ public final class ScrollStitcher: @unchecked Sendable {
         var coarseMADs: [Double] = []
         coarseMADs.reserveCapacity((maxShift - minShift) / coarseStep + 2)
 
+        // Identify moving cross-axis columns so stationary sidebars (e.g. IDE/chat/Notion side panels)
+        // never pollute overlap alignment MAD when the main pane scrolls.
+        let movingCoarseCols = computeMovingCoarseColumns(prev: prev, curr: curr, bodyStart: bodyStart, bodyEnd: bodyEnd)
+
         var delta = minShift
         while delta <= maxShift {
             let mad = coarseOverlapMAD(
@@ -614,7 +654,8 @@ public final class ScrollStitcher: @unchecked Sendable {
                 curr: curr,
                 bodyStart: bodyStart,
                 bodyEnd: bodyEnd,
-                delta: delta
+                delta: delta,
+                movingCols: movingCoarseCols
             )
             coarseMADs.append(mad)
             insertTopCandidate(&topCandidates, dy: delta, mad: mad, limit: 6)
@@ -638,7 +679,8 @@ public final class ScrollStitcher: @unchecked Sendable {
                     curr: curr,
                     bodyStart: bodyStart,
                     bodyEnd: bodyEnd,
-                    delta: candidateDelta
+                    delta: candidateDelta,
+                    movingCoarseCols: movingCoarseCols
                 )
                 if mad < bestMAD {
                     bestMAD = mad
@@ -653,6 +695,56 @@ public final class ScrollStitcher: @unchecked Sendable {
             overlapLength: bodyLen - bestDelta
         )
         return ShiftMatch(dy: bestDelta, mad: bestMAD, medianCoarseMAD: medianCoarseMAD, overlapVariance: variance)
+    }
+
+    /// Returns a boolean mask of coarse cross-axis columns that actually changed between `prev` and `curr`.
+    /// If at least 25% of columns are moving and at least 10% are stationary (e.g. a fixed sidebar),
+    /// matching focuses exclusively on the moving columns. Otherwise returns `nil` (use all columns).
+    private func computeMovingCoarseColumns(
+        prev: FrameAnalysis,
+        curr: FrameAnalysis,
+        bodyStart: Int,
+        bodyEnd: Int
+    ) -> [Bool]? {
+        let cc = prev.coarseCross
+        let bodyLen = bodyEnd - bodyStart
+        guard cc >= 12, bodyLen >= 16 else { return nil }
+
+        let sampleCount = min(32, bodyLen)
+        let step = max(1, bodyLen / sampleCount)
+        var colDiff = [Int](repeating: 0, count: cc)
+        var rowsSampled = 0
+
+        prev.coarseLuma.withUnsafeBufferPointer { pBuf in
+            curr.coarseLuma.withUnsafeBufferPointer { cBuf in
+                var p = bodyStart
+                while p < bodyEnd {
+                    let base = p * cc
+                    for c in 0..<cc {
+                        colDiff[c] += abs(Int(pBuf[base + c]) - Int(cBuf[base + c]))
+                    }
+                    rowsSampled += 1
+                    p += step
+                }
+            }
+        }
+        guard rowsSampled > 0 else { return nil }
+
+        var movingMask = [Bool](repeating: false, count: cc)
+        var movingCount = 0
+        for c in 0..<cc {
+            let mad = Double(colDiff[c]) / Double(rowsSampled)
+            if mad >= 2.0 {
+                movingMask[c] = true
+                movingCount += 1
+            }
+        }
+        let movingRatio = Double(movingCount) / Double(cc)
+        // Only apply column mask when there is a meaningful mix of stationary sidebar + moving content
+        if movingRatio >= 0.25 && movingRatio <= 0.90 {
+            return movingMask
+        }
+        return nil
     }
 
     private func insertTopCandidate(
@@ -675,7 +767,8 @@ public final class ScrollStitcher: @unchecked Sendable {
         curr: FrameAnalysis,
         bodyStart: Int,
         bodyEnd: Int,
-        delta: Int
+        delta: Int,
+        movingCols: [Bool]?
     ) -> Double {
         let overlapLen = (bodyEnd - bodyStart) - delta
         guard overlapLen > 0 else { return 255.0 }
@@ -692,10 +785,17 @@ public final class ScrollStitcher: @unchecked Sendable {
                 while offset < overlapLen {
                     let pBase = (bodyStart + delta + offset) * cc
                     let cBase = (bodyStart + offset) * cc
-                    for c in 0..<cc {
-                        totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
+                    if let mask = movingCols {
+                        for c in 0..<cc where mask[c] {
+                            totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
+                            totalSamples += 1
+                        }
+                    } else {
+                        for c in 0..<cc {
+                            totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
+                        }
+                        totalSamples += Int64(cc)
                     }
-                    totalSamples += Int64(cc)
                     offset += step
                 }
             }
@@ -708,7 +808,8 @@ public final class ScrollStitcher: @unchecked Sendable {
         curr: FrameAnalysis,
         bodyStart: Int,
         bodyEnd: Int,
-        delta: Int
+        delta: Int,
+        movingCoarseCols: [Bool]?
     ) -> Double {
         let overlapLen = (bodyEnd - bodyStart) - delta
         guard overlapLen > 0 else { return 255.0 }
@@ -727,10 +828,22 @@ public final class ScrollStitcher: @unchecked Sendable {
                     let pBase = (bodyStart + delta + offset) * ac
                     let cBase = (bodyStart + offset) * ac
                     var c = 0
-                    while c < ac {
-                        totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
-                        totalSamples += 1
-                        c += crossStep
+                    if let mask = movingCoarseCols {
+                        let maskCount = mask.count
+                        while c < ac {
+                            let coarseIdx = min(maskCount - 1, c >> 2)
+                            if mask[coarseIdx] {
+                                totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
+                                totalSamples += 1
+                            }
+                            c += crossStep
+                        }
+                    } else {
+                        while c < ac {
+                            totalDiff += Int64(abs(Int(pBuf[pBase + c]) - Int(cBuf[cBase + c])))
+                            totalSamples += 1
+                            c += crossStep
+                        }
                     }
                     offset += step
                 }

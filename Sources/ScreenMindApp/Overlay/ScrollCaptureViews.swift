@@ -73,7 +73,7 @@ struct ScrollCaptureSidePreviewView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Circle()
                         .fill(statusDotColor)
@@ -82,17 +82,22 @@ struct ScrollCaptureSidePreviewView: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)
                         .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text(verbatim: viewModel.dimensionText)
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.textSecondaryColor)
-                        .lineLimit(1)
+                    Spacer(minLength: 2)
                 }
 
-                Text(viewModel.statusKind.localizedText(language: lang))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(statusTextColor)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(viewModel.statusKind.localizedText(language: lang))
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(statusTextColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Text(verbatim: viewModel.dimensionText)
+                        .font(.system(size: 9.8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.textSecondaryColor)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -203,7 +208,6 @@ struct ScrollCaptureHUDView: View {
     let onAskAI: (CapturedImageAsset) -> Void
     let onCancel: () -> Void
 
-    @State private var showIntervalPopover = false
     @State private var showSavePopover = false
     @State private var isPreviewThumbHovered = false
 
@@ -263,85 +267,27 @@ struct ScrollCaptureHUDView: View {
                 edge: .top
             )
 
-            // 2. Auto-scroll interval pill (e.g. 200ms)
-            Button {
-                showIntervalPopover.toggle()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "timer")
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundStyle(palette.textSecondaryColor)
-                    Text(verbatim: "\(viewModel.autoScrollIntervalMs)ms")
-                        .font(.system(size: 11.2, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.textPrimaryColor)
-                        .fixedSize()
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 26)
-                .background(palette.controlFillColor)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(showIntervalPopover ? palette.accentPrimaryColor : palette.cardBorderColor, lineWidth: 1)
-                )
-                .contentShape(Rectangle())
+            // 2. Capture active / pause icon-only button (clean icon, no text clutter)
+            ToolbarHoverIconTile(
+                width: 28,
+                height: 28,
+                cornerRadius: 7,
+                isActive: viewModel.isCaptureEnabled,
+                isDisabled: false,
+                activeFill: palette.accentPrimaryColor,
+                isDarkSurface: palette.isDarkSurface,
+                action: { viewModel.setCaptureEnabled(!viewModel.isCaptureEnabled) }
+            ) { _ in
+                Image(systemName: viewModel.isCaptureEnabled ? "camera.viewfinder" : "eye.slash")
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(viewModel.isCaptureEnabled ? palette.accentForegroundColor : palette.textPrimaryColor)
             }
-            .buttonStyle(.plain)
-            .darkTooltip(L10n.text("自动滚动间隔", "Auto-Scroll Interval", language: lang), edge: .top)
-            .compactPopover(isPresented: $showIntervalPopover, palette: palette, edge: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(ScrollCaptureViewModel.supportedIntervalsMs, id: \.self) { ms in
-                        let selected = viewModel.autoScrollIntervalMs == ms
-                        Button {
-                            viewModel.setAutoScrollInterval(ms: ms)
-                            showIntervalPopover = false
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(verbatim: "\(ms)ms")
-                                    .font(.system(size: 12, weight: selected ? .semibold : .regular, design: .monospaced))
-                                    .foregroundStyle(selected ? palette.accentInkColor : palette.textPrimaryColor)
-                                Spacer(minLength: 10)
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(palette.accentInkColor)
-                                }
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
-                                    .fill(selected ? palette.accentPrimaryColor.opacity(palette.isDarkSurface ? 0.22 : 0.12) : Color.clear)
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(6)
-                .frame(width: 112)
-                .themedPopoverChrome(palette: palette)
-            }
-
-            // 3. "捕获界面" toggle checkbox
-            Button {
-                viewModel.setCaptureEnabled(!viewModel.isCaptureEnabled)
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: viewModel.isCaptureEnabled ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 13))
-                        .foregroundStyle(viewModel.isCaptureEnabled ? palette.accentPrimaryColor : palette.textSecondaryColor)
-                    Text(L10n.text("捕获界面", "Capture", language: lang))
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(palette.textPrimaryColor)
-                        .fixedSize()
-                }
-                .padding(.horizontal, 6)
-                .frame(height: 26)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .darkTooltip(L10n.text("开启或暂停画面捕获", "Enable or pause frame capture", language: lang), edge: .top)
+            .darkTooltip(
+                viewModel.isCaptureEnabled
+                    ? L10n.text("捕获中（点击暂停）", "Capturing (Click to pause)", language: lang)
+                    : L10n.text("已暂停捕获（点击继续）", "Capture paused (Click to resume)", language: lang),
+                edge: .top
+            )
 
             divider
 
