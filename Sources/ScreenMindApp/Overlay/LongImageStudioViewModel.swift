@@ -22,6 +22,8 @@ final class LongImageStudioViewModel: ObservableObject {
     @Published var workingNSImage: NSImage
     @Published var zoomScale: CGFloat = 1.0
     @Published var isFitMode: Bool = true
+    @Published var splitZoomScale: CGFloat = 1.0
+    var currentEditFitScale: CGFloat = 1.0
     @Published var isCropping: Bool = false
     @Published var cropNormalizedRect: CGRect = CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
     @Published var pendingTextPointNormalized: CGPoint?
@@ -102,6 +104,17 @@ final class LongImageStudioViewModel: ObservableObject {
         editorState.theme = s.theme
         editorState.palette = s.resolvedPalette
         editorState.language = s.language
+    }
+
+    func applyScrollWheelZoom(factor: CGFloat) {
+        switch activeTab {
+        case .edit:
+            let base = isFitMode ? currentEditFitScale : zoomScale
+            isFitMode = false
+            zoomScale = max(0.20, min(4.0, base * factor))
+        case .split:
+            splitZoomScale = max(0.35, min(4.0, splitZoomScale * factor))
+        }
     }
 
     // MARK: - Edit Operations

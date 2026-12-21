@@ -10,7 +10,6 @@ struct LongImageStudioView: View {
     @ObservedObject var viewModel: LongImageStudioViewModel
     let onToggleAlwaysOnTop: (Bool) -> Void
 
-    @State private var splitZoomScale: CGFloat = 1.0
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
     @State private var wholeEraseDidRecordUndo: Bool = false
@@ -142,6 +141,7 @@ struct LongImageStudioView: View {
                     let effectiveScale = viewModel.isFitMode ? fitScale : viewModel.zoomScale
                     let displayW = logicalW * effectiveScale
                     let displayH = logicalH * effectiveScale
+                    let _ = { viewModel.currentEditFitScale = fitScale }()
 
                     ScrollView([.horizontal, .vertical], showsIndicators: true) {
                         ZStack {
@@ -613,8 +613,8 @@ struct LongImageStudioView: View {
             let imgW = max(1, CGFloat(viewModel.workingCGImage.width))
             let imgH = max(1, CGFloat(viewModel.workingCGImage.height))
             let baseFit = min(availW / imgW, availH / imgH)
-            let displayW = imgW * baseFit * splitZoomScale
-            let displayH = imgH * baseFit * splitZoomScale
+            let displayW = imgW * baseFit * viewModel.splitZoomScale
+            let displayH = imgH * baseFit * viewModel.splitZoomScale
 
             ScrollView([.horizontal, .vertical], showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -744,7 +744,7 @@ struct LongImageStudioView: View {
                 viewModel.redoSplit()
             }
             miniZoomButton("arrow.up.left.and.arrow.down.right", tooltip: L10n.text("重置缩放", "Reset Zoom", language: lang)) {
-                splitZoomScale = 1.0
+                viewModel.splitZoomScale = 1.0
             }
             miniZoomButton("arrow.clockwise", tooltip: L10n.text("重置分割线", "Reset Cut Lines", language: lang)) {
                 viewModel.resetSplitCuts()

@@ -527,13 +527,24 @@ struct ThemedToolbarIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: iconFontSize, weight: isActive ? .semibold : .regular))
-                .foregroundStyle(foregroundColor)
-                .frame(width: size, height: size)
-                .background(backgroundColor)
-                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            Group {
+                if symbol == "doc.on.doc" {
+                    CopySquaresIcon()
+                        .stroke(
+                            foregroundColor,
+                            style: StrokeStyle(lineWidth: isActive ? 1.5 : 1.35, lineCap: .round, lineJoin: .round)
+                        )
+                        .frame(width: iconFontSize + 1.5, height: iconFontSize + 1.5)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.system(size: iconFontSize, weight: isActive ? .semibold : .regular))
+                        .foregroundStyle(foregroundColor)
+                }
+            }
+            .frame(width: size, height: size)
+            .background(backgroundColor)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
@@ -542,6 +553,31 @@ struct ThemedToolbarIconButton: View {
                 isHovered = hovering
             }
         }
+    }
+}
+
+/// App-wide unified overlapping rounded-squares copy icon matching the annotation toolbar style.
+struct CopySquaresIcon: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let x: (CGFloat) -> CGFloat = { rect.minX + $0 * w }
+        let y: (CGFloat) -> CGFloat = { rect.minY + $0 * h }
+
+        var path = Path()
+        let front = CGRect(x: x(0.36), y: y(0.36), width: 0.56 * w, height: 0.56 * h)
+        let corner = min(w, h) * 0.12
+        path.addRoundedRect(in: front, cornerSize: CGSize(width: corner, height: corner))
+
+        path.move(to: CGPoint(x: x(0.22), y: y(0.64)))
+        path.addLine(to: CGPoint(x: x(0.18), y: y(0.64)))
+        path.addQuadCurve(to: CGPoint(x: x(0.08), y: y(0.52)), control: CGPoint(x: x(0.08), y: y(0.64)))
+        path.addLine(to: CGPoint(x: x(0.08), y: y(0.20)))
+        path.addQuadCurve(to: CGPoint(x: x(0.20), y: y(0.08)), control: CGPoint(x: x(0.08), y: y(0.08)))
+        path.addLine(to: CGPoint(x: x(0.52), y: y(0.08)))
+        path.addQuadCurve(to: CGPoint(x: x(0.64), y: y(0.18)), control: CGPoint(x: x(0.64), y: y(0.08)))
+        path.addLine(to: CGPoint(x: x(0.64), y: y(0.22)))
+        return path
     }
 }
 

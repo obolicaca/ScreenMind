@@ -9,6 +9,13 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
     private let settingsStore: SettingsStore
     private var window: NSWindow?
     private var viewModel: LongImageStudioViewModel?
+    private nonisolated(unsafe) var localScrollMonitor: Any?
+
+    deinit {
+        if let monitor = localScrollMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
 
     var onRequestCopy: ((CapturedImageAsset) -> Void)?
     var onRequestSave: ((CapturedImageAsset, ExportSaveMode?, ImageExportFormat) -> Void)?
@@ -71,8 +78,44 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
         )
 
         self.window = win
+        installScrollZoomMonitor(for: win)
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)
+    }
+
+    private func installScrollZoomMonitor(for targetWindow: NSWindow) {
+        removeScrollZoomMonitor()
+        localScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self, weak targetWindow] event in
+            guard let targetWindow, targetWindow.isVisible, event.window === targetWindow else {
+                return event
+            }
+            let delta = event.scrollingDeltaY
+            guard abs(delta) > 0.01 else { return event }
+            let locationX = event.locationInWindow.x
+            let winWidth = targetWindow.contentLayoutRect.width
+            let hasPrecise = event.hasPreciseScrollingDeltas
+
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let vm = self.viewModel else { return false }
+                // Let the right 280pt split inspector sidebar scroll normally
+                if vm.activeTab == .split && locationX > (winWidth - 280) {
+                    return false
+                }
+                let factor: CGFloat = hasPrecise
+                    ? (1.0 + max(-0.25, min(0.25, delta * 0.01)))
+                    : (delta > 0 ? 1.12 : (1.0 / 1.12))
+                vm.applyScrollWheelZoom(factor: factor)
+                return true
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private func removeScrollZoomMonitor() {
+        if let monitor = localScrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            localScrollMonitor = nil
+        }
     }
 
     func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette) {
@@ -82,6 +125,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
     }
 
     func close() {
+        removeScrollZoomMonitor()
         window?.delegate = nil
         window?.close()
         window = nil
@@ -89,6 +133,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        removeScrollZoomMonitor()
         viewModel = nil
         window = nil
     }

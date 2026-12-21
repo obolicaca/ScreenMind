@@ -147,8 +147,17 @@ private struct MarkdownCodeBlockView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10.5, weight: .medium))
+                        if copied {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .medium))
+                        } else {
+                            CopySquaresIcon()
+                                .stroke(
+                                    palette.readTextSecondaryColor,
+                                    style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
+                                )
+                                .frame(width: 11.5, height: 11.5)
+                        }
                         Text(
                             copied
                                 ? L10n.text("已复制", "Copied", language: uiLanguage)

@@ -599,8 +599,12 @@ struct RecordingExportPaneView: View {
                     viewModel.copyExportedToClipboard()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "doc.on.doc")
-                            .font(.system(size: 11.5, weight: .medium))
+                        CopySquaresIcon()
+                            .stroke(
+                                palette.textPrimaryColor.opacity(viewModel.isExporting ? 0.42 : 1.0),
+                                style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
+                            )
+                            .frame(width: 13, height: 13)
                         Text(L10n.text("复制 \(exportShort)", "Copy \(exportShort)", language: lang))
                             .font(.system(size: 12, weight: .semibold))
                             .lineLimit(1)

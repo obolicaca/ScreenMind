@@ -520,9 +520,12 @@ struct ScrollCaptureHUDView: View {
                 onCopy(asset)
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(palette.accentForegroundColor)
+                    CopySquaresIcon()
+                        .stroke(
+                            palette.accentForegroundColor,
+                            style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+                        )
+                        .frame(width: 13.5, height: 13.5)
                     Text(AppCopy.copy(lang))
                         .font(.system(size: 11.8, weight: .semibold))
                         .fixedSize()
