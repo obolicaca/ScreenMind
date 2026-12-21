@@ -328,9 +328,9 @@ struct ScrollCaptureHUDView: View {
 
     private func completedActionControls(asset: CapturedImageAsset) -> some View {
         HStack(spacing: 3) {
-            // Clickable thumbnail + dimension pill -> opens ImagePreviewLightboxController
+            // Clickable thumbnail + dimension pill -> opens unified Preview & Edit Studio directly
             Button {
-                onOpenLightbox(asset)
+                onOpenStudio(asset, .edit)
             } label: {
                 HStack(spacing: 6) {
                     if let thumb = viewModel.previewImage {
@@ -369,18 +369,11 @@ struct ScrollCaptureHUDView: View {
             }
             .buttonStyle(.plain)
             .onHover { isPreviewThumbHovered = $0 }
-            .darkTooltip(L10n.text("放大预览", "Preview Full Image", language: lang), edge: .top)
+            .darkTooltip(L10n.text("预览与编辑", "Preview & Edit", language: lang), edge: .top)
 
             divider
 
-            // Unified Long Image Studio: Edit & Split
-            hudIconButton(
-                symbol: "slider.horizontal.below.rectangle",
-                tooltip: L10n.text("图像编辑", "Edit Image", language: lang)
-            ) {
-                onOpenStudio(asset, .edit)
-            }
-
+            // Direct jump into Image Splitter tab of the same unified studio window
             hudIconButton(
                 symbol: "rectangle.split.2x1",
                 tooltip: L10n.text("图像分割", "Split Image", language: lang)

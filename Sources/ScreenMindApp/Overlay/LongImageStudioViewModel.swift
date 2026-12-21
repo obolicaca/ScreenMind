@@ -22,6 +22,7 @@ final class LongImageStudioViewModel: ObservableObject {
     @Published var workingNSImage: NSImage
     @Published var zoomScale: CGFloat = 1.0
     @Published var isFitMode: Bool = true
+    @Published var editPanOffset: CGSize = .zero
     @Published var splitZoomScale: CGFloat = 1.0
     var currentEditFitScale: CGFloat = 1.0
     @Published var isCropping: Bool = false
@@ -111,7 +112,11 @@ final class LongImageStudioViewModel: ObservableObject {
         case .edit:
             let base = isFitMode ? currentEditFitScale : zoomScale
             isFitMode = false
-            zoomScale = max(0.20, min(4.0, base * factor))
+            let next = max(0.20, min(4.0, base * factor))
+            zoomScale = next
+            if next <= currentEditFitScale * 1.02 {
+                editPanOffset = .zero
+            }
         case .split:
             splitZoomScale = max(0.35, min(4.0, splitZoomScale * factor))
         }

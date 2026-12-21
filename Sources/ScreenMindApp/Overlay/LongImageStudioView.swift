@@ -12,6 +12,7 @@ struct LongImageStudioView: View {
 
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
+    @State private var panDragBaseOffset: CGSize?
     @State private var wholeEraseDidRecordUndo: Bool = false
     @State private var draggedCutUndoPushed: Bool = false
 
@@ -156,19 +157,40 @@ struct LongImageStudioView: View {
                     let displayW = logicalW * effectiveScale
                     let displayH = logicalH * effectiveScale
                     let _ = { viewModel.currentEditFitScale = fitScale }()
+                    let isPanMode = (viewModel.editorState.activeTool == nil && !viewModel.isCropping)
+                    let maxPanX = max(0, (displayW - geo.size.width + 80) * 0.5)
+                    let maxPanY = max(0, (displayH - geo.size.height + 96) * 0.5)
+                    let clampedPan = CGSize(
+                        width: max(-maxPanX, min(maxPanX, viewModel.editPanOffset.width)),
+                        height: max(-maxPanY, min(maxPanY, viewModel.editPanOffset.height))
+                    )
 
-                    ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                        ZStack {
-                            CheckerboardBackground(isDark: palette.isDarkSurface)
-                                .frame(
-                                    width: max(geo.size.width, displayW + 48),
-                                    height: max(geo.size.height, displayH + 64)
-                                )
+                    ZStack {
+                        CheckerboardBackground(isDark: palette.isDarkSurface)
+                            .frame(width: geo.size.width, height: geo.size.height)
 
-                            editorCanvas(displaySize: CGSize(width: displayW, height: displayH), logicalSize: CGSize(width: logicalW, height: logicalH))
-                        }
-                        .themedSlimScrollbar(palette: palette)
+                        editorCanvas(displaySize: CGSize(width: displayW, height: displayH), logicalSize: CGSize(width: logicalW, height: logicalH))
+                            .offset(clampedPan)
                     }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 2)
+                            .onChanged { value in
+                                guard isPanMode else { return }
+                                if panDragBaseOffset == nil {
+                                    panDragBaseOffset = clampedPan
+                                }
+                                let base = panDragBaseOffset ?? .zero
+                                let nextX = max(-maxPanX, min(maxPanX, base.width + value.translation.width))
+                                let nextY = max(-maxPanY, min(maxPanY, base.height + value.translation.height))
+                                viewModel.editPanOffset = CGSize(width: nextX, height: nextY)
+                            }
+                            .onEnded { _ in
+                                panDragBaseOffset = nil
+                            }
+                    )
                 }
 
                 // Floating zoom + image transform capsule above the shared double-layer toolbar
@@ -195,7 +217,11 @@ struct LongImageStudioView: View {
                     }
                     Button {
                         viewModel.isFitMode.toggle()
-                        if !viewModel.isFitMode { viewModel.zoomScale = 1.0 }
+                        if viewModel.isFitMode {
+                            viewModel.editPanOffset = .zero
+                        } else {
+                            viewModel.zoomScale = 1.0
+                        }
                     } label: {
                         Text(viewModel.isFitMode ? L10n.text("适配", "Fit", language: lang) : "\(Int(viewModel.zoomScale * 100))%")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -211,9 +237,24 @@ struct LongImageStudioView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(palette.cardSurfaceColor)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
+                .background(
+                    ZStack {
+                        if palette.isDarkSurface {
+                            Color(hex: 0x26292E, opacity: 0.90)
+                        } else {
+                            Color.white.opacity(0.92)
+                        }
+                    }
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(
+                            palette.isDarkSurface ? Color.white.opacity(0.24) : Color.black.opacity(0.14),
+                            lineWidth: 1
+                        )
+                )
+                .shadow(color: Color.black.opacity(palette.isDarkSurface ? 0.35 : 0.14), radius: 8, x: 0, y: 2)
                 .padding(.bottom, 12)
             }
 
