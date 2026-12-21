@@ -22,6 +22,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
     var onRequestPin: ((CapturedImageAsset) -> Void)?
     var onRequestOCR: ((CapturedImageAsset) -> Void)?
     var onRequestAI: ((CapturedImageAsset) -> Void)?
+    var onRequestOpenSettings: (() -> Void)?
 
     init(settingsStore: SettingsStore) {
         self.settingsStore = settingsStore
@@ -60,14 +61,20 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
         )
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
-        win.isMovableByWindowBackground = true
+        win.isMovableByWindowBackground = false
         win.toolbarStyle = .unifiedCompact
         win.isReleasedWhenClosed = false
         win.delegate = self
 
-        let rootView = LongImageStudioView(viewModel: vm) { [weak win] pinned in
-            win?.level = pinned ? .floating : .normal
-        }
+        let rootView = LongImageStudioView(
+            viewModel: vm,
+            onToggleAlwaysOnTop: { [weak win] pinned in
+                win?.level = pinned ? .floating : .normal
+            },
+            onOpenSettings: { [weak self] in
+                self?.onRequestOpenSettings?()
+            }
+        )
         win.contentViewController = NSHostingController(rootView: rootView)
 
         let settings = settingsStore.settings

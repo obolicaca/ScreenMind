@@ -9,6 +9,7 @@ import SwiftUI
 struct LongImageStudioView: View {
     @ObservedObject var viewModel: LongImageStudioViewModel
     let onToggleAlwaysOnTop: (Bool) -> Void
+    let onOpenSettings: () -> Void
 
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
@@ -67,6 +68,22 @@ struct LongImageStudioView: View {
                     .padding(.vertical, 3)
                     .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                Rectangle()
+                    .fill(palette.subtleBorderColor)
+                    .frame(width: 1, height: 14)
+
+                Button {
+                    onOpenSettings()
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(palette.textSecondaryColor)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(L10n.text("偏好设置", "Settings", language: lang), edge: .bottom)
 
                 Button {
                     viewModel.isPinnedOnTop.toggle()

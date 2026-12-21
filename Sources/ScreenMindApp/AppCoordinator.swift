@@ -625,6 +625,9 @@ final class AppCoordinator: ObservableObject {
             ctrl.onRequestAI = { [weak self] edited in
                 self?.routeAssetToAI(edited)
             }
+            ctrl.onRequestOpenSettings = { [weak self] in
+                self?.openSettings()
+            }
             self.longImageStudioControllerStorage = ctrl
             return ctrl
         }()
