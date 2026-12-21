@@ -171,7 +171,7 @@ final class ScrollCaptureViewModel: ObservableObject {
         let stitcherRef = stitcher
         let scale = max(1.0, region.backingScaleFactor)
         let regionSnapshot = region
-        let title = L10n.text("长截图", "Scrolling Capture", language: language)
+        let title = L10n.text("滚动截图", "Scrolling Capture", language: language)
 
         Task { [weak self] in
             let rendered: CGImage? = await Task.detached(priority: .userInitiated) {

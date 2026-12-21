@@ -54,7 +54,7 @@ public final class LiveRegionCapturer {
         // Compute display-local top-left (Quartz) sourceRect in points
         let clampedAppKit = region.appKitRect.intersection(screenFrame)
         guard !clampedAppKit.isNull, clampedAppKit.width >= 16, clampedAppKit.height >= 16 else {
-            throw ScreenMindError.captureFailed("选区尺寸过小，无法进行长截图。")
+            throw ScreenMindError.captureFailed("选区尺寸过小，无法进行滚动截图。")
         }
 
         let localX = clampedAppKit.minX - screenFrame.minX
@@ -87,7 +87,7 @@ public final class LiveRegionCapturer {
             try await prepare()
         }
         guard let filter = contentFilter, let config = streamConfig else {
-            throw ScreenMindError.captureFailed("长截图采集会话尚未就绪。")
+            throw ScreenMindError.captureFailed("滚动截图采集会话尚未就绪。")
         }
         do {
             return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)

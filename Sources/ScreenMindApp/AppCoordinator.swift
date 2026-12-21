@@ -564,7 +564,7 @@ final class AppCoordinator: ObservableObject {
                 switch result {
                 case let .copy(asset):
                     self.copyAssetToPasteboardAndIngest(asset)
-                    let msg = L10n.text("已复制长截图到剪贴板", "Copied scrolling capture", language: lang)
+                    let msg = L10n.text("已复制滚动截图到剪贴板", "Copied scrolling capture", language: lang)
                     self.lastStatusBanner = msg
                     ToastHUD.shared.show(msg, systemImage: "doc.on.doc", palette: palette)
 

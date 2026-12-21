@@ -76,7 +76,7 @@ struct AnnotationToolbarView: View {
             )
             actionButton(
                 symbol: "arrow.up.and.down.text.horizontal",
-                help: t("长截图（敬请期待）", "Scroll Capture (Soon)"),
+                help: t("滚动截图", "Scrolling Capture"),
                 action: onScrollCapture
             )
             actionButton(

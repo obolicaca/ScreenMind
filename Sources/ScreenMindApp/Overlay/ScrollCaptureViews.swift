@@ -81,7 +81,7 @@ struct ScrollCaptureSidePreviewView: View {
                     Circle()
                         .fill(statusDotColor)
                         .frame(width: 6.5, height: 6.5)
-                    Text(L10n.text("长截图预览", "Scroll Preview", language: lang))
+                    Text(L10n.text("滚动截图预览", "Scroll Preview", language: lang))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)
                         .lineLimit(1)
@@ -199,7 +199,14 @@ struct ScrollCaptureHUDView: View {
     private var lang: AppLanguage { viewModel.language }
 
     var body: some View {
-        Group {
+        HStack(spacing: 5) {
+            // Subtle drag handle indicating the floating HUD can be dragged anywhere on screen
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(palette.textTertiaryColor.opacity(0.75))
+                .frame(width: 14, height: 24)
+                .darkTooltip(L10n.text("拖动移动位置", "Drag to move", language: lang), edge: .top)
+
             switch viewModel.phase {
             case .capturing:
                 capturingControls
@@ -207,7 +214,8 @@ struct ScrollCaptureHUDView: View {
                 completedActionControls(asset: asset)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 6)
+        .padding(.trailing, 8)
         .padding(.vertical, 6)
         .background(ThemeWindowBackdrop(theme: theme, palette: palette))
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -293,7 +301,7 @@ struct ScrollCaptureHUDView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .darkTooltip(L10n.text("完成长截图 (↵)", "Finish Scrolling Capture (↵)", language: lang), edge: .top)
+            .darkTooltip(L10n.text("完成滚动截图 (↵)", "Finish Scrolling Capture (↵)", language: lang), edge: .top)
         }
     }
 
@@ -321,10 +329,11 @@ struct ScrollCaptureHUDView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(palette.textSecondaryColor)
                     }
-                    Text("\(asset.cgImage.width) × \(asset.cgImage.height)")
+                    Text(verbatim: "\(asset.cgImage.width) × \(asset.cgImage.height)")
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(palette.textPrimaryColor)
                         .lineLimit(1)
+                        .fixedSize()
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(isPreviewThumbHovered ? palette.accentInkColor : palette.textTertiaryColor)

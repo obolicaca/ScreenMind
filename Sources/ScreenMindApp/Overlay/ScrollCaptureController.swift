@@ -65,7 +65,9 @@ final class ScrollCaptureController {
             guard let self else { return }
             self.hideBorderAndSidePreview()
             self.onAutoIngestCompleted?(asset)
-            self.repositionHUDForCurrentContent(anchorRect: region.appKitRect)
+            DispatchQueue.main.async { [weak self] in
+                self?.repositionHUDForCurrentContent(anchorRect: region.appKitRect)
+            }
         }
         vm.onError = { [weak self] message in
             guard let self else { return }
@@ -180,6 +182,7 @@ final class ScrollCaptureController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        panel.isMovableByWindowBackground = true
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 3)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
@@ -239,6 +242,7 @@ final class ScrollCaptureController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        panel.isMovableByWindowBackground = true
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 4)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isReleasedWhenClosed = false
