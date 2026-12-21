@@ -86,6 +86,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
             panel.makeFirstResponder(canvas)
             canvas.notifyInitialSelectionIfNeeded()
             canvas.refreshCursorAtCurrentMouse()
+            NSCursor.crosshair.set()
             DispatchQueue.main.async { [weak self, weak panel, weak canvas] in
                 guard let self, self.isActive, let panel, let canvas else { return }
                 if !panel.isKeyWindow {
@@ -93,6 +94,9 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
                     NSApp.activate()
                     panel.makeKeyAndOrderFront(nil)
                     panel.makeFirstResponder(canvas)
+                }
+                if canvas.phase == .selecting {
+                    NSCursor.crosshair.set()
                 }
             }
         }
@@ -145,6 +149,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
     func dismiss() {
         isActive = false
         onComplete = nil
+        NSCursor.arrow.set()
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil

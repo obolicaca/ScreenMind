@@ -401,12 +401,14 @@ final class SelectionCanvasView: NSView {
         currentMousePoint = local
 
         if case .colorPickerOnly = mode {
+            NSCursor.crosshair.set()
             updateMagnifier(at: local)
             needsDisplay = true
             return
         }
 
         if phase == .selecting {
+            NSCursor.crosshair.set()
             hoveredWindow = WindowHitDetector.hitTest(
                 globalPoint: NSEvent.mouseLocation,
                 windowsFrontToBack: snapshot.windows,
@@ -424,9 +426,38 @@ final class SelectionCanvasView: NSView {
         }
 
         loupeView.isHidden = true
+        updateCursorForSelectedPhase(at: local)
         let canvasPt = selectionRect.contains(local) ? toCanvasPoint(local) : nil
         if annotationInteractor.handleMouseMoved(atCanvasPoint: canvasPt, editor: editorState) {
             needsDisplay = true
+        }
+    }
+
+    private func updateCursorForSelectedPhase(at local: CGPoint) {
+        if let handle = hitTestSelectionHandle(at: local) {
+            cursor(for: handle).set()
+            return
+        }
+        if selectionRect.contains(local) {
+            if let tool = editorState.activeTool {
+                if tool == .text {
+                    NSCursor.iBeam.set()
+                } else {
+                    NSCursor.crosshair.set()
+                }
+            } else {
+                NSCursor.openHand.set()
+            }
+            return
+        }
+        NSCursor.crosshair.set()
+    }
+
+    private func cursor(for handle: SelectionHandle) -> NSCursor {
+        switch handle {
+        case .left, .right: .resizeLeftRight
+        case .top, .bottom: .resizeUpDown
+        case .topLeft, .topRight, .bottomLeft, .bottomRight: .crosshair
         }
     }
 
@@ -481,6 +512,7 @@ final class SelectionCanvasView: NSView {
         }
 
         // 4. Otherwise drag the entire selection box & display magnifier during fine adjustment
+        NSCursor.closedHand.set()
         selectionDragOp = .movingSelection(startMouse: local, originalRect: selectionRect)
         updateMagnifier(at: local)
     }
@@ -571,6 +603,8 @@ final class SelectionCanvasView: NSView {
         case .movingSelection, .resizingSelection:
             loupeView.isHidden = true
             delegate?.canvasDidUpdateSelectionRect(on: self, selectionRectInFlippedDisplay: selectionRect)
+            let local = convert(event.locationInWindow, from: nil)
+            updateCursorForSelectedPhase(at: local)
             needsDisplay = true
 
         case .none:
