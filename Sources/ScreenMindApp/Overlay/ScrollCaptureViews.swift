@@ -131,12 +131,9 @@ struct ScrollCaptureSidePreviewView: View {
                 }
             }
         }
-        .background(ThemeWindowBackdrop(theme: theme, palette: palette))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(palette.cardBorderColor, lineWidth: 1)
-        )
+        .background(FloatingToolbarChrome.background(palette: palette))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(FloatingToolbarChrome.border(palette: palette, cornerRadius: 12))
         .preferredColorScheme(theme.swiftUIColorScheme)
     }
 
@@ -215,9 +212,9 @@ struct ScrollCaptureHUDView: View {
     private var lang: AppLanguage { viewModel.language }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3) {
             Image(systemName: "line.3.horizontal")
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 9.5, weight: .regular))
                 .foregroundStyle(palette.textTertiaryColor.opacity(0.75))
                 .frame(width: 14, height: 24)
                 .darkTooltip(L10n.text("拖动移动位置", "Drag to move", language: lang), edge: .top)
@@ -229,104 +226,58 @@ struct ScrollCaptureHUDView: View {
                 completedActionControls(asset: asset)
             }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 8)
-        .padding(.vertical, 6)
-        .background(ThemeWindowBackdrop(theme: theme, palette: palette))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(palette.cardBorderColor, lineWidth: 1)
-        )
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(FloatingToolbarChrome.background(palette: palette))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(FloatingToolbarChrome.border(palette: palette, cornerRadius: 12))
         .preferredColorScheme(theme.swiftUIColorScheme)
     }
 
-    // MARK: - Live Capturing HUD (Matches Fig 4)
+    // MARK: - Live Capturing HUD (Pixel-aligned with AnnotationToolbarView)
 
     private var capturingControls: some View {
-        HStack(spacing: 5) {
-            // 1. Auto-scroll Play / Pause icon button
-            ToolbarHoverIconTile(
-                width: 28,
-                height: 28,
-                cornerRadius: 7,
+        HStack(spacing: 3) {
+            softToggleIconButton(
+                symbol: viewModel.isAutoScrolling ? "pause.circle" : "play.circle",
                 isActive: viewModel.isAutoScrolling,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { viewModel.toggleAutoScroll() }
-            ) { _ in
-                Image(systemName: viewModel.isAutoScrolling ? "pause.circle" : "play.circle")
-                    .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(viewModel.isAutoScrolling ? palette.accentForegroundColor : palette.textPrimaryColor)
-            }
-            .darkTooltip(
-                viewModel.isAutoScrolling
+                tooltip: viewModel.isAutoScrolling
                     ? L10n.text("暂停自动滚动 (Space)", "Pause Auto Scroll (Space)", language: lang)
-                    : L10n.text("自动滚动 (Space)", "Auto Scroll (Space)", language: lang),
-                edge: .top
-            )
+                    : L10n.text("自动滚动 (Space)", "Auto Scroll (Space)", language: lang)
+            ) {
+                viewModel.toggleAutoScroll()
+            }
 
-            // 2. Capture active / pause icon-only button (clean icon, no text clutter)
-            ToolbarHoverIconTile(
-                width: 28,
-                height: 28,
-                cornerRadius: 7,
+            softToggleIconButton(
+                symbol: viewModel.isCaptureEnabled ? "camera.viewfinder" : "eye.slash",
                 isActive: viewModel.isCaptureEnabled,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { viewModel.setCaptureEnabled(!viewModel.isCaptureEnabled) }
-            ) { _ in
-                Image(systemName: viewModel.isCaptureEnabled ? "camera.viewfinder" : "eye.slash")
-                    .font(.system(size: 13.5, weight: .regular))
-                    .foregroundStyle(viewModel.isCaptureEnabled ? palette.accentForegroundColor : palette.textPrimaryColor)
-            }
-            .darkTooltip(
-                viewModel.isCaptureEnabled
+                tooltip: viewModel.isCaptureEnabled
                     ? L10n.text("捕获中（点击暂停）", "Capturing (Click to pause)", language: lang)
-                    : L10n.text("已暂停捕获（点击继续）", "Capture paused (Click to resume)", language: lang),
-                edge: .top
-            )
+                    : L10n.text("已暂停捕获（点击继续）", "Capture paused (Click to resume)", language: lang)
+            ) {
+                viewModel.setCaptureEnabled(!viewModel.isCaptureEnabled)
+            }
 
             divider
 
-            // 4. Direction toggle: Vertical vs Horizontal (left/right scrolling)
-            ToolbarHoverIconTile(
-                width: 28,
-                height: 28,
-                cornerRadius: 7,
+            softToggleIconButton(
+                symbol: "arrow.up.and.down",
                 isActive: viewModel.direction == .vertical,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { viewModel.setDirection(.vertical) }
-            ) { _ in
-                Image(systemName: "arrow.up.and.down")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(viewModel.direction == .vertical ? palette.accentForegroundColor : palette.textPrimaryColor)
+                tooltip: L10n.text("垂直滚动截图", "Vertical Scroll", language: lang)
+            ) {
+                viewModel.setDirection(.vertical)
             }
-            .darkTooltip(L10n.text("垂直滚动截图", "Vertical Scroll", language: lang), edge: .top)
 
-            ToolbarHoverIconTile(
-                width: 28,
-                height: 28,
-                cornerRadius: 7,
+            softToggleIconButton(
+                symbol: "arrow.left.and.right",
                 isActive: viewModel.direction == .horizontal,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { viewModel.setDirection(.horizontal) }
-            ) { _ in
-                Image(systemName: "arrow.left.and.right")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(viewModel.direction == .horizontal ? palette.accentForegroundColor : palette.textPrimaryColor)
+                tooltip: L10n.text("水平滚动截图（向左滑动）", "Horizontal Scroll", language: lang)
+            ) {
+                viewModel.setDirection(.horizontal)
             }
-            .darkTooltip(L10n.text("水平滚动截图（向左滑动）", "Horizontal Scroll", language: lang), edge: .top)
 
             divider
 
-            // 5. Reset + Direct Split / Edit Studio entries (Fig 4 right group)
             hudIconButton(
                 symbol: "arrow.counterclockwise",
                 tooltip: L10n.text("重置", "Reset", language: lang)
@@ -350,7 +301,6 @@ struct ScrollCaptureHUDView: View {
 
             divider
 
-            // 6. Cancel & Finish
             hudIconButton(
                 symbol: "xmark",
                 tooltip: L10n.text("取消 (Esc)", "Cancel (Esc)", language: lang)
@@ -362,11 +312,11 @@ struct ScrollCaptureHUDView: View {
                 viewModel.finishCapture()
             } label: {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(palette.accentForegroundColor)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 28)
                     .background(palette.accentPrimaryColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -377,7 +327,7 @@ struct ScrollCaptureHUDView: View {
     // MARK: - Completed Result Action Bar
 
     private func completedActionControls(asset: CapturedImageAsset) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 3) {
             // Clickable thumbnail + dimension pill -> opens ImagePreviewLightboxController
             Button {
                 onOpenLightbox(asset)
@@ -468,16 +418,16 @@ struct ScrollCaptureHUDView: View {
             ToolbarHoverIconTile(
                 width: 28,
                 height: 28,
-                cornerRadius: 7,
+                cornerRadius: 8,
                 isActive: showSavePopover,
                 isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
+                activeFill: palette.accentSoftColor,
                 isDarkSurface: palette.isDarkSurface,
                 action: { showSavePopover.toggle() }
             ) { _ in
                 Image(systemName: "arrow.down.to.line")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(showSavePopover ? palette.accentForegroundColor : palette.textPrimaryColor)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(showSavePopover ? palette.accentInkColor : palette.textPrimaryColor)
             }
             .darkTooltip(L10n.text("保存图像", "Save Image", language: lang), edge: .top)
             .compactPopover(isPresented: $showSavePopover, palette: palette, edge: .top) {
@@ -509,7 +459,7 @@ struct ScrollCaptureHUDView: View {
                 }
             }
 
-            // Copy icon-only primary button (matches AnnotationToolbarView style)
+            // Copy icon-only primary button (30×28, 8pt radius, matches AnnotationToolbarView)
             Button {
                 onCopy(asset)
             } label: {
@@ -519,9 +469,9 @@ struct ScrollCaptureHUDView: View {
                         style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
                     )
                     .frame(width: 14.5, height: 14.5)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 28)
                     .background(palette.accentPrimaryColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -536,11 +486,34 @@ struct ScrollCaptureHUDView: View {
         }
     }
 
+    private func softToggleIconButton(
+        symbol: String,
+        isActive: Bool,
+        tooltip: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: isActive,
+            isDisabled: false,
+            activeFill: palette.accentSoftColor,
+            isDarkSurface: palette.isDarkSurface,
+            action: action
+        ) { _ in
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
+                .foregroundStyle(isActive ? palette.accentInkColor : palette.textPrimaryColor)
+        }
+        .darkTooltip(tooltip, edge: .top)
+    }
+
     private func hudIconButton(symbol: String, tooltip: String, action: @escaping () -> Void) -> some View {
         ToolbarHoverIconTile(
             width: 28,
             height: 28,
-            cornerRadius: 7,
+            cornerRadius: 8,
             isActive: false,
             isDisabled: false,
             activeFill: palette.accentPrimaryColor,
@@ -548,7 +521,7 @@ struct ScrollCaptureHUDView: View {
             action: action
         ) { _ in
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .regular))
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(palette.textPrimaryColor)
         }
         .darkTooltip(tooltip, edge: .top)
@@ -557,7 +530,7 @@ struct ScrollCaptureHUDView: View {
     private var divider: some View {
         Rectangle()
             .fill(palette.subtleBorderColor)
-            .frame(width: 1, height: 16)
+            .frame(width: 1, height: 18)
             .padding(.horizontal, 2)
     }
 }

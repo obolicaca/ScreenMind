@@ -144,28 +144,12 @@ struct AnnotationToolbarView: View {
         .overlay(floatingBarBorder(cornerRadius: 12))
     }
 
-    @ViewBuilder
     private func floatingBarBackground(cornerRadius: CGFloat) -> some View {
-        if palette.isGlass {
-            ZStack {
-                VisualEffectBackdropView(
-                    material: palette.isDarkSurface ? .hudWindow : .popover,
-                    blendingMode: .behindWindow,
-                    appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
-                )
-                palette.chromeTintColor
-            }
-        } else {
-            Color(hex: palette.bgWindowHex).opacity(0.98)
-        }
+        FloatingToolbarChrome.background(palette: palette)
     }
 
     private func floatingBarBorder(cornerRadius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(
-                palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
-                lineWidth: palette.hasLuminousRim ? 1.25 : 1
-            )
+        FloatingToolbarChrome.border(palette: palette, cornerRadius: cornerRadius)
     }
 
     private var completeButtonTooltip: String {
@@ -646,5 +630,34 @@ private struct ToolbarSaveTrayIcon: Shape {
         path.addLine(to: CGPoint(x: x(0.50), y: y(0.68)))
         path.addLine(to: CGPoint(x: x(0.71), y: y(0.46)))
         return path
+    }
+}
+
+/// Shared floating toolbar chrome matching `AnnotationToolbarView` pixel-for-pixel
+/// across screenshot annotation, scrolling capture HUD, and side preview panels.
+@MainActor
+enum FloatingToolbarChrome {
+    @ViewBuilder
+    static func background(palette: ThemePalette) -> some View {
+        if palette.isGlass {
+            ZStack {
+                VisualEffectBackdropView(
+                    material: palette.isDarkSurface ? .hudWindow : .popover,
+                    blendingMode: .behindWindow,
+                    appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                )
+                palette.chromeTintColor
+            }
+        } else {
+            Color(hex: palette.bgWindowHex).opacity(0.98)
+        }
+    }
+
+    static func border(palette: ThemePalette, cornerRadius: CGFloat = 12) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(
+                palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
+                lineWidth: palette.hasLuminousRim ? 1.25 : 1
+            )
     }
 }
