@@ -7,6 +7,8 @@ import Foundation
 public final class HotKeyManager {
     private nonisolated(unsafe) var hotKeyRefs: [UInt32: EventHotKeyRef] = [:]
     private var idToAction: [UInt32: HotkeyAction] = [:]
+    private var activeCombos: [HotkeyAction: KeyCombo] = [:]
+    private var isSuspended: Bool = false
     private nonisolated(unsafe) var eventHandlerRef: EventHandlerRef?
     private var onTrigger: (@MainActor (HotkeyAction) -> Void)?
 
@@ -26,13 +28,48 @@ public final class HotKeyManager {
     public func registerDefaults(
         handler: @escaping @MainActor (HotkeyAction) -> Void
     ) {
-        self.onTrigger = handler
-        installEventHandlerIfNeeded()
-        unregisterAll()
+        let defaults = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, $0.defaultKeyCombo) })
+        register(combos: defaults, handler: handler)
+    }
 
+    public func register(
+        combos: [HotkeyAction: KeyCombo],
+        handler: @escaping @MainActor (HotkeyAction) -> Void
+    ) {
+        self.onTrigger = handler
+        self.activeCombos = combos
+        installEventHandlerIfNeeded()
+        if !isSuspended {
+            applyActiveCombos()
+        }
+    }
+
+    public func updateCombos(_ combos: [HotkeyAction: KeyCombo]) {
+        self.activeCombos = combos
+        installEventHandlerIfNeeded()
+        if !isSuspended {
+            applyActiveCombos()
+        }
+    }
+
+    /// Temporarily suspends Carbon hotkeys while the user is recording a new shortcut
+    /// so pressing an existing ScreenMind combo is captured instead of triggering the action.
+    public func setSuspended(_ suspended: Bool) {
+        guard isSuspended != suspended else { return }
+        isSuspended = suspended
+        if suspended {
+            unregisterAll()
+        } else {
+            applyActiveCombos()
+        }
+    }
+
+    private func applyActiveCombos() {
+        unregisterAll()
         for (index, action) in HotkeyAction.allCases.enumerated() {
             let id = UInt32(index + 1)
-            register(action: action, combo: action.defaultKeyCombo, id: id)
+            let combo = activeCombos[action] ?? action.defaultKeyCombo
+            register(action: action, combo: combo, id: id)
         }
     }
 

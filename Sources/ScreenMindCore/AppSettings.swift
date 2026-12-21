@@ -249,6 +249,9 @@ public struct AppSettings: Equatable, Codable, Sendable {
         "com.apple.keychainaccess"
     ]
 
+    // 8. 自定义全局快捷键（key 为 HotkeyAction.rawValue，缺省则回退默认热键）
+    public var customHotkeys: [String: KeyCombo] = [:]
+
     // 8. 双栏窗口几何记忆
     public var splitWindowRatio: Double = 0.5
     public var splitWindowWidth: Double = 1080
@@ -321,6 +324,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
         clipboardRetentionDays = try c.decodeIfPresent(Int.self, forKey: .clipboardRetentionDays) ?? defaults.clipboardRetentionDays
         clipboardMaxItems = try c.decodeIfPresent(Int.self, forKey: .clipboardMaxItems) ?? defaults.clipboardMaxItems
         ignoredBundleIDs = try c.decodeIfPresent([String].self, forKey: .ignoredBundleIDs) ?? defaults.ignoredBundleIDs
+        customHotkeys = try c.decodeIfPresent([String: KeyCombo].self, forKey: .customHotkeys) ?? defaults.customHotkeys
 
         splitWindowRatio = try c.decodeIfPresent(Double.self, forKey: .splitWindowRatio) ?? defaults.splitWindowRatio
         splitWindowWidth = try c.decodeIfPresent(Double.self, forKey: .splitWindowWidth) ?? defaults.splitWindowWidth
@@ -414,6 +418,54 @@ public struct AppSettings: Equatable, Codable, Sendable {
         default:
             return ""
         }
+    }
+
+    // MARK: - Custom Global Hotkeys
+
+    public func keyCombo(for action: HotkeyAction) -> KeyCombo {
+        customHotkeys[action.rawValue] ?? action.defaultKeyCombo
+    }
+
+    public func shortcutDisplay(for action: HotkeyAction) -> String {
+        keyCombo(for: action).displayString
+    }
+
+    public func hasCustomHotkey(for action: HotkeyAction) -> Bool {
+        guard let custom = customHotkeys[action.rawValue] else { return false }
+        return !custom.matches(action.defaultKeyCombo)
+    }
+
+    public var hasAnyCustomHotkeys: Bool {
+        HotkeyAction.allCases.contains { hasCustomHotkey(for: $0) }
+    }
+
+    public var resolvedHotkeyMap: [HotkeyAction: KeyCombo] {
+        Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, keyCombo(for: $0)) })
+    }
+
+    public func conflictingAction(for combo: KeyCombo, excluding target: HotkeyAction) -> HotkeyAction? {
+        for action in HotkeyAction.allCases where action != target {
+            if keyCombo(for: action).matches(combo) {
+                return action
+            }
+        }
+        return nil
+    }
+
+    public mutating func setCustomHotkey(_ combo: KeyCombo, for action: HotkeyAction) {
+        if combo.matches(action.defaultKeyCombo) {
+            customHotkeys.removeValue(forKey: action.rawValue)
+        } else {
+            customHotkeys[action.rawValue] = combo
+        }
+    }
+
+    public mutating func resetHotkey(for action: HotkeyAction) {
+        customHotkeys.removeValue(forKey: action.rawValue)
+    }
+
+    public mutating func resetAllHotkeys() {
+        customHotkeys.removeAll()
     }
 }
 

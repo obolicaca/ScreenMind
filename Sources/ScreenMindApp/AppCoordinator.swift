@@ -142,7 +142,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func start() {
-        hotKeyManager.registerDefaults { [weak self] action in
+        hotKeyManager.register(combos: settingsStore.settings.resolvedHotkeyMap) { [weak self] action in
             self?.trigger(action)
         }
         Task {
@@ -204,6 +204,25 @@ final class AppCoordinator: ObservableObject {
     func setLiquidCrystalReadingMode(_ mode: GlassReadingSurfaceMode) {
         settingsStore.settings.liquidCrystalReadingMode = mode
         applyThemeAppearanceToAllWindows(settingsStore.settings.theme, palette: settingsStore.settings.resolvedPalette)
+    }
+
+    func setCustomHotkey(_ combo: KeyCombo, for action: HotkeyAction) {
+        settingsStore.settings.setCustomHotkey(combo, for: action)
+        hotKeyManager.updateCombos(settingsStore.settings.resolvedHotkeyMap)
+    }
+
+    func resetHotkey(for action: HotkeyAction) {
+        settingsStore.settings.resetHotkey(for: action)
+        hotKeyManager.updateCombos(settingsStore.settings.resolvedHotkeyMap)
+    }
+
+    func resetAllHotkeys() {
+        settingsStore.settings.resetAllHotkeys()
+        hotKeyManager.updateCombos(settingsStore.settings.resolvedHotkeyMap)
+    }
+
+    func setHotkeysSuspendedForRecording(_ suspended: Bool) {
+        hotKeyManager.setSuspended(suspended)
     }
 
     func applyThemeAppearanceToAllWindows(_ theme: AppTheme? = nil, palette: ThemePalette? = nil) {
