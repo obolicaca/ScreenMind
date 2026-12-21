@@ -14,6 +14,7 @@ protocol PinnedImagePanelDelegate: AnyObject {
     func pinPanel(_ panel: PinnedImagePanel, didRequestAI asset: CapturedImageAsset)
     func pinPanel(_ panel: PinnedImagePanel, didRequestDuplicatePin asset: CapturedImageAsset, offsetFrom origin: NSPoint)
     func pinPanel(_ panel: PinnedImagePanel, didRequestStartRecording region: CaptureRegionDescriptor)
+    func pinPanel(_ panel: PinnedImagePanel, didRequestScrollCapture region: CaptureRegionDescriptor)
     func pinPanelDidRequestNewFromClipboard(_ panel: PinnedImagePanel)
     func pinPanelAvailableGroups(_ panel: PinnedImagePanel) -> [String]
     func pinPanel(_ panel: PinnedImagePanel, didCreateGroup name: String)
@@ -208,12 +209,9 @@ final class PinnedImagePanel: NSPanel, PinnedImageCanvasDelegate {
             },
             onScrollCapture: { [weak self] in
                 guard let self else { return }
-                let s = self.settingsProvider()
-                ToastHUD.shared.show(
-                    L10n.text("滚动长截图入口已预留，将在后续增强迭代中支持自动拼接", "Scrolling capture is planned for an upcoming release", language: s.language),
-                    systemImage: "arrow.up.and.down.text.horizontal",
-                    palette: s.resolvedPalette
-                )
+                self.exitInlineEditing(commit: true, showSavedToast: false)
+                let region = self.makeCurrentScreenRegionDescriptor()
+                self.pinDelegate?.pinPanel(self, didRequestScrollCapture: region)
             },
             onStartRecording: { [weak self] in
                 guard let self else { return }

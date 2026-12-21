@@ -1,0 +1,338 @@
+import AppKit
+import ApplicationServices
+import CaptureEngine
+import CoreGraphics
+import Foundation
+import ScreenMindCore
+
+enum ScrollCapturePhase {
+    case capturing
+    case completed(CapturedImageAsset)
+}
+
+enum ScrollCaptureStatusKind: Equatable {
+    case ready
+    case scrolling
+    case autoScrolling
+    case tooFast
+    case reachedBottom
+    case reachedMaxHeight
+    case accessibilityNeeded
+
+    func localizedText(language: AppLanguage) -> String {
+        switch self {
+        case .ready:
+            L10n.text("向下滚动页面", "Scroll down to capture", language: language)
+        case .scrolling:
+            L10n.text("正在拼接…", "Stitching…", language: language)
+        case .autoScrolling:
+            L10n.text("自动滚动中", "Auto-scrolling", language: language)
+        case .tooFast:
+            L10n.text("滚动过快，请稍慢一点", "Too fast — scroll slower", language: language)
+        case .reachedBottom:
+            L10n.text("已到底部", "Reached bottom", language: language)
+        case .reachedMaxHeight:
+            L10n.text("已达最大高度，点击完成", "Max height reached", language: language)
+        case .accessibilityNeeded:
+            L10n.text("需辅助功能权限，可继续手动滚动", "Accessibility needed · Manual scroll active", language: language)
+        }
+    }
+}
+
+@MainActor
+final class ScrollCaptureViewModel: ObservableObject {
+    let region: CaptureRegionDescriptor
+    let palette: ThemePalette
+    let language: AppLanguage
+    let defaultSaveDisplayPath: String
+    let defaultSaveMode: ExportSaveMode
+
+    @Published var phase: ScrollCapturePhase = .capturing
+    @Published var isAutoScrolling: Bool = false
+    @Published var statusKind: ScrollCaptureStatusKind = .ready
+    @Published var totalWidthPx: Int = 0
+    @Published var totalHeightPx: Int = 0
+    @Published var frameCount: Int = 0
+    @Published var previewImage: NSImage?
+    @Published var previewVersion: Int = 0
+
+    var onCompletedAsset: ((CapturedImageAsset) -> Void)?
+    var onError: ((String) -> Void)?
+
+    private let capturer: LiveRegionCapturer
+    private let stitcher: ScrollStitcher
+    private var captureLoopTask: Task<Void, Never>?
+    private var autoScrollTask: Task<Void, Never>?
+    private var consecutiveUnchangedDuringAuto: Int = 0
+    private var tooFastResetTask: Task<Void, Never>?
+    private var isStopped: Bool = false
+
+    init(
+        region: CaptureRegionDescriptor,
+        palette: ThemePalette,
+        language: AppLanguage,
+        defaultSaveDisplayPath: String,
+        defaultSaveMode: ExportSaveMode
+    ) {
+        self.region = region
+        self.palette = palette
+        self.language = language
+        self.defaultSaveDisplayPath = defaultSaveDisplayPath
+        self.defaultSaveMode = defaultSaveMode
+        self.capturer = LiveRegionCapturer(region: region)
+        let scrollbarPx = max(18, Int((18.0 * max(1.0, region.backingScaleFactor)).rounded()))
+        self.stitcher = ScrollStitcher(
+            config: ScrollStitcherConfig(
+                scrollbarExclusionPx: scrollbarPx,
+                maxHeightPx: 24_000
+            )
+        )
+    }
+
+    var dimensionText: String {
+        guard totalWidthPx > 0, totalHeightPx > 0 else {
+            let w = Int((region.appKitRect.width * max(1.0, region.backingScaleFactor)).rounded())
+            let h = Int((region.appKitRect.height * max(1.0, region.backingScaleFactor)).rounded())
+            return "\(w) × \(h) px"
+        }
+        return "\(totalWidthPx) × \(totalHeightPx) px"
+    }
+
+    func start() {
+        guard captureLoopTask == nil else { return }
+        isStopped = false
+        captureLoopTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.capturer.prepare()
+            } catch {
+                self.onError?(error.localizedDescription)
+                return
+            }
+
+            while !Task.isCancelled && !self.isStopped {
+                do {
+                    let cgFrame = try await self.capturer.captureFrame()
+                    if Task.isCancelled || self.isStopped { break }
+                    await self.processCapturedFrame(cgFrame)
+                } catch {
+                    if !Task.isCancelled && !self.isStopped {
+                        AppLogger.capture.warning("Scroll capture frame skipped: \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 120_000_000) // ~8.3 FPS steady cadence
+            }
+        }
+    }
+
+    func stopAllLoops() {
+        isStopped = true
+        stopAutoScroll(updateStatus: false)
+        captureLoopTask?.cancel()
+        captureLoopTask = nil
+        tooFastResetTask?.cancel()
+        tooFastResetTask = nil
+        capturer.invalidate()
+    }
+
+    func toggleAutoScroll() {
+        guard case .capturing = phase else { return }
+        if isAutoScrolling {
+            stopAutoScroll(updateStatus: true)
+            return
+        }
+        guard AXIsProcessTrusted() else {
+            statusKind = .accessibilityNeeded
+            return
+        }
+        startAutoScroll()
+    }
+
+    func pauseAutoScrollFromUserInteraction() {
+        guard isAutoScrolling else { return }
+        stopAutoScroll(updateStatus: true)
+    }
+
+    func resetCapture() {
+        guard case .capturing = phase else { return }
+        stopAutoScroll(updateStatus: false)
+        stitcher.reset()
+        totalWidthPx = 0
+        totalHeightPx = 0
+        frameCount = 0
+        previewImage = nil
+        statusKind = .ready
+    }
+
+    func finishCapture() {
+        guard case .capturing = phase else { return }
+        stopAllLoops()
+
+        let stitcherRef = stitcher
+        let scale = max(1.0, region.backingScaleFactor)
+        let regionSnapshot = region
+        let title = L10n.text("长截图", "Scrolling Capture", language: language)
+
+        Task { [weak self] in
+            let rendered: CGImage? = await Task.detached(priority: .userInitiated) {
+                stitcherRef.renderStitchedImage()
+            }.value
+
+            guard let self else { return }
+            guard let cgImage = rendered else {
+                self.onError?(L10n.text("未捕获到有效画面", "No valid frames captured", language: self.language))
+                return
+            }
+            let logicalSize = CGSize(
+                width: CGFloat(cgImage.width) / scale,
+                height: CGFloat(cgImage.height) / scale
+            )
+            let asset = CapturedImageAsset(
+                cgImage: cgImage,
+                logicalSize: logicalSize,
+                backingScaleFactor: scale,
+                region: regionSnapshot,
+                sourceTitle: title
+            )
+            self.totalWidthPx = cgImage.width
+            self.totalHeightPx = cgImage.height
+            self.phase = .completed(asset)
+            self.onCompletedAsset?(asset)
+        }
+    }
+
+    // MARK: - Private Stitching & Auto-Scroll
+
+    private func processCapturedFrame(_ frame: CGImage) async {
+        let stitcherRef = stitcher
+        let result: (ScrollStitchOutcome, Int, Int, Int, CGImage?) = await Task.detached(priority: .userInitiated) {
+            let outcome = stitcherRef.append(frame: frame)
+            let shouldRefreshPreview: Bool
+            switch outcome {
+            case .initialized, .appended, .reachedMaxHeight:
+                shouldRefreshPreview = true
+            case .unchanged, .lowConfidence, .dimensionMismatch:
+                shouldRefreshPreview = false
+            }
+            let preview = shouldRefreshPreview ? stitcherRef.renderPreviewImage(maxWidthPx: 260) : nil
+            return (outcome, stitcherRef.totalWidthPx, stitcherRef.totalHeightPx, stitcherRef.frameCount, preview)
+        }.value
+
+        guard !isStopped, case .capturing = phase else { return }
+
+        let (outcome, w, h, count, previewCG) = result
+        switch outcome {
+        case .initialized:
+            totalWidthPx = w
+            totalHeightPx = h
+            frameCount = count
+            if let previewCG {
+                previewImage = NSImage(cgImage: previewCG, size: NSSize(width: previewCG.width, height: previewCG.height))
+                previewVersion += 1
+            }
+            if !isAutoScrolling && statusKind != .accessibilityNeeded {
+                statusKind = .ready
+            }
+
+        case .appended:
+            consecutiveUnchangedDuringAuto = 0
+            totalWidthPx = w
+            totalHeightPx = h
+            frameCount = count
+            if let previewCG {
+                previewImage = NSImage(cgImage: previewCG, size: NSSize(width: previewCG.width, height: previewCG.height))
+                previewVersion += 1
+            }
+            statusKind = isAutoScrolling ? .autoScrolling : .scrolling
+
+        case .unchanged:
+            if isAutoScrolling {
+                consecutiveUnchangedDuringAuto += 1
+                if consecutiveUnchangedDuringAuto >= 8 {
+                    stopAutoScroll(updateStatus: false)
+                    statusKind = .reachedBottom
+                }
+            }
+
+        case .lowConfidence:
+            showTooFastHint()
+
+        case .reachedMaxHeight:
+            stopAutoScroll(updateStatus: false)
+            totalWidthPx = w
+            totalHeightPx = h
+            frameCount = count
+            if let previewCG {
+                previewImage = NSImage(cgImage: previewCG, size: NSSize(width: previewCG.width, height: previewCG.height))
+                previewVersion += 1
+            }
+            statusKind = .reachedMaxHeight
+
+        case .dimensionMismatch:
+            break
+        }
+    }
+
+    private func showTooFastHint() {
+        statusKind = .tooFast
+        tooFastResetTask?.cancel()
+        tooFastResetTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            guard let self, !Task.isCancelled, self.statusKind == .tooFast else { return }
+            self.statusKind = self.isAutoScrolling ? .autoScrolling : .ready
+        }
+    }
+
+    private func startAutoScroll() {
+        stopAutoScroll(updateStatus: false)
+        isAutoScrolling = true
+        consecutiveUnchangedDuringAuto = 0
+        statusKind = .autoScrolling
+
+        // Compute Quartz global screen center of the selection rect so wheel events target the underlying scroll view
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.main?.frame.height
+            ?? 900
+        let quartzRect = CoordinateMapper.appKitToQuartz(region.appKitRect, primaryScreenHeight: primaryHeight)
+        let targetPoint = CGPoint(x: quartzRect.midX, y: quartzRect.midY)
+
+        // Move pointer once inside the selection center so macOS routes scroll wheel events to the target window
+        if let moveEvent = CGEvent(
+            mouseEventSource: nil,
+            mouseType: .mouseMoved,
+            mouseCursorPosition: targetPoint,
+            mouseButton: .left
+        ) {
+            moveEvent.post(tap: .cghidEventTap)
+        }
+
+        let stepPx = max(48, min(140, Int32(region.appKitRect.height * 0.22)))
+        autoScrollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isAutoScrolling, !self.isStopped else { break }
+                if let wheelEvent = CGEvent(
+                    scrollWheelEvent2Source: nil,
+                    units: .pixel,
+                    wheelCount: 1,
+                    wheel1: -stepPx,
+                    wheel2: 0,
+                    wheel3: 0
+                ) {
+                    wheelEvent.location = targetPoint
+                    wheelEvent.post(tap: .cghidEventTap)
+                }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+        }
+    }
+
+    private func stopAutoScroll(updateStatus: Bool) {
+        isAutoScrolling = false
+        consecutiveUnchangedDuringAuto = 0
+        autoScrollTask?.cancel()
+        autoScrollTask = nil
+        if updateStatus, statusKind == .autoScrolling {
+            statusKind = .ready
+        }
+    }
+}

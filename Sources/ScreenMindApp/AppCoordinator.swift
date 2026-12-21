@@ -31,6 +31,8 @@ final class AppCoordinator: ObservableObject {
 
     // Sub-PRD 02 UI controllers
     let selectionOverlayController: SelectionOverlayController
+    let scrollCaptureController: ScrollCaptureController
+    private var scrollLightboxControllerStorage: ImagePreviewLightboxController?
     let pinWindowManager: PinWindowManager
 
     // Sub-PRD 03, 04 & 05 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
@@ -117,6 +119,7 @@ final class AppCoordinator: ObservableObject {
         self.aiService = AIEngineService(keychain: keychainStore)
         self.recorderService = RecorderService()
         self.selectionOverlayController = SelectionOverlayController()
+        self.scrollCaptureController = ScrollCaptureController()
         self.pinWindowManager = PinWindowManager(settingsProvider: { settingsStore.settings })
         self.permissions = permissionChecker.currentStatus()
         self.frontmostAppName = L10n.text("桌面", "Desktop", language: settingsStore.settings.language)
@@ -166,6 +169,8 @@ final class AppCoordinator: ObservableObject {
         ToolbarPopupMenuHelper.dismiss()
         SystemColorPanelBridge.shared.unbind(closePanel: true)
         selectionOverlayController.dismiss()
+        scrollCaptureController.dismiss()
+        scrollLightboxControllerStorage?.close()
         pinWindowManager.closeAllPins()
         splitWindowControllerStorage?.closeWindow()
         activeWindowAIControllerStorage?.close()
@@ -410,18 +415,25 @@ final class AppCoordinator: ObservableObject {
             self?.captureService.saveLastRegion(region)
             self?.routeRegionToRecorder(region)
         }
+
+        pinWindowManager.onRequestScrollCaptureRegion = { [weak self] region in
+            self?.captureService.saveLastRegion(region)
+            self?.routeRegionToScrollCapture(region)
+        }
     }
 
     func cancelPendingCaptureAndDismissOverlay() {
         captureSessionTask?.cancel()
         captureSessionTask = nil
         selectionOverlayController.dismiss()
+        scrollCaptureController.dismiss()
     }
 
     private func startCaptureSession(mode: SelectionOverlayMode) {
         recordingLaunchTask?.cancel()
         recordingLaunchTask = nil
         recordingSetupController.dismiss()
+        scrollCaptureController.dismiss()
         NSCursor.crosshair.set()
 
         captureSessionTask?.cancel()
@@ -511,16 +523,71 @@ final class AppCoordinator: ObservableObject {
         case let .pickedColor(color, format):
             lastStatusBanner = L10n.text("已取色 \(color.formatted(as: format))", "Picked color \(color.formatted(as: format))", language: lang)
 
-        case .scrollCaptureRequested:
-            ToastHUD.shared.show(
-                L10n.text("滚动长截图将在后续增强迭代中支持", "Scrolling capture is planned for an upcoming release", language: lang),
-                systemImage: "arrow.up.and.down.text.horizontal",
-                palette: palette
-            )
+        case let .scrollCaptureRequested(region):
+            captureService.saveLastRegion(region)
+            routeRegionToScrollCapture(region)
 
         case .cancelled:
             break
         }
+    }
+
+    func routeRegionToScrollCapture(_ region: CaptureRegionDescriptor) {
+        let currentSettings = settingsStore.settings
+        scrollCaptureController.start(
+            region: region,
+            settings: currentSettings,
+            onAutoIngestCompleted: { [weak self] asset in
+                guard let self, let pngData = asset.pngData() else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.clipboardService.ingestCapturedImage(
+                        pngData: pngData,
+                        pixelSize: asset.pixelSize,
+                        sourceAppName: AppConstants.appName
+                    )
+                }
+            },
+            onOpenLightbox: { [weak self] asset in
+                guard let self else { return }
+                let lightbox = self.scrollLightboxControllerStorage ?? {
+                    let ctrl = ImagePreviewLightboxController(settingsStore: self.settingsStore)
+                    self.scrollLightboxControllerStorage = ctrl
+                    return ctrl
+                }()
+                lightbox.present(asset: asset, anchorWindow: nil)
+            },
+            onResult: { [weak self] result in
+                guard let self else { return }
+                let palette = self.settingsStore.settings.resolvedPalette
+                let lang = self.settingsStore.settings.language
+                switch result {
+                case let .copy(asset):
+                    self.copyAssetToPasteboardAndIngest(asset)
+                    let msg = L10n.text("已复制长截图到剪贴板", "Copied scrolling capture", language: lang)
+                    self.lastStatusBanner = msg
+                    ToastHUD.shared.show(msg, systemImage: "doc.on.doc", palette: palette)
+
+                case let .save(asset, overrideMode, format):
+                    self.saveAssetToDisk(asset, overrideMode: overrideMode, format: format, associatedPin: nil)
+
+                case let .pin(asset):
+                    self.pinWindowManager.pin(asset: asset)
+                    let msg = L10n.text("已贴图置顶到桌面", "Pinned to desktop", language: lang)
+                    self.lastStatusBanner = msg
+                    ToastHUD.shared.show(msg, systemImage: "pin.fill", palette: palette)
+
+                case let .ocr(asset):
+                    self.routeAssetToOCR(asset)
+
+                case let .askAI(asset):
+                    self.routeAssetToAI(asset)
+
+                case .cancelled:
+                    break
+                }
+            }
+        )
     }
 
     private func saveAssetToDisk(
