@@ -23,6 +23,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
     var onRequestOCR: ((CapturedImageAsset) -> Void)?
     var onRequestAI: ((CapturedImageAsset) -> Void)?
     var onRequestOpenSettings: (() -> Void)?
+    var onRequestNewScrollCapture: (() -> Void)?
 
     init(settingsStore: SettingsStore) {
         self.settingsStore = settingsStore
@@ -73,6 +74,10 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
             },
             onOpenSettings: { [weak self] in
                 self?.onRequestOpenSettings?()
+            },
+            onNewScrollCapture: { [weak self] in
+                self?.close()
+                self?.onRequestNewScrollCapture?()
             }
         )
         win.contentViewController = NSHostingController(rootView: rootView)

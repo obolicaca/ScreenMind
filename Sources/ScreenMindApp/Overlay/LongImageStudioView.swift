@@ -10,6 +10,7 @@ struct LongImageStudioView: View {
     @ObservedObject var viewModel: LongImageStudioViewModel
     let onToggleAlwaysOnTop: (Bool) -> Void
     let onOpenSettings: () -> Void
+    let onNewScrollCapture: () -> Void
 
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
@@ -72,6 +73,18 @@ struct LongImageStudioView: View {
                 Rectangle()
                     .fill(palette.subtleBorderColor)
                     .frame(width: 1, height: 14)
+
+                Button {
+                    onNewScrollCapture()
+                } label: {
+                    Image(systemName: "arrow.up.and.down.text.horizontal")
+                        .font(.system(size: 12.5, weight: .regular))
+                        .foregroundStyle(palette.textSecondaryColor)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .darkTooltip(L10n.text("重新选区滚动截图", "New Scrolling Capture", language: lang), edge: .bottom)
 
                 Button {
                     onOpenSettings()

@@ -64,11 +64,8 @@ final class ScrollCaptureController {
 
         vm.onCompletedAsset = { [weak self] asset in
             guard let self else { return }
-            self.hideBorderAndSidePreview()
             self.onAutoIngestCompleted?(asset)
-            DispatchQueue.main.async { [weak self] in
-                self?.repositionHUDForCurrentContent(anchorRect: region.appKitRect)
-            }
+            self.finish(with: .openStudio(asset, initialTab: .edit))
         }
         vm.onOpenStudioWithAsset = { [weak self] asset, tab in
             guard let self else { return }

@@ -628,6 +628,9 @@ final class AppCoordinator: ObservableObject {
             ctrl.onRequestOpenSettings = { [weak self] in
                 self?.openSettings()
             }
+            ctrl.onRequestNewScrollCapture = { [weak self] in
+                self?.trigger(.captureArea)
+            }
             self.longImageStudioControllerStorage = ctrl
             return ctrl
         }()
