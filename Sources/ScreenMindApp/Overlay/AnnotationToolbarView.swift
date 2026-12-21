@@ -11,6 +11,7 @@ struct AnnotationToolbarView: View {
     let defaultSaveDisplayPath: String
     let defaultSaveMode: ExportSaveMode
     let completeActionPinAndCopy: Bool
+    var showCaptureHandoffButtons: Bool = true
 
     let onPin: () -> Void
     let onScrollCapture: () -> Void
@@ -74,16 +75,18 @@ struct AnnotationToolbarView: View {
                     : AppCopy.pin(lang),
                 action: onPin
             )
-            actionButton(
-                symbol: "arrow.up.and.down.text.horizontal",
-                help: t("滚动截图", "Scrolling Capture"),
-                action: onScrollCapture
-            )
-            actionButton(
-                symbol: "record.circle",
-                help: t("录制选区", "Record Area"),
-                action: onStartRecording
-            )
+            if showCaptureHandoffButtons {
+                actionButton(
+                    symbol: "arrow.up.and.down.text.horizontal",
+                    help: t("滚动截图", "Scrolling Capture"),
+                    action: onScrollCapture
+                )
+                actionButton(
+                    symbol: "record.circle",
+                    help: t("录制选区", "Record Area"),
+                    action: onStartRecording
+                )
+            }
             actionButton(
                 symbol: "text.viewfinder",
                 help: AppCopy.ocrAndTranslate(lang),

@@ -1,27 +1,18 @@
 import AppKit
 import CaptureEngine
+import Combine
 import CoreGraphics
 import Foundation
 import ScreenMindCore
 import UniformTypeIdentifiers
 
-enum StudioEditTool: Equatable {
-    case rectangle
-    case ellipse
-    case arrow
-    case pen
-    case highlighter
-    case text
-    case step
-    case mosaic
-    case eraser
-}
-
 @MainActor
 final class LongImageStudioViewModel: ObservableObject {
     let originalAsset: CapturedImageAsset
     let settingsStore: SettingsStore
+    let editorState: AnnotationEditorState
     private let annotationRenderer = AnnotationRenderer()
+    private var editorStateCancellable: AnyCancellable?
 
     @Published var activeTab: LongImageStudioInitialTab
     @Published var isPinnedOnTop: Bool = false
@@ -29,16 +20,13 @@ final class LongImageStudioViewModel: ObservableObject {
     // MARK: - Edit State
     @Published var workingCGImage: CGImage
     @Published var workingNSImage: NSImage
-    @Published var annotations = AnnotationDocument()
-    @Published var activeTool: StudioEditTool? = nil // nil == pan/hand mode
-    @Published var strokeColorHex: UInt32 = 0xFF3B30
-    @Published var strokeWidth: CGFloat = 3.0
     @Published var zoomScale: CGFloat = 1.0
     @Published var isFitMode: Bool = true
     @Published var isCropping: Bool = false
     @Published var cropNormalizedRect: CGRect = CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
     @Published var pendingTextPointNormalized: CGPoint?
     @Published var pendingTextInput: String = ""
+    @Published var canvasRevision: Int = 0
 
     private var imageHistory: [CGImage] = []
     private var imageRedoStack: [CGImage] = []
@@ -62,8 +50,8 @@ final class LongImageStudioViewModel: ObservableObject {
     var theme: AppTheme { settingsStore.settings.theme }
     var lang: AppLanguage { settingsStore.settings.language }
 
-    var canUndoEdit: Bool { annotations.canUndo || !imageHistory.isEmpty }
-    var canRedoEdit: Bool { annotations.canRedo || !imageRedoStack.isEmpty }
+    var canUndoEdit: Bool { editorState.canUndo || !imageHistory.isEmpty }
+    var canRedoEdit: Bool { editorState.canRedo || !imageRedoStack.isEmpty }
     var canUndoSplit: Bool { !splitUndoStack.isEmpty }
     var canRedoSplit: Bool { !splitRedoStack.isEmpty }
 
@@ -74,11 +62,17 @@ final class LongImageStudioViewModel: ObservableObject {
     ) {
         self.originalAsset = asset
         self.settingsStore = settingsStore
+        let settings = settingsStore.settings
+        self.editorState = AnnotationEditorState(
+            theme: settings.theme,
+            palette: settings.resolvedPalette,
+            language: settings.language,
+            defaultBlurStyle: settings.defaultMaskStyle
+        )
         self.activeTab = initialTab
         self.workingCGImage = asset.cgImage
         self.workingNSImage = asset.makeNSImage()
 
-        // Default to vertical split for wide images, horizontal split for tall images
         let defaultDirection: ImageSplitDirection = asset.cgImage.width > Int(Double(asset.cgImage.height) * 1.4)
             ? .vertical
             : .horizontal
@@ -94,13 +88,27 @@ final class LongImageStudioViewModel: ObservableObject {
         )
         self.splitSpec = initialSpec
         self.splitPlan = ImageSplitter.computePlan(for: asset.cgImage, spec: initialSpec)
+
+        self.editorState.onCanvasNeedsRedraw = { [weak self] in
+            self?.canvasRevision &+= 1
+        }
+        self.editorStateCancellable = editorState.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
+    }
+
+    func syncThemeFromSettings() {
+        let s = settingsStore.settings
+        editorState.theme = s.theme
+        editorState.palette = s.resolvedPalette
+        editorState.language = s.language
     }
 
     // MARK: - Edit Operations
 
     func compositeCurrentCGImage() -> CGImage {
         let base = workingCGImage
-        guard !annotations.elements.isEmpty else { return base }
+        guard !editorState.document.elements.isEmpty || editorState.activeDraft != nil else { return base }
         let logical = CGSize(
             width: CGFloat(base.width) / max(1.0, originalAsset.backingScaleFactor),
             height: CGFloat(base.height) / max(1.0, originalAsset.backingScaleFactor)
@@ -108,7 +116,8 @@ final class LongImageStudioViewModel: ObservableObject {
         return annotationRenderer.renderComposite(
             baseImage: base,
             logicalSize: logical,
-            document: annotations
+            document: editorState.document,
+            activeDraft: editorState.activeDraft
         ) ?? base
     }
 
@@ -150,9 +159,8 @@ final class LongImageStudioViewModel: ObservableObject {
     }
 
     func undoEdit() {
-        if annotations.canUndo {
-            annotations.undo()
-            objectWillChange.send()
+        if editorState.canUndo {
+            editorState.undo()
         } else if let previous = imageHistory.popLast() {
             imageRedoStack.append(workingCGImage)
             setWorkingImage(previous)
@@ -160,42 +168,32 @@ final class LongImageStudioViewModel: ObservableObject {
     }
 
     func redoEdit() {
-        if annotations.canRedo {
-            annotations.redo()
-            objectWillChange.send()
+        if editorState.canRedo {
+            editorState.redo()
         } else if let next = imageRedoStack.popLast() {
             imageHistory.append(workingCGImage)
             setWorkingImage(next)
         }
     }
 
-    func resetToOriginal() {
-        annotations.clearAll()
-        imageHistory.removeAll()
-        imageRedoStack.removeAll()
-        isCropping = false
-        setWorkingImage(originalAsset.cgImage)
-    }
-
     func addAnnotation(_ element: AnnotationElement) {
-        annotations.addElement(element, recordUndo: true, autoSelectIfEditable: false)
-        objectWillChange.send()
+        editorState.document.addElement(element, recordUndo: true, autoSelectIfEditable: true)
+        editorState.activeDraft = nil
+        canvasRevision &+= 1
     }
 
     func addStepMarker(at logicalPoint: CGPoint) {
-        let style = AnnotationStyle(
-            color: AnnotationRGBA(hex: strokeColorHex),
-            opacity: 1.0,
-            lineWidth: strokeWidth,
-            fontSize: 18
-        )
-        annotations.addStepCounter(at: logicalPoint, style: style)
-        objectWillChange.send()
+        editorState.document.addStepCounter(at: logicalPoint, style: editorState.style)
+        canvasRevision &+= 1
     }
 
-    func eraseAnnotation(nearImagePoint pt: CGPoint) {
-        if annotations.eraseWholeObject(at: pt, tolerance: 12, recordUndo: true) != nil {
-            objectWillChange.send()
+    func eraseWholeObject(at logicalPoint: CGPoint, recordUndo: Bool) {
+        if editorState.document.eraseWholeObject(
+            at: logicalPoint,
+            tolerance: max(8, editorState.style.eraserDiameter * 0.5),
+            recordUndo: recordUndo
+        ) != nil {
+            canvasRevision &+= 1
         }
     }
 
@@ -210,11 +208,12 @@ final class LongImageStudioViewModel: ObservableObject {
         let logicalW = CGFloat(workingCGImage.width) / scale
         let logicalH = CGFloat(workingCGImage.height) / scale
         let pt = CGPoint(x: normPt.x * logicalW, y: normPt.y * logicalH)
+        let style = editorState.style
         let element = AnnotationElement(
-            payload: .text(content: trimmed, origin: pt, fontSize: 18, textStyle: AnnotationTextStyle()),
-            color: AnnotationRGBA(hex: strokeColorHex),
-            opacity: 1.0,
-            lineWidth: strokeWidth
+            payload: .text(content: trimmed, origin: pt, fontSize: style.fontSize, textStyle: style.textStyle),
+            color: style.color,
+            opacity: style.opacity,
+            lineWidth: style.lineWidth
         )
         addAnnotation(element)
     }
@@ -225,11 +224,11 @@ final class LongImageStudioViewModel: ObservableObject {
     }
 
     private func commitAnnotationsToWorkingImageIfNeeded() {
-        guard !annotations.elements.isEmpty else { return }
+        guard !editorState.document.elements.isEmpty else { return }
         let merged = compositeCurrentCGImage()
         imageHistory.append(workingCGImage)
         imageRedoStack.removeAll()
-        annotations.clearAll()
+        editorState.document.clearAll()
         setWorkingImage(merged)
     }
 
@@ -240,16 +239,17 @@ final class LongImageStudioViewModel: ObservableObject {
     }
 
     private func setWorkingImage(_ newImage: CGImage) {
+        annotationRenderer.clearCache()
         workingCGImage = newImage
         let scale = max(1.0, originalAsset.backingScaleFactor)
         workingNSImage = NSImage(
             cgImage: newImage,
             size: NSSize(width: CGFloat(newImage.width) / scale, height: CGFloat(newImage.height) / scale)
         )
-        // Clear manual cuts if dimensions changed
         splitSpec.manualVerticalCuts = nil
         splitSpec.manualHorizontalCuts = nil
         recomputeSplitPlan()
+        canvasRevision &+= 1
     }
 
     // MARK: - Split Operations

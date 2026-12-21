@@ -76,6 +76,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
     }
 
     func applyThemeAppearance(_ theme: AppTheme, palette: ThemePalette) {
+        viewModel?.syncThemeFromSettings()
         guard let window else { return }
         ThemeWindowStyler.apply(theme: theme, palette: palette, to: window, customTitlebar: true)
     }

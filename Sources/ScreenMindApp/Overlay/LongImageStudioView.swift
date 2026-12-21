@@ -10,20 +10,15 @@ struct LongImageStudioView: View {
     @ObservedObject var viewModel: LongImageStudioViewModel
     let onToggleAlwaysOnTop: (Bool) -> Void
 
-    @State private var showSavePopover = false
     @State private var splitZoomScale: CGFloat = 1.0
-    @State private var editDraftStart: CGPoint?
-    @State private var editDraftCurrent: CGPoint?
-    @State private var editDraftFreehand: [CGPoint] = []
+    @State private var editDraftStartLogical: CGPoint?
+    @State private var editDraftFreehandLogical: [CGPoint] = []
+    @State private var wholeEraseDidRecordUndo: Bool = false
     @State private var draggedCutUndoPushed: Bool = false
 
     private var palette: ThemePalette { viewModel.palette }
     private var theme: AppTheme { viewModel.theme }
     private var lang: AppLanguage { viewModel.lang }
-
-    private let colorSwatches: [UInt32] = [
-        0xFF3B30, 0xFF9500, 0xFFCC00, 0x34C759, 0x007AFF, 0x1D1D1F, 0xFFFFFF
-    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -162,8 +157,24 @@ struct LongImageStudioView: View {
                     }
                 }
 
-                // Floating zoom capsule (bottom center above toolbar, matching Fig 8)
-                HStack(spacing: 6) {
+                // Floating zoom + image transform capsule above the shared double-layer toolbar
+                HStack(spacing: 4) {
+                    miniZoomButton("crop", active: viewModel.isCropping, tooltip: L10n.text("裁剪", "Crop", language: lang)) {
+                        viewModel.isCropping.toggle()
+                        if viewModel.isCropping { viewModel.editorState.deactivateTool() }
+                    }
+                    miniZoomButton("rotate.left", tooltip: L10n.text("向左旋转 90°", "Rotate Left", language: lang)) {
+                        viewModel.rotate(clockwise: false)
+                    }
+                    miniZoomButton("rotate.right", tooltip: L10n.text("向右旋转 90°", "Rotate Right", language: lang)) {
+                        viewModel.rotate(clockwise: true)
+                    }
+                    miniZoomButton("arrow.left.and.right.righttriangle.left.righttriangle.right", tooltip: L10n.text("水平翻转", "Flip Horizontal", language: lang)) {
+                        viewModel.flip(horizontal: true)
+                    }
+
+                    Rectangle().fill(palette.subtleBorderColor).frame(width: 1, height: 14).padding(.horizontal, 2)
+
                     miniZoomButton("minus.magnifyingglass", tooltip: L10n.text("缩小", "Zoom Out", language: lang)) {
                         viewModel.isFitMode = false
                         viewModel.zoomScale = max(0.2, viewModel.zoomScale * 0.8)
@@ -175,7 +186,7 @@ struct LongImageStudioView: View {
                         Text(viewModel.isFitMode ? L10n.text("适配", "Fit", language: lang) : "\(Int(viewModel.zoomScale * 100))%")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(palette.textPrimaryColor)
-                            .frame(minWidth: 44)
+                            .frame(minWidth: 42)
                     }
                     .buttonStyle(.plain)
                     .darkTooltip(L10n.text("切换适配 / 1:1", "Toggle Fit / 1:1", language: lang), edge: .top)
@@ -184,7 +195,7 @@ struct LongImageStudioView: View {
                         viewModel.zoomScale = min(4.0, viewModel.zoomScale * 1.25)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(palette.cardSurfaceColor)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -192,7 +203,7 @@ struct LongImageStudioView: View {
                 .padding(.bottom, 12)
             }
 
-            // Inline Text Entry Bar if user clicked with Text tool
+            // Inline Text Entry Bar when placing text with the serif T tool
             if viewModel.pendingTextPointNormalized != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "textformat")
@@ -259,62 +270,62 @@ struct LongImageStudioView: View {
                 .overlay(alignment: .top) { Rectangle().fill(palette.subtleBorderColor).frame(height: 1) }
             }
 
-            // Secondary Color & Stroke Width Bar when annotation tool is active (matches Fig 5)
-            if let tool = viewModel.activeTool, tool != .eraser {
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        ForEach(colorSwatches, id: \.self) { hex in
-                            let selected = viewModel.strokeColorHex == hex
-                            Button {
-                                viewModel.strokeColorHex = hex
-                            } label: {
-                                Circle()
-                                    .fill(Color(hex: hex))
-                                    .frame(width: 16, height: 16)
-                                    .overlay(
-                                        Circle()
-                                            .stroke(selected ? palette.accentPrimaryColor : palette.cardBorderColor, lineWidth: selected ? 2.2 : 1)
-                                            .padding(-2)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    Rectangle().fill(palette.subtleBorderColor).frame(width: 1, height: 16)
-
-                    HStack(spacing: 5) {
-                        ForEach([CGFloat(2), CGFloat(3.5), CGFloat(6)], id: \.self) { width in
-                            let active = abs(viewModel.strokeWidth - width) < 0.5
-                            Button {
-                                viewModel.strokeWidth = width
-                            } label: {
-                                Circle()
-                                    .fill(active ? palette.accentPrimaryColor : palette.textSecondaryColor)
-                                    .frame(width: width + 4, height: width + 4)
-                                    .frame(width: 22, height: 22)
-                                    .background(active ? palette.accentSoftColor : Color.clear)
-                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
-                .background(palette.cardSurfaceColor.opacity(0.92))
-                .overlay(alignment: .top) { Rectangle().fill(palette.subtleBorderColor).frame(height: 1) }
-            }
-
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
-            editorBottomToolbar
+
+            // Reused exact double-layer AnnotationToolbarView + AnnotationPropertyBarView from Screenshot/Pin (Fig 2)
+            HStack {
+                Spacer(minLength: 0)
+                AnnotationToolbarView(
+                    editorState: viewModel.editorState,
+                    mode: .selectionOverlay,
+                    defaultSaveDisplayPath: viewModel.settingsStore.settings.displayPath(for: .screenshot),
+                    defaultSaveMode: viewModel.settingsStore.settings.exportSaveMode,
+                    completeActionPinAndCopy: viewModel.settingsStore.settings.completeActionPinAndCopy,
+                    showCaptureHandoffButtons: false,
+                    onPin: {
+                        viewModel.onRequestPin?(viewModel.makeExportAsset())
+                    },
+                    onScrollCapture: {
+                        viewModel.syncWorkingImageForSplitTab()
+                        viewModel.activeTab = .split
+                    },
+                    onStartRecording: {},
+                    onOCR: {
+                        viewModel.onRequestOCR?(viewModel.makeExportAsset())
+                    },
+                    onAskAI: {
+                        viewModel.onRequestAI?(viewModel.makeExportAsset())
+                    },
+                    onCancel: {
+                        viewModel.onRequestClose?()
+                    },
+                    onSave: { mode, format in
+                        viewModel.onRequestSave?(viewModel.makeExportAsset(), mode, format)
+                    },
+                    onCopyOnly: {
+                        viewModel.onRequestCopy?(viewModel.makeExportAsset())
+                    },
+                    onComplete: {
+                        let asset = viewModel.makeExportAsset()
+                        if viewModel.settingsStore.settings.completeActionPinAndCopy {
+                            viewModel.onRequestPin?(asset)
+                        }
+                        viewModel.onRequestCopy?(asset)
+                        viewModel.onRequestClose?()
+                    }
+                )
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(palette.chromeTintColor)
         }
     }
 
     private func editorCanvas(displaySize: CGSize, logicalSize: CGSize) -> some View {
+        let _ = viewModel.canvasRevision
         let renderedImage: NSImage = {
-            if viewModel.annotations.elements.isEmpty {
+            if viewModel.editorState.document.elements.isEmpty && viewModel.editorState.activeDraft == nil {
                 return viewModel.workingNSImage
             }
             let cg = viewModel.compositeCurrentCGImage()
@@ -328,46 +339,6 @@ struct LongImageStudioView: View {
                 .frame(width: displaySize.width, height: displaySize.height)
                 .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 2)
 
-            // Live draft annotation preview while dragging
-            if let tool = viewModel.activeTool, let start = editDraftStart, let curr = editDraftCurrent {
-                Canvas { ctx, _ in
-                    let color = Color(hex: viewModel.strokeColorHex)
-                    let rect = CGRect(
-                        x: min(start.x, curr.x),
-                        y: min(start.y, curr.y),
-                        width: abs(curr.x - start.x),
-                        height: abs(curr.y - start.y)
-                    )
-                    switch tool {
-                    case .rectangle, .mosaic:
-                        ctx.stroke(Path(rect), with: .color(color), lineWidth: viewModel.strokeWidth)
-                    case .ellipse:
-                        ctx.stroke(Path(ellipseIn: rect), with: .color(color), lineWidth: viewModel.strokeWidth)
-                    case .arrow:
-                        var p = Path()
-                        p.move(to: start)
-                        p.addLine(to: curr)
-                        ctx.stroke(p, with: .color(color), lineWidth: viewModel.strokeWidth)
-                    case .pen, .highlighter:
-                        var p = Path()
-                        if let first = editDraftFreehand.first {
-                            p.move(to: first)
-                            for pt in editDraftFreehand.dropFirst() { p.addLine(to: pt) }
-                        }
-                        ctx.stroke(
-                            p,
-                            with: .color(tool == .highlighter ? color.opacity(0.42) : color),
-                            lineWidth: tool == .highlighter ? viewModel.strokeWidth * 4 : viewModel.strokeWidth
-                        )
-                    default:
-                        break
-                    }
-                }
-                .frame(width: displaySize.width, height: displaySize.height)
-                .allowsHitTesting(false)
-            }
-
-            // Interactive Crop Overlay
             if viewModel.isCropping {
                 cropOverlay(displaySize: displaySize)
             }
@@ -377,42 +348,108 @@ struct LongImageStudioView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    guard !viewModel.isCropping, let tool = viewModel.activeTool else { return }
+                    guard !viewModel.isCropping, let tool = viewModel.editorState.activeTool else { return }
                     let loc = CGPoint(
                         x: max(0, min(displaySize.width, value.location.x)),
                         y: max(0, min(displaySize.height, value.location.y))
                     )
-                    if tool == .eraser {
-                        let logicalPt = CGPoint(
-                            x: loc.x / max(1, displaySize.width) * logicalSize.width,
-                            y: loc.y / max(1, displaySize.height) * logicalSize.height
-                        )
-                        viewModel.eraseAnnotation(nearImagePoint: logicalPt)
-                        return
-                    }
-                    if editDraftStart == nil {
-                        editDraftStart = loc
-                        editDraftFreehand = [loc]
+                    let sx = logicalSize.width / max(1, displaySize.width)
+                    let sy = logicalSize.height / max(1, displaySize.height)
+                    let logicalPt = CGPoint(x: loc.x * sx, y: loc.y * sy)
+                    let style = viewModel.editorState.style
+
+                    if editDraftStartLogical == nil {
+                        editDraftStartLogical = logicalPt
+                        editDraftFreehandLogical = [logicalPt]
+                        wholeEraseDidRecordUndo = false
                     } else {
-                        editDraftFreehand.append(loc)
+                        editDraftFreehandLogical.append(logicalPt)
                     }
-                    editDraftCurrent = loc
+                    let startLogical = editDraftStartLogical ?? logicalPt
+
+                    switch tool {
+                    case .eraser:
+                        if style.eraserMode == .wholeObject {
+                            viewModel.eraseWholeObject(at: logicalPt, recordUndo: !wholeEraseDidRecordUndo)
+                            wholeEraseDidRecordUndo = true
+                        } else {
+                            viewModel.editorState.activeDraft = AnnotationElement(
+                                payload: .partialEraser(points: editDraftFreehandLogical, diameter: style.eraserDiameter),
+                                color: AnnotationPalette.eraserInk,
+                                opacity: 1.0,
+                                lineWidth: style.eraserDiameter
+                            )
+                            viewModel.canvasRevision &+= 1
+                        }
+                    case .shape:
+                        let rect = CGRect(
+                            x: min(startLogical.x, logicalPt.x),
+                            y: min(startLogical.y, logicalPt.y),
+                            width: abs(logicalPt.x - startLogical.x),
+                            height: abs(logicalPt.y - startLogical.y)
+                        )
+                        viewModel.editorState.activeDraft = AnnotationElement(
+                            payload: .shape(geometry: style.shapeGeometry, fillMode: style.shapeFillMode, rect: rect),
+                            color: style.color,
+                            opacity: style.opacity,
+                            lineWidth: style.lineWidth
+                        )
+                        viewModel.canvasRevision &+= 1
+                    case .lineArrow:
+                        viewModel.editorState.activeDraft = AnnotationElement(
+                            payload: .lineArrow(style: style.lineArrowStyle, start: startLogical, end: logicalPt),
+                            color: style.color,
+                            opacity: style.opacity,
+                            lineWidth: style.lineWidth
+                        )
+                        viewModel.canvasRevision &+= 1
+                    case .pen:
+                        viewModel.editorState.activeDraft = AnnotationElement(
+                            payload: .pen(points: editDraftFreehandLogical),
+                            color: style.color,
+                            opacity: style.opacity,
+                            lineWidth: style.lineWidth
+                        )
+                        viewModel.canvasRevision &+= 1
+                    case .highlighter:
+                        viewModel.editorState.activeDraft = AnnotationElement(
+                            payload: .highlighter(points: editDraftFreehandLogical),
+                            color: style.color,
+                            opacity: min(style.opacity, 0.42),
+                            lineWidth: max(12, style.lineWidth * 3.5)
+                        )
+                        viewModel.canvasRevision &+= 1
+                    case .gaussianBlur:
+                        let rect = CGRect(
+                            x: min(startLogical.x, logicalPt.x),
+                            y: min(startLogical.y, logicalPt.y),
+                            width: abs(logicalPt.x - startLogical.x),
+                            height: abs(logicalPt.y - startLogical.y)
+                        )
+                        viewModel.editorState.activeDraft = AnnotationElement(
+                            payload: .blur(rect: rect, radius: style.blurRadius, blurStyle: style.blurStyle, geometry: style.blurGeometry),
+                            color: style.color,
+                            opacity: 1.0,
+                            lineWidth: style.lineWidth
+                        )
+                        viewModel.canvasRevision &+= 1
+                    case .stepCounter, .text:
+                        break
+                    }
                 }
                 .onEnded { value in
                     defer {
-                        editDraftStart = nil
-                        editDraftCurrent = nil
-                        editDraftFreehand = []
+                        editDraftStartLogical = nil
+                        editDraftFreehandLogical = []
+                        wholeEraseDidRecordUndo = false
                     }
-                    guard !viewModel.isCropping, let tool = viewModel.activeTool else { return }
-                    let startLoc = editDraftStart ?? value.startLocation
+                    guard !viewModel.isCropping, let tool = viewModel.editorState.activeTool else { return }
                     let endLoc = CGPoint(
                         x: max(0, min(displaySize.width, value.location.x)),
                         y: max(0, min(displaySize.height, value.location.y))
                     )
                     let sx = logicalSize.width / max(1, displaySize.width)
                     let sy = logicalSize.height / max(1, displaySize.height)
-                    let startLogical = CGPoint(x: startLoc.x * sx, y: startLoc.y * sy)
                     let endLogical = CGPoint(x: endLoc.x * sx, y: endLoc.y * sy)
 
                     switch tool {
@@ -421,69 +458,16 @@ struct LongImageStudioView: View {
                             x: endLoc.x / max(1, displaySize.width),
                             y: endLoc.y / max(1, displaySize.height)
                         )
-                    case .step:
+                    case .stepCounter:
                         viewModel.addStepMarker(at: endLogical)
-                    case .pen:
-                        let pts = editDraftFreehand.map { CGPoint(x: $0.x * sx, y: $0.y * sy) }
-                        guard pts.count >= 2 else { return }
-                        let el = AnnotationElement(
-                            payload: .pen(points: pts),
-                            color: AnnotationRGBA(hex: viewModel.strokeColorHex),
-                            opacity: 1.0,
-                            lineWidth: viewModel.strokeWidth
-                        )
-                        viewModel.addAnnotation(el)
-                    case .highlighter:
-                        let pts = editDraftFreehand.map { CGPoint(x: $0.x * sx, y: $0.y * sy) }
-                        guard pts.count >= 2 else { return }
-                        let el = AnnotationElement(
-                            payload: .highlighter(points: pts),
-                            color: AnnotationRGBA(hex: viewModel.strokeColorHex),
-                            opacity: 0.42,
-                            lineWidth: max(12, viewModel.strokeWidth * 3.5)
-                        )
-                        viewModel.addAnnotation(el)
-                    case .rectangle, .ellipse:
-                        guard hypot(endLogical.x - startLogical.x, endLogical.y - startLogical.y) >= 4 else { return }
-                        let rect = CGRect(
-                            x: min(startLogical.x, endLogical.x),
-                            y: min(startLogical.y, endLogical.y),
-                            width: abs(endLogical.x - startLogical.x),
-                            height: abs(endLogical.y - startLogical.y)
-                        )
-                        let el = AnnotationElement(
-                            payload: .shape(geometry: tool == .rectangle ? .rectangle : .ellipse, fillMode: .solidStroke, rect: rect),
-                            color: AnnotationRGBA(hex: viewModel.strokeColorHex),
-                            opacity: 1.0,
-                            lineWidth: viewModel.strokeWidth
-                        )
-                        viewModel.addAnnotation(el)
-                    case .arrow:
-                        guard hypot(endLogical.x - startLogical.x, endLogical.y - startLogical.y) >= 4 else { return }
-                        let el = AnnotationElement(
-                            payload: .lineArrow(style: .solidArrow, start: startLogical, end: endLogical),
-                            color: AnnotationRGBA(hex: viewModel.strokeColorHex),
-                            opacity: 1.0,
-                            lineWidth: viewModel.strokeWidth
-                        )
-                        viewModel.addAnnotation(el)
-                    case .mosaic:
-                        guard hypot(endLogical.x - startLogical.x, endLogical.y - startLogical.y) >= 4 else { return }
-                        let rect = CGRect(
-                            x: min(startLogical.x, endLogical.x),
-                            y: min(startLogical.y, endLogical.y),
-                            width: abs(endLogical.x - startLogical.x),
-                            height: abs(endLogical.y - startLogical.y)
-                        )
-                        let el = AnnotationElement(
-                            payload: .blur(rect: rect, radius: 14, blurStyle: viewModel.settingsStore.settings.defaultMaskStyle, geometry: .rectangle),
-                            color: AnnotationRGBA(hex: viewModel.strokeColorHex),
-                            opacity: 1.0,
-                            lineWidth: viewModel.strokeWidth
-                        )
-                        viewModel.addAnnotation(el)
                     case .eraser:
-                        break
+                        if let draft = viewModel.editorState.activeDraft {
+                            viewModel.addAnnotation(draft)
+                        }
+                    case .shape, .lineArrow, .pen, .highlighter, .gaussianBlur:
+                        if let draft = viewModel.editorState.activeDraft {
+                            viewModel.addAnnotation(draft)
+                        }
                     }
                 }
         )
@@ -535,138 +519,6 @@ struct LongImageStudioView: View {
             .overlay(Circle().stroke(palette.accentPrimaryColor, lineWidth: 2))
             .offset(x: x - 6, y: y - 6)
             .gesture(DragGesture().onChanged { onDrag($0.translation) })
-    }
-
-    private var editorBottomToolbar: some View {
-        HStack(spacing: 5) {
-            // Pan / Hand tool
-            editorToolButton(symbol: "hand.draw", active: viewModel.activeTool == nil && !viewModel.isCropping, tooltip: L10n.text("浏览 / 拖拽", "Pan", language: lang)) {
-                viewModel.activeTool = nil
-                viewModel.isCropping = false
-            }
-
-            // Crop
-            editorToolButton(symbol: "crop", active: viewModel.isCropping, tooltip: L10n.text("裁剪", "Crop", language: lang)) {
-                viewModel.isCropping.toggle()
-                if viewModel.isCropping { viewModel.activeTool = nil }
-            }
-
-            toolbarDivider
-
-            // Vector Annotation Tools (Fig 5 & Fig 8)
-            editorToolButton(symbol: "rectangle", active: viewModel.activeTool == .rectangle, tooltip: L10n.text("矩形", "Rectangle", language: lang)) { selectEditTool(.rectangle) }
-            editorToolButton(symbol: "circle", active: viewModel.activeTool == .ellipse, tooltip: L10n.text("椭圆", "Ellipse", language: lang)) { selectEditTool(.ellipse) }
-            editorToolButton(symbol: "arrow.up.right", active: viewModel.activeTool == .arrow, tooltip: L10n.text("箭头", "Arrow", language: lang)) { selectEditTool(.arrow) }
-            editorToolButton(symbol: "pencil", active: viewModel.activeTool == .pen, tooltip: L10n.text("画笔", "Pen", language: lang)) { selectEditTool(.pen) }
-            editorToolButton(symbol: "highlighter", active: viewModel.activeTool == .highlighter, tooltip: L10n.text("荧光笔", "Highlighter", language: lang)) { selectEditTool(.highlighter) }
-            editorToolButton(symbol: "character", active: viewModel.activeTool == .text, tooltip: L10n.text("文字", "Text", language: lang)) { selectEditTool(.text) }
-            editorToolButton(symbol: "1.circle", active: viewModel.activeTool == .step, tooltip: L10n.text("步骤标", "Step", language: lang)) { selectEditTool(.step) }
-            editorToolButton(symbol: "checkerboard.rectangle", active: viewModel.activeTool == .mosaic, tooltip: L10n.text("马赛克 / 模糊", "Mosaic", language: lang)) { selectEditTool(.mosaic) }
-            editorToolButton(symbol: "eraser", active: viewModel.activeTool == .eraser, tooltip: L10n.text("橡皮擦", "Eraser", language: lang)) { selectEditTool(.eraser) }
-
-            toolbarDivider
-
-            // Undo / Redo / Rotate / Flip (Fig 5 & Fig 8)
-            editorToolButton(symbol: "arrow.uturn.backward", active: false, disabled: !viewModel.canUndoEdit, tooltip: L10n.text("撤销", "Undo", language: lang)) {
-                viewModel.undoEdit()
-            }
-            editorToolButton(symbol: "arrow.uturn.forward", active: false, disabled: !viewModel.canRedoEdit, tooltip: L10n.text("重做", "Redo", language: lang)) {
-                viewModel.redoEdit()
-            }
-            editorToolButton(symbol: "rotate.left", active: false, tooltip: L10n.text("向左旋转 90°", "Rotate Left", language: lang)) {
-                viewModel.rotate(clockwise: false)
-            }
-            editorToolButton(symbol: "rotate.right", active: false, tooltip: L10n.text("向右旋转 90°", "Rotate Right", language: lang)) {
-                viewModel.rotate(clockwise: true)
-            }
-            editorToolButton(symbol: "arrow.left.and.right.righttriangle.left.righttriangle.right", active: false, tooltip: L10n.text("水平翻转", "Flip Horizontal", language: lang)) {
-                viewModel.flip(horizontal: true)
-            }
-
-            Spacer(minLength: 8)
-
-            // Ecosystem Handoff & Save / Copy
-            editorToolButton(symbol: "pin", active: false, tooltip: L10n.text("贴图到桌面", "Pin to Desktop", language: lang)) {
-                viewModel.onRequestPin?(viewModel.makeExportAsset())
-            }
-            editorToolButton(symbol: "text.viewfinder", active: false, tooltip: L10n.text("OCR 与翻译", "OCR & Translate", language: lang)) {
-                viewModel.onRequestOCR?(viewModel.makeExportAsset())
-            }
-            editorToolButton(symbol: "sparkles", active: false, tooltip: L10n.text("问 AI", "Ask AI", language: lang)) {
-                viewModel.onRequestAI?(viewModel.makeExportAsset())
-            }
-
-            toolbarDivider
-
-            ToolbarHoverIconTile(
-                width: 30,
-                height: 30,
-                cornerRadius: 7,
-                isActive: showSavePopover,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { showSavePopover.toggle() }
-            ) { _ in
-                Image(systemName: "arrow.down.to.line")
-                    .font(.system(size: 13.5, weight: .regular))
-                    .foregroundStyle(showSavePopover ? palette.accentForegroundColor : palette.textPrimaryColor)
-            }
-            .darkTooltip(L10n.text("保存图像", "Save Image", language: lang), edge: .top)
-            .compactPopover(isPresented: $showSavePopover, palette: palette, edge: .top) {
-                UnifiedExportPopoverView(
-                    initialMode: viewModel.settingsStore.settings.exportSaveMode,
-                    defaultDirectoryDisplay: viewModel.settingsStore.settings.displayPath(for: .screenshot),
-                    options: [
-                        UnifiedExportOption(
-                            id: "studio-png",
-                            symbol: "photo",
-                            title: L10n.text("无损原图", "Lossless", language: lang),
-                            extensionBadge: ".png"
-                        ) { mode in
-                            viewModel.onRequestSave?(viewModel.makeExportAsset(), mode, .png)
-                        },
-                        UnifiedExportOption(
-                            id: "studio-jpg",
-                            symbol: "photo.stack",
-                            title: L10n.text("压缩图片", "Compressed", language: lang),
-                            extensionBadge: ".jpg"
-                        ) { mode in
-                            viewModel.onRequestSave?(viewModel.makeExportAsset(), mode, .jpeg)
-                        }
-                    ],
-                    palette: palette,
-                    language: lang
-                ) {
-                    showSavePopover = false
-                }
-            }
-
-            Button {
-                viewModel.onRequestCopy?(viewModel.makeExportAsset())
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 12, weight: .medium))
-                    Text(AppCopy.copy(lang))
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundStyle(palette.accentForegroundColor)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background(palette.accentPrimaryColor)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(palette.chromeTintColor)
-    }
-
-    private func selectEditTool(_ tool: StudioEditTool) {
-        viewModel.isCropping = false
-        viewModel.activeTool = (viewModel.activeTool == tool) ? nil : tool
     }
 
     // MARK: - TAB 2: Image Splitter (Fig 1, Fig 2, Fig 3)
@@ -1194,6 +1046,7 @@ struct LongImageStudioView: View {
 
     private func miniZoomButton(
         _ symbol: String,
+        active: Bool = false,
         disabled: Bool = false,
         tooltip: String,
         action: @escaping () -> Void
@@ -1202,15 +1055,19 @@ struct LongImageStudioView: View {
             width: 26,
             height: 26,
             cornerRadius: 6,
-            isActive: false,
+            isActive: active,
             isDisabled: disabled,
             activeFill: palette.accentPrimaryColor,
             isDarkSurface: palette.isDarkSurface,
             action: action
         ) { _ in
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .regular))
-                .foregroundStyle(disabled ? palette.textTertiaryColor.opacity(0.45) : palette.textPrimaryColor)
+                .font(.system(size: 12, weight: active ? .semibold : .regular))
+                .foregroundStyle(
+                    disabled
+                        ? palette.textTertiaryColor.opacity(0.45)
+                        : (active ? palette.accentForegroundColor : palette.textPrimaryColor)
+                )
         }
         .darkTooltip(tooltip, edge: .top)
     }
