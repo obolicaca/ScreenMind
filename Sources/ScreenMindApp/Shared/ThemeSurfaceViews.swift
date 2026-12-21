@@ -632,7 +632,31 @@ enum ThemeWindowStyler {
             window.titlebarAppearsTransparent = customTitlebar
         }
         SlimScrollbarStyler.apply(to: window, palette: resolved)
+        if customTitlebar {
+            centerTrafficLights(in: window, titlebarHeight: 44)
+            DispatchQueue.main.async { [weak window] in
+                guard let window else { return }
+                centerTrafficLights(in: window, titlebarHeight: 44)
+            }
+        }
         window.invalidateShadow()
+    }
+
+    /// Vertically centers the three native macOS traffic-light buttons inside a custom titlebar height.
+    static func centerTrafficLights(in window: NSWindow, titlebarHeight: CGFloat = 44) {
+        let types: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        let buttons = types.compactMap { window.standardWindowButton($0) }
+        guard let titlebarView = buttons.first?.superview, !buttons.isEmpty else { return }
+        let containerHeight = titlebarView.bounds.height
+        guard containerHeight > 0 else { return }
+        let isFlipped = titlebarView.isFlipped
+        for button in buttons {
+            let h = button.frame.height
+            let newY = isFlipped
+                ? (titlebarHeight - h) / 2.0
+                : containerHeight - (titlebarHeight + h) / 2.0
+            button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: round(newY)))
+        }
     }
 
     static func apply(theme: AppTheme, palette: ThemePalette? = nil, to popover: NSPopover) {
