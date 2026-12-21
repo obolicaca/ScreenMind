@@ -1,4 +1,5 @@
 import AppKit
+import CaptureEngine
 import ClipboardEngine
 import Foundation
 import ScreenMindCore
@@ -627,6 +628,20 @@ final class SuperClipboardViewModel: ObservableObject {
                 self.thumbnailCache = self.thumbnailCache.filter { keepKeys.contains($0.key) }
             }
             self.objectWillChange.send()
+        }
+    }
+
+    func applyEditedImage(_ asset: CapturedImageAsset, for record: ClipboardRecord) {
+        guard let pngData = asset.pngData(), let image = NSImage(data: pngData) else { return }
+        if self.selectedID == record.id {
+            self.selectedFullImageData = pngData
+            self.selectedFullImage = image
+        }
+        if let thumbPath = record.thumbRelativePath {
+            thumbnailCache[thumbPath] = image
+        }
+        if let mediaPath = record.mediaRelativePath {
+            thumbnailCache[mediaPath] = image
         }
     }
 

@@ -111,7 +111,14 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
                   let asset = self.coordinator.makeCapturedAsset(from: pngData, sourceTitle: record.sourceAppName) else {
                 return
             }
-            self.coordinator.openLongImageStudio(asset: asset, initialTab: .edit, showRecaptureScrollButton: false)
+            self.coordinator.openLongImageStudio(
+                asset: asset,
+                initialTab: .edit,
+                showRecaptureScrollButton: false,
+                onConfirmEdit: { [weak self] edited, _ in
+                    self?.viewModel.applyEditedImage(edited, for: record)
+                }
+            )
         }
     }
 
