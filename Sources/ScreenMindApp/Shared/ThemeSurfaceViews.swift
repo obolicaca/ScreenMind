@@ -633,6 +633,13 @@ enum ThemeWindowStyler {
         }
         SlimScrollbarStyler.apply(to: window, palette: resolved)
         if customTitlebar {
+            if window.toolbar == nil {
+                let toolbar = NSToolbar(identifier: "ScreenMindUnifiedTitlebarToolbar")
+                toolbar.showsBaselineSeparator = false
+                toolbar.allowsUserCustomization = false
+                window.toolbar = toolbar
+            }
+            window.toolbarStyle = .unifiedCompact
             centerTrafficLights(in: window, titlebarHeight: 44)
             DispatchQueue.main.async { [weak window] in
                 guard let window else { return }
