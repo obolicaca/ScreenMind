@@ -15,6 +15,7 @@ struct LongImageStudioView: View {
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
     @State private var panDragBaseOffset: CGSize?
+    @State private var cropDragBaseRect: CGRect?
     @State private var wholeEraseDidRecordUndo: Bool = false
     @State private var draggedCutUndoPushed: Bool = false
 
@@ -578,34 +579,69 @@ struct LongImageStudioView: View {
             Rectangle()
                 .stroke(palette.accentPrimaryColor, lineWidth: 2)
                 .frame(width: cropRect.width, height: cropRect.height)
+                .contentShape(Rectangle())
                 .offset(x: cropRect.minX, y: cropRect.minY)
+                .gesture(
+                    DragGesture(minimumDistance: 1)
+                        .onChanged { value in
+                            if cropDragBaseRect == nil { cropDragBaseRect = viewModel.cropNormalizedRect }
+                            let base = cropDragBaseRect ?? viewModel.cropNormalizedRect
+                            let dx = value.translation.width / max(1, displaySize.width)
+                            let dy = value.translation.height / max(1, displaySize.height)
+                            let newMinX = max(0, min(1 - base.width, base.minX + dx))
+                            let newMinY = max(0, min(1 - base.height, base.minY + dy))
+                            viewModel.cropNormalizedRect = CGRect(x: newMinX, y: newMinY, width: base.width, height: base.height)
+                        }
+                        .onEnded { _ in cropDragBaseRect = nil }
+                )
 
-            // Corner drag handles
-            cropHandle(x: cropRect.minX, y: cropRect.minY) { delta in
-                let dx = delta.width / max(1, displaySize.width)
-                let dy = delta.height / max(1, displaySize.height)
-                let newMinX = max(0, min(r.maxX - 0.1, r.minX + dx))
-                let newMinY = max(0, min(r.maxY - 0.1, r.minY + dy))
-                viewModel.cropNormalizedRect = CGRect(x: newMinX, y: newMinY, width: r.maxX - newMinX, height: r.maxY - newMinY)
+            // All 4 corner drag handles anchored cleanly to drag-start snapshot
+            cropHandle(x: cropRect.minX, y: cropRect.minY, displaySize: displaySize) { base, dx, dy in
+                let minX = max(0, min(base.maxX - 0.08, base.minX + dx))
+                let minY = max(0, min(base.maxY - 0.08, base.minY + dy))
+                return CGRect(x: minX, y: minY, width: base.maxX - minX, height: base.maxY - minY)
             }
-            cropHandle(x: cropRect.maxX, y: cropRect.maxY) { delta in
-                let dx = delta.width / max(1, displaySize.width)
-                let dy = delta.height / max(1, displaySize.height)
-                let newMaxX = max(r.minX + 0.1, min(1, r.maxX + dx))
-                let newMaxY = max(r.minY + 0.1, min(1, r.maxY + dy))
-                viewModel.cropNormalizedRect = CGRect(x: r.minX, y: r.minY, width: newMaxX - r.minX, height: newMaxY - r.minY)
+            cropHandle(x: cropRect.maxX, y: cropRect.minY, displaySize: displaySize) { base, dx, dy in
+                let maxX = max(base.minX + 0.08, min(1, base.maxX + dx))
+                let minY = max(0, min(base.maxY - 0.08, base.minY + dy))
+                return CGRect(x: base.minX, y: minY, width: maxX - base.minX, height: base.maxY - minY)
+            }
+            cropHandle(x: cropRect.minX, y: cropRect.maxY, displaySize: displaySize) { base, dx, dy in
+                let minX = max(0, min(base.maxX - 0.08, base.minX + dx))
+                let maxY = max(base.minY + 0.08, min(1, base.maxY + dy))
+                return CGRect(x: minX, y: base.minY, width: base.maxX - minX, height: maxY - base.minY)
+            }
+            cropHandle(x: cropRect.maxX, y: cropRect.maxY, displaySize: displaySize) { base, dx, dy in
+                let maxX = max(base.minX + 0.08, min(1, base.maxX + dx))
+                let maxY = max(base.minY + 0.08, min(1, base.maxY + dy))
+                return CGRect(x: base.minX, y: base.minY, width: maxX - base.minX, height: maxY - base.minY)
             }
         }
         .frame(width: displaySize.width, height: displaySize.height)
     }
 
-    private func cropHandle(x: CGFloat, y: CGFloat, onDrag: @escaping (CGSize) -> Void) -> some View {
+    private func cropHandle(
+        x: CGFloat,
+        y: CGFloat,
+        displaySize: CGSize,
+        transform: @escaping (CGRect, CGFloat, CGFloat) -> CGRect
+    ) -> some View {
         Circle()
             .fill(Color.white)
             .frame(width: 12, height: 12)
             .overlay(Circle().stroke(palette.accentPrimaryColor, lineWidth: 2))
             .offset(x: x - 6, y: y - 6)
-            .gesture(DragGesture().onChanged { onDrag($0.translation) })
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if cropDragBaseRect == nil { cropDragBaseRect = viewModel.cropNormalizedRect }
+                        let base = cropDragBaseRect ?? viewModel.cropNormalizedRect
+                        let dx = value.translation.width / max(1, displaySize.width)
+                        let dy = value.translation.height / max(1, displaySize.height)
+                        viewModel.cropNormalizedRect = transform(base, dx, dy)
+                    }
+                    .onEnded { _ in cropDragBaseRect = nil }
+            )
     }
 
     // MARK: - TAB 2: Image Splitter (Fig 1, Fig 2, Fig 3)
