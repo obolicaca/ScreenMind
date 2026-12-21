@@ -174,70 +174,52 @@ struct AnnotationToolbarView: View {
             : t("复制并完成 (↵)", "Copy & Done (↵)")
     }
 
-    /// Dual-mode local save button (`⌘S` default mode + compact `▾` instant choice, pure borderless matching sibling icons).
+    /// Single unified save button matching OCR & Clipboard: click to open Scheme-3 export popover (`⌘S` still quick-saves).
     private var dualModeSaveControl: some View {
-        HStack(spacing: 0) {
-            ToolbarHoverIconTile(
-                width: 24,
-                height: 28,
-                cornerRadius: 8,
-                isActive: false,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { onSave(nil, .png) }
-            ) { _ in
-                ToolbarSaveTrayIcon()
-                    .stroke(
-                        palette.textPrimaryColor,
-                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
-                    )
-                    .frame(width: 14.5, height: 14.5)
-            }
-            .darkTooltip(t("保存 (⌘S)", "Save (⌘S)"), edge: .top)
-
-            ToolbarHoverIconTile(
-                width: 14,
-                height: 28,
-                cornerRadius: 6,
-                isActive: showSavePopover,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { showSavePopover.toggle() }
-            ) { _ in
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(showSavePopover ? palette.accentForegroundColor : palette.textPrimaryColor.opacity(0.72))
-            }
-            .darkTooltip(t("保存格式与方式", "Save Format & Mode"), edge: .top)
-            .compactPopover(isPresented: $showSavePopover, palette: palette, edge: .top) {
-                UnifiedExportPopoverView(
-                    initialMode: defaultSaveMode,
-                    defaultDirectoryDisplay: defaultSaveDisplayPath,
-                    options: [
-                        UnifiedExportOption(
-                            id: "shot-png",
-                            symbol: "photo",
-                            title: t("无损原图", "Lossless"),
-                            extensionBadge: ".png"
-                        ) { mode in
-                            onSave(mode, .png)
-                        },
-                        UnifiedExportOption(
-                            id: "shot-jpg",
-                            symbol: "photo.stack",
-                            title: t("压缩图片", "Compressed"),
-                            extensionBadge: ".jpg"
-                        ) { mode in
-                            onSave(mode, .jpeg)
-                        }
-                    ],
-                    palette: palette,
-                    language: lang
-                ) {
-                    showSavePopover = false
-                }
+        ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: showSavePopover,
+            isDisabled: false,
+            activeFill: palette.accentPrimaryColor,
+            isDarkSurface: palette.isDarkSurface,
+            action: { showSavePopover.toggle() }
+        ) { _ in
+            ToolbarSaveTrayIcon()
+                .stroke(
+                    showSavePopover ? palette.accentForegroundColor : palette.textPrimaryColor,
+                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: 14.5, height: 14.5)
+        }
+        .darkTooltip(t("保存 (⌘S)", "Save (⌘S)"), edge: .top)
+        .compactPopover(isPresented: $showSavePopover, palette: palette, edge: .top) {
+            UnifiedExportPopoverView(
+                initialMode: defaultSaveMode,
+                defaultDirectoryDisplay: defaultSaveDisplayPath,
+                options: [
+                    UnifiedExportOption(
+                        id: "shot-png",
+                        symbol: "photo",
+                        title: t("无损原图", "Lossless"),
+                        extensionBadge: ".png"
+                    ) { mode in
+                        onSave(mode, .png)
+                    },
+                    UnifiedExportOption(
+                        id: "shot-jpg",
+                        symbol: "photo.stack",
+                        title: t("压缩图片", "Compressed"),
+                        extensionBadge: ".jpg"
+                    ) { mode in
+                        onSave(mode, .jpeg)
+                    }
+                ],
+                palette: palette,
+                language: lang
+            ) {
+                showSavePopover = false
             }
         }
     }

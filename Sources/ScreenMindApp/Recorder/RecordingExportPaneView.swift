@@ -618,87 +618,66 @@ struct RecordingExportPaneView: View {
                 .buttonStyle(.plain)
                 .disabled(viewModel.isExporting)
 
-                HStack(spacing: 0) {
-                    Button {
-                        guard !viewModel.isExporting else { return }
-                        viewModel.exportToDisk(overrideMode: nil)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: viewModel.isExporting ? "hourglass" : "arrow.down.to.line")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(
-                                viewModel.isExporting
-                                    ? L10n.text("导出中 \(Int(viewModel.exportProgress * 100))%", "Exporting \(Int(viewModel.exportProgress * 100))%", language: lang)
-                                    : L10n.text("导出 \(exportShort) 文件", "Export \(exportShort)", language: lang)
-                            )
-                            .font(.system(size: 12.2, weight: .semibold))
-                            .lineLimit(1)
-                        }
-                        .foregroundStyle(palette.accentForegroundColor)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .contentShape(Rectangle())
+                Button {
+                    guard !viewModel.isExporting else { return }
+                    showExportPopover.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: viewModel.isExporting ? "hourglass" : "arrow.down.to.line")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(
+                            viewModel.isExporting
+                                ? L10n.text("导出中 \(Int(viewModel.exportProgress * 100))%", "Exporting \(Int(viewModel.exportProgress * 100))%", language: lang)
+                                : L10n.text("导出 \(exportShort) 文件", "Export \(exportShort)", language: lang)
+                        )
+                        .font(.system(size: 12.2, weight: .semibold))
+                        .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
-                    .allowsHitTesting(!viewModel.isExporting)
-
-                    Rectangle()
-                        .fill(palette.accentForegroundColor.opacity(0.24))
-                        .frame(width: 1, height: 20)
-
-                    Button {
-                        guard !viewModel.isExporting else { return }
-                        showExportPopover.toggle()
-                    } label: {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(palette.accentForegroundColor.opacity(viewModel.isExporting ? 0.50 : 1.0))
-                            .frame(width: 30, height: 36)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .allowsHitTesting(!viewModel.isExporting)
-                    .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .top) {
-                        UnifiedExportPopoverView(
-                            initialMode: settingsStore.settings.exportSaveMode,
-                            defaultDirectoryDisplay: settingsStore.settings.displayPath(for: .recording),
-                            options: [
-                                UnifiedExportOption(
-                                    id: "rec-video",
-                                    symbol: "film",
-                                    title: L10n.text("视频文件", "Video", language: lang),
-                                    extensionBadge: ".\(viewModel.videoOptions.format.fileExtension)"
-                                ) { mode in
-                                    viewModel.exportVideo(overrideMode: mode)
-                                },
-                                UnifiedExportOption(
-                                    id: "rec-gif",
-                                    symbol: "photo.on.rectangle.angled",
-                                    title: L10n.text("GIF 动图", "GIF", language: lang),
-                                    extensionBadge: ".gif"
-                                ) { mode in
-                                    viewModel.exportGIF(overrideMode: mode)
-                                },
-                                UnifiedExportOption(
-                                    id: "rec-still",
-                                    symbol: "camera",
-                                    title: L10n.text("当前静帧", "Still Frame", language: lang),
-                                    extensionBadge: ".png"
-                                ) { mode in
-                                    viewModel.exportCurrentStillFrame(overrideMode: mode)
-                                }
-                            ],
-                            palette: palette,
-                            language: lang
-                        ) {
-                            showExportPopover = false
-                        }
+                    .foregroundStyle(palette.accentForegroundColor)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 36)
+                    .background(palette.accentPrimaryColor.opacity(viewModel.isExporting ? 0.86 : 1.0))
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(!viewModel.isExporting)
+                .compactPopover(isPresented: $showExportPopover, palette: palette, edge: .top) {
+                    UnifiedExportPopoverView(
+                        initialMode: settingsStore.settings.exportSaveMode,
+                        defaultDirectoryDisplay: settingsStore.settings.displayPath(for: .recording),
+                        options: [
+                            UnifiedExportOption(
+                                id: "rec-video",
+                                symbol: "film",
+                                title: L10n.text("视频文件", "Video", language: lang),
+                                extensionBadge: ".\(viewModel.videoOptions.format.fileExtension)"
+                            ) { mode in
+                                viewModel.exportVideo(overrideMode: mode)
+                            },
+                            UnifiedExportOption(
+                                id: "rec-gif",
+                                symbol: "photo.on.rectangle.angled",
+                                title: L10n.text("GIF 动图", "GIF", language: lang),
+                                extensionBadge: ".gif"
+                            ) { mode in
+                                viewModel.exportGIF(overrideMode: mode)
+                            },
+                            UnifiedExportOption(
+                                id: "rec-still",
+                                symbol: "camera",
+                                title: L10n.text("当前静帧", "Still Frame", language: lang),
+                                extensionBadge: ".png"
+                            ) { mode in
+                                viewModel.exportCurrentStillFrame(overrideMode: mode)
+                            }
+                        ],
+                        palette: palette,
+                        language: lang
+                    ) {
+                        showExportPopover = false
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(palette.accentPrimaryColor.opacity(viewModel.isExporting ? 0.86 : 1.0))
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
             // Bottom path status line with subtle underlines (Prototype Image 1)
