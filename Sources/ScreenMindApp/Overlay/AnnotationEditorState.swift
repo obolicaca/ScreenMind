@@ -217,6 +217,7 @@ final class AnnotationEditorState: ObservableObject {
                     elem.color = style.color
                     elem.opacity = style.opacity
                 }
+                document.clearSelection()
             }
         } else if !trimmed.isEmpty {
             let elem = AnnotationElement(
@@ -230,7 +231,8 @@ final class AnnotationEditorState: ObservableObject {
                 opacity: style.opacity,
                 lineWidth: style.lineWidth
             )
-            document.addElement(elem, recordUndo: true, autoSelectIfEditable: true)
+            document.addElement(elem, recordUndo: true, autoSelectIfEditable: false)
+            document.clearSelection()
         }
         onCanvasNeedsRedraw?()
     }

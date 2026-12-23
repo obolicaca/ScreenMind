@@ -127,7 +127,7 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
                     guard vm.activeTab == .edit else { return 0 }
                     var h: CGFloat = 60 // primary annotation toolbar + padding
                     if vm.editorState.isPropertyBarExpanded { h += 46 }
-                    if vm.isCropping || vm.pendingTextPointNormalized != nil { h += 44 }
+                    if vm.isCropping { h += 44 }
                     return h
                 }()
                 let isOverEditBottomChrome = (vm.activeTab == .edit && location.y < bottomChromeHeight)

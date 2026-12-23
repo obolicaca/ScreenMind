@@ -27,8 +27,6 @@ final class LongImageStudioViewModel: ObservableObject {
     var currentEditFitScale: CGFloat = 1.0
     @Published var isCropping: Bool = false
     @Published var cropNormalizedRect: CGRect = CGRect(x: 0.08, y: 0.08, width: 0.84, height: 0.84)
-    @Published var pendingTextPointNormalized: CGPoint?
-    @Published var pendingTextInput: String = ""
     @Published var canvasRevision: Int = 0
 
     private var imageHistory: [CGImage] = []
@@ -143,6 +141,7 @@ final class LongImageStudioViewModel: ObservableObject {
     }
 
     func makeExportAsset() -> CapturedImageAsset {
+        editorState.commitInlineTextIfNeeded()
         let cg = compositeCurrentCGImage()
         let scale = max(1.0, originalAsset.backingScaleFactor)
         return CapturedImageAsset(
@@ -218,25 +217,19 @@ final class LongImageStudioViewModel: ObservableObject {
         }
     }
 
-    func commitPendingText() {
-        guard let normPt = pendingTextPointNormalized else { return }
-        let trimmed = pendingTextInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        pendingTextPointNormalized = nil
-        pendingTextInput = ""
-        guard !trimmed.isEmpty else { return }
+    func beginInlineText(at logicalPoint: CGPoint) {
+        editorState.beginInlineText(at: logicalPoint, existingElement: nil)
+        canvasRevision &+= 1
+    }
 
-        let scale = max(1.0, originalAsset.backingScaleFactor)
-        let logicalW = CGFloat(workingCGImage.width) / scale
-        let logicalH = CGFloat(workingCGImage.height) / scale
-        let pt = CGPoint(x: normPt.x * logicalW, y: normPt.y * logicalH)
-        let style = editorState.style
-        let element = AnnotationElement(
-            payload: .text(content: trimmed, origin: pt, fontSize: style.fontSize, textStyle: style.textStyle),
-            color: style.color,
-            opacity: style.opacity,
-            lineWidth: style.lineWidth
-        )
-        addAnnotation(element)
+    func commitInlineText() {
+        editorState.commitInlineTextIfNeeded()
+        canvasRevision &+= 1
+    }
+
+    func cancelInlineText() {
+        editorState.cancelInlineText()
+        canvasRevision &+= 1
     }
 
     func syncWorkingImageForSplitTab() {
@@ -245,6 +238,7 @@ final class LongImageStudioViewModel: ObservableObject {
     }
 
     private func commitAnnotationsToWorkingImageIfNeeded() {
+        editorState.commitInlineTextIfNeeded()
         guard !editorState.document.elements.isEmpty else { return }
         let merged = compositeCurrentCGImage()
         imageHistory.append(workingCGImage)

@@ -310,38 +310,6 @@ struct LongImageStudioView: View {
                 .padding(.bottom, 12)
             }
 
-            // Inline Text Entry Bar when placing text with the serif T tool
-            if viewModel.pendingTextPointNormalized != nil {
-                HStack(spacing: 8) {
-                    Image(systemName: "textformat")
-                        .foregroundStyle(palette.accentInkColor)
-                    TextField(L10n.text("输入标注文字，回车确认…", "Type annotation text, Enter to place…", language: lang), text: $viewModel.pendingTextInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(palette.textPrimaryColor)
-                        .onSubmit { viewModel.commitPendingText() }
-                    Button(L10n.text("确认", "Place", language: lang)) { viewModel.commitPendingText() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(palette.accentForegroundColor)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(palette.accentPrimaryColor)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    Button(L10n.text("取消", "Cancel", language: lang)) {
-                        viewModel.pendingTextPointNormalized = nil
-                        viewModel.pendingTextInput = ""
-                    }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textSecondaryColor)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(palette.cardSurfaceColor)
-                .overlay(alignment: .top) { Rectangle().fill(palette.subtleBorderColor).frame(height: 1) }
-            }
-
             // Crop Confirm Bar when cropping
             if viewModel.isCropping {
                 HStack(spacing: 10) {
@@ -455,6 +423,42 @@ struct LongImageStudioView: View {
             if viewModel.isCropping {
                 cropOverlay(displaySize: displaySize)
             }
+
+            if let draft = viewModel.editorState.inlineTextDraft {
+                let scaleX = displaySize.width / max(1, logicalSize.width)
+                let scaleY = displaySize.height / max(1, logicalSize.height)
+                let scaledFontSize = max(10, viewModel.editorState.style.fontSize * scaleX)
+                let attrs = viewModel.editorState.style.textStyle.attributedAttributes(
+                    fontSize: scaledFontSize,
+                    color: viewModel.editorState.style.color,
+                    opacity: viewModel.editorState.style.opacity,
+                    includeShadow: false
+                )
+                let maxBoxW = max(120, displaySize.width - draft.origin.x * scaleX - 4)
+                let boxSize = AnnotationCanvasInteractor.measureInlineTextBoxSize(
+                    text: draft.text,
+                    attrs: attrs,
+                    maxWidth: maxBoxW,
+                    language: lang
+                )
+                let posX = min(max(4, draft.origin.x * scaleX - 4), max(4, displaySize.width - boxSize.width - 4))
+                let posY = min(max(4, draft.origin.y * scaleY - 4), max(4, displaySize.height - boxSize.height - 4))
+
+                InlineAnnotationCanvasTextField(
+                    text: Binding(
+                        get: { viewModel.editorState.inlineTextDraft?.text ?? "" },
+                        set: { viewModel.editorState.inlineTextDraft?.text = $0 }
+                    ),
+                    style: viewModel.editorState.style,
+                    displayScale: scaleX,
+                    accentHex: palette.accentPrimaryHex,
+                    language: lang,
+                    onCommit: { viewModel.commitInlineText() },
+                    onCancel: { viewModel.cancelInlineText() }
+                )
+                .frame(width: boxSize.width, height: boxSize.height)
+                .offset(x: posX, y: posY)
+            }
         }
         .frame(width: displaySize.width, height: displaySize.height)
         .contentShape(Rectangle())
@@ -567,10 +571,7 @@ struct LongImageStudioView: View {
 
                     switch tool {
                     case .text:
-                        viewModel.pendingTextPointNormalized = CGPoint(
-                            x: endLoc.x / max(1, displaySize.width),
-                            y: endLoc.y / max(1, displaySize.height)
-                        )
+                        viewModel.beginInlineText(at: endLogical)
                     case .stepCounter:
                         viewModel.addStepMarker(at: endLogical)
                     case .eraser:
