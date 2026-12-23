@@ -69,18 +69,28 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             }
             guard let prev = target.external, !prev.isTerminated else { return }
             let targetPID = prev.processIdentifier
+            let alreadyFront = await MainActor.run {
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
+            }
+            if alreadyFront {
+                // Non-activating panel never stole focus from the target app — cursor is still in place!
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                return
+            }
             await MainActor.run {
+                self?.panel?.makeFirstResponder(nil)
+                NSApp.yieldActivation(to: prev)
                 _ = prev.activate(options: [])
             }
-            // Wait until the target app actually becomes frontmost (up to 250ms), then let its responder chain settle.
-            for _ in 0..<16 {
+            // Wait until the target app actually becomes frontmost (up to 300ms), then let its responder chain settle.
+            for _ in 0..<20 {
                 let isFront = await MainActor.run {
                     NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
                 }
                 if isFront { break }
                 try? await Task.sleep(nanoseconds: 15_000_000)
             }
-            try? await Task.sleep(nanoseconds: 35_000_000)
+            try? await Task.sleep(nanoseconds: 45_000_000)
         }
 
         // Continuously track the most recently active external app so clicking a pinned Super Clipboard
@@ -199,7 +209,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             : SuperClipboardLayoutMath.collapsedWidth
         let created = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: startWidth, height: SuperClipboardLayoutMath.defaultHeight),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -207,6 +217,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         created.title = L10n.text("超级剪贴板", "Super Clipboard", language: settings.language)
         created.titleVisibility = .hidden
         created.isMovableByWindowBackground = false
+        created.becomesKeyOnlyIfNeeded = true
         ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.level = viewModel.isWindowPinned ? .floating : .normal
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]

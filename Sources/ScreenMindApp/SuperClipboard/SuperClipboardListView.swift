@@ -115,7 +115,7 @@ struct SuperClipboardListView: View {
                                 ? palette.accentInkColor
                                 : palette.textPrimaryColor)
                     )
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 7.5)
                     .frame(height: 25)
                     .background(
                         hasMultiSelected
@@ -159,7 +159,7 @@ struct SuperClipboardListView: View {
                             .font(.system(size: 11.2, weight: .medium))
                     }
                     .foregroundStyle(palette.statusDangerColor)
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 7.5)
                     .frame(height: 25)
                     .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -217,12 +217,13 @@ struct SuperClipboardListView: View {
                 Text(viewModel.sortOrder.shortLabel(for: lang))
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8.5, weight: .semibold))
                     .opacity(0.7)
             }
             .foregroundStyle(isLive ? palette.accentInkColor : palette.textPrimaryColor.opacity(0.86))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 7)
             .frame(height: 24)
             .background(isLive ? palette.accentSoftColor : palette.cardSurfaceColor)
             .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
