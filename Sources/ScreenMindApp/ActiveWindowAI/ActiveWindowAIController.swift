@@ -479,7 +479,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
                                     serverName: serverName,
                                     toolName: call.name,
                                     isMutating: isMutating,
-                                    status: isMutating && context.confirmBeforeWriteMCPTool ? .awaitingApproval : .running
+                                    status: isMutating && context.confirmBeforeWriteMCPTool ? .awaitingApproval : .running,
+                                    argumentsJSON: call.argumentsJSON,
+                                    startedAt: Date()
                                 )
                             )
                         }
@@ -493,7 +495,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
                                 } else {
                                     msg.toolCalls[idx].status = result.isError ? .failed : .completed
                                 }
+                                msg.toolCalls[idx].durationMs = max(1, Int(Date().timeIntervalSince(msg.toolCalls[idx].startedAt) * 1000))
                                 msg.toolCalls[idx].resultSummary = String(result.content.prefix(160))
+                                msg.toolCalls[idx].resultFullContent = result.content
                             }
                         }
                     case let .usage(incoming):
