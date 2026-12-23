@@ -33,7 +33,10 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
     }
 
     private var dragOp: DragOp = .none
+    private var inlineTextContainer: DraggableInlineTextContainerView?
     private var inlineTextField: NSTextField?
+    private var inlineTextCanvasOrigin: CGPoint = .zero
+    private var inlineTextCanvasSize: CGSize = .zero
     private var inlineTextMaxWidth: CGFloat = 260
     private var inlineStyleCancellable: AnyCancellable?
     private weak var hostView: NSView?
@@ -137,7 +140,11 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         inlineStyleCancellable = nil
         activeEditor?.onSyncInlineTextBeforeCommit = nil
         activeEditor?.onCleanupInlineTextField = nil
-        if let field = inlineTextField {
+        if let container = inlineTextContainer {
+            container.removeFromSuperview()
+            inlineTextContainer = nil
+            inlineTextField = nil
+        } else if let field = inlineTextField {
             field.removeFromSuperview()
             inlineTextField = nil
         }
@@ -174,10 +181,14 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         let fieldX = canvasOriginInHost.x + origin.x - 4
         let fieldY = canvasOriginInHost.y + origin.y - 4
         let maxW = max(120, canvasSize.width - origin.x - 4)
+        self.inlineTextCanvasOrigin = canvasOriginInHost
+        self.inlineTextCanvasSize = canvasSize
         self.inlineTextMaxWidth = maxW
 
+        let halo = DraggableInlineTextContainerView.outerHalo
+        let initFieldSize = CGSize(width: min(240, maxW), height: max(24, ceil(editor.style.fontSize * 1.25) + 8))
         let field = NSTextField(
-            frame: CGRect(x: fieldX, y: fieldY, width: min(240, maxW), height: max(24, ceil(editor.style.fontSize * 1.25) + 8))
+            frame: CGRect(x: halo, y: halo, width: initFieldSize.width, height: initFieldSize.height)
         )
         let centeredCell = VerticallyCenteredTextFieldCell(textCell: initialText)
         centeredCell.isEditable = true
@@ -201,7 +212,29 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         field.layer?.borderWidth = 1
         field.layer?.borderColor = AnnotationRGBA(hex: editor.palette.accentPrimaryHex).cgColor
         field.delegate = self
-        hostView.addSubview(field)
+
+        let containerFrame = CGRect(
+            x: fieldX - halo,
+            y: fieldY - halo,
+            width: initFieldSize.width + halo * 2,
+            height: initFieldSize.height + halo * 2
+        )
+        let container = DraggableInlineTextContainerView(
+            frame: containerFrame,
+            innerField: field,
+            canvasBoundsInHost: CGRect(origin: canvasOriginInHost, size: canvasSize)
+        )
+        container.onOriginMoved = { [weak self, weak editor] newFieldOriginInHost in
+            guard let self else { return }
+            let newCanvasOrigin = CGPoint(
+                x: newFieldOriginInHost.x - self.inlineTextCanvasOrigin.x + 4,
+                y: newFieldOriginInHost.y - self.inlineTextCanvasOrigin.y + 4
+            )
+            editor?.inlineTextDraft?.origin = newCanvasOrigin
+            self.inlineTextMaxWidth = max(120, self.inlineTextCanvasSize.width - newCanvasOrigin.x - 4)
+        }
+        hostView.addSubview(container)
+        inlineTextContainer = container
         inlineTextField = field
         editor.onSyncInlineTextBeforeCommit = { [weak self, weak editor] in
             guard let self, let activeField = self.inlineTextField else { return }
@@ -213,9 +246,10 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         hostView.window?.makeFirstResponder(field)
         applyStyleToInlineTextField(field, style: editor.style)
         if let caretCanvasPt = initialCaretCanvasPoint {
+            let fieldOriginInHost = CGPoint(x: container.frame.minX + halo, y: container.frame.minY + halo)
             let localPt = CGPoint(
-                x: (canvasOriginInHost.x + caretCanvasPt.x) - field.frame.minX,
-                y: (canvasOriginInHost.y + caretCanvasPt.y) - field.frame.minY
+                x: (canvasOriginInHost.x + caretCanvasPt.x) - fieldOriginInHost.x,
+                y: (canvasOriginInHost.y + caretCanvasPt.y) - fieldOriginInHost.y
             )
             Self.positionTextCaret(in: field, atLocalPoint: localPt)
         }
@@ -270,9 +304,17 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
             maxWidth: maxWidth,
             language: language
         )
-        var frame = field.frame
-        frame.size = size
-        field.frame = frame
+        if let container = inlineTextContainer {
+            let halo = DraggableInlineTextContainerView.outerHalo
+            var cFrame = container.frame
+            cFrame.size = CGSize(width: size.width + halo * 2, height: size.height + halo * 2)
+            container.frame = cFrame
+            field.frame = CGRect(x: halo, y: halo, width: size.width, height: size.height)
+        } else {
+            var frame = field.frame
+            frame.size = size
+            field.frame = frame
+        }
         if let textView = field.currentEditor() as? NSTextView,
            let cell = field.cell as? VerticallyCenteredTextFieldCell {
             let target = cell.drawingRect(forBounds: field.bounds)
@@ -783,6 +825,118 @@ private final class VerticallyCenteredTextFieldCell: NSTextFieldCell {
             start: selStart,
             length: selLength
         )
+    }
+}
+
+/// Transparent hit-testing wrapper around an active inline `NSTextField` that provides an 8pt border grab ring:
+/// - Interior clicks go directly to `NSTextField` / `NSTextView` for I-beam caret & text selection.
+/// - Hovering or dragging the border ring shows the macOS 4-way move cursor and repositions the active text box
+///   without committing or losing keyboard focus.
+@MainActor
+private final class DraggableInlineTextContainerView: NSView {
+    static let outerHalo: CGFloat = 5
+    static let innerGrabInset: CGFloat = 3
+
+    let innerField: NSTextField
+    let canvasBoundsInHost: CGRect
+    var onOriginMoved: ((CGPoint) -> Void)?
+
+    private var dragStartMouse: NSPoint?
+    private var dragStartOrigin: NSPoint = .zero
+    private var trackingAreaRef: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+
+    init(frame: CGRect, innerField: NSTextField, canvasBoundsInHost: CGRect) {
+        self.innerField = innerField
+        self.canvasBoundsInHost = canvasBoundsInHost
+        super.init(frame: frame)
+        addSubview(innerField)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingAreaRef {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingAreaRef = area
+    }
+
+    private func isOnBorderRing(_ localPoint: NSPoint) -> Bool {
+        guard bounds.contains(localPoint) else { return false }
+        let interior = innerField.frame.insetBy(dx: Self.innerGrabInset, dy: Self.innerGrabInset)
+        return !interior.contains(localPoint)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        guard bounds.contains(local) else { return nil }
+        if isOnBorderRing(local) {
+            return self
+        }
+        return super.hitTest(point)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        if isOnBorderRing(local) {
+            AnnotationCanvasInteractor.fourWayMoveCursor.set()
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        if isOnBorderRing(local) {
+            AnnotationCanvasInteractor.fourWayMoveCursor.set()
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let local = convert(event.locationInWindow, from: nil)
+        guard isOnBorderRing(local) else {
+            super.mouseDown(with: event)
+            return
+        }
+        dragStartMouse = NSEvent.mouseLocation
+        dragStartOrigin = frame.origin
+        AnnotationCanvasInteractor.fourWayMoveCursor.set()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let startMouse = dragStartMouse else { return }
+        let current = NSEvent.mouseLocation
+        let dx = current.x - startMouse.x
+        let rawDy = current.y - startMouse.y
+        let dy = (superview?.isFlipped == true) ? -rawDy : rawDy
+
+        let halo = Self.outerHalo
+        let minX = canvasBoundsInHost.minX - halo
+        let maxX = max(minX, canvasBoundsInHost.maxX - innerField.frame.width - halo)
+        let minY = canvasBoundsInHost.minY - halo
+        let maxY = max(minY, canvasBoundsInHost.maxY - innerField.frame.height - halo)
+
+        let nextX = min(maxX, max(minX, dragStartOrigin.x + dx))
+        let nextY = min(maxY, max(minY, dragStartOrigin.y + dy))
+        frame.origin = NSPoint(x: nextX, y: nextY)
+        AnnotationCanvasInteractor.fourWayMoveCursor.set()
+        onOriginMoved?(CGPoint(x: nextX + halo, y: nextY + halo))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStartMouse = nil
+        window?.makeFirstResponder(innerField)
     }
 }
 

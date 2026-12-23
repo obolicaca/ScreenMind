@@ -16,6 +16,7 @@ struct LongImageStudioView: View {
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
     @State private var draggingTextAnnotation: (id: UUID, startLogical: CGPoint, original: AnnotationElement, didPushUndo: Bool)?
+    @State private var draggingActiveInlineOrigin: CGPoint?
     @State private var lastTextTap: (id: UUID, uptime: TimeInterval)?
     @State private var isHoveringCommittedText: Bool = false
     @State private var panDragBaseOffset: CGSize?
@@ -492,19 +493,54 @@ struct LongImageStudioView: View {
                     )
                 }
 
-                InlineAnnotationCanvasTextField(
-                    text: Binding(
-                        get: { viewModel.editorState.inlineTextDraft?.text ?? "" },
-                        set: { viewModel.editorState.inlineTextDraft?.text = $0 }
-                    ),
-                    style: viewModel.editorState.style,
-                    displayScale: scaleX,
-                    accentHex: palette.accentPrimaryHex,
-                    language: lang,
-                    initialCaretLocalPoint: caretLocalPt,
-                    onCommit: { viewModel.commitInlineText() },
-                    onCancel: { viewModel.cancelInlineText() }
-                )
+                let borderHalo: CGFloat = 6
+                ZStack {
+                    // 6pt outer border grab ring so dragging the edge of the active text box moves it smoothly
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.clear, lineWidth: borderHalo * 2)
+                        .contentShape(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(lineWidth: borderHalo * 2)
+                        )
+                        .onHover { hovering in
+                            if hovering {
+                                AnnotationCanvasInteractor.fourWayMoveCursor.set()
+                            } else {
+                                NSCursor.arrow.set()
+                            }
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 1)
+                                .onChanged { value in
+                                    if draggingActiveInlineOrigin == nil {
+                                        draggingActiveInlineOrigin = draft.origin
+                                    }
+                                    guard let baseOrigin = draggingActiveInlineOrigin else { return }
+                                    let nextX = max(4 / max(0.01, scaleX), min(logicalSize.width - 24, baseOrigin.x + value.translation.width / max(0.01, scaleX)))
+                                    let nextY = max(4 / max(0.01, scaleY), min(logicalSize.height - 20, baseOrigin.y + value.translation.height / max(0.01, scaleY)))
+                                    viewModel.editorState.inlineTextDraft?.origin = CGPoint(x: nextX, y: nextY)
+                                    AnnotationCanvasInteractor.fourWayMoveCursor.set()
+                                }
+                                .onEnded { _ in
+                                    draggingActiveInlineOrigin = nil
+                                }
+                        )
+
+                    InlineAnnotationCanvasTextField(
+                        text: Binding(
+                            get: { viewModel.editorState.inlineTextDraft?.text ?? "" },
+                            set: { viewModel.editorState.inlineTextDraft?.text = $0 }
+                        ),
+                        style: viewModel.editorState.style,
+                        displayScale: scaleX,
+                        accentHex: palette.accentPrimaryHex,
+                        language: lang,
+                        initialCaretLocalPoint: caretLocalPt,
+                        onCommit: { viewModel.commitInlineText() },
+                        onCancel: { viewModel.cancelInlineText() }
+                    )
+                    .frame(width: boxSize.width, height: boxSize.height)
+                }
                 .frame(width: boxSize.width, height: boxSize.height)
                 .offset(x: posX, y: posY)
             }
