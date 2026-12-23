@@ -107,12 +107,26 @@ final class SlimThemedScroller: NSScroller {
         for controlSize: NSControl.ControlSize,
         scrollerStyle: NSScroller.Style
     ) -> CGFloat {
-        11.0
+        // Generous 15pt hit corridor while visual pill remains sleek (7pt rest / 8.5pt hover),
+        // keeping the grab zone well clear of macOS window-edge resize borders.
+        15.0
     }
 
     override var isOpaque: Bool { false }
 
     override var wantsUpdateLayer: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, isEnabled, knobProportion > 0.0, knobProportion < 0.999 else {
+            return nil
+        }
+        let local = convert(point, from: superview)
+        return bounds.contains(local) ? self : nil
+    }
 
     override var doubleValue: Double {
         didSet { syncCustomLayer() }
@@ -173,7 +187,7 @@ final class SlimThemedScroller: NSScroller {
         }
         let area = NSTrackingArea(
             rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -194,10 +208,106 @@ final class SlimThemedScroller: NSScroller {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isEnabled, knobProportion > 0.0, knobProportion < 0.999, let win = window else {
+            return
+        }
+
+        let isVertical = bounds.height >= bounds.width
+        let endInset: CGFloat = 5.0
+        let rawKnob = rect(for: .knob)
+        let trackLength = isVertical ? bounds.height : bounds.width
+        let maxAvail = max(0, trackLength - endInset * 2)
+        let rawThumbLen = isVertical ? rawKnob.height : rawKnob.width
+        let thumbLength = min(maxAvail, max(SlimScrollbarLayoutMath.minimumThumbLength, rawThumbLen - endInset * 2))
+
+        let thumbStart: CGFloat
+        if isVertical {
+            thumbStart = min(max(rawKnob.minY + endInset, endInset), max(endInset, bounds.height - thumbLength - endInset))
+        } else {
+            thumbStart = min(max(rawKnob.minX + endInset, endInset), max(endInset, bounds.width - thumbLength - endInset))
+        }
+
+        let initialLocal = convert(event.locationInWindow, from: nil)
+        let initialAxis = isVertical ? initialLocal.y : initialLocal.x
+
+        // Forgiving ±4pt capture pad around the visible thumb capsule so grabbing feels effortless.
+        let hitThumb = initialAxis >= (thumbStart - 4.0) && initialAxis <= (thumbStart + thumbLength + 4.0)
+        let grabOffset: CGFloat
+        if hitThumb {
+            grabOffset = min(max(0, initialAxis - thumbStart), thumbLength)
+        } else {
+            // Clicking on the track jumps thumb center straight to cursor and lets user keep dragging smoothly.
+            grabOffset = thumbLength * 0.5
+            let jumpFraction = SlimScrollbarLayoutMath.dragFraction(
+                pointerAxis: initialAxis,
+                thumbLength: thumbLength,
+                trackLength: trackLength,
+                endInset: endInset,
+                grabOffset: grabOffset
+            )
+            applyScrolledFraction(jumpFraction, isVertical: isVertical)
+        }
+
         isDraggingThumb = true
         syncCustomLayer()
-        super.mouseDown(with: event)
+
+        win.trackEvents(
+            matching: [.leftMouseDragged, .leftMouseUp],
+            timeout: NSEvent.foreverDuration,
+            mode: .eventTracking
+        ) { [weak self] trackedEvent, stop in
+            guard let self, let trackedEvent else {
+                stop.pointee = true
+                return
+            }
+            if trackedEvent.type == .leftMouseUp {
+                stop.pointee = true
+                return
+            }
+            let local = self.convert(trackedEvent.locationInWindow, from: nil)
+            let axis = isVertical ? local.y : local.x
+            let fraction = SlimScrollbarLayoutMath.dragFraction(
+                pointerAxis: axis,
+                thumbLength: thumbLength,
+                trackLength: trackLength,
+                endInset: endInset,
+                grabOffset: grabOffset
+            )
+            self.applyScrolledFraction(fraction, isVertical: isVertical)
+        }
+
         isDraggingThumb = false
+        syncCustomLayer()
+    }
+
+    private func applyScrolledFraction(_ fraction: Double, isVertical: Bool) {
+        let clamped = min(1.0, max(0.0, fraction))
+        doubleValue = clamped
+
+        if let scrollView = enclosingScrollView,
+           let documentView = scrollView.documentView {
+            let clipView = scrollView.contentView
+            let docRect = documentView.frame
+            let visibleRect = clipView.bounds
+            var origin = visibleRect.origin
+
+            if isVertical {
+                let maxScrollY = max(0, docRect.height - visibleRect.height)
+                if documentView.isFlipped {
+                    origin.y = docRect.minY + CGFloat(clamped) * maxScrollY
+                } else {
+                    origin.y = docRect.minY + CGFloat(1.0 - clamped) * maxScrollY
+                }
+            } else {
+                let maxScrollX = max(0, docRect.width - visibleRect.width)
+                origin.x = docRect.minX + CGFloat(clamped) * maxScrollX
+            }
+
+            clipView.scroll(to: origin)
+            scrollView.reflectScrolledClipView(clipView)
+        } else if let action = self.action {
+            NSApp.sendAction(action, to: self.target, from: self)
+        }
         syncCustomLayer()
     }
 

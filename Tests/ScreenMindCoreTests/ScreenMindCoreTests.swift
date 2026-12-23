@@ -878,6 +878,13 @@ struct ScreenMindCoreTests {
         )
         #expect(hThumbTopDown?.maxX == 295.0)
         #expect(hThumbTopDown?.minY == 2.5)
+
+        // Direct drag mapping: top -> 0.0, midpoint -> 0.5, bottom -> 1.0, out-of-bounds clamped
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 25, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 0.0)
+        #expect(abs(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 125, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) - 0.5) < 0.001)
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 225, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 1.0)
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: -50, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 0.0)
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 400, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 1.0)
     }
 
     @Test("ImagePreviewZoomMath fits large images inside screen bounds, avoids upscaling small images, and clamps zoom/pan")
