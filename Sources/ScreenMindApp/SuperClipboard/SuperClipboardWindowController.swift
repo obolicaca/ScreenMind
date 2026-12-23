@@ -70,7 +70,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             guard let prev = target.external, !prev.isTerminated else { return }
             let targetPID = prev.processIdentifier
             await MainActor.run {
-                prev.activate(options: [])
+                _ = prev.activate(options: [])
             }
             // Wait until the target app actually becomes frontmost (up to 250ms), then let its responder chain settle.
             for _ in 0..<16 {
