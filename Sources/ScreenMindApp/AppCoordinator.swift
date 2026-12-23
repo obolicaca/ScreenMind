@@ -64,6 +64,12 @@ final class AppCoordinator: ObservableObject {
         return controller
     }
 
+    func refreshSplitMCPServersIfLoaded() async {
+        if let existing = splitWindowControllerStorage {
+            await existing.viewModel.refreshMCPServers()
+        }
+    }
+
     var activeWindowAIController: ActiveWindowAIController {
         if let existing = activeWindowAIControllerStorage { return existing }
         let controller = ActiveWindowAIController(coordinator: self)

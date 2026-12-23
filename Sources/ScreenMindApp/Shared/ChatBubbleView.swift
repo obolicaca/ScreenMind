@@ -16,6 +16,7 @@ struct ChatBubbleView: View {
     var onOpenModelSettings: (() -> Void)?
 
     @State private var showReasoning = false
+    @State private var expandedToolCallIDs: Set<String> = []
 
     var body: some View {
         if message.role == .user {
@@ -79,29 +80,7 @@ struct ChatBubbleView: View {
                 if !message.toolCalls.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
                         ForEach(message.toolCalls) { call in
-                            HStack(spacing: 6) {
-                                toolStatusIcon(call.status)
-                                Text("\(call.serverName) / \(call.toolName)")
-                                    .font(.system(size: 11.2, weight: .semibold, design: .monospaced))
-                                    .foregroundStyle(palette.readTextPrimaryColor)
-                                if call.isMutating {
-                                    Text(L10n.text("写入", "Write", language: language))
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(palette.readStatusDangerColor)
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(palette.readStatusDangerColor.opacity(0.12))
-                                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                                }
-                                Spacer()
-                                Text(toolStatusText(call.status))
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(palette.readTextSecondaryColor)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.codeBlockColor)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            toolCallRow(call)
                         }
                     }
                 }
@@ -209,6 +188,100 @@ struct ChatBubbleView: View {
                 }
             }
         }
+    }
+
+    private func toolCallRow(_ call: ChatDisplayToolCall) -> some View {
+        let isExpanded = expandedToolCallIDs.contains(call.id)
+        let args = call.argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        let output = (call.resultFullContent ?? call.resultSummary ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasDetails = !args.isEmpty || !output.isEmpty
+
+        return VStack(alignment: .leading, spacing: 5) {
+            Button {
+                guard hasDetails else { return }
+                withAnimation(.easeInOut(duration: 0.14)) {
+                    if isExpanded {
+                        expandedToolCallIDs.remove(call.id)
+                    } else {
+                        expandedToolCallIDs.insert(call.id)
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    toolStatusIcon(call.status)
+                    Text("\(call.serverName) / \(call.toolName)")
+                        .font(.system(size: 11.2, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.readTextPrimaryColor)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if call.isMutating {
+                        Text(L10n.text("写入", "Write", language: language))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.readStatusDangerColor)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(palette.readStatusDangerColor.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                    }
+                    Spacer(minLength: 4)
+                    if let ms = call.durationMs {
+                        Text(ms >= 1000 ? String(format: "%.1fs", Double(ms) / 1000.0) : "\(ms)ms")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(palette.readTextSecondaryColor.opacity(0.78))
+                    }
+                    Text(toolStatusText(call.status))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(palette.readTextSecondaryColor)
+                    if hasDetails {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(palette.readTextSecondaryColor.opacity(0.78))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !args.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("输入参数", "Arguments", language: language))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.readTextSecondaryColor.opacity(0.78))
+                            Text(args)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(palette.readTextSecondaryColor)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if !output.isEmpty {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L10n.text("返回结果", "Result", language: language))
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(palette.readTextSecondaryColor.opacity(0.78))
+                            ScrollView {
+                                Text(String(output.prefix(2400)))
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(call.status == .failed ? palette.readStatusDangerColor : palette.readTextSecondaryColor)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .textSelection(.enabled)
+                            }
+                            .frame(maxHeight: 130)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(palette.codeBlockColor)
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     @ViewBuilder

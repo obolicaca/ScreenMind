@@ -106,40 +106,60 @@ struct RightAIChatMCPPopover: View {
                 ForEach(viewModel.mcpConfigs) { cfg in
                     let enabled = viewModel.mcpEnabledServers.contains(cfg.name)
                     let state = viewModel.mcpConnectionStates[cfg.name] ?? .disconnected
-                    Button {
-                        viewModel.toggleMCPServerForSession(cfg.name)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: enabled ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(
-                                    enabled ? palette.accentInkColor : palette.textSecondaryColor
-                                )
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(cfg.name)
-                                    .font(.system(size: 12.2, weight: .medium))
-                                    .foregroundStyle(palette.textPrimaryColor)
-                                Text(mcpStateLabel(state))
-                                    .font(.system(size: 10.2))
-                                    .foregroundStyle(palette.textSecondaryColor)
+                    HStack(spacing: 8) {
+                        Button {
+                            viewModel.toggleMCPServerForSession(cfg.name)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: enabled ? "checkmark.square.fill" : "square")
+                                    .foregroundStyle(
+                                        enabled ? palette.accentInkColor : palette.textSecondaryColor
+                                    )
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(cfg.name)
+                                        .font(.system(size: 12.2, weight: .medium))
+                                        .foregroundStyle(palette.textPrimaryColor)
+                                        .lineLimit(1)
+                                    Text(mcpStateLabel(state))
+                                        .font(.system(size: 10.2))
+                                        .foregroundStyle(state.errorMessage != nil ? palette.statusDangerColor : palette.textSecondaryColor)
+                                        .lineLimit(2)
+                                }
+                                Spacer(minLength: 4)
                             }
-                            Spacer()
-                            Text(cfg.transport == .stdio ? "STDIO" : "HTTP")
-                                .font(.system(size: 9.5, design: .monospaced))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+
+                        if state.isAuthRequired {
+                            Button {
+                                viewModel.authenticateMCPServerInBrowser(cfg.name)
+                            } label: {
+                                Text(L10n.text("身份验证", "Sign In", language: language))
+                                    .font(.system(size: 10.2, weight: .semibold))
+                                    .foregroundStyle(palette.accentInkColor)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(palette.accentSoftColor)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text(cfg.transport.badgeLabel)
+                                .font(.system(size: 9.2, design: .monospaced))
                                 .foregroundStyle(palette.textSecondaryColor)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2)
                                 .background(palette.controlFillColor)
                                 .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                         }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .padding(.vertical, 4)
                 }
             }
         }
         .padding(12)
-        .frame(width: 274)
+        .frame(width: 292)
         .themedPopoverChrome(palette: palette)
         .themedWindowSlimScrollbars(palette: palette)
     }
@@ -150,8 +170,12 @@ struct RightAIChatMCPPopover: View {
             L10n.text("未连接（勾选后自动连接）", "Disconnected (checks auto-connect)", language: language)
         case .connecting:
             L10n.text("连接中…", "Connecting…", language: language)
+        case .authenticating:
+            L10n.text("等待浏览器授权…", "Waiting for browser sign-in…", language: language)
         case let .connected(toolCount):
             L10n.text("● 已连接 · \(toolCount) 个工具", "● Connected · \(toolCount) tools", language: language)
+        case let .authRequired(reason):
+            reason
         case let .failed(reason):
             L10n.text("连接失败：\(reason)", "Failed: \(reason)", language: language)
         }

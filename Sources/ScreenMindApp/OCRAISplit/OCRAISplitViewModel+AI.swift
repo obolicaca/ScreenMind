@@ -110,6 +110,41 @@ extension OCRAISplitViewModel {
         coordinator.settingsStore.settings.enabledMCPServerNames = Array(mcpEnabledServers).sorted()
     }
 
+    func authenticateMCPServerInBrowser(_ serverName: String) {
+        let lang = coordinator.settingsStore.settings.language
+        mcpConnectionStates[serverName] = .authenticating
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await self.coordinator.aiService.mcpManager.authenticateServerInBrowser(
+                    serverName: serverName,
+                    openURL: { url in
+                        await MainActor.run {
+                            _ = NSWorkspace.shared.open(url)
+                        }
+                    }
+                )
+                self.mcpEnabledServers.insert(serverName)
+                self.coordinator.settingsStore.settings.enabledMCPServerNames = Array(self.mcpEnabledServers).sorted()
+                await self.refreshMCPServers()
+                ToastHUD.shared.show(
+                    L10n.text("「\(serverName)」身份验证成功", "\"\(serverName)\" authenticated", language: lang),
+                    systemImage: "checkmark.circle",
+                    palette: self.palette
+                )
+            } catch is CancellationError {
+                await self.refreshMCPServers()
+            } catch {
+                await self.refreshMCPServers()
+                ToastHUD.shared.show(
+                    L10n.text("身份验证失败：\(error.localizedDescription)", "Authentication failed: \(error.localizedDescription)", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
+            }
+        }
+    }
+
     func refreshRecentClipboardItems() async {
         var snippets: [ClipboardReferenceSnippet] = []
         let lang = settings.language
@@ -705,7 +740,9 @@ extension OCRAISplitViewModel {
                         serverName: serverName,
                         toolName: toolCall.name,
                         isMutating: isMutating,
-                        status: isMutating && confirmWrite ? .awaitingApproval : .running
+                        status: isMutating && confirmWrite ? .awaitingApproval : .running,
+                        argumentsJSON: toolCall.argumentsJSON,
+                        startedAt: Date()
                     )
                 )
             }
@@ -719,7 +756,9 @@ extension OCRAISplitViewModel {
                     } else {
                         msg.toolCalls[idx].status = result.isError ? .failed : .completed
                     }
+                    msg.toolCalls[idx].durationMs = max(1, Int(Date().timeIntervalSince(msg.toolCalls[idx].startedAt) * 1000))
                     msg.toolCalls[idx].resultSummary = String(result.content.prefix(160))
+                    msg.toolCalls[idx].resultFullContent = result.content
                 }
             }
         case let .agentEnd(endText, endReasoning, endCitations):

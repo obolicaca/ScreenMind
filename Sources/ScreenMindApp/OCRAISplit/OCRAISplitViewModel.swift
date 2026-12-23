@@ -63,7 +63,11 @@ struct ChatDisplayToolCall: Identifiable, Equatable {
     let toolName: String
     let isMutating: Bool
     var status: Status
+    var argumentsJSON: String = ""
     var resultSummary: String?
+    var resultFullContent: String?
+    var startedAt: Date = Date()
+    var durationMs: Int?
 
     enum Status: Equatable {
         case running

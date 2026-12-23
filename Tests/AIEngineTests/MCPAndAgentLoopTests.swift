@@ -1491,3 +1491,237 @@ struct AgentLoopAndServicesTests {
         #expect(await service.mcpManager.connectionState(for: "brave-mcp") == .disconnected)
     }
 }
+
+@Suite("MCP v2: SSE, OAuth 2.1 PKCE, Two-Step JSON Preview, Per-Tool Toggle, Diagnostics & AgentLoop Hardening")
+struct MCPv2EnhancementTests {
+
+    @Test("MCPOAuthPKCEPair generates URL-safe S256 challenge and parseCallbackRequest validates state, code, and error")
+    func oauthPKCEAndCallbackParsing() {
+        let pkce = MCPOAuthPKCEPair.generate()
+        #expect(pkce.codeVerifier.count >= 40)
+        #expect(pkce.codeChallenge.count >= 40)
+        #expect(!pkce.codeChallenge.contains("+"))
+        #expect(!pkce.codeChallenge.contains("/"))
+        #expect(!pkce.codeChallenge.contains("="))
+
+        let validHTTP = "GET /callback?code=auth-code-123&state=\(pkce.state) HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        if case let .success(code) = MCPOAuthManager.parseCallbackRequest(validHTTP, expectedState: pkce.state) {
+            #expect(code == "auth-code-123")
+        } else {
+            Issue.record("Expected valid callback code")
+        }
+
+        let badStateHTTP = "GET /callback?code=auth-code-123&state=wrong-state HTTP/1.1\r\n\r\n"
+        if case .success = MCPOAuthManager.parseCallbackRequest(badStateHTTP, expectedState: pkce.state) {
+            Issue.record("Expected state mismatch rejection")
+        }
+
+        let deniedHTTP = "GET /callback?error=access_denied&error_description=User+cancelled&state=\(pkce.state) HTTP/1.1\r\n\r\n"
+        if case .success = MCPOAuthManager.parseCallbackRequest(deniedHTTP, expectedState: pkce.state) {
+            Issue.record("Expected access_denied failure")
+        }
+
+        let freshBundle = MCPOAuthTokenBundle(
+            accessToken: "tok",
+            refreshToken: "ref",
+            expiresAt: Date().addingTimeInterval(3600),
+            tokenEndpoint: "https://auth.example/token",
+            clientID: "cid"
+        )
+        #expect(!freshBundle.isExpiredOrNearExpiry())
+        let expiredBundle = MCPOAuthTokenBundle(
+            accessToken: "tok",
+            refreshToken: "ref",
+            expiresAt: Date().addingTimeInterval(15),
+            tokenEndpoint: "https://auth.example/token",
+            clientID: "cid"
+        )
+        #expect(expiredBundle.isExpiredOrNearExpiry())
+    }
+
+    @Test("MCPErrorDiagnostics formats actionable 401/403/404/500 messages and identifies authRequired")
+    func errorDiagnosticsAnd401Detection() {
+        let e401 = MCPErrorDiagnostics.formatHTTPError(statusCode: 401, body: Data(), serverName: "notes-mcp")
+        #expect(e401.localizedDescription.contains("401"))
+        #expect(MCPErrorDiagnostics.isAuthRequiredError(e401))
+
+        let e404 = MCPErrorDiagnostics.formatHTTPError(statusCode: 404, body: Data(), serverName: "meow")
+        #expect(e404.localizedDescription.contains("404"))
+        #expect(!MCPErrorDiagnostics.isAuthRequiredError(e404))
+
+        let e403 = MCPErrorDiagnostics.formatHTTPError(statusCode: 403, body: Data(), serverName: "github")
+        #expect(e403.localizedDescription.contains("403"))
+
+        let e502 = MCPErrorDiagnostics.formatHTTPError(statusCode: 502, body: Data(), serverName: "github")
+        #expect(e502.localizedDescription.contains("502"))
+    }
+
+    @Test("SSEMCPTransport resolves relative and absolute endpoint URLs cleanly")
+    func sseEndpointResolution() throws {
+        let base = try #require(URL(string: "https://mcp.example.com/v1/sse"))
+        let rel = SSEMCPTransport.resolveEndpointURL(raw: "/v1/messages?session=abc", relativeTo: base)
+        #expect(rel?.absoluteString == "https://mcp.example.com/v1/messages?session=abc")
+
+        let abs = SSEMCPTransport.resolveEndpointURL(raw: "https://worker.example.com/msg", relativeTo: base)
+        #expect(abs?.absoluteString == "https://worker.example.com/msg")
+    }
+
+    @Test("MCPConfigStore previews multi-format JSON (mcpServers & single-server), detects SSE & secrets, and decodes legacy JSON")
+    func twoStepJSONPreviewAndLegacyDecode() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screenmind-mcp-preview-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = MCPConfigStore(fileURL: tempDir.appendingPathComponent("mcp-servers.json"))
+        let existing = MCPServerConfig(name: "github", transport: .streamableHTTP, commandOrURL: "https://old.example/mcp")
+        try store.save([existing])
+
+        let json = """
+        {
+          "mcpServers": {
+            "github": {
+              "type": "streamable-http",
+              "url": "https://api.github.example/mcp",
+              "headers": {
+                "Authorization": "Bearer secret-1",
+                "X-Tenant": "demo"
+              }
+            },
+            "linear": {
+              "url": "https://mcp.linear.app/sse"
+            }
+          }
+        }
+        """
+        let preview = try store.previewStandardMCPJSON(data: Data(json.utf8))
+        #expect(preview.count == 2)
+        let gh = try #require(preview.first(where: { $0.name == "github" }))
+        #expect(gh.willOverwrite == true)
+        #expect(gh.secretCount == 1)
+        #expect(gh.transport == .streamableHTTP)
+        #expect(gh.authMode == .bearerToken)
+
+        let lin = try #require(preview.first(where: { $0.name == "linear" }))
+        #expect(lin.willOverwrite == false)
+        #expect(lin.transport == .sse)
+
+        // Single-server JSON object support
+        let singleJSON = #"{"name":"solo-sse","type":"sse","url":"https://solo.example/events"}"#
+        let singlePreview = try store.previewStandardMCPJSON(data: Data(singleJSON.utf8))
+        #expect(singlePreview.count == 1)
+        #expect(singlePreview[0].name == "solo-sse")
+        #expect(singlePreview[0].transport == .sse)
+
+        // Legacy MCPServerConfig JSON without new fields (`authMode`, `lastVerifiedAt`, `cachedTools`, `disabledToolNames`)
+        let legacyJSON = """
+        [
+          {
+            "name": "legacy-srv",
+            "transport": "stdio",
+            "commandOrURL": "npx",
+            "args": ["-y", "demo"],
+            "nonSecretEnv": {},
+            "secretEnvKeys": [],
+            "headers": {},
+            "secretHeaderKeys": [],
+            "isEnabled": true,
+            "requiresWriteConfirmation": true
+          }
+        ]
+        """
+        let decoded = try JSONDecoder().decode([MCPServerConfig].self, from: Data(legacyJSON.utf8))
+        #expect(decoded.count == 1)
+        #expect(decoded[0].authMode == .none)
+        #expect(decoded[0].cachedTools.isEmpty)
+        #expect(decoded[0].disabledToolNames.isEmpty)
+    }
+
+    @Test("AgentLoop enforces <=64-char safe tool names, sanitizes inputSchema, and truncates oversized tool output")
+    func agentLoopToolHardening() throws {
+        let longWire = AgentLoop.namespacedToolName(
+            serverName: "very-long-enterprise-mcp-server-name-with-unicode-中文",
+            toolName: "extremely_long_tool_name_for_searching_nested_documents_and_metadata"
+        )
+        #expect(longWire.count <= 64)
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+        #expect(longWire.unicodeScalars.allSatisfy { allowed.contains($0) })
+
+        // Schema sanitization
+        let sanitizedEmpty = AgentLoop.sanitizeToolInputSchema(nil)
+        #expect(sanitizedEmpty.contains("\"type\":\"object\""))
+        #expect(sanitizedEmpty.contains("\"properties\":{}"))
+
+        let sanitizedPartial = AgentLoop.sanitizeToolInputSchema(#"{"type":"object"}"#)
+        #expect(sanitizedPartial.contains("\"properties\":{}"))
+
+        // Tool result truncation
+        let huge = MCPToolCallResult(content: String(repeating: "A", count: 30_000), isError: false)
+        let truncated = AgentLoop.truncateToolResult(huge, maxChars: 2000)
+        #expect(truncated.content.count < 2200)
+        #expect(truncated.content.contains("ScreenMind truncated"))
+    }
+
+    @Test("MCPClientManager persists cachedTools, transitions HTTP 401 to authRequired, and filters disabledToolNames")
+    func managerCaching401AndPerToolDisable() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("screenmind-mcp-v2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let configURL = tempDir.appendingPathComponent("mcp-servers.json")
+        let keychain = KeychainStore(service: "com.screenmind.test.\(UUID().uuidString)")
+
+        let (session, cleanup) = makeMCPMockSession { req in
+            if req.url.host == "auth-needed.example" {
+                return (401, ["Content-Type": "application/json"], [Data(#"{"error":"unauthorized"}"#.utf8)])
+            }
+            let json = try req.jsonObject()
+            let method = (json["method"] as? String) ?? ""
+            let reqID = json["id"] ?? 1
+            switch method {
+            case "initialize":
+                return (200, ["Content-Type": "application/json"], [Data(#"{"jsonrpc":"2.0","id":\#(reqID),"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}}}}"#.utf8)])
+            case "notifications/initialized":
+                return (202, [:], [])
+            case "tools/list":
+                return (200, ["Content-Type": "application/json"], [Data(#"{"jsonrpc":"2.0","id":\#(reqID),"result":{"tools":[{"name":"tool_a","description":"A","annotations":{"readOnlyHint":true}},{"name":"tool_b","description":"B","annotations":{"readOnlyHint":true}}]}}"#.utf8)])
+            default:
+                return (400, [:], [])
+            }
+        }
+        defer { cleanup() }
+
+        let manager = MCPClientManager(
+            configStore: MCPConfigStore(fileURL: configURL),
+            keychain: keychain,
+            session: session
+        )
+        try await manager.upsertServer(MCPServerConfig(name: "ok-srv", transport: .streamableHTTP, commandOrURL: "https://ok.example/mcp"))
+        try await manager.upsertServer(MCPServerConfig(name: "auth-srv", transport: .streamableHTTP, commandOrURL: "https://auth-needed.example/mcp"))
+
+        // 1. Connect ok-srv -> caches tools & lastVerifiedAt
+        let tools = try await manager.connect(serverName: "ok-srv")
+        #expect(tools.count == 2)
+        let savedConfigs = try MCPConfigStore(fileURL: configURL).load()
+        let savedOK = try #require(savedConfigs.first(where: { $0.name == "ok-srv" }))
+        #expect(savedOK.lastVerifiedAt != nil)
+        #expect(savedOK.cachedTools.count == 2)
+
+        // 2. Disable tool_b -> enabledTools only exposes tool_a
+        try await manager.setToolEnabled(serverName: "ok-srv", toolName: "tool_b", enabled: false)
+        let activeTools = await manager.enabledTools(forServerNames: ["ok-srv"])
+        #expect(activeTools.map(\MCPToolDefinition.toolName) == ["tool_a"])
+
+        // 3. Connect auth-srv -> HTTP 401 maps to .authRequired
+        do {
+            _ = try await manager.connect(serverName: "auth-srv")
+            Issue.record("Expected 401 failure")
+        } catch {
+            let state = await manager.connectionState(for: "auth-srv")
+            #expect(state.isAuthRequired)
+        }
+
+        await manager.shutdownAll()
+    }
+}

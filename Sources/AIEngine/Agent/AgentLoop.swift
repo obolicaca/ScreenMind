@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import ScreenMindCore
 
@@ -345,10 +346,56 @@ public struct AgentLoop: Sendable {
 
     // MARK: - Helpers
 
+    /// Produces a cross-provider safe tool identifier matching `^[a-zA-Z0-9_-]{1,64}$`.
+    /// Truncates long names deterministically with an 8-char SHA-256 hex suffix to prevent collisions.
     public static func namespacedToolName(serverName: String, toolName: String) -> String {
         let safeServer = sanitizeIdentifier(serverName)
         let safeTool = sanitizeIdentifier(toolName)
-        return "mcp__\(safeServer)__\(safeTool)"
+        let raw = "mcp__\(safeServer)__\(safeTool)"
+        if raw.count <= 64 {
+            return raw
+        }
+        let digest = SHA256.hash(data: Data("\(serverName)::\(toolName)".utf8))
+        let hash8 = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        let prefixLen = 64 - 1 - hash8.count
+        return "\(raw.prefix(prefixLen))_\(hash8)"
+    }
+
+    /// Ensures every MCP tool's `inputSchema` is a valid JSON Schema object with top-level `"type": "object"`
+    /// and `"properties"` dictionary so strict LLM APIs (OpenAI / Anthropic / Gemini) never return HTTP 400.
+    public static func sanitizeToolInputSchema(_ rawJSON: String?) -> String {
+        let fallback = "{\"type\":\"object\",\"properties\":{}}"
+        guard let rawJSON = rawJSON?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawJSON.isEmpty,
+              let data = rawJSON.data(using: .utf8),
+              var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return fallback
+        }
+        if (obj["type"] as? String)?.isEmpty != false {
+            obj["type"] = "object"
+        }
+        if (obj["type"] as? String) == "object", obj["properties"] == nil {
+            obj["properties"] = [String: Any]()
+        }
+        guard let cleanData = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+              let cleanString = String(data: cleanData, encoding: .utf8) else {
+            return fallback
+        }
+        return cleanString
+    }
+
+    /// Caps huge MCP tool responses to protect the model context window while preserving head & tail context.
+    public static func truncateToolResult(_ result: MCPToolCallResult, maxChars: Int = 24_000) -> MCPToolCallResult {
+        guard result.content.count > maxChars, maxChars > 200 else {
+            return result
+        }
+        let omitted = result.content.count - maxChars
+        let headCount = Int(Double(maxChars) * 0.78)
+        let tailCount = maxChars - headCount
+        let head = result.content.prefix(headCount)
+        let tail = result.content.suffix(tailCount)
+        let truncated = "\(head)\n\n… [ScreenMind truncated \(omitted) characters to fit context window] …\n\n\(tail)"
+        return MCPToolCallResult(content: truncated, isError: result.isError)
     }
 
     private static func sanitizeIdentifier(_ raw: String) -> String {
@@ -380,11 +427,12 @@ public struct AgentLoop: Sendable {
             )
         }
         do {
-            return try await mcpManager.callTool(
+            let rawResult = try await mcpManager.callTool(
                 serverName: tool.serverName,
                 toolName: tool.toolName,
                 argumentsJSON: argumentsJSON
             )
+            return truncateToolResult(rawResult)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -421,7 +469,8 @@ private struct ToolRoutingTable: Sendable {
             var candidate = baseWire
             var suffix = 2
             while !usedWireNames.insert(candidate).inserted {
-                candidate = "\(baseWire)_\(suffix)"
+                let tag = "_\(suffix)"
+                candidate = "\(baseWire.prefix(64 - tag.count))\(tag)"
                 suffix += 1
             }
 
@@ -437,7 +486,7 @@ private struct ToolRoutingTable: Sendable {
                 isMutating: tool.isMutating,
                 readOnlyHint: tool.readOnlyHint,
                 destructiveHint: tool.destructiveHint,
-                inputSchemaJSON: tool.inputSchemaJSON
+                inputSchemaJSON: AgentLoop.sanitizeToolInputSchema(tool.inputSchemaJSON)
             ))
         }
 
