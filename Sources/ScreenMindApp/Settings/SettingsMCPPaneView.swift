@@ -187,9 +187,9 @@ struct SettingsMCPPaneView: View {
             // 5. Server Cards List
             if servers.isEmpty {
                 SettingsGroupedCard(palette: palette) {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 5) {
                         Text(t("尚未配置任何 MCP 服务器", "No MCP Servers Configured"))
-                            .font(.system(size: 12.6, weight: .medium))
+                            .font(.system(size: 12.2, weight: .medium))
                             .foregroundStyle(palette.textPrimaryColor)
                         Text(
                             t(
@@ -197,12 +197,12 @@ struct SettingsMCPPaneView: View {
                                 "Click Add MCP Server or Import JSON (Claude / Cursor compatible) above to get started."
                             )
                         )
-                        .font(.system(size: 11.4))
+                        .font(.system(size: 11.2))
                         .foregroundStyle(palette.textSecondaryColor)
                         .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
+                    .padding(.vertical, 14)
                 }
             } else {
                 VStack(spacing: 10) {
@@ -226,19 +226,19 @@ struct SettingsMCPPaneView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
                 Image(systemName: icon)
-                    .font(.system(size: 12.2, weight: .semibold))
+                    .font(.system(size: 11.2, weight: .medium))
                 Text(title)
-                    .font(.system(size: 12.8, weight: active ? .semibold : .medium))
+                    .font(.system(size: 12, weight: active ? .semibold : .medium))
             }
             .foregroundStyle(active ? palette.accentInkColor : palette.textPrimaryColor)
             .frame(maxWidth: .infinity)
-            .frame(height: 36)
-            .background(active ? palette.accentSoftColor : palette.cardSurfaceColor)
-            .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+            .frame(height: 30)
+            .background(active ? palette.accentSoftColor : (palette.isGlass ? palette.controlFillColor : palette.cardSurfaceColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(active ? palette.accentPrimaryColor.opacity(0.65) : palette.strongBorderColor, lineWidth: 1)
             )
             .contentShape(Rectangle())
@@ -261,10 +261,10 @@ struct SettingsMCPPaneView: View {
                         text: $draftName
                     )
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(palette.textPrimaryColor)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
                     .background(palette.controlFillColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                     .overlay(
@@ -286,10 +286,10 @@ struct SettingsMCPPaneView: View {
                                 draftValidationError = nil
                             } label: {
                                 Text(kind.protocolChipLabel)
-                                    .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                    .font(.system(size: 11.6, weight: selected ? .semibold : .medium))
                                     .foregroundStyle(selected ? palette.accentForegroundColor : palette.textPrimaryColor)
-                                    .padding(.horizontal, 11)
-                                    .frame(height: 28)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 25)
                                     .background(selected ? palette.accentPrimaryColor : palette.controlFillColor)
                                     .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                                     .overlay(
@@ -453,10 +453,10 @@ struct SettingsMCPPaneView: View {
             draftAuthMode = mode
         } label: {
             Text(title)
-                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                .font(.system(size: 11.6, weight: selected ? .semibold : .medium))
                 .foregroundStyle(selected ? palette.accentForegroundColor : palette.textPrimaryColor)
-                .padding(.horizontal, 11)
-                .frame(height: 28)
+                .padding(.horizontal, 10)
+                .frame(height: 25)
                 .background(selected ? palette.accentPrimaryColor : palette.controlFillColor)
                 .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                 .overlay(
@@ -772,7 +772,7 @@ struct SettingsMCPPaneView: View {
                             .foregroundStyle(palette.textSecondaryColor)
                             .frame(width: 12)
                         Text(t("搜索工具 · 来源排序", "Search Tools · Sort by Source"))
-                            .font(.system(size: 12.2, weight: .medium))
+                            .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(palette.textPrimaryColor)
                         Spacer()
                         Text(t("\(matched.count) 个工具", "\(matched.count) tools"))
@@ -923,7 +923,7 @@ struct SettingsMCPPaneView: View {
                                     .fill(statusDotColor(state, enabled: server.isEnabled))
                                     .frame(width: 7.5, height: 7.5)
                                 Text(server.name)
-                                    .font(.system(size: 13.2, weight: .semibold))
+                                    .font(.system(size: 12.6, weight: .semibold))
                                     .foregroundStyle(palette.textPrimaryColor)
                                     .lineLimit(1)
                                 if server.authMode == .oauth && !state.isAuthRequired {
