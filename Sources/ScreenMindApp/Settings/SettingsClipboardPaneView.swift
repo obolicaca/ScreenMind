@@ -88,8 +88,8 @@ struct SettingsClipboardPaneView: View {
                 SettingsCardDivider(palette: palette)
 
                 SettingsToggleRow(
-                    title: L10n.text("单击条目立即复制", "Single-Click to Copy", language: lang),
-                    subtitle: L10n.text("原地复制到剪贴板，不改变列表排序", "Copies in place without reordering list", language: lang),
+                    title: L10n.text("单击条目直接粘贴", "Single-Click to Paste", language: lang),
+                    subtitle: L10n.text("直接输入到当前光标处（无辅助功能权限时自动回退为复制）", "Pastes at cursor (falls back to copy without Accessibility)", language: lang),
                     palette: palette,
                     isOn: $settingsStore.settings.clipboardSingleClickCopies
                 )

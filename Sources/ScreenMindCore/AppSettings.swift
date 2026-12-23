@@ -70,6 +70,32 @@ public enum ClipboardInitialLayout: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum ClipboardSortOrder: String, CaseIterable, Codable, Sendable {
+    case addedTime = "added_time"
+    case recentUsed = "recent_used"
+
+    public func shortLabel(for language: AppLanguage) -> String {
+        switch self {
+        case .addedTime: L10n.text("加入时间", "Added", language: language)
+        case .recentUsed: L10n.text("最近使用", "Recent", language: language)
+        }
+    }
+
+    public func localizedTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .addedTime: L10n.text("按加入时间", "Date Added", language: language)
+        case .recentUsed: L10n.text("按最近使用", "Recently Used", language: language)
+        }
+    }
+
+    public func localizedSubtitle(for language: AppLanguage) -> String {
+        switch self {
+        case .addedTime: L10n.text("按首次加入时间排列，点击不移动", "Fixed order by time added", language: language)
+        case .recentUsed: L10n.text("点击条目后实时置顶到第一位", "Moves clicked item to top live", language: language)
+        }
+    }
+}
+
 public enum MaskBlurStyle: String, CaseIterable, Codable, Sendable {
     case frostedGaussian = "frosted_gaussian"
     case pixelMosaic = "pixel_mosaic"
@@ -238,6 +264,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
     // 7. 剪贴板与隐私
     public var clipboardInitialLayout: ClipboardInitialLayout = .slimList
     public var clipboardSingleClickCopies: Bool = true
+    public var clipboardSortOrder: ClipboardSortOrder = .addedTime
     public var clipboardBackgroundImageOCR: Bool = true
     public var clipboardRetentionDays: Int = 30
     public var clipboardMaxItems: Int = 1000
@@ -320,6 +347,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
         clipboardInitialLayout = try c.decodeIfPresent(ClipboardInitialLayout.self, forKey: .clipboardInitialLayout) ?? defaults.clipboardInitialLayout
         clipboardSingleClickCopies = try c.decodeIfPresent(Bool.self, forKey: .clipboardSingleClickCopies) ?? defaults.clipboardSingleClickCopies
+        clipboardSortOrder = try c.decodeIfPresent(ClipboardSortOrder.self, forKey: .clipboardSortOrder) ?? defaults.clipboardSortOrder
         clipboardBackgroundImageOCR = try c.decodeIfPresent(Bool.self, forKey: .clipboardBackgroundImageOCR) ?? defaults.clipboardBackgroundImageOCR
         clipboardRetentionDays = try c.decodeIfPresent(Int.self, forKey: .clipboardRetentionDays) ?? defaults.clipboardRetentionDays
         clipboardMaxItems = try c.decodeIfPresent(Int.self, forKey: .clipboardMaxItems) ?? defaults.clipboardMaxItems

@@ -13,6 +13,8 @@ struct SuperClipboardRowView: View {
     let isChecked: Bool
     let hasAnyMultiSelection: Bool
     let isCopiedFlash: Bool
+    var isPastedFlash: Bool = false
+    var sortOrder: ClipboardSortOrder = .addedTime
     let shortcutLabel: String?
     let searchQuery: String
     let didMatchOCR: Bool
@@ -96,7 +98,8 @@ struct SuperClipboardRowView: View {
                                 .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
-                        Text("· \(SuperClipboardViewModel.formatRelativeTime(record.firstCopiedAt, language: language))")
+                        let displayDate = sortOrder == .recentUsed ? record.lastCopiedAt : record.firstCopiedAt
+                        Text("· \(SuperClipboardViewModel.formatRelativeTime(displayDate, language: language))")
                             .font(.system(size: 10.2))
                             .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
                             .lineLimit(1)
@@ -134,7 +137,11 @@ struct SuperClipboardRowView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9.5, weight: .bold))
-                    Text(L10n.text("已复制", "Copied", language: language))
+                    Text(
+                        isPastedFlash
+                            ? L10n.text("已粘贴", "Pasted", language: language)
+                            : L10n.text("已复制", "Copied", language: language)
+                    )
                         .font(.system(size: 10.5, weight: .semibold))
                 }
                 .foregroundStyle(Color(hex: palette.statusSuccessHex))

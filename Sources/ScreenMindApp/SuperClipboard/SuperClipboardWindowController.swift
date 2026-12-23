@@ -16,6 +16,14 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var keyEventMonitor: Any?
     private var previousFrontmostApp: NSRunningApplication?
+    private weak var previousInternalKeyWindow: NSWindow?
+    private nonisolated(unsafe) var workspaceActivationObserver: NSObjectProtocol?
+
+    deinit {
+        if let observer = workspaceActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -43,10 +51,52 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             FloatingDarkTooltipPresenter.shared.hideImmediately()
         }
         viewModel.onReactivatePreviousAppForPaste = { [weak self] in
-            await MainActor.run {
-                if let prev = self?.previousFrontmostApp, !prev.isTerminated {
-                    prev.activate(options: [])
+            let target: (external: NSRunningApplication?, internalWindow: NSWindow?) = await MainActor.run {
+                guard let self else { return (nil, nil) }
+                if let internalWin = self.previousInternalKeyWindow,
+                   internalWin !== self.panel,
+                   internalWin.isVisible {
+                    return (nil, internalWin)
                 }
+                return (self.previousFrontmostApp, nil)
+            }
+            if let internalWin = target.internalWindow {
+                await MainActor.run {
+                    internalWin.makeKeyAndOrderFront(nil)
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                return
+            }
+            guard let prev = target.external, !prev.isTerminated else { return }
+            let targetPID = prev.processIdentifier
+            await MainActor.run {
+                prev.activate(options: [])
+            }
+            // Wait until the target app actually becomes frontmost (up to 250ms), then let its responder chain settle.
+            for _ in 0..<16 {
+                let isFront = await MainActor.run {
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
+                }
+                if isFront { break }
+                try? await Task.sleep(nanoseconds: 15_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 35_000_000)
+        }
+
+        // Continuously track the most recently active external app so clicking a pinned Super Clipboard
+        // window immediately after clicking into another app's input field still pastes into that exact app.
+        workspaceActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.previousFrontmostApp = app
+                self?.previousInternalKeyWindow = nil
             }
         }
     }
@@ -60,10 +110,14 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func present() {
-        // Record the external app that held focus BEFORE ScreenMind activates so `Enter` auto-paste targets it cleanly
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.bundleIdentifier != Bundle.main.bundleIdentifier {
-            previousFrontmostApp = front
+        // Record the external app (or other ScreenMind window) that held focus BEFORE Super Clipboard activates
+        if let front = NSWorkspace.shared.frontmostApplication {
+            if front.bundleIdentifier != Bundle.main.bundleIdentifier {
+                previousFrontmostApp = front
+                previousInternalKeyWindow = nil
+            } else if let currentKey = NSApp.keyWindow, currentKey !== panel {
+                previousInternalKeyWindow = currentKey
+            }
         }
 
         let wasVisible = panel?.isVisible == true
