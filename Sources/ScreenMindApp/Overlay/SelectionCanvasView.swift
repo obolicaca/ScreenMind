@@ -650,11 +650,19 @@ final class SelectionCanvasView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard phase == .selected else { return }
-        if editorState.handleScrollWheel(
-            deltaY: event.scrollingDeltaY,
-            isPrecise: event.hasPreciseScrollingDeltas,
-            isMomentum: event.momentumPhase != []
-        ) {
+        let action = ScrollWheelRouter.route(
+            isOverPassthroughRegion: false,
+            commandPressed: event.modifierFlags.contains(.command),
+            hasActiveAnnotationTool: editorState.activeTool != nil,
+            hasSelectedAnnotation: editorState.document.selectedElementID != nil,
+            supportsCanvasZoom: false
+        )
+        if action == .adjustAnnotation,
+           editorState.handleScrollWheel(
+               deltaY: event.scrollingDeltaY,
+               isPrecise: event.hasPreciseScrollingDeltas,
+               isMomentum: event.momentumPhase != []
+           ) {
             needsDisplay = true
         }
     }

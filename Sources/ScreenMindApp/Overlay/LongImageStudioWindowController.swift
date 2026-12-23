@@ -111,21 +111,59 @@ final class LongImageStudioWindowController: NSObject, NSWindowDelegate {
             }
             let delta = event.scrollingDeltaY
             guard abs(delta) > 0.01 else { return event }
-            let locationX = event.locationInWindow.x
+            let location = event.locationInWindow
             let winWidth = targetWindow.contentLayoutRect.width
+            let winHeight = targetWindow.contentLayoutRect.height
             let hasPrecise = event.hasPreciseScrollingDeltas
+            let isMomentum = event.momentumPhase != []
+            let commandPressed = event.modifierFlags.contains(.command)
 
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard let self, let vm = self.viewModel else { return false }
-                // Let the right 280pt split inspector sidebar scroll normally
-                if vm.activeTab == .split && locationX > (winWidth - 280) {
+
+                let isOverTitlebar = location.y > (winHeight - 44)
+                let isOverSplitSidebar = (vm.activeTab == .split && location.x > (winWidth - 280))
+                let bottomChromeHeight: CGFloat = {
+                    guard vm.activeTab == .edit else { return 0 }
+                    var h: CGFloat = 60 // primary annotation toolbar + padding
+                    if vm.editorState.isPropertyBarExpanded { h += 46 }
+                    if vm.isCropping || vm.pendingTextPointNormalized != nil { h += 44 }
+                    return h
+                }()
+                let isOverEditBottomChrome = (vm.activeTab == .edit && location.y < bottomChromeHeight)
+                let isOverPassthrough = CompactPopoverRegistry.shared.isAnyPresented
+                    || isOverTitlebar
+                    || isOverSplitSidebar
+                    || isOverEditBottomChrome
+
+                let hasActiveTool = (vm.activeTab == .edit && vm.editorState.activeTool != nil)
+                let hasSelectedAnnotation = (vm.activeTab == .edit && vm.editorState.document.selectedElementID != nil)
+
+                let action = ScrollWheelRouter.route(
+                    isOverPassthroughRegion: isOverPassthrough,
+                    commandPressed: commandPressed,
+                    hasActiveAnnotationTool: hasActiveTool,
+                    hasSelectedAnnotation: hasSelectedAnnotation,
+                    supportsCanvasZoom: true
+                )
+
+                switch action {
+                case .passThrough:
                     return false
+                case .adjustAnnotation:
+                    _ = vm.editorState.handleScrollWheel(
+                        deltaY: delta,
+                        isPrecise: hasPrecise,
+                        isMomentum: isMomentum
+                    )
+                    return true
+                case .zoomCanvas:
+                    let factor: CGFloat = hasPrecise
+                        ? (1.0 + max(-0.25, min(0.25, delta * 0.01)))
+                        : (delta > 0 ? 1.12 : (1.0 / 1.12))
+                    vm.applyScrollWheelZoom(factor: factor)
+                    return true
                 }
-                let factor: CGFloat = hasPrecise
-                    ? (1.0 + max(-0.25, min(0.25, delta * 0.01)))
-                    : (delta > 0 ? 1.12 : (1.0 / 1.12))
-                vm.applyScrollWheelZoom(factor: factor)
-                return true
             }
             return handled ? nil : event
         }

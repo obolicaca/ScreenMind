@@ -16,6 +16,7 @@ struct LongImageStudioView: View {
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
     @State private var panDragBaseOffset: CGSize?
+    @State private var editPinchBaseScale: CGFloat?
     @State private var cropDragBaseRect: CGRect?
     @State private var wholeEraseDidRecordUndo: Bool = false
     @State private var draggedCutUndoPushed: Bool = false
@@ -225,6 +226,20 @@ struct LongImageStudioView: View {
                                 panDragBaseOffset = nil
                             }
                     )
+                    .simultaneousGesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                if editPinchBaseScale == nil {
+                                    editPinchBaseScale = effectiveScale
+                                }
+                                let base = editPinchBaseScale ?? effectiveScale
+                                viewModel.isFitMode = false
+                                viewModel.zoomScale = max(0.20, min(4.0, base * value))
+                            }
+                            .onEnded { _ in
+                                editPinchBaseScale = nil
+                            }
+                    )
                 }
 
                 // Floating zoom + image transform capsule above the shared double-layer toolbar
@@ -263,7 +278,10 @@ struct LongImageStudioView: View {
                             .frame(minWidth: 42)
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip(L10n.text("切换适配 / 1:1", "Toggle Fit / 1:1", language: lang), edge: .top)
+                    .darkTooltip(
+                        L10n.text("切换适配 / 1:1（⌘+滚轮随时缩放）", "Toggle Fit / 1:1 (⌘+Scroll to zoom anytime)", language: lang),
+                        edge: .top
+                    )
                     miniZoomButton("plus.magnifyingglass", tooltip: L10n.text("放大", "Zoom In", language: lang)) {
                         viewModel.isFitMode = false
                         viewModel.zoomScale = min(4.0, viewModel.zoomScale * 1.25)

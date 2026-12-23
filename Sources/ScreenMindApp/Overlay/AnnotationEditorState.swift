@@ -97,8 +97,9 @@ final class AnnotationEditorState: ObservableObject {
         let steps = wheelFilter.consume(deltaY: deltaY, isPrecise: isPrecise, isMomentum: isMomentum)
         guard steps != 0 else { return false }
 
-        // When a shape or blur element is selected and no freehand drawing tool overrides scroll,
-        // allow real-time scroll scaling of the selected geometry (ui-design-system.md §3.2).
+        // When an element is selected and no drawing tool overrides scroll:
+        // - shapes / blurs scale geometry in real time (ui-design-system.md §3.2)
+        // - text / step counters adjust fontSize directly
         if let selected = document.selectedElement, activeTool == nil {
             switch selected.payload {
             case .shape, .blur:
@@ -107,6 +108,16 @@ final class AnnotationEditorState: ObservableObject {
                     onCanvasNeedsRedraw?()
                     return true
                 }
+            case .text:
+                style.fontSize = min(72, max(10, style.fontSize + CGFloat(steps)))
+                document.applyStyleToSelected(style, recordUndo: false)
+                onCanvasNeedsRedraw?()
+                return true
+            case .stepCounter:
+                style.fontSize = min(48, max(11, style.fontSize + CGFloat(steps)))
+                document.applyStyleToSelected(style, recordUndo: false)
+                onCanvasNeedsRedraw?()
+                return true
             default:
                 break
             }

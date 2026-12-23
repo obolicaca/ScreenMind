@@ -247,23 +247,34 @@ final class PinnedImageCanvasView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         let isMomentum = event.momentumPhase != []
+        let editor = isInlineEditing ? inlineEditorState : nil
         // During inline editing, freeze pin zoom so WYSIWYG coordinates stay 1:1; route scroll to annotation tool/shape
-        if isInlineEditing, let editor = inlineEditorState {
-            if editor.handleScrollWheel(
+        let action = ScrollWheelRouter.route(
+            isOverPassthroughRegion: false,
+            commandPressed: event.modifierFlags.contains(.command),
+            hasActiveAnnotationTool: editor?.activeTool != nil,
+            hasSelectedAnnotation: editor?.document.selectedElementID != nil,
+            supportsCanvasZoom: !isInlineEditing
+        )
+        switch action {
+        case .adjustAnnotation:
+            if let editor, editor.handleScrollWheel(
                 deltaY: event.scrollingDeltaY,
                 isPrecise: event.hasPreciseScrollingDeltas,
                 isMomentum: isMomentum
             ) {
                 needsDisplay = true
             }
-            return
+        case .zoomCanvas:
+            delegate?.pinCanvasDidScroll(
+                deltaY: event.scrollingDeltaY,
+                isPrecise: event.hasPreciseScrollingDeltas,
+                isMomentum: isMomentum,
+                modifiers: event.modifierFlags
+            )
+        case .passThrough:
+            break
         }
-        delegate?.pinCanvasDidScroll(
-            deltaY: event.scrollingDeltaY,
-            isPrecise: event.hasPreciseScrollingDeltas,
-            isMomentum: isMomentum,
-            modifiers: event.modifierFlags
-        )
     }
 
     // MARK: - Keyboard
