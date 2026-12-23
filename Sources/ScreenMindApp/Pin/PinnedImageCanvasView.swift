@@ -103,7 +103,10 @@ final class PinnedImageCanvasView: NSView {
         ctx.restoreGState()
 
         if isInlineEditing, let editor = inlineEditorState {
-            var liveElements = editor.document.elements
+            let editingID = editor.inlineTextDraft?.editingElementID
+            var liveElements = editingID == nil
+                ? editor.document.elements
+                : editor.document.elements.filter { $0.id != editingID }
             if let draft = editor.activeDraft {
                 liveElements.append(draft)
             }
@@ -176,6 +179,19 @@ final class PinnedImageCanvasView: NSView {
         let local = convert(event.locationInWindow, from: nil)
         currentMousePoint = local
         guard isInlineEditing, let editor = inlineEditorState else { return }
+        if !annotationInteractor.isEditingInlineText,
+           (editor.activeTool == nil || editor.activeTool == .text),
+           AnnotationCanvasInteractor.hitTestCommittedText(at: local, editor: editor) != nil {
+            AnnotationCanvasInteractor.fourWayMoveCursor.set()
+        } else if let tool = editor.activeTool {
+            if tool == .text {
+                NSCursor.iBeam.set()
+            } else {
+                NSCursor.crosshair.set()
+            }
+        } else {
+            NSCursor.arrow.set()
+        }
         if annotationInteractor.handleMouseMoved(atCanvasPoint: local, editor: editor) {
             needsDisplay = true
         }

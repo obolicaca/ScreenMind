@@ -45,6 +45,77 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         return true
     }
 
+    /// Crisp macOS-style 4-way cross-arrow move cursor shown when hovering or dragging committed text annotations.
+    static let fourWayMoveCursor: NSCursor = {
+        let size = NSSize(width: 22, height: 22)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let cx = rect.midX
+            let cy = rect.midY
+            let shaft: CGFloat = 1.6
+            let tip: CGFloat = 9.0
+            let headBase: CGFloat = 5.4
+            let headHalf: CGFloat = 3.2
+
+            let path = NSBezierPath()
+            // Top arrow -> right -> bottom -> left clockwise outline
+            path.move(to: NSPoint(x: cx, y: cy + tip))
+            path.line(to: NSPoint(x: cx + headHalf, y: cy + headBase))
+            path.line(to: NSPoint(x: cx + shaft * 0.5, y: cy + headBase))
+            path.line(to: NSPoint(x: cx + shaft * 0.5, y: cy + shaft * 0.5))
+            path.line(to: NSPoint(x: cx + headBase, y: cy + shaft * 0.5))
+            path.line(to: NSPoint(x: cx + headBase, y: cy + headHalf))
+            path.line(to: NSPoint(x: cx + tip, y: cy))
+            path.line(to: NSPoint(x: cx + headBase, y: cy - headHalf))
+            path.line(to: NSPoint(x: cx + headBase, y: cy - shaft * 0.5))
+            path.line(to: NSPoint(x: cx + shaft * 0.5, y: cy - shaft * 0.5))
+            path.line(to: NSPoint(x: cx + shaft * 0.5, y: cy - headBase))
+            path.line(to: NSPoint(x: cx + headHalf, y: cy - headBase))
+            path.line(to: NSPoint(x: cx, y: cy - tip))
+            path.line(to: NSPoint(x: cx - headHalf, y: cy - headBase))
+            path.line(to: NSPoint(x: cx - shaft * 0.5, y: cy - headBase))
+            path.line(to: NSPoint(x: cx - shaft * 0.5, y: cy - shaft * 0.5))
+            path.line(to: NSPoint(x: cx - headBase, y: cy - shaft * 0.5))
+            path.line(to: NSPoint(x: cx - headBase, y: cy - headHalf))
+            path.line(to: NSPoint(x: cx - tip, y: cy))
+            path.line(to: NSPoint(x: cx - headBase, y: cy + headHalf))
+            path.line(to: NSPoint(x: cx - headBase, y: cy + shaft * 0.5))
+            path.line(to: NSPoint(x: cx - shaft * 0.5, y: cy + shaft * 0.5))
+            path.line(to: NSPoint(x: cx - shaft * 0.5, y: cy + headBase))
+            path.line(to: NSPoint(x: cx - headHalf, y: cy + headBase))
+            path.close()
+
+            path.lineJoinStyle = .round
+            NSColor.white.setStroke()
+            path.lineWidth = 2.4
+            path.stroke()
+            NSColor.black.setFill()
+            path.fill()
+            return true
+        }
+        return NSCursor(image: image, hotSpot: NSPoint(x: 11, y: 11))
+    }()
+
+    /// Finds the topmost committed `.text` annotation under `canvasPt` (excluding any element currently being edited inline).
+    static func hitTestCommittedText(at canvasPt: CGPoint, editor: AnnotationEditorState) -> AnnotationElement? {
+        let editingID = editor.inlineTextDraft?.editingElementID
+        for elem in editor.document.elements.reversed() {
+            guard elem.id != editingID else { continue }
+            if case .text = elem.payload, elem.boundingRect.insetBy(dx: -5, dy: -4).contains(canvasPt) {
+                return elem
+            }
+        }
+        return nil
+    }
+
+    /// Places the blinking insertion caret inside `field`'s active field editor at the character nearest `localPt`.
+    static func positionTextCaret(in field: NSTextField, atLocalPoint localPt: CGPoint) {
+        guard let textView = field.currentEditor() as? NSTextView else { return }
+        let ptInTextView = textView.convert(localPt, from: field)
+        let idx = textView.characterIndexForInsertion(at: ptInTextView)
+        let clamped = min(max(0, idx), (field.stringValue as NSString).length)
+        textView.setSelectedRange(NSRange(location: clamped, length: 0))
+    }
+
     // MARK: - Inline Text Lifecycle
 
     func commitInlineTextIfNeeded(restoringResponder responder: NSResponder? = nil) {
@@ -81,6 +152,7 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         canvasSize: CGSize,
         atCanvasPoint canvasPoint: CGPoint,
         existing: AnnotationElement?,
+        initialCaretCanvasPoint: CGPoint? = nil,
         editor: AnnotationEditorState
     ) {
         commitInlineTextIfNeeded()
@@ -92,11 +164,11 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         if let existing, case let .text(content, orig, _, _) = existing.payload {
             origin = orig
             initialText = content
-            editor.beginInlineText(at: orig, existingElement: existing)
+            editor.beginInlineText(at: orig, existingElement: existing, initialCaretPoint: initialCaretCanvasPoint)
         } else {
             origin = canvasPoint
             initialText = ""
-            editor.beginInlineText(at: canvasPoint, existingElement: nil)
+            editor.beginInlineText(at: canvasPoint, existingElement: nil, initialCaretPoint: nil)
         }
 
         let fieldX = canvasOriginInHost.x + origin.x - 4
@@ -140,6 +212,13 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
         }
         hostView.window?.makeFirstResponder(field)
         applyStyleToInlineTextField(field, style: editor.style)
+        if let caretCanvasPt = initialCaretCanvasPoint {
+            let localPt = CGPoint(
+                x: (canvasOriginInHost.x + caretCanvasPt.x) - field.frame.minX,
+                y: (canvasOriginInHost.y + caretCanvasPt.y) - field.frame.minY
+            )
+            Self.positionTextCaret(in: field, atLocalPoint: localPt)
+        }
 
         inlineStyleCancellable = editor.$style
             .dropFirst()
@@ -314,20 +393,43 @@ final class AnnotationCanvasInteractor: NSObject, NSTextFieldDelegate {
             commitInlineTextIfNeeded(restoringResponder: hostView)
         }
 
-        // 1. Existing transient selected element handles or body
+        // 1. Committed text annotations: single-click drags to reposition, double-click edits at exact caret position
+        //    (works cleanly both when the Text tool is active and when no tool is selected).
+        if editor.activeTool == nil || editor.activeTool == .text,
+           let hitText = Self.hitTestCommittedText(at: canvasPt, editor: editor) {
+            if clickCount >= 2 {
+                beginInlineText(
+                    in: hostView,
+                    canvasOriginInHost: canvasOriginInHost,
+                    canvasSize: canvasSize,
+                    atCanvasPoint: canvasPt,
+                    existing: hitText,
+                    initialCaretCanvasPoint: canvasPt,
+                    editor: editor
+                )
+                return true
+            }
+            editor.document.clearSelection()
+            dragOp = .movingAnnotation(id: hitText.id, startPoint: canvasPt, original: hitText, didPushUndo: false)
+            Self.fourWayMoveCursor.set()
+            return true
+        }
+
+        // 2. Existing transient selected element handles or body
         if let selected = editor.document.selectedElement {
             if let handle = selected.hitTestHandle(at: canvasPt, tolerance: 9) {
                 dragOp = .resizingHandle(id: selected.id, handle: handle, original: selected, didPushUndo: false)
                 return true
             }
             if selected.hitTest(point: canvasPt, tolerance: 7) {
-                if case .text = selected.payload, clickCount == 2 {
+                if case .text = selected.payload, clickCount >= 2 {
                     beginInlineText(
                         in: hostView,
                         canvasOriginInHost: canvasOriginInHost,
                         canvasSize: canvasSize,
                         atCanvasPoint: canvasPt,
                         existing: selected,
+                        initialCaretCanvasPoint: canvasPt,
                         editor: editor
                     )
                     return true
@@ -693,6 +795,7 @@ struct InlineAnnotationCanvasTextField: NSViewRepresentable {
     let displayScale: CGFloat
     let accentHex: UInt32
     let language: AppLanguage
+    var initialCaretLocalPoint: CGPoint? = nil
     let onCommit: () -> Void
     let onCancel: () -> Void
 
@@ -725,9 +828,13 @@ struct InlineAnnotationCanvasTextField: NSViewRepresentable {
         field.layer?.borderColor = AnnotationRGBA(hex: accentHex).cgColor
         field.delegate = context.coordinator
         applyStyle(to: field)
+        let caretLocalPt = initialCaretLocalPoint
         DispatchQueue.main.async { [weak field] in
             guard let field, let win = field.window else { return }
             win.makeFirstResponder(field)
+            if let caretLocalPt {
+                AnnotationCanvasInteractor.positionTextCaret(in: field, atLocalPoint: caretLocalPt)
+            }
         }
         return field
     }

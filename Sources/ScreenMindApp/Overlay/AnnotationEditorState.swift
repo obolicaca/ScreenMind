@@ -8,6 +8,7 @@ struct InlineTextDraft: Equatable {
     var origin: CGPoint
     var text: String
     var editingElementID: UUID?
+    var initialCaretPoint: CGPoint? = nil
 }
 
 /// Shared `@MainActor` vector annotation editor state reused by both:
@@ -181,16 +182,30 @@ final class AnnotationEditorState: ObservableObject {
         onCanvasNeedsRedraw?()
     }
 
-    func beginInlineText(at origin: CGPoint, existingElement: AnnotationElement? = nil) {
+    func beginInlineText(
+        at origin: CGPoint,
+        existingElement: AnnotationElement? = nil,
+        initialCaretPoint: CGPoint? = nil
+    ) {
         commitInlineTextIfNeeded()
         if let existing = existingElement, case let .text(content, orig, fontSize, textStyle) = existing.payload {
             style.fontSize = fontSize
             style.textStyle = textStyle
             style.color = existing.color
             style.opacity = existing.opacity
-            inlineTextDraft = InlineTextDraft(origin: orig, text: content, editingElementID: existing.id)
+            inlineTextDraft = InlineTextDraft(
+                origin: orig,
+                text: content,
+                editingElementID: existing.id,
+                initialCaretPoint: initialCaretPoint
+            )
         } else {
-            inlineTextDraft = InlineTextDraft(origin: origin, text: "", editingElementID: nil)
+            inlineTextDraft = InlineTextDraft(
+                origin: origin,
+                text: "",
+                editingElementID: nil,
+                initialCaretPoint: nil
+            )
         }
         onCanvasNeedsRedraw?()
     }

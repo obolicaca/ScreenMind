@@ -15,6 +15,9 @@ struct LongImageStudioView: View {
 
     @State private var editDraftStartLogical: CGPoint?
     @State private var editDraftFreehandLogical: [CGPoint] = []
+    @State private var draggingTextAnnotation: (id: UUID, startLogical: CGPoint, original: AnnotationElement, didPushUndo: Bool)?
+    @State private var lastTextTap: (id: UUID, uptime: TimeInterval)?
+    @State private var isHoveringCommittedText: Bool = false
     @State private var panDragBaseOffset: CGSize?
     @State private var editPinchBaseScale: CGFloat?
     @State private var cropDragBaseRect: CGRect?
@@ -413,12 +416,50 @@ struct LongImageStudioView: View {
         }()
 
         let isPanMode = (viewModel.editorState.activeTool == nil && !viewModel.isCropping)
+        let allowInnerDrag = (!isPanMode) || isHoveringCommittedText
         return ZStack(alignment: .topLeading) {
             Image(nsImage: renderedImage)
                 .resizable()
                 .interpolation(.high)
                 .frame(width: displaySize.width, height: displaySize.height)
                 .shadow(color: Color.black.opacity(0.14), radius: 8, x: 0, y: 2)
+                .onContinuousHover { phase in
+                    switch phase {
+                    case let .active(loc):
+                        let canHitText = !viewModel.isCropping
+                            && viewModel.editorState.inlineTextDraft == nil
+                            && (viewModel.editorState.activeTool == nil || viewModel.editorState.activeTool == .text)
+                        if canHitText {
+                            let sx = logicalSize.width / max(1, displaySize.width)
+                            let sy = logicalSize.height / max(1, displaySize.height)
+                            let logicalPt = CGPoint(x: loc.x * sx, y: loc.y * sy)
+                            let hit = AnnotationCanvasInteractor.hitTestCommittedText(
+                                at: logicalPt,
+                                editor: viewModel.editorState
+                            ) != nil
+                            if hit != isHoveringCommittedText {
+                                isHoveringCommittedText = hit
+                            }
+                            if hit {
+                                AnnotationCanvasInteractor.fourWayMoveCursor.set()
+                            } else if viewModel.editorState.activeTool == .text {
+                                NSCursor.iBeam.set()
+                            } else {
+                                NSCursor.arrow.set()
+                            }
+                        } else {
+                            if isHoveringCommittedText {
+                                isHoveringCommittedText = false
+                            }
+                            NSCursor.arrow.set()
+                        }
+                    case .ended:
+                        if isHoveringCommittedText {
+                            isHoveringCommittedText = false
+                        }
+                        NSCursor.arrow.set()
+                    }
+                }
 
             if viewModel.isCropping {
                 cropOverlay(displaySize: displaySize)
@@ -444,6 +485,13 @@ struct LongImageStudioView: View {
                 let posX = min(max(4, draft.origin.x * scaleX - 4), max(4, displaySize.width - boxSize.width - 4))
                 let posY = min(max(4, draft.origin.y * scaleY - 4), max(4, displaySize.height - boxSize.height - 4))
 
+                let caretLocalPt: CGPoint? = draft.initialCaretPoint.map { pt in
+                    CGPoint(
+                        x: max(4, pt.x * scaleX - posX),
+                        y: max(4, pt.y * scaleY - posY)
+                    )
+                }
+
                 InlineAnnotationCanvasTextField(
                     text: Binding(
                         get: { viewModel.editorState.inlineTextDraft?.text ?? "" },
@@ -453,6 +501,7 @@ struct LongImageStudioView: View {
                     displayScale: scaleX,
                     accentHex: palette.accentPrimaryHex,
                     language: lang,
+                    initialCaretLocalPoint: caretLocalPt,
                     onCommit: { viewModel.commitInlineText() },
                     onCancel: { viewModel.cancelInlineText() }
                 )
@@ -465,7 +514,7 @@ struct LongImageStudioView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    guard !viewModel.isCropping, let tool = viewModel.editorState.activeTool else { return }
+                    guard !viewModel.isCropping else { return }
                     let loc = CGPoint(
                         x: max(0, min(displaySize.width, value.location.x)),
                         y: max(0, min(displaySize.height, value.location.y))
@@ -473,6 +522,37 @@ struct LongImageStudioView: View {
                     let sx = logicalSize.width / max(1, displaySize.width)
                     let sy = logicalSize.height / max(1, displaySize.height)
                     let logicalPt = CGPoint(x: loc.x * sx, y: loc.y * sy)
+
+                    // Single-click drag on an existing committed text annotation moves it smoothly
+                    if let dragging = draggingTextAnnotation {
+                        let delta = CGSize(
+                            width: logicalPt.x - dragging.startLogical.x,
+                            height: logicalPt.y - dragging.startLogical.y
+                        )
+                        if hypot(delta.width, delta.height) >= 1.5 {
+                            viewModel.editorState.document.updateElement(id: dragging.id, recordUndo: !dragging.didPushUndo) {
+                                $0 = dragging.original.translated(by: delta)
+                            }
+                            if !dragging.didPushUndo {
+                                draggingTextAnnotation = (dragging.id, dragging.startLogical, dragging.original, true)
+                            }
+                            viewModel.canvasRevision &+= 1
+                            AnnotationCanvasInteractor.fourWayMoveCursor.set()
+                        }
+                        return
+                    }
+
+                    if editDraftStartLogical == nil,
+                       viewModel.editorState.inlineTextDraft == nil,
+                       (viewModel.editorState.activeTool == nil || viewModel.editorState.activeTool == .text),
+                       let hitText = AnnotationCanvasInteractor.hitTestCommittedText(at: logicalPt, editor: viewModel.editorState) {
+                        draggingTextAnnotation = (hitText.id, logicalPt, hitText, false)
+                        editDraftStartLogical = logicalPt
+                        AnnotationCanvasInteractor.fourWayMoveCursor.set()
+                        return
+                    }
+
+                    guard let tool = viewModel.editorState.activeTool else { return }
                     let style = viewModel.editorState.style
 
                     if editDraftStartLogical == nil {
@@ -555,12 +635,14 @@ struct LongImageStudioView: View {
                     }
                 }
                 .onEnded { value in
+                    let finishedTextDrag = draggingTextAnnotation
                     defer {
+                        draggingTextAnnotation = nil
                         editDraftStartLogical = nil
                         editDraftFreehandLogical = []
                         wholeEraseDidRecordUndo = false
                     }
-                    guard !viewModel.isCropping, let tool = viewModel.editorState.activeTool else { return }
+                    guard !viewModel.isCropping else { return }
                     let endLoc = CGPoint(
                         x: max(0, min(displaySize.width, value.location.x)),
                         y: max(0, min(displaySize.height, value.location.y))
@@ -568,6 +650,33 @@ struct LongImageStudioView: View {
                     let sx = logicalSize.width / max(1, displaySize.width)
                     let sy = logicalSize.height / max(1, displaySize.height)
                     let endLogical = CGPoint(x: endLoc.x * sx, y: endLoc.y * sy)
+
+                    if let textDrag = finishedTextDrag {
+                        let moved = hypot(
+                            endLogical.x - textDrag.startLogical.x,
+                            endLogical.y - textDrag.startLogical.y
+                        )
+                        if moved < 3.5 {
+                            let now = ProcessInfo.processInfo.systemUptime
+                            let isDouble = (NSApp.currentEvent?.clickCount ?? 1) >= 2
+                                || (lastTextTap?.id == textDrag.id && (now - (lastTextTap?.uptime ?? 0)) <= NSEvent.doubleClickInterval)
+                            if isDouble {
+                                lastTextTap = nil
+                                viewModel.beginInlineText(
+                                    at: endLogical,
+                                    existingElement: textDrag.original,
+                                    initialCaretPoint: endLogical
+                                )
+                            } else {
+                                lastTextTap = (textDrag.id, now)
+                            }
+                        } else {
+                            lastTextTap = nil
+                        }
+                        return
+                    }
+
+                    guard let tool = viewModel.editorState.activeTool else { return }
 
                     switch tool {
                     case .text:
@@ -584,7 +693,7 @@ struct LongImageStudioView: View {
                         }
                     }
                 },
-            including: isPanMode ? .none : .all
+            including: allowInnerDrag ? .all : .none
         )
     }
 

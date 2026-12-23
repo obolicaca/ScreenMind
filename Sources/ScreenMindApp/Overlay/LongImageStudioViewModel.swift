@@ -127,15 +127,29 @@ final class LongImageStudioViewModel: ObservableObject {
 
     func compositeCurrentCGImage() -> CGImage {
         let base = workingCGImage
-        guard !editorState.document.elements.isEmpty || editorState.activeDraft != nil else { return base }
+        let editingID = editorState.inlineTextDraft?.editingElementID
+        let visibleElements = editingID == nil
+            ? editorState.document.elements
+            : editorState.document.elements.filter { $0.id != editingID }
+        guard !visibleElements.isEmpty || editorState.activeDraft != nil else { return base }
         let logical = CGSize(
             width: CGFloat(base.width) / max(1.0, originalAsset.backingScaleFactor),
             height: CGFloat(base.height) / max(1.0, originalAsset.backingScaleFactor)
         )
+        let renderDoc: AnnotationDocument
+        if editingID != nil {
+            var filtered = AnnotationDocument()
+            for elem in visibleElements {
+                filtered.addElement(elem, recordUndo: false, autoSelectIfEditable: false)
+            }
+            renderDoc = filtered
+        } else {
+            renderDoc = editorState.document
+        }
         return annotationRenderer.renderComposite(
             baseImage: base,
             logicalSize: logical,
-            document: editorState.document,
+            document: renderDoc,
             activeDraft: editorState.activeDraft
         ) ?? base
     }
@@ -217,8 +231,16 @@ final class LongImageStudioViewModel: ObservableObject {
         }
     }
 
-    func beginInlineText(at logicalPoint: CGPoint) {
-        editorState.beginInlineText(at: logicalPoint, existingElement: nil)
+    func beginInlineText(
+        at logicalPoint: CGPoint,
+        existingElement: AnnotationElement? = nil,
+        initialCaretPoint: CGPoint? = nil
+    ) {
+        editorState.beginInlineText(
+            at: logicalPoint,
+            existingElement: existingElement,
+            initialCaretPoint: initialCaretPoint
+        )
         canvasRevision &+= 1
     }
 

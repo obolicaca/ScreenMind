@@ -292,7 +292,10 @@ final class SelectionCanvasView: NSView {
         guard phase == .selected, selectionRect.width > 1, selectionRect.height > 1 else { return }
 
         if let base = currentSelectionBaseImage() {
-            var liveElements = editorState.document.elements
+            let editingID = editorState.inlineTextDraft?.editingElementID
+            var liveElements = editingID == nil
+                ? editorState.document.elements
+                : editorState.document.elements.filter { $0.id != editingID }
             if let draft = editorState.activeDraft {
                 liveElements.append(draft)
             }
@@ -463,6 +466,12 @@ final class SelectionCanvasView: NSView {
             return
         }
         if selectionRect.contains(local) {
+            if !annotationInteractor.isEditingInlineText,
+               (editorState.activeTool == nil || editorState.activeTool == .text),
+               AnnotationCanvasInteractor.hitTestCommittedText(at: toCanvasPoint(local), editor: editorState) != nil {
+                AnnotationCanvasInteractor.fourWayMoveCursor.set()
+                return
+            }
             if let tool = editorState.activeTool {
                 if tool == .text {
                     NSCursor.iBeam.set()
