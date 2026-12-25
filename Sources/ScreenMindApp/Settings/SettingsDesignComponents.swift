@@ -82,6 +82,49 @@ struct SettingsGroupedCard<Content: View>: View {
     }
 }
 
+/// Crisp, pure-SwiftUI capsule switch immune to macOS `NSSwitch` thumb-missing glitches over
+/// `NSVisualEffectView` glass backdrops, with uniform 38×22pt proportions across all Settings panes.
+struct ThemedSwitchToggleStyle: ToggleStyle {
+    let palette: ThemePalette
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label
+            Button {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
+                    configuration.isOn.toggle()
+                }
+            } label: {
+                ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                    Capsule(style: .continuous)
+                        .fill(
+                            configuration.isOn
+                                ? palette.accentPrimaryColor
+                                : (palette.isDarkSurface ? Color.white.opacity(0.20) : Color.black.opacity(0.16))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(
+                                    configuration.isOn
+                                        ? palette.accentPrimaryColor.opacity(0.25)
+                                        : palette.subtleBorderColor,
+                                    lineWidth: 0.6
+                                )
+                        )
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 18, height: 18)
+                        .shadow(color: Color.black.opacity(0.18), radius: 1.5, x: 0, y: 0.8)
+                        .padding(2)
+                }
+                .frame(width: 38, height: 22)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
 struct SettingsToggleRow: View {
     let title: String
     let subtitle: String
@@ -103,8 +146,7 @@ struct SettingsToggleRow: View {
             Spacer(minLength: 8)
             Toggle("", isOn: $isOn)
                 .labelsHidden()
-                .toggleStyle(.switch)
-                .tint(palette.accentPrimaryColor)
+                .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
         }
         .padding(.vertical, 5)
     }

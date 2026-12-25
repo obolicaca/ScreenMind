@@ -25,8 +25,7 @@ struct RightAIChatWebSearchPopover: View {
                         .foregroundStyle(palette.textSecondaryColor)
                 }
             }
-            .toggleStyle(.switch)
-            .tint(palette.accentPrimaryColor)
+            .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
 
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 

@@ -98,9 +98,7 @@ struct SettingsMCPPaneView: View {
                         .foregroundStyle(palette.textSecondaryColor)
                     Toggle("", isOn: $settingsStore.settings.confirmBeforeWriteMCPTool)
                         .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .tint(palette.accentPrimaryColor)
+                        .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -1000,9 +998,7 @@ struct SettingsMCPPaneView: View {
                             )
                         )
                         .labelsHidden()
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .tint(palette.accentPrimaryColor)
+                        .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
 
                         Button {
                             refreshServer(server)

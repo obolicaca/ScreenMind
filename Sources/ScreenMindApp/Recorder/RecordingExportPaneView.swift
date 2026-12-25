@@ -305,9 +305,7 @@ struct RecordingExportPaneView: View {
             prototypeRow(label: L10n.text("去重静止帧以缩小体积", "Deduplicate Static Frames", language: lang)) {
                 Toggle("", isOn: $viewModel.gifOptions.deduplicateStaticFrames)
                     .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Color(hex: palette.accentPrimaryHex))
+                    .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
             }
         }
     }
@@ -359,9 +357,7 @@ struct RecordingExportPaneView: View {
             ) {
                 Toggle("", isOn: $viewModel.videoOptions.includeAudio)
                     .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .tint(Color(hex: palette.accentPrimaryHex))
+                    .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
                     .disabled(!hasAudio)
             }
         }

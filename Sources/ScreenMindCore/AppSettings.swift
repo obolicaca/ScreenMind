@@ -404,7 +404,7 @@ public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
             isVertical: false,
             kind: .builtInWeb
         )
-    ] + defaultProviderEngines
+    ] + defaultVerticalEngines + defaultProviderEngines
 
     public static let defaultVerticalEngines: [WebSearchEngineItem] = [
         WebSearchEngineItem(
@@ -595,7 +595,12 @@ public struct AppSettings: Equatable, Codable, Sendable {
         if decodedEngines.isEmpty {
             decodedEngines = defaults.webSearchEngines
         }
-        // Ensure all built-in API / self-hosted / MCP provider entries exist in the unified list (disabled by default).
+        // Ensure all built-in vertical & API / self-hosted / MCP entries exist in the unified list.
+        for vertical in WebSearchEngineItem.defaultVerticalEngines {
+            if !decodedEngines.contains(where: { $0.id == vertical.id }) {
+                decodedEngines.append(vertical)
+            }
+        }
         for provider in WebSearchEngineItem.defaultProviderEngines {
             if !decodedEngines.contains(where: { $0.id == provider.id }) {
                 var item = provider

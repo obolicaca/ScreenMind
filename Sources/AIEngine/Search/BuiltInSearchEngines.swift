@@ -552,10 +552,20 @@ public enum BuiltInSearchRouter: Sendable {
     ) -> [ResolvedSearchEngine] {
         let isChinese = containsChinese(query)
         let lowerQuery = query.lowercased()
-        var orderedItems = generalEngines.filter(\.isEnabled)
-        let enabledVerticals = Dictionary(
-            uniqueKeysWithValues: verticalEngines.filter(\.isEnabled).map { ($0.id, $0) }
-        )
+        let enabledGeneral = generalEngines.filter(\.isEnabled)
+        var orderedItems = enabledGeneral.filter { !$0.isVertical }
+        var enabledVerticals: [String: WebSearchEngineItem] = [:]
+        for item in verticalEngines where item.isEnabled {
+            enabledVerticals[item.id] = item
+        }
+        // Unified list overrides legacy verticalSearchEngines when present inside generalEngines
+        for item in generalEngines where item.isVertical {
+            if item.isEnabled {
+                enabledVerticals[item.id] = item
+            } else {
+                enabledVerticals.removeValue(forKey: item.id)
+            }
+        }
 
         if enableChineseRouting {
             let hasBaseChinese = orderedItems.contains { $0.id == "baidu" || $0.id == "bing" }

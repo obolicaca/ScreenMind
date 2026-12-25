@@ -19,7 +19,6 @@ struct SettingsSearchPaneView: View {
     @State private var activeMenuEngineID: String?
     @State private var draggingEngineID: String?
     @State private var showAddEngineForm = false
-    @State private var showVerticalEngines = false
 
     // Inline API Key state per expanded API engine
     @State private var apiKeyDraftByEngineID: [String: String] = [:]
@@ -159,86 +158,6 @@ struct SettingsSearchPaneView: View {
                 }
                 .buttonStyle(.plain)
             }
-
-            // 3. Collapsible Chinese Vertical Extension Engines (4)
-            SettingsGroupedCard(palette: palette) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        showVerticalEngines.toggle()
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: showVerticalEngines ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(palette.textSecondaryColor)
-                            .frame(width: 14)
-                        Text(t("中文垂直扩展引擎（\(settingsStore.settings.verticalSearchEngines.count)）", "Chinese Vertical Engines (\(settingsStore.settings.verticalSearchEngines.count))"))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(palette.textPrimaryColor)
-                        Spacer()
-                        let enabledCount = settingsStore.settings.verticalSearchEngines.filter(\.isEnabled).count
-                        Text(t("已启用 \(enabledCount) 个", "\(enabledCount) enabled"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(palette.textSecondaryColor)
-                    }
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                if showVerticalEngines {
-                    ForEach(Array(settingsStore.settings.verticalSearchEngines.enumerated()), id: \.element.id) { idx, engine in
-                        SettingsCardDivider(palette: palette)
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(engine.name)
-                                        .font(.system(size: 12.5, weight: .medium))
-                                        .foregroundStyle(palette.textPrimaryColor)
-                                    if let test = testResultByEngineID[engine.id] {
-                                        Text(test.text)
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(test.ok ? palette.statusSuccessColor : palette.statusDangerColor)
-                                    }
-                                }
-                                Text("\(engine.displayDomain)  ·  \(engine.whenHint)")
-                                    .font(.system(size: 10.8))
-                                    .foregroundStyle(palette.textSecondaryColor)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 8)
-                            Button {
-                                runSingleEngineTest(engine)
-                            } label: {
-                                if testingEngineIDs.contains(engine.id) {
-                                    ProgressView().controlSize(.small).scaleEffect(0.65)
-                                        .frame(width: 24, height: 22)
-                                } else {
-                                    Text(t("测试", "Test"))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(palette.accentInkColor)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(palette.accentSoftColor)
-                                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(testingEngineIDs.contains(engine.id))
-
-                            Toggle("", isOn: Binding(
-                                get: { settingsStore.settings.verticalSearchEngines[idx].isEnabled },
-                                set: { settingsStore.settings.verticalSearchEngines[idx].isEnabled = $0 }
-                            ))
-                            .toggleStyle(.switch)
-                            .labelsHidden()
-                            .tint(palette.accentPrimaryColor)
-                            .controlSize(.small)
-                        }
-                        .padding(.vertical, 5)
-                    }
-                }
-            }
         }
     }
 
@@ -369,10 +288,8 @@ struct SettingsSearchPaneView: View {
                         settingsStore.settings.webSearchEngines[index].isEnabled = next
                     }
                 ))
-                .toggleStyle(.switch)
                 .labelsHidden()
-                .tint(palette.accentPrimaryColor)
-                .controlSize(.small)
+                .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
 
                 ThemedToolbarIconButton(
                     symbol: "ellipsis",
