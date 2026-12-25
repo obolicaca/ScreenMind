@@ -302,7 +302,7 @@ final class AppCoordinator: ObservableObject {
 
     func currentThemedAppIconImage(size: CGFloat = 512) -> NSImage {
         let theme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
-        return BrandIcons.appIconImage(
+        return BrandIcons.dockIconImage(
             for: theme,
             style: settingsStore.settings.logoStyle,
             size: size

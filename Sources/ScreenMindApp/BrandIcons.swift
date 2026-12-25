@@ -335,6 +335,42 @@ enum BrandIcons {
         }
     }
 
+    /// Renders a macOS HIG-compliant Dock icon (824/1024 ≈ 80.5% squircle inside a transparent canvas
+    /// with Apple's standard subtle bottom drop shadow) so it matches neighboring native Dock icons pixel-for-pixel.
+    static func dockIconImage(
+        for theme: AppTheme,
+        style: AppLogoStyle = .sFlowFlame,
+        size: CGFloat = 512
+    ) -> NSImage {
+        let contentFraction: CGFloat = 824.0 / 1024.0
+        let innerSize = round(size * contentFraction)
+        let inset = round((size - innerSize) / 2.0)
+        let baseIcon = appIconImage(for: theme, style: style, size: innerSize)
+
+        let canvasSize = NSSize(width: size, height: size)
+        let image = NSImage(size: canvasSize, flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.saveGState()
+            let shadowOffset = CGSize(width: 0, height: -round(size * 0.012))
+            let shadowBlur = round(size * 0.024)
+            ctx.setShadow(
+                offset: shadowOffset,
+                blur: shadowBlur,
+                color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.24)
+            )
+            baseIcon.draw(
+                in: NSRect(x: inset, y: inset, width: innerSize, height: innerSize),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1.0
+            )
+            ctx.restoreGState()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+
     private static func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> CGColor {
         CGColor(
             srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
