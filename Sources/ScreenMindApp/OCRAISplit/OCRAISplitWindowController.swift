@@ -299,12 +299,15 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
 
     func windowWillMiniaturize(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
-        window?.miniwindowImage = coordinator.currentThemedAppIconImage(size: 512)
-        coordinator.onOCRWindowMinimizedToDock()
+        if let win = window {
+            coordinator.registerWindowMinimizedToDock(win)
+        }
     }
 
     func windowDidDeminiaturize(_ notification: Notification) {
-        coordinator.onOCRWindowRestoredFromDock()
+        if let win = window {
+            coordinator.registerWindowRestoredFromDock(win)
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -312,7 +315,9 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         imagePreviewController.close()
         removeKeyEventMonitor()
         viewModel.stopAllTasks()
-        coordinator.onOCRWindowClosed()
+        if let win = window {
+            coordinator.registerWindowClosed(win)
+        }
     }
 }
 

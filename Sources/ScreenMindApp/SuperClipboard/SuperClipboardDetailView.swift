@@ -61,7 +61,7 @@ struct SuperClipboardDetailView: View {
                 emptySelectionView
             }
         }
-        .frame(width: SuperClipboardLayoutMath.collapsedWidth)
+        .frame(minWidth: SuperClipboardLayoutMath.collapsedWidth, maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
         .overlay(alignment: .leading) {
             Rectangle()

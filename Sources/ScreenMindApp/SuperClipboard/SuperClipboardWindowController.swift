@@ -209,7 +209,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             : SuperClipboardLayoutMath.collapsedWidth
         let created = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: startWidth, height: SuperClipboardLayoutMath.defaultHeight),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -247,7 +247,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
 
     private func applyWindowWidthConstraints(for width: CGFloat, on window: NSWindow) {
         window.minSize = NSSize(width: width, height: SuperClipboardLayoutMath.minHeight)
-        window.maxSize = NSSize(width: width, height: 1100)
+        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
     }
 
     private func animateToggleDetailWidth(expanded: Bool) {
@@ -344,11 +344,27 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func windowWillMiniaturize(_ notification: Notification) {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
+        if let panel {
+            coordinator.registerWindowMinimizedToDock(panel)
+        }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if let panel {
+            coordinator.registerWindowRestoredFromDock(panel)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         imagePreviewController.close()
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         removeKeyEventMonitor()
+        if let panel {
+            coordinator.registerWindowClosed(panel)
+        }
     }
 }
 

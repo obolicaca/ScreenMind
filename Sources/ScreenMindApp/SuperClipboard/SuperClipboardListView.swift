@@ -35,7 +35,7 @@ struct SuperClipboardListView: View {
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
             footerBar
         }
-        .frame(width: SuperClipboardLayoutMath.collapsedWidth)
+        .frame(minWidth: SuperClipboardLayoutMath.collapsedWidth, maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
     }
 

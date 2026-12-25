@@ -99,7 +99,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         let hosting = NSHostingController(rootView: view)
         let created = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 370),
-            styleMask: [.titled, .closable, .fullSizeContentView, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -109,6 +109,7 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.level = .floating
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        created.hidesOnDeactivate = false
         created.isMovableByWindowBackground = true
         created.minSize = NSSize(width: 400, height: 340)
         created.maxSize = NSSize(width: 540, height: 560)
@@ -159,11 +160,27 @@ final class ActiveWindowAIController: NSObject, NSWindowDelegate {
         panel.setFrameOrigin(NSPoint(x: originX, y: originY))
     }
 
+    func windowWillMiniaturize(_ notification: Notification) {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
+        if let panel {
+            coordinator.registerWindowMinimizedToDock(panel)
+        }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if let panel {
+            coordinator.registerWindowRestoredFromDock(panel)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         removeKeyEventMonitor()
         viewModel.voiceSession.cancel()
         viewModel.stopStreaming()
+        if let panel {
+            coordinator.registerWindowClosed(panel)
+        }
     }
 }
 

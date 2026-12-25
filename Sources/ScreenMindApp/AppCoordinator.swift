@@ -49,6 +49,11 @@ final class AppCoordinator: ObservableObject {
     private var captureSessionTask: Task<Void, Never>?
     private var ocrRouteTask: Task<Void, Never>?
     private var activeWindowAITask: Task<Void, Never>?
+    private struct WeakWindowBox {
+        weak var window: NSWindow?
+    }
+
+    private var minimizedDockWindows: [WeakWindowBox] = []
     private var lastAppliedAppearanceSignature: (AppTheme, GlassReadingSurfaceMode, Bool, AppLogoStyle)?
 
     var splitWindowController: OCRAISplitWindowController {
@@ -342,9 +347,15 @@ final class AppCoordinator: ObservableObject {
         NSApp.dockTile.contentView = dockView
         NSApp.dockTile.display()
         splitWindowControllerStorage?.updateMiniwindowIcon(icon)
+        for box in minimizedDockWindows {
+            box.window?.miniwindowImage = icon
+        }
     }
 
-    func onOCRWindowMinimizedToDock() {
+    func registerWindowMinimizedToDock(_ window: NSWindow) {
+        minimizedDockWindows.removeAll { $0.window == nil || $0.window === window }
+        minimizedDockWindows.append(WeakWindowBox(window: window))
+        window.miniwindowImage = currentThemedAppIconImage(size: 512)
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
         }
@@ -354,19 +365,33 @@ final class AppCoordinator: ObservableObject {
         }
     }
 
-    func onOCRWindowRestoredFromDock() {
+    func registerWindowRestoredFromDock(_ window: NSWindow) {
+        minimizedDockWindows.removeAll { $0.window == nil || $0.window === window }
         applyAppIconForCurrentTheme()
     }
 
-    func onOCRWindowClosed() {
-        if NSApp.activationPolicy() == .regular {
+    func registerWindowClosed(_ window: NSWindow) {
+        minimizedDockWindows.removeAll { $0.window == nil || $0.window === window }
+        let hasRemainingMinimized = minimizedDockWindows.contains { $0.window?.isMiniaturized == true }
+        if !hasRemainingMinimized && NSApp.activationPolicy() == .regular {
             NSApp.setActivationPolicy(.accessory)
         }
     }
 
-    func restoreMinimizedOrOpenOCRWindow() -> Bool {
-        guard let controller = splitWindowControllerStorage else { return false }
-        return controller.restoreFromDockIfAvailable()
+    func restoreMinimizedOrOpenMainWindow() -> Bool {
+        minimizedDockWindows.removeAll { $0.window == nil }
+        for box in minimizedDockWindows.reversed() {
+            if let win = box.window, win.isMiniaturized {
+                win.deminiaturize(nil)
+                win.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                return true
+            }
+        }
+        if let controller = splitWindowControllerStorage, controller.restoreFromDockIfAvailable() {
+            return true
+        }
+        return false
     }
 
     func restoreClickThroughPins() {
