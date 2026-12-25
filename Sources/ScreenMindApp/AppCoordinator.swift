@@ -140,7 +140,11 @@ final class AppCoordinator: ObservableObject {
                 return
             }
             self.lastAppliedAppearanceSignature = nextSig
-            self.applyAppIconForCurrentTheme()
+            self.applyAppIcon(
+                theme: updated.theme,
+                logoStyle: updated.logoStyle,
+                syncIconWithTheme: updated.syncIconWithTheme
+            )
             self.applyThemeAppearanceToAllWindows(updated.theme, palette: updated.resolvedPalette)
         }
 
@@ -300,18 +304,42 @@ final class AppCoordinator: ObservableObject {
         applyAppIconForCurrentTheme()
     }
 
-    func currentThemedAppIconImage(size: CGFloat = 512) -> NSImage {
-        let theme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
+    func currentThemedAppIconImage(
+        size: CGFloat = 512,
+        theme: AppTheme? = nil,
+        logoStyle: AppLogoStyle? = nil,
+        syncIconWithTheme: Bool? = nil
+    ) -> NSImage {
+        let sync = syncIconWithTheme ?? settingsStore.settings.syncIconWithTheme
+        let effectiveTheme = sync ? (theme ?? settingsStore.settings.theme) : .appleMonochrome
+        let effectiveStyle = logoStyle ?? settingsStore.settings.logoStyle
         return BrandIcons.dockIconImage(
-            for: theme,
-            style: settingsStore.settings.logoStyle,
+            for: effectiveTheme,
+            style: effectiveStyle,
             size: size
         )
     }
 
     func applyAppIconForCurrentTheme() {
-        let icon = currentThemedAppIconImage(size: 512)
+        applyAppIcon(
+            theme: settingsStore.settings.theme,
+            logoStyle: settingsStore.settings.logoStyle,
+            syncIconWithTheme: settingsStore.settings.syncIconWithTheme
+        )
+    }
+
+    func applyAppIcon(theme: AppTheme, logoStyle: AppLogoStyle, syncIconWithTheme: Bool) {
+        let icon = currentThemedAppIconImage(
+            size: 512,
+            theme: theme,
+            logoStyle: logoStyle,
+            syncIconWithTheme: syncIconWithTheme
+        )
         NSApp.applicationIconImage = icon
+        let dockView = NSImageView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
+        dockView.image = icon
+        dockView.imageScaling = .scaleProportionallyUpOrDown
+        NSApp.dockTile.contentView = dockView
         NSApp.dockTile.display()
         splitWindowControllerStorage?.updateMiniwindowIcon(icon)
     }
