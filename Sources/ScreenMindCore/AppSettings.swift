@@ -181,9 +181,47 @@ public struct CustomSearchEngineTemplate: Identifiable, Equatable, Codable, Send
     }
 }
 
-/// Unified search engine configuration shared by both AI zero-key multi-engine search
+public enum WebSearchEngineKind: String, Codable, Equatable, Sendable {
+    case builtInWeb
+    case customWeb
+    case tavilyAPI
+    case perplexityAPI
+    case braveAPI
+    case searxng
+    case mcpSearch
+
+    public var requiresAPIKey: Bool {
+        switch self {
+        case .tavilyAPI, .perplexityAPI, .braveAPI:
+            return true
+        case .builtInWeb, .customWeb, .searxng, .mcpSearch:
+            return false
+        }
+    }
+
+    public var keychainBackendID: String? {
+        switch self {
+        case .tavilyAPI: return "tavily"
+        case .perplexityAPI: return "perplexitySonar"
+        case .braveAPI: return "brave"
+        default: return nil
+        }
+    }
+
+    public func badgeLabel(for language: AppLanguage) -> String {
+        switch self {
+        case .builtInWeb: L10n.text("免 Key", "No Key", language: language)
+        case .customWeb: L10n.text("自定义", "Custom", language: language)
+        case .tavilyAPI, .perplexityAPI, .braveAPI: "API"
+        case .searxng: L10n.text("自托管", "Self-Hosted", language: language)
+        case .mcpSearch: "MCP"
+        }
+    }
+}
+
+/// Unified search engine configuration shared by both AI multi-engine search
 /// and left-pane selection search. Supports reordering, per-engine toggles, custom `when` hints,
-/// and custom DOM `extract({ document, query })` JavaScript scripts.
+/// custom DOM `extract({ document, query })` scripts, as well as API / SearXNG / MCP providers.
 public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
     public let id: String
     public var name: String
@@ -194,6 +232,7 @@ public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
     public var isEnabled: Bool
     public var isBuiltIn: Bool
     public var isVertical: Bool
+    public var kind: WebSearchEngineKind
 
     public init(
         id: String,
@@ -203,7 +242,8 @@ public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
         extractScript: String = "",
         isEnabled: Bool = true,
         isBuiltIn: Bool = false,
-        isVertical: Bool = false
+        isVertical: Bool = false,
+        kind: WebSearchEngineKind? = nil
     ) {
         self.id = id
         self.name = name
@@ -213,13 +253,105 @@ public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
         self.isEnabled = isEnabled
         self.isBuiltIn = isBuiltIn
         self.isVertical = isVertical
+        self.kind = kind ?? (isBuiltIn ? .builtInWeb : .customWeb)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, urlTemplate, whenHint, extractScript, isEnabled, isBuiltIn, isVertical, kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        urlTemplate = try c.decodeIfPresent(String.self, forKey: .urlTemplate) ?? ""
+        whenHint = try c.decodeIfPresent(String.self, forKey: .whenHint) ?? ""
+        extractScript = try c.decodeIfPresent(String.self, forKey: .extractScript) ?? ""
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
+        isVertical = try c.decodeIfPresent(Bool.self, forKey: .isVertical) ?? false
+        if let decodedKind = try c.decodeIfPresent(WebSearchEngineKind.self, forKey: .kind) {
+            kind = decodedKind
+        } else {
+            switch id {
+            case "tavily": kind = .tavilyAPI
+            case "perplexitySonar": kind = .perplexityAPI
+            case "braveAPI": kind = .braveAPI
+            case "searxng": kind = .searxng
+            case "mcpSearch": kind = .mcpSearch
+            default: kind = isBuiltIn ? .builtInWeb : .customWeb
+            }
+        }
     }
 
     public var displayDomain: String {
-        let sample = urlTemplate.replacingOccurrences(of: "{query}", with: "test")
-        guard let host = URL(string: sample)?.host?.lowercased() else { return urlTemplate }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        switch kind {
+        case .tavilyAPI: return "api.tavily.com"
+        case .perplexityAPI: return "api.perplexity.ai"
+        case .braveAPI: return "api.search.brave.com"
+        case .mcpSearch: return "mcp://enabled-servers"
+        case .searxng:
+            let trimmed = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "http://127.0.0.1:8080" : trimmed
+        case .builtInWeb, .customWeb:
+            let sample = urlTemplate.replacingOccurrences(of: "{query}", with: "test")
+            guard let host = URL(string: sample)?.host?.lowercased() else { return urlTemplate }
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
     }
+
+    public static let defaultProviderEngines: [WebSearchEngineItem] = [
+        WebSearchEngineItem(
+            id: "tavily",
+            name: "Tavily AI Search",
+            urlTemplate: "https://api.tavily.com/search",
+            whenHint: "AI 摘要与高质量网页检索（需 API Key）",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .tavilyAPI
+        ),
+        WebSearchEngineItem(
+            id: "perplexitySonar",
+            name: "Perplexity Sonar",
+            urlTemplate: "https://api.perplexity.ai/chat/completions",
+            whenHint: "深度综述检索（需 API Key）",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .perplexityAPI
+        ),
+        WebSearchEngineItem(
+            id: "braveAPI",
+            name: "Brave Search API",
+            urlTemplate: "https://api.search.brave.com/res/v1/web/search",
+            whenHint: "官方 API 检索（需 API Key）",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .braveAPI
+        ),
+        WebSearchEngineItem(
+            id: "searxng",
+            name: "SearXNG",
+            urlTemplate: "http://127.0.0.1:8080",
+            whenHint: "本地或自建元搜索引擎",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .searxng
+        ),
+        WebSearchEngineItem(
+            id: "mcpSearch",
+            name: "MCP 搜索工具",
+            urlTemplate: "",
+            whenHint: "复用已挂载的 MCP 搜索服务",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .mcpSearch
+        )
+    ]
 
     public static let defaultGeneralEngines: [WebSearchEngineItem] = [
         WebSearchEngineItem(
@@ -229,16 +361,8 @@ public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
             whenHint: "",
             isEnabled: true,
             isBuiltIn: true,
-            isVertical: false
-        ),
-        WebSearchEngineItem(
-            id: "brave",
-            name: "Brave",
-            urlTemplate: "https://search.brave.com/search?q={query}",
-            whenHint: "",
-            isEnabled: true,
-            isBuiltIn: true,
-            isVertical: false
+            isVertical: false,
+            kind: .builtInWeb
         ),
         WebSearchEngineItem(
             id: "google",
@@ -247,16 +371,8 @@ public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
             whenHint: "",
             isEnabled: true,
             isBuiltIn: true,
-            isVertical: false
-        ),
-        WebSearchEngineItem(
-            id: "duckduckgo",
-            name: "DuckDuckGo",
-            urlTemplate: "https://html.duckduckgo.com/html/?q={query}",
-            whenHint: "",
-            isEnabled: true,
-            isBuiltIn: true,
-            isVertical: false
+            isVertical: false,
+            kind: .builtInWeb
         ),
         WebSearchEngineItem(
             id: "baidu",
@@ -265,9 +381,30 @@ public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
             whenHint: "中文查询",
             isEnabled: true,
             isBuiltIn: true,
-            isVertical: false
+            isVertical: false,
+            kind: .builtInWeb
+        ),
+        WebSearchEngineItem(
+            id: "duckduckgo",
+            name: "DuckDuckGo",
+            urlTemplate: "https://html.duckduckgo.com/html/?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .builtInWeb
+        ),
+        WebSearchEngineItem(
+            id: "brave",
+            name: "Brave",
+            urlTemplate: "https://search.brave.com/search?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .builtInWeb
         )
-    ]
+    ] + defaultProviderEngines
 
     public static let defaultVerticalEngines: [WebSearchEngineItem] = [
         WebSearchEngineItem(
@@ -457,6 +594,16 @@ public struct AppSettings: Equatable, Codable, Sendable {
         var decodedEngines = try c.decodeIfPresent([WebSearchEngineItem].self, forKey: .webSearchEngines) ?? defaults.webSearchEngines
         if decodedEngines.isEmpty {
             decodedEngines = defaults.webSearchEngines
+        }
+        // Ensure all built-in API / self-hosted / MCP provider entries exist in the unified list (disabled by default).
+        for provider in WebSearchEngineItem.defaultProviderEngines {
+            if !decodedEngines.contains(where: { $0.id == provider.id }) {
+                var item = provider
+                if item.id == "searxng", !searxngBaseURL.isEmpty {
+                    item.urlTemplate = searxngBaseURL
+                }
+                decodedEngines.append(item)
+            }
         }
         // Migrate any legacy customSearchEngines into the unified webSearchEngines list once.
         for legacy in customSearchEngines {

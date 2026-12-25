@@ -470,7 +470,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
             imagePNGData: pngData,
             clipboardSnippets: extraSnippets,
             webSearchEnabled: settings.aiWebSearchEnabledByDefault,
-            webSearchBackend: WebSearchBackend.from(settingValue: settings.defaultAISearchBackend),
+            webSearchBackend: .builtInBrowser,
             searxngBaseURL: settings.searxngBaseURL,
             includeCitations: settings.includeSearchCitations,
             webSearchEngines: settings.webSearchEngines,
@@ -558,6 +558,11 @@ final class ActiveWindowAIViewModel: ObservableObject {
                             self.updateAdaptiveHeight()
                         } else {
                             self.statusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
+                        }
+                    case let .replaceText(cleaned):
+                        accumulatedText = cleaned
+                        self.mutateAssistant(id: assistantID) { msg in
+                            msg.content = cleaned
                         }
                     case let .toolCallRequested(serverName, call, isMutating):
                         self.statusHint = L10n.text("调用 MCP 工具：\(serverName)/\(call.name)…", "Calling MCP tool: \(serverName)/\(call.name)…", language: lang)

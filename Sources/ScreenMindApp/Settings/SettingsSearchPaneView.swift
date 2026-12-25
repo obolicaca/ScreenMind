@@ -4,26 +4,26 @@ import ScreenMindCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Upgraded Search & Web Retrieval settings pane:
-/// - Zero-API-key built-in multi-engine search as default backend (plus Tavily / Perplexity / Brave / SearXNG / MCP)
-/// - Unified reorderable search engine list (built-in + custom engines together) with drag-and-drop,
-///   Preferred / Custom badges, inline detail & extract-script editor, one-click live test, `…` menu, and inline `+ Add Engine`
+/// Unified Search & Web Retrieval settings pane:
+/// - Single clean global toggles card (Enable by Default, Citations, Chinese Vertical Routing)
+/// - Single unified reorderable Search Engines list combining zero-key built-in engines,
+///   API providers (Tavily / Perplexity / Brave API with inline Keychain keys), SearXNG, MCP Search,
+///   and user custom engines (`+ Add Engine`), with drag-and-drop, Preferred/type badges,
+///   inline config editor, one-click live test, and `…` menu
 /// - Collapsible Chinese vertical intent-routed engines (360 / WeChat / Zhihu / Toutiao)
 struct SettingsSearchPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
-
-    @State private var searchKeyInput = ""
-    @State private var hasStoredSearchKey = false
-    @State private var hasLoadedSearchKey = false
-    @State private var searchKeyStatus: String?
-    @State private var isSearchKeyError = false
 
     @State private var expandedEngineID: String?
     @State private var activeMenuEngineID: String?
     @State private var draggingEngineID: String?
     @State private var showAddEngineForm = false
     @State private var showVerticalEngines = false
+
+    // Inline API Key state per expanded API engine
+    @State private var apiKeyDraftByEngineID: [String: String] = [:]
+    @State private var apiKeyStatusByEngineID: [String: (ok: Bool, text: String)] = [:]
 
     // Inline Add Engine form state
     @State private var draftName = ""
@@ -49,20 +49,6 @@ struct SettingsSearchPaneView: View {
         L10n.text(zh, en, language: lang)
     }
 
-    private var activeBackend: WebSearchBackend {
-        WebSearchBackend.from(settingValue: settingsStore.settings.defaultAISearchBackend)
-    }
-
-    private var normalizedBackendBinding: Binding<WebSearchBackend> {
-        Binding(
-            get: { WebSearchBackend.from(settingValue: settingsStore.settings.defaultAISearchBackend) },
-            set: { newBackend in
-                settingsStore.settings.defaultAISearchBackend = newBackend.rawValue
-                loadSearchKey()
-            }
-        )
-    }
-
     private var firstEnabledEngineID: String? {
         settingsStore.settings.webSearchEngines.first(where: \.isEnabled)?.id
     }
@@ -73,60 +59,14 @@ struct SettingsSearchPaneView: View {
                 icon: "magnifyingglass",
                 title: t("搜索与联网", "Search & Web"),
                 subtitle: t(
-                    "内置免密钥多引擎联网搜索与划词搜索。",
-                    "Built-in zero-key multi-engine web search and selection search."
+                    "统一管理所有 AI 联网与划词搜索引擎，支持拖拽排优与自动回退。",
+                    "Manage all AI web search and selection engines in one unified fallback list."
                 ),
                 palette: palette
             )
 
-            // 1. Core AI Web Search Settings Card
+            // 1. Clean Global Toggles Card (No duplicate backend picker!)
             SettingsGroupedCard(palette: palette) {
-                HStack(spacing: 12) {
-                    Text(t("AI 联网检索后端", "AI Web Search Backend"))
-                        .font(.system(size: 12.8))
-                        .foregroundStyle(palette.textPrimaryColor)
-                    Spacer(minLength: 8)
-                    Picker("", selection: normalizedBackendBinding) {
-                        ForEach(WebSearchBackend.allCases) { backend in
-                            Text(backend.localizedDisplayName(for: lang)).tag(backend)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                .padding(.vertical, 6)
-
-                if activeBackend == .searxng {
-                    SettingsCardDivider(palette: palette)
-                    HStack(spacing: 12) {
-                        Text(t("SearXNG 实例地址", "SearXNG Instance URL"))
-                            .font(.system(size: 12.8))
-                            .foregroundStyle(palette.textPrimaryColor)
-                        Spacer(minLength: 8)
-                        TextField("http://127.0.0.1:8080", text: $settingsStore.settings.searxngBaseURL)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(palette.textPrimaryColor)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.controlFillColor)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .stroke(palette.cardBorderColor, lineWidth: 1)
-                            )
-                            .frame(width: 224)
-                    }
-                    .padding(.vertical, 6)
-                }
-
-                if activeBackend.requiresAPIKey {
-                    SettingsCardDivider(palette: palette)
-                    apiKeyRow
-                }
-
-                SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: t("默认开启 AI 联网", "Enable Web Search by Default"),
                     subtitle: t("新会话默认启用实时网页检索", "Auto-enable live web search in new AI chats"),
@@ -151,20 +91,21 @@ struct SettingsSearchPaneView: View {
                 )
             }
 
-            // 2. Unified Reorderable Search Engines Section (Built-in + Custom)
-            VStack(alignment: .leading, spacing: 4) {
-                SettingsSectionLabel(
-                    text: t("联网搜索引擎", "Search Engines"),
-                    palette: palette
-                )
+            // 2. Single Unified Reorderable Search Engines Section (Zero-Key + API + Self-Hosted + MCP + Custom)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(t("联网搜索引擎", "Search Engines"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(palette.textPrimaryColor)
                 Text(t(
-                    "设置搜索引擎的尝试顺序，第一个启用的引擎为首选。AI 可根据适用场景优先选择其他引擎；搜索被拦截、无结果或失败时自动按顺序回退。",
-                    "Set fallback priority order. The first enabled engine is preferred; blocked, empty, or failed engines fall back automatically."
+                    "设置搜索引擎的尝试顺序，第一个启用的引擎为首选。免 Key、API、自托管与自定义引擎统一排序；被拦截、无结果或失败时自动回退至下一个。",
+                    "Set priority order for all engines (no-key, API, self-hosted, MCP, custom). The first enabled engine is preferred and falls back automatically on block or error."
                 ))
                 .font(.system(size: 11.2))
                 .foregroundStyle(palette.textSecondaryColor)
+                .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.top, 2)
 
             SettingsGroupedCard(palette: palette) {
                 VStack(spacing: 0) {
@@ -299,7 +240,6 @@ struct SettingsSearchPaneView: View {
                 }
             }
         }
-        .onAppear(perform: loadSearchKey)
     }
 
     // MARK: - Unified Engine Row
@@ -311,10 +251,10 @@ struct SettingsSearchPaneView: View {
             get: { activeMenuEngineID == engine.id },
             set: { activeMenuEngineID = $0 ? engine.id : nil }
         )
+        let hasKey = hasStoredAPIKey(for: engine)
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                // Drag grip + 1-based priority index
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(palette.textSecondaryColor.opacity(0.75))
@@ -325,14 +265,13 @@ struct SettingsSearchPaneView: View {
                     .foregroundStyle(palette.textSecondaryColor)
                     .frame(width: 16, alignment: .center)
 
-                // Title + Badges + Domain / When hint
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         expandedEngineID = isExpanded ? nil : engine.id
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 2.5) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Text(engine.name)
                                 .font(.system(size: 12.8, weight: .semibold))
                                 .foregroundStyle(palette.textPrimaryColor)
@@ -340,33 +279,46 @@ struct SettingsSearchPaneView: View {
 
                             if isPreferred {
                                 Text(t("首选", "Preferred"))
-                                    .font(.system(size: 9.8, weight: .semibold))
+                                    .font(.system(size: 9.6, weight: .semibold))
                                     .foregroundStyle(palette.accentInkColor)
-                                    .padding(.horizontal, 6)
+                                    .padding(.horizontal, 5.5)
                                     .padding(.vertical, 1.5)
                                     .background(palette.accentSoftColor)
                                     .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                             }
 
-                            if !engine.isBuiltIn {
-                                Text(t("自定义", "Custom"))
-                                    .font(.system(size: 9.8, weight: .medium))
-                                    .foregroundStyle(palette.textSecondaryColor)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 1.5)
-                                    .background(palette.controlFillColor)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                            .stroke(palette.subtleBorderColor, lineWidth: 0.8)
-                                    )
+                            Text(engine.kind.badgeLabel(for: lang))
+                                .font(.system(size: 9.4, weight: .medium))
+                                .foregroundStyle(palette.textSecondaryColor)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.controlFillColor)
+                                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                        .stroke(palette.subtleBorderColor, lineWidth: 0.8)
+                                )
+
+                            if engine.kind.requiresAPIKey && hasKey {
+                                HStack(spacing: 3) {
+                                    Circle()
+                                        .fill(palette.statusSuccessColor)
+                                        .frame(width: 4.5, height: 4.5)
+                                    Text(t("已存 Key", "Key Saved"))
+                                        .font(.system(size: 9.4, weight: .medium))
+                                        .foregroundStyle(palette.statusSuccessColor)
+                                }
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.16 : 0.10))
+                                .clipShape(Capsule())
                             }
 
                             if testingEngineIDs.contains(engine.id) {
                                 ProgressView().controlSize(.mini).scaleEffect(0.65)
                             } else if let test = testResultByEngineID[engine.id] {
                                 Text(test.text)
-                                    .font(.system(size: 10.2, weight: .medium))
+                                    .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(test.ok ? palette.statusSuccessColor : palette.statusDangerColor)
                                     .lineLimit(1)
                             }
@@ -376,6 +328,7 @@ struct SettingsSearchPaneView: View {
                             Text(engine.displayDomain)
                                 .font(.system(size: 10.8, design: .monospaced))
                                 .foregroundStyle(palette.textSecondaryColor)
+                                .lineLimit(1)
                             if !engine.whenHint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 Text("·")
                                     .font(.system(size: 10.8))
@@ -392,7 +345,6 @@ struct SettingsSearchPaneView: View {
                 }
                 .buttonStyle(.plain)
 
-                // Expand chevron
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         expandedEngineID = isExpanded ? nil : engine.id
@@ -405,9 +357,8 @@ struct SettingsSearchPaneView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .darkTooltip(t("查看或编辑引擎配置", "Inspect or edit engine"), edge: .bottom)
+                .darkTooltip(t("展开配置与密钥", "Configure Engine"), edge: .bottom)
 
-                // Enable switch
                 Toggle("", isOn: Binding(
                     get: {
                         guard index < settingsStore.settings.webSearchEngines.count else { return false }
@@ -423,7 +374,6 @@ struct SettingsSearchPaneView: View {
                 .tint(palette.accentPrimaryColor)
                 .controlSize(.small)
 
-                // More actions `...` menu
                 ThemedToolbarIconButton(
                     symbol: "ellipsis",
                     palette: palette,
@@ -471,7 +421,7 @@ struct SettingsSearchPaneView: View {
                 activeMenuEngineID = nil
                 runSingleEngineTest(engine)
             }
-            menuItem(icon: "pencil", title: t("编辑配置", "Edit Config")) {
+            menuItem(icon: "pencil", title: t("展开配置", "Configure")) {
                 activeMenuEngineID = nil
                 withAnimation(.easeInOut(duration: 0.15)) {
                     expandedEngineID = engine.id
@@ -521,84 +471,117 @@ struct SettingsSearchPaneView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: - Kind-Aware Inline Editor
+
     @ViewBuilder
     private func engineInlineEditor(index: Int) -> some View {
         if index < settingsStore.settings.webSearchEngines.count {
             let engine = settingsStore.settings.webSearchEngines[index]
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text(t("名称", "Name"))
-                        .font(.system(size: 11.2, weight: .medium))
-                        .foregroundStyle(palette.textSecondaryColor)
-                        .frame(width: 64, alignment: .leading)
-                    themedTextField(
-                        placeholder: "",
-                        text: Binding(
-                            get: { settingsStore.settings.webSearchEngines[index].name },
-                            set: { settingsStore.settings.webSearchEngines[index].name = $0 }
+                switch engine.kind {
+                case .tavilyAPI, .perplexityAPI, .braveAPI:
+                    inlineAPIKeyEditor(engine: engine)
+                case .searxng:
+                    HStack(spacing: 8) {
+                        Text(t("实例地址", "Base URL"))
+                            .font(.system(size: 11.2, weight: .medium))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .frame(width: 64, alignment: .leading)
+                        themedTextField(
+                            placeholder: "http://127.0.0.1:8080",
+                            text: Binding(
+                                get: { settingsStore.settings.webSearchEngines[index].urlTemplate },
+                                set: { next in
+                                    settingsStore.settings.webSearchEngines[index].urlTemplate = next
+                                    settingsStore.settings.searxngBaseURL = next
+                                }
+                            ),
+                            monospaced: true
                         )
-                    )
+                    }
+                case .mcpSearch:
+                    Text(t(
+                        "开启后，将自动调用当前在「偏好设置 → MCP 扩展」中已启用的搜索类 MCP 工具。",
+                        "When enabled, delegates search to active search tools from Settings → MCP Extensions."
+                    ))
+                    .font(.system(size: 11.2))
+                    .foregroundStyle(palette.textSecondaryColor)
+                case .builtInWeb, .customWeb:
+                    HStack(spacing: 8) {
+                        Text(t("名称", "Name"))
+                            .font(.system(size: 11.2, weight: .medium))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .frame(width: 64, alignment: .leading)
+                        themedTextField(
+                            placeholder: "",
+                            text: Binding(
+                                get: { settingsStore.settings.webSearchEngines[index].name },
+                                set: { settingsStore.settings.webSearchEngines[index].name = $0 }
+                            )
+                        )
+                    }
+
+                    HStack(spacing: 8) {
+                        Text(t("URL 模板", "URL"))
+                            .font(.system(size: 11.2, weight: .medium))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .frame(width: 64, alignment: .leading)
+                        themedTextField(
+                            placeholder: "https://example.com/search?q={query}",
+                            text: Binding(
+                                get: { settingsStore.settings.webSearchEngines[index].urlTemplate },
+                                set: { settingsStore.settings.webSearchEngines[index].urlTemplate = $0 }
+                            ),
+                            monospaced: true
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(t("DOM 抽取脚本（留空使用默认内置脚本）", "DOM Extract Script (empty uses built-in default)"))
+                                .font(.system(size: 10.8, weight: .medium))
+                                .foregroundStyle(palette.textSecondaryColor)
+                            Spacer()
+                            if engine.isBuiltIn && !engine.extractScript.isEmpty {
+                                Button(t("恢复内置脚本", "Restore Default")) {
+                                    settingsStore.settings.webSearchEngines[index].extractScript = ""
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.8, weight: .medium))
+                                .foregroundStyle(palette.accentInkColor)
+                            }
+                        }
+
+                        TextEditor(text: Binding(
+                            get: { settingsStore.settings.webSearchEngines[index].extractScript },
+                            set: { settingsStore.settings.webSearchEngines[index].extractScript = $0 }
+                        ))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 82)
+                        .padding(6)
+                        .background(palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                .stroke(palette.cardBorderColor, lineWidth: 1)
+                        )
+                    }
                 }
 
-                HStack(spacing: 8) {
-                    Text(t("URL 模板", "URL"))
-                        .font(.system(size: 11.2, weight: .medium))
-                        .foregroundStyle(palette.textSecondaryColor)
-                        .frame(width: 64, alignment: .leading)
-                    themedTextField(
-                        placeholder: "https://example.com/search?q={query}",
-                        text: Binding(
-                            get: { settingsStore.settings.webSearchEngines[index].urlTemplate },
-                            set: { settingsStore.settings.webSearchEngines[index].urlTemplate = $0 }
-                        ),
-                        monospaced: true
-                    )
-                }
-
+                // Shared `whenHint` field for AI selection guidance
                 HStack(spacing: 8) {
                     Text(t("适用场景", "When"))
                         .font(.system(size: 11.2, weight: .medium))
                         .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 64, alignment: .leading)
                     themedTextField(
-                        placeholder: t("可选，如：中文查询、技术文档（会传给 AI 选引擎）", "Optional hint for AI engine selection"),
+                        placeholder: t("可选，如：中文查询、技术文档（传给 AI 选引擎）", "Optional hint for AI engine selection"),
                         text: Binding(
                             get: { settingsStore.settings.webSearchEngines[index].whenHint },
                             set: { settingsStore.settings.webSearchEngines[index].whenHint = $0 }
                         )
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(t("DOM 抽取脚本（留空使用默认内置脚本）", "DOM Extract Script (empty uses built-in default)"))
-                            .font(.system(size: 10.8, weight: .medium))
-                            .foregroundStyle(palette.textSecondaryColor)
-                        Spacer()
-                        if engine.isBuiltIn && !engine.extractScript.isEmpty {
-                            Button(t("恢复内置脚本", "Restore Default")) {
-                                settingsStore.settings.webSearchEngines[index].extractScript = ""
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 10.8, weight: .medium))
-                            .foregroundStyle(palette.accentInkColor)
-                        }
-                    }
-
-                    TextEditor(text: Binding(
-                        get: { settingsStore.settings.webSearchEngines[index].extractScript },
-                        set: { settingsStore.settings.webSearchEngines[index].extractScript = $0 }
-                    ))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(palette.textPrimaryColor)
-                    .scrollContentBackground(.hidden)
-                    .frame(height: 82)
-                    .padding(6)
-                    .background(palette.controlFillColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .stroke(palette.cardBorderColor, lineWidth: 1)
                     )
                 }
 
@@ -626,6 +609,66 @@ struct SettingsSearchPaneView: View {
                     .stroke(palette.subtleBorderColor, lineWidth: 1)
             )
             .padding(.leading, 36)
+        }
+    }
+
+    private func inlineAPIKeyEditor(engine: WebSearchEngineItem) -> some View {
+        let hasKey = hasStoredAPIKey(for: engine)
+        let draftBinding = Binding<String>(
+            get: { apiKeyDraftByEngineID[engine.id] ?? "" },
+            set: { apiKeyDraftByEngineID[engine.id] = $0 }
+        )
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("API Key")
+                    .font(.system(size: 11.2, weight: .medium))
+                    .foregroundStyle(palette.textSecondaryColor)
+                    .frame(width: 64, alignment: .leading)
+
+                SecureField(
+                    hasKey ? t("已存钥匙串（留空不变）", "Saved in Keychain") : t("输入密钥并保存至钥匙串", "Enter API Key"),
+                    text: draftBinding
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(palette.textPrimaryColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(palette.controlFillColor)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(palette.cardBorderColor, lineWidth: 1)
+                )
+
+                if hasKey {
+                    ThemedToolbarIconButton(
+                        symbol: "trash",
+                        palette: palette,
+                        isDestructive: true,
+                        size: 24,
+                        iconFontSize: 11.2,
+                        cornerRadius: 6
+                    ) {
+                        clearAPIKey(for: engine)
+                    }
+                    .darkTooltip(t("清除钥匙串密钥", "Clear Key"), edge: .bottom)
+                }
+
+                SettingsSecondaryButton(palette: palette, action: {
+                    saveAPIKey(for: engine)
+                }) {
+                    Text(t("保存", "Save"))
+                }
+            }
+
+            if let status = apiKeyStatusByEngineID[engine.id] {
+                Text(status.text)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(status.ok ? palette.statusSuccessColor : palette.statusDangerColor)
+                    .padding(.leading, 72)
+            }
         }
     }
 
@@ -714,74 +757,6 @@ struct SettingsSearchPaneView: View {
         }
     }
 
-    // MARK: - API Key Row (Only Shown for Key-Requiring Backends)
-
-    private var apiKeyRow: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(t("搜索 API Key（钥匙串存储）", "Search API Key (Keychain)"))
-                        .font(.system(size: 12.8))
-                        .foregroundStyle(palette.textPrimaryColor)
-                    if hasStoredSearchKey {
-                        HStack(spacing: 3) {
-                            Circle()
-                                .fill(palette.statusSuccessColor)
-                                .frame(width: 5, height: 5)
-                            Text(t("已存", "Saved"))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(palette.statusSuccessColor)
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(palette.statusSuccessColor.opacity(palette.isDarkSurface ? 0.16 : 0.10))
-                        .clipShape(Capsule())
-                    }
-                }
-                if let searchKeyStatus {
-                    Text(searchKeyStatus)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(isSearchKeyError ? palette.statusDangerColor : palette.statusSuccessColor)
-                }
-            }
-            Spacer(minLength: 8)
-            SecureField(
-                hasStoredSearchKey ? t("已存（留空不变）", "Saved (optional)") : t("输入 API Key", "Enter API Key"),
-                text: $searchKeyInput
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 12, design: .monospaced))
-            .foregroundStyle(palette.textPrimaryColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(palette.controlFillColor)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .stroke(palette.cardBorderColor, lineWidth: 1)
-            )
-            .frame(width: hasStoredSearchKey ? 158 : 192)
-
-            if hasStoredSearchKey {
-                ThemedToolbarIconButton(
-                    symbol: "trash",
-                    palette: palette,
-                    isDestructive: true
-                ) {
-                    clearSearchKey()
-                }
-                .darkTooltip(t("清除已存搜索密钥", "Clear Stored Search Key"), edge: .bottom)
-            }
-
-            SettingsSecondaryButton(palette: palette, action: {
-                saveSearchKey()
-            }) {
-                Text(t("保存", "Save"))
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
     // MARK: - Themed Input Helper
 
     private func themedTextField(
@@ -847,9 +822,10 @@ struct SettingsSearchPaneView: View {
             extractScript: showDraftScriptEditor ? draftExtractScript.trimmingCharacters(in: .whitespacesAndNewlines) : "",
             isEnabled: true,
             isBuiltIn: false,
-            isVertical: false
+            isVertical: false,
+            kind: .customWeb
         )
-        settingsStore.settings.webSearchEngines.append(newItem)
+        settingsStore.settings.webSearchEngines.insert(newItem, at: 0)
         resetAddForm()
     }
 
@@ -882,9 +858,10 @@ struct SettingsSearchPaneView: View {
                             t("✓ \(outcome.results.count) 条 · \(attempt.durationMs)ms", "✓ \(outcome.results.count) · \(attempt.durationMs)ms")
                         )
                     } else {
+                        let msg = attempt.detail ?? attempt.outcome
                         testResultByEngineID[engine.id] = (
                             false,
-                            t("✗ \(attempt.outcome)（\(attempt.durationMs)ms）", "✗ \(attempt.outcome) (\(attempt.durationMs)ms)")
+                            t("✗ \(msg)（\(attempt.durationMs)ms）", "✗ \(msg) (\(attempt.durationMs)ms)")
                         )
                     }
                 }
@@ -894,62 +871,35 @@ struct SettingsSearchPaneView: View {
         }
     }
 
-    private func loadSearchKey() {
-        searchKeyInput = ""
-        searchKeyStatus = nil
-        isSearchKeyError = false
-        let backend = activeBackend
-        guard backend.requiresAPIKey else {
-            hasStoredSearchKey = false
-            hasLoadedSearchKey = false
-            return
-        }
-        let exists = coordinator.keychainStore.hasSecret(for: .searchAPIKey(backendID: backend.rawValue))
-            || coordinator.keychainStore.hasSecret(for: .searchAPIKey(backendID: backend.displayName))
-        hasStoredSearchKey = exists
-        hasLoadedSearchKey = false
+    private func hasStoredAPIKey(for engine: WebSearchEngineItem) -> Bool {
+        guard let backendID = engine.kind.keychainBackendID else { return false }
+        return coordinator.keychainStore.hasSecret(for: .searchAPIKey(backendID: backendID))
     }
 
-    private func saveSearchKey() {
-        let backend = activeBackend
-        let trimmed = searchKeyInput.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func saveAPIKey(for engine: WebSearchEngineItem) {
+        guard let backendID = engine.kind.keychainBackendID else { return }
+        let trimmed = (apiKeyDraftByEngineID[engine.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            if hasStoredSearchKey {
-                searchKeyStatus = t("保留已存密钥未改动。", "Existing key preserved.")
-                isSearchKeyError = false
-            } else {
-                searchKeyStatus = t("请输入有效的 API Key。", "Enter a valid API key.")
-                isSearchKeyError = true
-            }
+            apiKeyStatusByEngineID[engine.id] = (false, t("请输入有效的 API Key。", "Enter a valid API key."))
             return
         }
         do {
-            try coordinator.keychainStore.save(trimmed, for: .searchAPIKey(backendID: backend.rawValue))
-            try? coordinator.keychainStore.delete(for: .searchAPIKey(backendID: backend.displayName))
-            hasStoredSearchKey = true
-            hasLoadedSearchKey = true
-            searchKeyInput = ""
-            searchKeyStatus = t("已安全保存至 macOS 钥匙串。", "Saved to macOS Keychain.")
-            isSearchKeyError = false
+            try coordinator.keychainStore.save(trimmed, for: .searchAPIKey(backendID: backendID))
+            apiKeyDraftByEngineID[engine.id] = ""
+            apiKeyStatusByEngineID[engine.id] = (true, t("已安全保存至 macOS 钥匙串。", "Saved to macOS Keychain."))
         } catch {
-            searchKeyStatus = t("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)")
-            isSearchKeyError = true
+            apiKeyStatusByEngineID[engine.id] = (false, t("保存失败：\(error.localizedDescription)", "Save failed: \(error.localizedDescription)"))
         }
     }
 
-    private func clearSearchKey() {
-        let backend = activeBackend
+    private func clearAPIKey(for engine: WebSearchEngineItem) {
+        guard let backendID = engine.kind.keychainBackendID else { return }
         do {
-            try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: backend.rawValue))
-            try? coordinator.keychainStore.delete(for: .searchAPIKey(backendID: backend.displayName))
-            searchKeyInput = ""
-            hasStoredSearchKey = false
-            hasLoadedSearchKey = false
-            searchKeyStatus = t("已从钥匙串清除。", "Removed from Keychain.")
-            isSearchKeyError = false
+            try coordinator.keychainStore.delete(for: .searchAPIKey(backendID: backendID))
+            apiKeyDraftByEngineID[engine.id] = ""
+            apiKeyStatusByEngineID[engine.id] = (true, t("已从钥匙串清除。", "Removed from Keychain."))
         } catch {
-            searchKeyStatus = t("清除失败：\(error.localizedDescription)", "Clear failed: \(error.localizedDescription)")
-            isSearchKeyError = true
+            apiKeyStatusByEngineID[engine.id] = (false, t("清除失败：\(error.localizedDescription)", "Clear failed: \(error.localizedDescription)"))
         }
     }
 }

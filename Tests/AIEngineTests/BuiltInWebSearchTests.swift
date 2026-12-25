@@ -83,7 +83,7 @@ struct BuiltInWebSearchTests {
                 if host.contains("bing.com") {
                     return RawSearchExtractionResult(status: .blocked, results: [], finalURL: url)
                 }
-                if host.contains("brave.com") {
+                if host.contains("google.com") {
                     return RawSearchExtractionResult(status: .empty, results: [], finalURL: url)
                 }
                 return RawSearchExtractionResult(
@@ -99,9 +99,9 @@ struct BuiltInWebSearchTests {
         let orchestrator = BuiltInWebSearchOrchestrator(executor: MockExecutor(), perEngineTimeout: 5, totalTimeout: 15)
         let outcome = try await orchestrator.search(query: "Swift 6 release", enableChineseRouting: false)
 
-        #expect(outcome.winningEngineID == "google")
+        #expect(outcome.winningEngineID == "baidu")
         #expect(outcome.results.count == 1)
-        #expect(outcome.attempts.map(\.engineID) == ["bing", "brave", "google"])
+        #expect(outcome.attempts.map(\.engineID) == ["bing", "google", "baidu"])
         #expect(outcome.attempts[0].outcome == "blocked")
         #expect(outcome.attempts[1].outcome == "empty")
         #expect(outcome.attempts[2].outcome == "ok")
@@ -211,6 +211,95 @@ struct BuiltInWebSearchTests {
         #expect(decoded.webSearchEngines.count == WebSearchEngineItem.defaultGeneralEngines.count + 1)
         #expect(decoded.webSearchEngines.last?.name == "Apple Docs")
         #expect(decoded.webSearchEngines.last?.isBuiltIn == false)
+    }
+
+    @Test("InlineToolCallParser parses Qwen3 XML and Hermes JSON tool_call blocks and AgentLoop executes them cleanly")
+    func qwen3XMLToolCallFallbackInAgentLoop() async throws {
+        let qwenXML = """
+        <tool_call>
+        <function=web_search>
+        <parameter=queries>
+        ["Bing Google ck/a 解包 搜索", "零 API Key 内置搜索引擎"]
+        </parameter>
+        <parameter=num_results>
+        10
+        </parameter>
+        <parameter=provider>
+        auto
+        </parameter>
+        </function>
+        </tool_call>
+        """
+        let parsed = InlineToolCallParser.extract(from: qwenXML)
+        #expect(parsed.cleanedText.isEmpty)
+        #expect(parsed.toolCalls.count == 1)
+        #expect(parsed.toolCalls[0].name == "web_search")
+
+        actor QwenXMLStreamer: AIModelStreaming {
+            let payload: String
+            var turn = 0
+            init(payload: String) { self.payload = payload }
+            nonisolated func streamChat(
+                config: AIProviderConfig,
+                messages: [AIMessage],
+                tools: [MCPToolDefinition]
+            ) -> AsyncThrowingStream<ProviderStreamEvent, Error> {
+                let firstPayload = self.payload
+                return AsyncThrowingStream { continuation in
+                    Task {
+                        let t = await self.nextTurn()
+                        if t == 1 {
+                            continuation.yield(.textDelta(firstPayload))
+                            continuation.yield(.finished(stopReason: "stop"))
+                        } else {
+                            continuation.yield(.textDelta("已为你查到 Bing ck/a 解包相关资料 [1]。"))
+                            continuation.yield(.finished(stopReason: "stop"))
+                        }
+                        continuation.finish()
+                    }
+                }
+            }
+            private func nextTurn() -> Int { turn += 1; return turn }
+        }
+
+        struct MockSearch: WebSearchProviding {
+            func search(_ request: WebSearchRequest) async throws -> WebSearchResponse {
+                #expect(request.query == "Bing Google ck/a 解包 搜索")
+                #expect(request.maxResults == 10)
+                return WebSearchResponse(
+                    query: request.query,
+                    backend: .builtInBrowser,
+                    summary: "1. **Bing URL Unwrap**\n   https://example.com/bing-cka",
+                    citations: [
+                        SearchCitation(index: 1, title: "Bing URL Unwrap", url: "https://example.com/bing-cka", snippet: "Base64url u=a1")
+                    ]
+                )
+            }
+        }
+
+        let loop = AgentLoop(streamer: QwenXMLStreamer(payload: qwenXML), webSearch: MockSearch())
+        let config = AIProviderConfig(kind: .openAICompatible, baseURL: "http://127.0.0.1:8000/v1", modelName: "openai/gpt-4o-mini")
+        let ctx = AgentContextInput(webSearchEnabled: true, webSearchBackend: .builtInBrowser, useNativeWebSearchTool: true)
+
+        var sawReplaceText = false
+        var finalText = ""
+        var finalCitations: [SearchCitation] = []
+        for try await event in loop.run(config: config, messages: [AIMessage(role: .user, content: "搜索一下相关内容")], context: ctx) {
+            switch event {
+            case .replaceText:
+                sawReplaceText = true
+            case let .agentEnd(text, _, cites):
+                finalText = text
+                finalCitations = cites
+            default:
+                break
+            }
+        }
+
+        #expect(sawReplaceText == true)
+        #expect(!finalText.contains("<tool_call>"))
+        #expect(finalText.contains("已为你查到 Bing ck/a 解包相关资料"))
+        #expect(finalCitations.count == 1)
     }
 
     @Test(

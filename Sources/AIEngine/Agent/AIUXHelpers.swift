@@ -428,3 +428,124 @@ public enum AIDroppedFileLoader: Sendable {
         return nil
     }
 }
+
+// MARK: - 8. Inline XML / JSON `<tool_call>` Fallback Parser (Qwen3 / Hermes / Ollama)
+
+public struct InlineToolCallParseResult: Equatable, Sendable {
+    public let cleanedText: String
+    public let toolCalls: [AIToolCallRequest]
+
+    public init(cleanedText: String, toolCalls: [AIToolCallRequest]) {
+        self.cleanedText = cleanedText
+        self.toolCalls = toolCalls
+    }
+}
+
+public enum InlineToolCallParser: Sendable {
+    /// Extracts `<tool_call>...</tool_call>` blocks emitted as plain text by Qwen3 XML or Hermes JSON models,
+    /// returning both the cleaned user-facing text and structured `AIToolCallRequest` values.
+    public static func extract(from text: String) -> InlineToolCallParseResult {
+        guard text.contains("<tool_call>") else {
+            return InlineToolCallParseResult(cleanedText: text, toolCalls: [])
+        }
+        guard let blockRegex = try? NSRegularExpression(
+            pattern: "<tool_call>([\\s\\S]*?)</tool_call>",
+            options: [.caseInsensitive]
+        ) else {
+            return InlineToolCallParseResult(cleanedText: text, toolCalls: [])
+        }
+
+        let nsText = text as NSString
+        let matches = blockRegex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
+        guard !matches.isEmpty else {
+            return InlineToolCallParseResult(cleanedText: text, toolCalls: [])
+        }
+
+        var calls: [AIToolCallRequest] = []
+        for (idx, match) in matches.enumerated() {
+            guard match.numberOfRanges >= 2 else { continue }
+            let inner = nsText.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let call = parseSingleBlock(inner, index: idx) {
+                calls.append(call)
+            }
+        }
+
+        guard !calls.isEmpty else {
+            return InlineToolCallParseResult(cleanedText: text, toolCalls: [])
+        }
+
+        let cleaned = blockRegex.stringByReplacingMatches(
+            in: text,
+            range: NSRange(location: 0, length: nsText.length),
+            withTemplate: ""
+        )
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return InlineToolCallParseResult(cleanedText: cleaned, toolCalls: calls)
+    }
+
+    private static func parseSingleBlock(_ inner: String, index: Int) -> AIToolCallRequest? {
+        let callID = "inline_call_\(index + 1)_\(UUID().uuidString.prefix(6))"
+
+        // Format A: Qwen3 XML `<function=NAME> <parameter=KEY>VALUE</parameter> ... </function>`
+        if let fnRegex = try? NSRegularExpression(
+            pattern: "<function\\s*=\\s*([^>\\s]+)\\s*>([\\s\\S]*?)</function>",
+            options: [.caseInsensitive]
+        ) {
+            let nsInner = inner as NSString
+            if let fnMatch = fnRegex.firstMatch(in: inner, range: NSRange(location: 0, length: nsInner.length)),
+               fnMatch.numberOfRanges >= 3 {
+                let fnName = nsInner.substring(with: fnMatch.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let fnBody = nsInner.substring(with: fnMatch.range(at: 2))
+                var args: [String: Any] = [:]
+
+                if let paramRegex = try? NSRegularExpression(
+                    pattern: "<parameter\\s*=\\s*([^>\\s]+)\\s*>([\\s\\S]*?)</parameter>",
+                    options: [.caseInsensitive]
+                ) {
+                    let nsBody = fnBody as NSString
+                    let paramMatches = paramRegex.matches(in: fnBody, range: NSRange(location: 0, length: nsBody.length))
+                    for p in paramMatches where p.numberOfRanges >= 3 {
+                        let key = nsBody.substring(with: p.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        let rawVal = nsBody.substring(with: p.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if let valData = rawVal.data(using: .utf8),
+                           let parsedJSON = try? JSONSerialization.jsonObject(with: valData, options: [.fragmentsAllowed]) {
+                            args[key] = parsedJSON
+                        } else {
+                            args[key] = rawVal
+                        }
+                    }
+                }
+
+                let argsJSON: String
+                if let data = try? JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]),
+                   let str = String(data: data, encoding: .utf8) {
+                    argsJSON = str
+                } else {
+                    argsJSON = "{}"
+                }
+                return AIToolCallRequest(id: callID, name: fnName, argumentsJSON: argsJSON)
+            }
+        }
+
+        // Format B: Hermes / Qwen2.5 JSON `{"name": "...", "arguments": {...}}`
+        if let data = inner.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let name = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !name.isEmpty {
+            let argsJSON: String
+            if let argsStr = obj["arguments"] as? String {
+                argsJSON = argsStr
+            } else if let argsObj = obj["arguments"],
+                      let argsData = try? JSONSerialization.data(withJSONObject: argsObj, options: [.sortedKeys]),
+                      let str = String(data: argsData, encoding: .utf8) {
+                argsJSON = str
+            } else {
+                argsJSON = "{}"
+            }
+            return AIToolCallRequest(id: callID, name: name, argumentsJSON: argsJSON)
+        }
+
+        return nil
+    }
+}

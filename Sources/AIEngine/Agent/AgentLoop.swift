@@ -170,6 +170,24 @@ public struct AgentLoop: Sendable {
 
                         try Task.checkCancellation()
 
+                        // Fallback for models/proxies (e.g. Qwen3 XML or Hermes JSON) that emit
+                        // `<tool_call>...</tool_call>` inside plain text instead of structured `delta.tool_calls`.
+                        if turnToolCalls.isEmpty && !toolRegistry.wireTools.isEmpty {
+                            let parsed = InlineToolCallParser.extract(from: turnText)
+                            if !parsed.toolCalls.isEmpty {
+                                turnToolCalls = parsed.toolCalls
+                                let removedLength = turnText.count
+                                if accumulatedText.count >= removedLength {
+                                    accumulatedText.removeLast(removedLength)
+                                }
+                                turnText = parsed.cleanedText
+                                if !turnText.isEmpty {
+                                    accumulatedText.append(turnText)
+                                }
+                                continuation.yield(.replaceText(accumulatedText))
+                            }
+                        }
+
                         guard !turnToolCalls.isEmpty else {
                             continuation.yield(.turnEnd(turn))
                             break
@@ -488,12 +506,43 @@ public struct AgentLoop: Sendable {
               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return ("", nil, 8)
         }
-        let query = (dict["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let engine = (dict["engine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let maxResults = (dict["maxResults"] as? Int)
-            ?? (dict["max_results"] as? Int)
-            ?? 8
-        return (query, engine?.isEmpty == true ? nil : engine, min(max(1, maxResults), 20))
+        var query = (dict["query"] as? String)
+            ?? (dict["q"] as? String)
+            ?? (dict["keyword"] as? String)
+            ?? ""
+        query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Support models that pass `queries: ["...", "..."]` (e.g. Qwen3 XML tool calls)
+        if query.isEmpty {
+            if let arr = dict["queries"] as? [String],
+               let first = arr.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) {
+                query = first
+            } else if let rawQueries = dict["queries"] as? String {
+                let trimmed = rawQueries.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let qData = trimmed.data(using: .utf8),
+                   let arr = try? JSONSerialization.jsonObject(with: qData) as? [String],
+                   let first = arr.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).first(where: { !$0.isEmpty }) {
+                    query = first
+                } else {
+                    query = trimmed
+                }
+            }
+        }
+
+        let engine = ((dict["engine"] as? String) ?? (dict["provider"] as? String))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedEngine: String? = (engine == nil || engine?.isEmpty == true || engine?.lowercased() == "auto") ? nil : engine
+
+        let maxResults: Int
+        if let n = dict["maxResults"] as? Int ?? dict["max_results"] as? Int ?? dict["num_results"] as? Int {
+            maxResults = n
+        } else if let s = (dict["maxResults"] as? String ?? dict["max_results"] as? String ?? dict["num_results"] as? String),
+                  let n = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            maxResults = n
+        } else {
+            maxResults = 8
+        }
+        return (query, normalizedEngine, min(max(1, maxResults), 20))
     }
 
     private static func mergeCitations(existing: [SearchCitation], incoming: [SearchCitation]) -> [SearchCitation] {

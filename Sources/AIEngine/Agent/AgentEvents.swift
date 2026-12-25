@@ -10,6 +10,7 @@ public enum AgentEvent: Equatable, Sendable {
     case webSearchFailed(String)
     case reasoningDelta(String)
     case textDelta(String)
+    case replaceText(String)
     case toolCallRequested(serverName: String, toolCall: AIToolCallRequest, isMutating: Bool)
     case toolApprovalRequired(MCPToolApprovalRequest)
     case toolExecutionFinished(serverName: String, toolCallID: String, toolName: String, result: MCPToolCallResult)

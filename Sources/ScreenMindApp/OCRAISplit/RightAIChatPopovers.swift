@@ -30,9 +30,9 @@ struct RightAIChatWebSearchPopover: View {
 
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(L10n.text("检索后端", "Search Backend", language: lang))
+                    Text(L10n.text("搜索引擎顺序（按顺序自动回退）", "Search Engines (Fallback Order)", language: lang))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.textSecondaryColor)
                     Spacer()
@@ -45,51 +45,57 @@ struct RightAIChatWebSearchPopover: View {
                     }
                     .buttonStyle(.plain)
                 }
-                ForEach(WebSearchBackend.allCases) { backend in
-                    let isSelected = viewModel.webSearchBackend == backend
-                    Button {
-                        viewModel.webSearchBackend = backend
-                        settingsStore.settings.defaultAISearchBackend = backend.rawValue
-                    } label: {
-                        HStack {
-                            Text(backend.localizedDisplayName(for: lang))
-                                .font(.system(size: 12, weight: isSelected ? .medium : .regular))
-                                .foregroundStyle(palette.textPrimaryColor)
-                                .lineLimit(1)
-                            Spacer()
-                            if isSelected {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(palette.accentInkColor)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(isSelected ? palette.controlFillColor : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
 
-                if viewModel.webSearchBackend == .builtInBrowser {
-                    let chain = settingsStore.settings.webSearchEngines
-                        .filter(\.isEnabled)
-                        .map(\.name)
-                        .joined(separator: " → ")
-                    if !chain.isEmpty {
-                        Rectangle().fill(palette.subtleBorderColor).frame(height: 1).padding(.vertical, 2)
-                        Text(L10n.text("回退顺序：\(chain)", "Fallback: \(chain)", language: lang))
-                            .font(.system(size: 10.3))
-                            .foregroundStyle(palette.textSecondaryColor)
-                            .lineLimit(2)
+                let firstEnabledID = settingsStore.settings.webSearchEngines.first(where: \.isEnabled)?.id
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(settingsStore.settings.webSearchEngines.enumerated()), id: \.element.id) { idx, engine in
+                            HStack(spacing: 7) {
+                                Button {
+                                    settingsStore.settings.webSearchEngines[idx].isEnabled.toggle()
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: engine.isEnabled ? "checkmark.square.fill" : "square")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(engine.isEnabled ? palette.accentInkColor : palette.textSecondaryColor)
+                                        Text(engine.name)
+                                            .font(.system(size: 11.8, weight: engine.isEnabled ? .medium : .regular))
+                                            .foregroundStyle(engine.isEnabled ? palette.textPrimaryColor : palette.textSecondaryColor)
+                                            .lineLimit(1)
+                                        if engine.id == firstEnabledID {
+                                            Text(L10n.text("首选", "Preferred", language: lang))
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .foregroundStyle(palette.accentInkColor)
+                                                .padding(.horizontal, 4.5)
+                                                .padding(.vertical, 1)
+                                                .background(palette.accentSoftColor)
+                                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        }
+                                        Spacer(minLength: 4)
+                                        Text(engine.kind.badgeLabel(for: lang))
+                                            .font(.system(size: 9, weight: .medium))
+                                            .foregroundStyle(palette.textSecondaryColor)
+                                            .padding(.horizontal, 4.5)
+                                            .padding(.vertical, 1)
+                                            .background(palette.controlFillColor)
+                                            .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                        }
                     }
                 }
+                .frame(maxHeight: 200)
             }
         }
         .padding(12)
-        .frame(width: 282)
+        .frame(width: 286)
         .themedPopoverChrome(palette: palette)
+        .themedWindowSlimScrollbars(palette: palette)
     }
 }
 

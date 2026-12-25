@@ -706,7 +706,7 @@ extension OCRAISplitViewModel {
             imagePNGData: imagePayload,
             clipboardSnippets: clipboardSnippets,
             webSearchEnabled: webSearchEnabled,
-            webSearchBackend: webSearchBackend,
+            webSearchBackend: .builtInBrowser,
             searxngBaseURL: settings.searxngBaseURL,
             includeCitations: settings.includeSearchCitations,
             webSearchEngines: settings.webSearchEngines,
@@ -917,6 +917,11 @@ extension OCRAISplitViewModel {
                 }
             } else {
                 activeStatusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
+            }
+        case let .replaceText(cleaned):
+            finalText = cleaned
+            updateAssistantMessage(id: assistantID) { msg in
+                msg.content = cleaned
             }
         case let .toolCallRequested(serverName, toolCall, isMutating):
             activeStatusHint = L10n.text(
