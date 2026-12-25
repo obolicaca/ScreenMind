@@ -1,6 +1,6 @@
 # Spec: Built-In Zero-API-Key Multi-Engine Web Search & Native Agent `web_search`
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 

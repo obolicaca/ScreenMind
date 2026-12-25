@@ -10,6 +10,8 @@ public final class WKWebViewSearchExecutor: NSObject, SearchPageExecuting, WKNav
     private var webView: WKWebView?
     private var compiledBlockRuleList: WKContentRuleList?
     private var navigationContinuation: CheckedContinuation<URL, Error>?
+    private var navigationTimeoutTask: Task<Void, Never>?
+    private var navigationGeneration: UInt64 = 0
 
     private static let safariUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15"
@@ -120,29 +122,37 @@ public final class WKWebViewSearchExecutor: NSObject, SearchPageExecuting, WKNav
 
     private func load(url: URL, in wv: WKWebView, timeout: TimeInterval) async throws -> URL {
         finishNavigation(with: .failure(CancellationError()))
+        navigationGeneration &+= 1
+        let gen = navigationGeneration
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
                 self.navigationContinuation = continuation
-                wv.load(request)
-
-                Task { @MainActor [weak self] in
+                self.navigationTimeoutTask?.cancel()
+                self.navigationTimeoutTask = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(max(1.0, timeout) * 1_000_000_000))
-                    guard let self, self.navigationContinuation != nil else { return }
+                    guard !Task.isCancelled,
+                          let self,
+                          self.navigationGeneration == gen,
+                          self.navigationContinuation != nil else { return }
                     wv.stopLoading()
                     self.finishNavigation(with: .failure(ScreenMindError.webSearchFailed("页面加载超时（\(Int(timeout))s）")))
                 }
+                wv.load(request)
             }
         } onCancel: {
             Task { @MainActor [weak self] in
-                self?.webView?.stopLoading()
-                self?.finishNavigation(with: .failure(CancellationError()))
+                guard let self, self.navigationGeneration == gen else { return }
+                self.webView?.stopLoading()
+                self.finishNavigation(with: .failure(CancellationError()))
             }
         }
     }
 
     private func finishNavigation(with result: Result<URL, Error>) {
+        navigationTimeoutTask?.cancel()
+        navigationTimeoutTask = nil
         guard let cont = navigationContinuation else { return }
         navigationContinuation = nil
         cont.resume(with: result)

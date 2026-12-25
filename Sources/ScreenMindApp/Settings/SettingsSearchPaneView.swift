@@ -105,9 +105,17 @@ struct SettingsSearchPaneView: View {
                             .foregroundStyle(palette.textPrimaryColor)
                         Spacer(minLength: 8)
                         TextField("http://127.0.0.1:8080", text: $settingsStore.settings.searxngBaseURL)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.plain)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(palette.textPrimaryColor)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(palette.controlFillColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(palette.cardBorderColor, lineWidth: 1)
+                            )
                             .frame(width: 224)
                     }
                     .padding(.vertical, 6)
@@ -523,12 +531,13 @@ struct SettingsSearchPaneView: View {
                         .font(.system(size: 11.2, weight: .medium))
                         .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 64, alignment: .leading)
-                    TextField("", text: Binding(
-                        get: { settingsStore.settings.webSearchEngines[index].name },
-                        set: { settingsStore.settings.webSearchEngines[index].name = $0 }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
+                    themedTextField(
+                        placeholder: "",
+                        text: Binding(
+                            get: { settingsStore.settings.webSearchEngines[index].name },
+                            set: { settingsStore.settings.webSearchEngines[index].name = $0 }
+                        )
+                    )
                 }
 
                 HStack(spacing: 8) {
@@ -536,12 +545,14 @@ struct SettingsSearchPaneView: View {
                         .font(.system(size: 11.2, weight: .medium))
                         .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 64, alignment: .leading)
-                    TextField("https://example.com/search?q={query}", text: Binding(
-                        get: { settingsStore.settings.webSearchEngines[index].urlTemplate },
-                        set: { settingsStore.settings.webSearchEngines[index].urlTemplate = $0 }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.5, design: .monospaced))
+                    themedTextField(
+                        placeholder: "https://example.com/search?q={query}",
+                        text: Binding(
+                            get: { settingsStore.settings.webSearchEngines[index].urlTemplate },
+                            set: { settingsStore.settings.webSearchEngines[index].urlTemplate = $0 }
+                        ),
+                        monospaced: true
+                    )
                 }
 
                 HStack(spacing: 8) {
@@ -549,12 +560,13 @@ struct SettingsSearchPaneView: View {
                         .font(.system(size: 11.2, weight: .medium))
                         .foregroundStyle(palette.textSecondaryColor)
                         .frame(width: 64, alignment: .leading)
-                    TextField(t("可选，如：中文查询、技术文档（会传给 AI 选引擎）", "Optional hint for AI engine selection"), text: Binding(
-                        get: { settingsStore.settings.webSearchEngines[index].whenHint },
-                        set: { settingsStore.settings.webSearchEngines[index].whenHint = $0 }
-                    ))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11.8))
+                    themedTextField(
+                        placeholder: t("可选，如：中文查询、技术文档（会传给 AI 选引擎）", "Optional hint for AI engine selection"),
+                        text: Binding(
+                            get: { settingsStore.settings.webSearchEngines[index].whenHint },
+                            set: { settingsStore.settings.webSearchEngines[index].whenHint = $0 }
+                        )
+                    )
                 }
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -633,17 +645,21 @@ struct SettingsSearchPaneView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    TextField(t("名称（如：搜狗、Apple Docs）", "Name (e.g. Sogou, Apple Docs)"), text: $draftName)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12.2))
+                    themedTextField(
+                        placeholder: t("名称（如：搜狗、Apple Docs）", "Name (e.g. Sogou, Apple Docs)"),
+                        text: $draftName
+                    )
 
-                    TextField("https://www.sogou.com/web?query={query}", text: $draftURLTemplate)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11.8, design: .monospaced))
+                    themedTextField(
+                        placeholder: "https://www.sogou.com/web?query={query}",
+                        text: $draftURLTemplate,
+                        monospaced: true
+                    )
 
-                    TextField(t("适用场景（可选，如：中文网页与技术资料）", "When hint (optional, shown to AI for engine selection)"), text: $draftWhenHint)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12))
+                    themedTextField(
+                        placeholder: t("适用场景（可选，如：中文网页与技术资料）", "When hint (optional, shown to AI for engine selection)"),
+                        text: $draftWhenHint
+                    )
                 }
 
                 DisclosureGroup(isExpanded: $showDraftScriptEditor) {
@@ -733,9 +749,17 @@ struct SettingsSearchPaneView: View {
                 hasStoredSearchKey ? t("已存（留空不变）", "Saved (optional)") : t("输入 API Key", "Enter API Key"),
                 text: $searchKeyInput
             )
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.plain)
             .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(palette.textPrimaryColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(palette.controlFillColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
+            )
             .frame(width: hasStoredSearchKey ? 158 : 192)
 
             if hasStoredSearchKey {
@@ -756,6 +780,27 @@ struct SettingsSearchPaneView: View {
             }
         }
         .padding(.vertical, 6)
+    }
+
+    // MARK: - Themed Input Helper
+
+    private func themedTextField(
+        placeholder: String,
+        text: Binding<String>,
+        monospaced: Bool = false
+    ) -> some View {
+        TextField(placeholder, text: text)
+            .textFieldStyle(.plain)
+            .font(.system(size: monospaced ? 11.5 : 12, design: monospaced ? .monospaced : .default))
+            .foregroundStyle(palette.textPrimaryColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5.5)
+            .background(palette.controlFillColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
+            )
     }
 
     // MARK: - Actions

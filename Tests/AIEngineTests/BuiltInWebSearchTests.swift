@@ -212,4 +212,67 @@ struct BuiltInWebSearchTests {
         #expect(decoded.webSearchEngines.last?.name == "Apple Docs")
         #expect(decoded.webSearchEngines.last?.isBuiltIn == false)
     }
+
+    @Test(
+        "Live diagnostic: all 9 built-in engines and real AgentLoop web_search",
+        .enabled(if: ProcessInfo.processInfo.environment["SCREENMIND_LIVE_TEST"] == "1")
+    )
+    func liveEndToEndAll9EnginesAndAgent() async throws {
+        let service = WebSearchService()
+        let allEngines = WebSearchEngineItem.defaultGeneralEngines + WebSearchEngineItem.defaultVerticalEngines
+        print("=== LIVE 9-ENGINE DIAGNOSTIC ===")
+        for engine in allEngines {
+            let query = (engine.id == "baidu" || engine.isVertical) ? "Swift 6 新特性" : "Swift 6 concurrency"
+            do {
+                let outcome = try await service.testSingleEngine(engine, sampleQuery: query)
+                let attempt = outcome.attempts.first
+                let firstTitle = outcome.results.first?.title ?? "-"
+                let firstURL = outcome.results.first?.url ?? "-"
+                print("[\(engine.id)] status=\(attempt?.outcome ?? "?") count=\(outcome.results.count) ms=\(attempt?.durationMs ?? 0) detail=\(attempt?.detail ?? "") | top=\(firstTitle.prefix(40)) (\(firstURL.prefix(60)))")
+            } catch {
+                print("[\(engine.id)] ERROR: \(error.localizedDescription)")
+            }
+        }
+
+        print("=== LIVE AGENT LOOP WEB_SEARCH DIAGNOSTIC ===")
+        let gateway = ProviderGateway()
+        let loop = AgentLoop(gateway: gateway, webSearch: service)
+        let config = AIProviderConfig(
+            kind: .openAICompatible,
+            baseURL: "http://127.0.0.1:8000/v1",
+            modelName: "openai/gpt-4o-mini"
+        )
+        let ctx = AgentContextInput(
+            webSearchEnabled: true,
+            webSearchBackend: .builtInBrowser,
+            useNativeWebSearchTool: true
+        )
+        var toolCalled = false
+        var finalText = ""
+        var finalCitations: [SearchCitation] = []
+        for try await event in loop.run(
+            config: config,
+            messages: [AIMessage(role: .user, content: "请使用 web_search 工具联网搜索 Swift 6 的发布年份和 2 个核心特性，并附带来源链接。")],
+            context: ctx
+        ) {
+            switch event {
+            case let .toolCallRequested(server, call, _):
+                toolCalled = true
+                print("AGENT TOOL CALL: \(server)/\(call.name) args=\(call.argumentsJSON)")
+            case let .toolExecutionFinished(_, _, name, res):
+                print("AGENT TOOL RESULT: \(name) isError=\(res.isError) len=\(res.content.count)")
+            case let .webSearchCompleted(cites):
+                print("AGENT CITATIONS: \(cites.count)")
+            case let .agentEnd(text, _, cites):
+                finalText = text
+                finalCitations = cites
+            default:
+                break
+            }
+        }
+        print("AGENT FINAL (toolCalled=\(toolCalled), citations=\(finalCitations.count)): \(finalText.prefix(260))")
+        #expect(toolCalled == true)
+        #expect(!finalText.isEmpty)
+        #expect(!finalCitations.isEmpty)
+    }
 }

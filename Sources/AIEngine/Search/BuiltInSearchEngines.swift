@@ -210,16 +210,21 @@ public enum BuiltInSearchScripts: Sendable {
 
     public static let brave = """
     function extract({ document, query }) {
-      const container = document.querySelector('#results');
+      const href = String(window.location && window.location.href || '');
+      if (/captcha|challenge|verify/i.test(href) || document.querySelector('#captcha-form, .challenge-form')) {
+        return { status: 'blocked', results: [] };
+      }
+      const container = document.querySelector('#results, main');
       if (!container) return { status: 'empty', results: [] };
-      const items = Array.from(container.querySelectorAll('.snippet[data-type="web"]'));
+      const items = Array.from(container.querySelectorAll('.snippet[data-type="web"], .snippet, [data-pos]'));
+      if (!items.length) return { status: 'empty', results: [] };
       const results = [];
       for (const item of items) {
         const a = item.querySelector('a[href^="http"]');
         if (!a || !a.href) continue;
-        const titleEl = item.querySelector('.title') || a;
+        const titleEl = item.querySelector('.title, .heading-serpresult, h2, h3') || a;
         const title = (titleEl.textContent || '').trim();
-        const snipEl = item.querySelector('.snippet-description, .snippet-content');
+        const snipEl = item.querySelector('.snippet-description, .snippet-content, .content');
         const snippet = snipEl ? (snipEl.textContent || '').trim() : '';
         if (title) results.push({ title, url: a.href, snippet });
       }
@@ -235,13 +240,13 @@ public enum BuiltInSearchScripts: Sendable {
       }
       const container = document.querySelector('#rso, #search');
       if (!container) return { status: 'empty', results: [] };
-      const headings = Array.from(container.querySelectorAll('a[href^="http"] h3'));
+      const headings = Array.from(container.querySelectorAll('a h3'));
       const results = [];
       for (const h3 of headings) {
-        const a = h3.closest('a[href^="http"]');
-        if (!a || !a.href) continue;
+        const a = h3.closest('a');
+        if (!a || !a.href || !/^https?:\\/\\//i.test(a.href)) continue;
         const title = (h3.textContent || '').trim();
-        const card = a.closest('div.g, div[data-hveid]') || a.parentElement;
+        const card = a.closest('div.g, div.MjjYud, div[data-hveid]') || a.parentElement;
         const snipEl = card ? card.querySelector('div[data-sncf], div[style*="-webkit-line-clamp"], .VwiC3b') : null;
         const snippet = snipEl ? (snipEl.textContent || '').trim() : '';
         if (title) results.push({ title, url: a.href, snippet });
@@ -325,7 +330,7 @@ public enum BuiltInSearchScripts: Sendable {
       if (/captcha|verify|antispider|wappass/i.test(href) || document.querySelector('#seccodeImage, #captcha, form[action*="captcha"]')) {
         return { status: 'blocked', results: [] };
       }
-      const container = document.querySelector('ul.news-list');
+      const container = document.querySelector('ul.news-list, .news-box');
       if (!container) return { status: 'empty', results: [] };
       const items = Array.from(container.querySelectorAll('li'));
       const results = [];
