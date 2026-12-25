@@ -1,4 +1,5 @@
 import Foundation
+import ScreenMindCore
 
 /// Transparent Pi-style event stream emitted by `AgentLoop` (对标 `pi-agent-core`).
 public enum AgentEvent: Equatable, Sendable {
@@ -30,6 +31,10 @@ public struct AgentContextInput: Equatable, Sendable {
     public var webSearchBackend: WebSearchBackend
     public var searxngBaseURL: String
     public var includeCitations: Bool
+    public var webSearchEngines: [WebSearchEngineItem]
+    public var verticalSearchEngines: [WebSearchEngineItem]
+    public var enableChineseVerticalSearchRouting: Bool
+    public var useNativeWebSearchTool: Bool
     public var enabledMCPServers: [String]
     public var confirmBeforeWriteMCPTool: Bool
     public var maxTurns: Int
@@ -40,9 +45,13 @@ public struct AgentContextInput: Equatable, Sendable {
         imagePNGData: Data? = nil,
         clipboardSnippets: [String] = [],
         webSearchEnabled: Bool = false,
-        webSearchBackend: WebSearchBackend = .tavily,
+        webSearchBackend: WebSearchBackend = .builtInBrowser,
         searxngBaseURL: String = "http://127.0.0.1:8080",
         includeCitations: Bool = true,
+        webSearchEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultGeneralEngines,
+        verticalSearchEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultVerticalEngines,
+        enableChineseVerticalSearchRouting: Bool = true,
+        useNativeWebSearchTool: Bool = true,
         enabledMCPServers: [String] = [],
         confirmBeforeWriteMCPTool: Bool = true,
         maxTurns: Int = 8,
@@ -55,6 +64,10 @@ public struct AgentContextInput: Equatable, Sendable {
         self.webSearchBackend = webSearchBackend
         self.searxngBaseURL = searxngBaseURL
         self.includeCitations = includeCitations
+        self.webSearchEngines = webSearchEngines
+        self.verticalSearchEngines = verticalSearchEngines
+        self.enableChineseVerticalSearchRouting = enableChineseVerticalSearchRouting
+        self.useNativeWebSearchTool = useNativeWebSearchTool
         self.enabledMCPServers = enabledMCPServers
         self.confirmBeforeWriteMCPTool = confirmBeforeWriteMCPTool
         self.maxTurns = max(1, maxTurns)

@@ -181,6 +181,134 @@ public struct CustomSearchEngineTemplate: Identifiable, Equatable, Codable, Send
     }
 }
 
+/// Unified search engine configuration shared by both AI zero-key multi-engine search
+/// and left-pane selection search. Supports reordering, per-engine toggles, custom `when` hints,
+/// and custom DOM `extract({ document, query })` JavaScript scripts.
+public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public var name: String
+    public var urlTemplate: String
+    public var whenHint: String
+    /// Empty string for built-in engines means "use built-in default extraction script".
+    public var extractScript: String
+    public var isEnabled: Bool
+    public var isBuiltIn: Bool
+    public var isVertical: Bool
+
+    public init(
+        id: String,
+        name: String,
+        urlTemplate: String,
+        whenHint: String = "",
+        extractScript: String = "",
+        isEnabled: Bool = true,
+        isBuiltIn: Bool = false,
+        isVertical: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.urlTemplate = urlTemplate
+        self.whenHint = whenHint
+        self.extractScript = extractScript
+        self.isEnabled = isEnabled
+        self.isBuiltIn = isBuiltIn
+        self.isVertical = isVertical
+    }
+
+    public var displayDomain: String {
+        let sample = urlTemplate.replacingOccurrences(of: "{query}", with: "test")
+        guard let host = URL(string: sample)?.host?.lowercased() else { return urlTemplate }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    public static let defaultGeneralEngines: [WebSearchEngineItem] = [
+        WebSearchEngineItem(
+            id: "bing",
+            name: "Bing",
+            urlTemplate: "https://www.bing.com/search?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false
+        ),
+        WebSearchEngineItem(
+            id: "brave",
+            name: "Brave",
+            urlTemplate: "https://search.brave.com/search?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false
+        ),
+        WebSearchEngineItem(
+            id: "google",
+            name: "Google",
+            urlTemplate: "https://www.google.com/search?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false
+        ),
+        WebSearchEngineItem(
+            id: "duckduckgo",
+            name: "DuckDuckGo",
+            urlTemplate: "https://html.duckduckgo.com/html/?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false
+        ),
+        WebSearchEngineItem(
+            id: "baidu",
+            name: "百度",
+            urlTemplate: "https://www.baidu.com/s?wd={query}",
+            whenHint: "中文查询",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false
+        )
+    ]
+
+    public static let defaultVerticalEngines: [WebSearchEngineItem] = [
+        WebSearchEngineItem(
+            id: "so360",
+            name: "360 搜索",
+            urlTemplate: "https://www.so.com/s?q={query}",
+            whenHint: "中文补充回退",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        ),
+        WebSearchEngineItem(
+            id: "wechat",
+            name: "搜狗微信",
+            urlTemplate: "https://weixin.sogou.com/weixin?type=2&query={query}",
+            whenHint: "微信公众号文章",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        ),
+        WebSearchEngineItem(
+            id: "zhihu",
+            name: "知乎",
+            urlTemplate: "https://www.zhihu.com/search?q={query}&type=content",
+            whenHint: "知乎问答与专栏",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        ),
+        WebSearchEngineItem(
+            id: "toutiao",
+            name: "今日头条",
+            urlTemplate: "https://so.toutiao.com/search?keyword={query}",
+            whenHint: "今日头条资讯",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        )
+    ]
+}
+
 /// Non-sensitive application preferences persisted to UserDefaults.
 /// Secrets (API keys, MCP tokens) are strictly stored in `KeychainStore` and NEVER placed here.
 public struct AppSettings: Equatable, Codable, Sendable {
@@ -232,10 +360,13 @@ public struct AppSettings: Equatable, Codable, Sendable {
     public var defaultTranslateStyle: String = "技术文档 · 精准直白"
 
     // 5. 搜索与联网
-    public var defaultAISearchBackend: String = "Tavily AI Search"
+    public var defaultAISearchBackend: String = "builtInBrowser"
     public var searxngBaseURL: String = "http://127.0.0.1:8080"
     public var aiWebSearchEnabledByDefault: Bool = false
     public var includeSearchCitations: Bool = true
+    public var enableChineseVerticalSearchRouting: Bool = true
+    public var webSearchEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultGeneralEngines
+    public var verticalSearchEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultVerticalEngines
     public var customSearchEngines: [CustomSearchEngineTemplate] = []
 
     // 5B. 语音输入（非敏感配置；独立 Whisper API Key 存 KeychainStore .voiceAPIKey）
@@ -321,7 +452,33 @@ public struct AppSettings: Equatable, Codable, Sendable {
         searxngBaseURL = try c.decodeIfPresent(String.self, forKey: .searxngBaseURL) ?? defaults.searxngBaseURL
         aiWebSearchEnabledByDefault = try c.decodeIfPresent(Bool.self, forKey: .aiWebSearchEnabledByDefault) ?? defaults.aiWebSearchEnabledByDefault
         includeSearchCitations = try c.decodeIfPresent(Bool.self, forKey: .includeSearchCitations) ?? defaults.includeSearchCitations
+        enableChineseVerticalSearchRouting = try c.decodeIfPresent(Bool.self, forKey: .enableChineseVerticalSearchRouting) ?? defaults.enableChineseVerticalSearchRouting
         customSearchEngines = try c.decodeIfPresent([CustomSearchEngineTemplate].self, forKey: .customSearchEngines) ?? defaults.customSearchEngines
+        var decodedEngines = try c.decodeIfPresent([WebSearchEngineItem].self, forKey: .webSearchEngines) ?? defaults.webSearchEngines
+        if decodedEngines.isEmpty {
+            decodedEngines = defaults.webSearchEngines
+        }
+        // Migrate any legacy customSearchEngines into the unified webSearchEngines list once.
+        for legacy in customSearchEngines {
+            let alreadyExists = decodedEngines.contains {
+                $0.urlTemplate == legacy.urlTemplate || $0.id == "custom-\(legacy.id.uuidString.prefix(8).lowercased())"
+            }
+            if !alreadyExists {
+                decodedEngines.append(
+                    WebSearchEngineItem(
+                        id: "custom-\(legacy.id.uuidString.prefix(8).lowercased())",
+                        name: legacy.name,
+                        urlTemplate: legacy.urlTemplate,
+                        isEnabled: true,
+                        isBuiltIn: false,
+                        isVertical: false
+                    )
+                )
+            }
+        }
+        webSearchEngines = decodedEngines
+        let decodedVertical = try c.decodeIfPresent([WebSearchEngineItem].self, forKey: .verticalSearchEngines) ?? defaults.verticalSearchEngines
+        verticalSearchEngines = decodedVertical.isEmpty ? defaults.verticalSearchEngines : decodedVertical
 
         voiceInputEngine = try c.decodeIfPresent(VoiceInputEngineKind.self, forKey: .voiceInputEngine) ?? defaults.voiceInputEngine
         voiceInputLocaleID = try c.decodeIfPresent(String.self, forKey: .voiceInputLocaleID) ?? defaults.voiceInputLocaleID

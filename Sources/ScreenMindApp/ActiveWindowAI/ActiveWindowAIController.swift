@@ -473,6 +473,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
             webSearchBackend: WebSearchBackend.from(settingValue: settings.defaultAISearchBackend),
             searxngBaseURL: settings.searxngBaseURL,
             includeCitations: settings.includeSearchCitations,
+            webSearchEngines: settings.webSearchEngines,
+            verticalSearchEngines: settings.verticalSearchEngines,
+            enableChineseVerticalSearchRouting: settings.enableChineseVerticalSearchRouting,
             enabledMCPServers: settings.enabledMCPServerNames,
             confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool
         )

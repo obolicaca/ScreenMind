@@ -70,11 +70,16 @@ public struct AgentLoop: Sendable {
                     try Task.checkCancellation()
                     continuation.yield(.agentStart)
 
-                    // 1. Optional pre-turn web search grounding
+                    // 1. Optional pre-turn web search grounding (used for legacy/API backends; built-in browser uses native `web_search` tool)
                     var citations: [SearchCitation] = []
                     var searchResponse: WebSearchResponse?
+                    let shouldUseNativeWebSearchTool = context.webSearchEnabled
+                        && webSearch != nil
+                        && context.webSearchBackend == .builtInBrowser
+                        && context.useNativeWebSearchTool
 
                     if context.webSearchEnabled,
+                       !shouldUseNativeWebSearchTool,
                        let webSearch,
                        let query = Self.extractSearchQuery(from: messages),
                        !query.isEmpty {
@@ -85,7 +90,10 @@ public struct AgentLoop: Sendable {
                             query: query,
                             backend: context.webSearchBackend,
                             maxResults: 5,
-                            baseURL: context.webSearchBackend == .searxng ? context.searxngBaseURL : nil
+                            baseURL: context.webSearchBackend == .searxng ? context.searxngBaseURL : nil,
+                            generalEngines: context.webSearchEngines,
+                            verticalEngines: context.verticalSearchEngines,
+                            enableChineseRouting: context.enableChineseVerticalSearchRouting
                         )
                         do {
                             let response = try await webSearch.search(request)
@@ -105,12 +113,20 @@ public struct AgentLoop: Sendable {
                     // 2. Transparent context assembly (zero hidden prompt injection when inputs are empty)
                     var workingMessages = transformContext(messages, context, searchResponse)
 
-                    // 3. Collect enabled MCP tools & build collision-free wire tool mapping
-                    let discoveredTools: [MCPToolDefinition]
+                    // 3. Collect enabled MCP tools + optional native `web_search` tool & build collision-free wire mapping
+                    var discoveredTools: [MCPToolDefinition]
                     if let mcpManager, !context.enabledMCPServers.isEmpty {
                         discoveredTools = await mcpManager.enabledTools(forServerNames: context.enabledMCPServers)
                     } else {
                         discoveredTools = []
+                    }
+
+                    let nativeWebSearchToolName = "web_search"
+                    if shouldUseNativeWebSearchTool {
+                        discoveredTools.insert(
+                            Self.makeNativeWebSearchToolDefinition(context: context),
+                            at: 0
+                        )
                     }
 
                     let toolRegistry = ToolRoutingTable(tools: discoveredTools)
@@ -167,6 +183,72 @@ public struct AgentLoop: Sendable {
 
                         for call in turnToolCalls {
                             try Task.checkCancellation()
+
+                            // Handle native built-in `web_search` tool calls directly without MCP server routing
+                            if shouldUseNativeWebSearchTool,
+                               let webSearch,
+                               (call.name == nativeWebSearchToolName || call.name.hasSuffix("__web_search")) {
+                                let parsedArgs = Self.parseWebSearchToolArgs(call.argumentsJSON)
+                                continuation.yield(.toolCallRequested(
+                                    serverName: "ScreenMind",
+                                    toolCall: call,
+                                    isMutating: false
+                                ))
+
+                                let executionResult: MCPToolCallResult
+                                if parsedArgs.query.isEmpty {
+                                    executionResult = MCPToolCallResult(
+                                        content: "Parameter 'query' is required and must be a non-empty search phrase.",
+                                        isError: true
+                                    )
+                                } else {
+                                    continuation.yield(.webSearchStart(query: parsedArgs.query, backend: context.webSearchBackend))
+                                    do {
+                                        let req = WebSearchRequest(
+                                            query: parsedArgs.query,
+                                            backend: context.webSearchBackend,
+                                            maxResults: parsedArgs.maxResults,
+                                            baseURL: context.webSearchBackend == .searxng ? context.searxngBaseURL : nil,
+                                            preferredEngineID: parsedArgs.engine,
+                                            generalEngines: context.webSearchEngines,
+                                            verticalEngines: context.verticalSearchEngines,
+                                            enableChineseRouting: context.enableChineseVerticalSearchRouting
+                                        )
+                                        let resp = try await webSearch.search(req)
+                                        try Task.checkCancellation()
+                                        if !resp.citations.isEmpty {
+                                            citations = Self.mergeCitations(existing: citations, incoming: resp.citations)
+                                            continuation.yield(.webSearchCompleted(citations))
+                                        }
+                                        let output = resp.summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                                            ? resp.summary!
+                                            : resp.formattedPromptContext()
+                                        executionResult = MCPToolCallResult(content: output, isError: false)
+                                    } catch is CancellationError {
+                                        throw CancellationError()
+                                    } catch {
+                                        continuation.yield(.webSearchFailed(error.localizedDescription))
+                                        executionResult = MCPToolCallResult(
+                                            content: "Web search failed: \(error.localizedDescription)",
+                                            isError: false
+                                        )
+                                    }
+                                }
+
+                                continuation.yield(.toolExecutionFinished(
+                                    serverName: "ScreenMind",
+                                    toolCallID: call.id,
+                                    toolName: nativeWebSearchToolName,
+                                    result: executionResult
+                                ))
+                                workingMessages.append(.toolResult(AIToolResultMessage(
+                                    toolCallID: call.id,
+                                    toolName: call.name,
+                                    content: executionResult.content,
+                                    isError: executionResult.isError
+                                )))
+                                continue
+                            }
 
                             guard let resolvedTool = toolRegistry.resolve(wireOrDirectName: call.name) else {
                                 let missingResult = MCPToolCallResult(
@@ -354,6 +436,76 @@ public struct AgentLoop: Sendable {
         }
 
         return result
+    }
+
+    // MARK: - Native `web_search` Tool Helpers
+
+    private static func makeNativeWebSearchToolDefinition(context: AgentContextInput) -> MCPToolDefinition {
+        let engineSummary = BuiltInSearchRouter.describeEnabledEngines(
+            generalEngines: context.webSearchEngines,
+            verticalEngines: context.verticalSearchEngines,
+            enableChineseRouting: context.enableChineseVerticalSearchRouting
+        )
+        let desc = """
+        Search the live web for up-to-date facts, docs, news, or error solutions. \
+        Use concise distilled keywords (do NOT URL-encode). \
+        Enabled engines in fallback order: \(engineSummary). \
+        When results are returned, cite sources with [1], [2] markers if helpful.
+        """
+        let schemaJSON = """
+        {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Search query keywords or natural-language phrase (not URL-encoded)."
+            },
+            "engine": {
+              "type": "string",
+              "description": "Optional preferred engine ID to try first (e.g. bing, baidu, google, duckduckgo, brave, zhihu, wechat)."
+            },
+            "maxResults": {
+              "type": "integer",
+              "description": "Optional max results (1-20, default 8)."
+            }
+          },
+          "required": ["query"]
+        }
+        """
+        return MCPToolDefinition(
+            serverName: "ScreenMind",
+            toolName: "web_search",
+            description: desc,
+            isMutating: false,
+            readOnlyHint: true,
+            destructiveHint: false,
+            inputSchemaJSON: schemaJSON
+        )
+    }
+
+    private static func parseWebSearchToolArgs(_ json: String) -> (query: String, engine: String?, maxResults: Int) {
+        guard let data = json.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return ("", nil, 8)
+        }
+        let query = (dict["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let engine = (dict["engine"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let maxResults = (dict["maxResults"] as? Int)
+            ?? (dict["max_results"] as? Int)
+            ?? 8
+        return (query, engine?.isEmpty == true ? nil : engine, min(max(1, maxResults), 20))
+    }
+
+    private static func mergeCitations(existing: [SearchCitation], incoming: [SearchCitation]) -> [SearchCitation] {
+        var seen = Set(existing.map(\.url))
+        var merged = existing
+        for item in incoming where !seen.contains(item.url) {
+            seen.insert(item.url)
+            merged.append(item)
+        }
+        return merged.enumerated().map { idx, item in
+            SearchCitation(index: idx + 1, title: item.title, url: item.url, snippet: item.snippet)
+        }
     }
 
     // MARK: - Helpers

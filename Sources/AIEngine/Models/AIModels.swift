@@ -288,6 +288,7 @@ public struct SearchCitation: Identifiable, Equatable, Codable, Sendable {
 }
 
 public enum WebSearchBackend: String, CaseIterable, Codable, Sendable, Identifiable {
+    case builtInBrowser
     case tavily
     case perplexitySonar
     case brave
@@ -300,8 +301,18 @@ public enum WebSearchBackend: String, CaseIterable, Codable, Sendable, Identifia
         localizedDisplayName(for: .zhHans)
     }
 
+    public var requiresAPIKey: Bool {
+        switch self {
+        case .tavily, .perplexitySonar, .brave:
+            return true
+        case .builtInBrowser, .searxng, .mcpSearch:
+            return false
+        }
+    }
+
     public func localizedDisplayName(for language: AppLanguage) -> String {
         switch self {
+        case .builtInBrowser: L10n.text("内置多引擎（免 API Key）", "Built-in Multi-Engine (No API Key)", language: language)
         case .tavily: "Tavily AI Search"
         case .perplexitySonar: "Perplexity Sonar"
         case .brave: "Brave Search API"
@@ -315,10 +326,14 @@ public enum WebSearchBackend: String, CaseIterable, Codable, Sendable, Identifia
             return direct
         }
         let lower = settingValue.lowercased()
+        if lower.contains("builtin") || lower.contains("built-in") || settingValue.contains("内置") || settingValue.contains("免") {
+            return .builtInBrowser
+        }
         if lower.contains("perplexity") || lower.contains("sonar") { return .perplexitySonar }
         if lower.contains("brave") { return .brave }
         if lower.contains("searx") { return .searxng }
         if lower.contains("mcp") { return .mcpSearch }
-        return .tavily
+        if lower.contains("tavily") { return .tavily }
+        return .builtInBrowser
     }
 }

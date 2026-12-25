@@ -8,14 +8,22 @@ public struct WebSearchRequest: Equatable, Sendable {
     public var apiKey: String?
     public var baseURL: String?
     public var timeoutSeconds: TimeInterval
+    public var preferredEngineID: String?
+    public var generalEngines: [WebSearchEngineItem]
+    public var verticalEngines: [WebSearchEngineItem]
+    public var enableChineseRouting: Bool
 
     public init(
         query: String,
-        backend: WebSearchBackend = .tavily,
-        maxResults: Int = 5,
+        backend: WebSearchBackend = .builtInBrowser,
+        maxResults: Int = 8,
         apiKey: String? = nil,
         baseURL: String? = nil,
-        timeoutSeconds: TimeInterval = 20
+        timeoutSeconds: TimeInterval = 25,
+        preferredEngineID: String? = nil,
+        generalEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultGeneralEngines,
+        verticalEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultVerticalEngines,
+        enableChineseRouting: Bool = true
     ) {
         self.query = query
         self.backend = backend
@@ -23,6 +31,10 @@ public struct WebSearchRequest: Equatable, Sendable {
         self.apiKey = apiKey
         self.baseURL = baseURL
         self.timeoutSeconds = timeoutSeconds
+        self.preferredEngineID = preferredEngineID
+        self.generalEngines = generalEngines
+        self.verticalEngines = verticalEngines
+        self.enableChineseRouting = enableChineseRouting
     }
 }
 
@@ -96,22 +108,26 @@ public extension WebSearchProviding {
 }
 
 /// Layer-3 unified web search service with zero third-party dependencies.
-/// Supports Tavily, Brave Search API, SearXNG, Perplexity Sonar, and an injectable MCP search handler.
+/// Supports built-in zero-API-key multi-engine WKWebView search, Tavily, Brave Search API,
+/// SearXNG, Perplexity Sonar, and an injectable MCP search handler.
 public struct WebSearchService: WebSearchProviding, Sendable {
     public typealias MCPSearchHandler = @Sendable (_ query: String, _ maxResults: Int) async throws -> [SearchCitation]
 
     public let session: URLSession
     public let keychain: KeychainStore
     private let mcpSearchHandler: MCPSearchHandler?
+    private let builtInOrchestrator: BuiltInWebSearchOrchestrator?
 
     public init(
         session: URLSession = .shared,
         keychain: KeychainStore = KeychainStore(),
-        mcpSearchHandler: MCPSearchHandler? = nil
+        mcpSearchHandler: MCPSearchHandler? = nil,
+        builtInOrchestrator: BuiltInWebSearchOrchestrator? = nil
     ) {
         self.session = session
         self.keychain = keychain
         self.mcpSearchHandler = mcpSearchHandler
+        self.builtInOrchestrator = builtInOrchestrator
     }
 
     public func search(_ request: WebSearchRequest) async throws -> WebSearchResponse {
@@ -124,6 +140,8 @@ public struct WebSearchService: WebSearchProviding, Sendable {
         normalized.query = trimmedQuery
 
         switch normalized.backend {
+        case .builtInBrowser:
+            return try await searchBuiltInBrowser(normalized)
         case .tavily:
             return try await searchTavily(normalized)
         case .brave:
@@ -135,6 +153,51 @@ public struct WebSearchService: WebSearchProviding, Sendable {
         case .mcpSearch:
             return try await searchViaMCP(normalized)
         }
+    }
+
+    // MARK: - Built-in Multi-Engine Zero-API-Key Search
+
+    private func searchBuiltInBrowser(_ request: WebSearchRequest) async throws -> WebSearchResponse {
+        let orchestrator: BuiltInWebSearchOrchestrator
+        if let injected = builtInOrchestrator {
+            orchestrator = injected
+        } else {
+            orchestrator = await SharedBuiltInWebSearchHolder.shared.orchestrator()
+        }
+        let outcome = try await orchestrator.search(
+            query: request.query,
+            preferredEngineID: request.preferredEngineID,
+            maxResults: request.maxResults,
+            generalEngines: request.generalEngines,
+            verticalEngines: request.verticalEngines,
+            enableChineseRouting: request.enableChineseRouting
+        )
+        return WebSearchResponse(
+            query: request.query,
+            backend: .builtInBrowser,
+            summary: outcome.formattedToolOutput(),
+            citations: outcome.citations
+        )
+    }
+
+    /// Runs a live single-engine diagnostic test for the Settings "Test" button.
+    public func testSingleEngine(_ engine: WebSearchEngineItem, sampleQuery: String = "Swift 6") async throws -> BuiltInWebSearchOutcome {
+        let orchestrator: BuiltInWebSearchOrchestrator
+        if let injected = builtInOrchestrator {
+            orchestrator = injected
+        } else {
+            orchestrator = await SharedBuiltInWebSearchHolder.shared.orchestrator()
+        }
+        var forcedEnabled = engine
+        forcedEnabled.isEnabled = true
+        return try await orchestrator.search(
+            query: sampleQuery,
+            preferredEngineID: forcedEnabled.id,
+            maxResults: 5,
+            generalEngines: [forcedEnabled],
+            verticalEngines: [],
+            enableChineseRouting: false
+        )
     }
 
     // MARK: - Tavily

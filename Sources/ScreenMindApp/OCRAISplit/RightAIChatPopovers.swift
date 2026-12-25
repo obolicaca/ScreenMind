@@ -31,19 +31,31 @@ struct RightAIChatWebSearchPopover: View {
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.text("检索后端", "Search Backend", language: lang))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(palette.textSecondaryColor)
+                HStack {
+                    Text(L10n.text("检索后端", "Search Backend", language: lang))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.textSecondaryColor)
+                    Spacer()
+                    Button {
+                        viewModel.openInlineSettings(tab: .search)
+                    } label: {
+                        Text(L10n.text("管理引擎…", "Manage…", language: lang))
+                            .font(.system(size: 10.8, weight: .medium))
+                            .foregroundStyle(palette.accentInkColor)
+                    }
+                    .buttonStyle(.plain)
+                }
                 ForEach(WebSearchBackend.allCases) { backend in
                     let isSelected = viewModel.webSearchBackend == backend
                     Button {
                         viewModel.webSearchBackend = backend
-                        settingsStore.settings.defaultAISearchBackend = backend.displayName
+                        settingsStore.settings.defaultAISearchBackend = backend.rawValue
                     } label: {
                         HStack {
-                            Text(backend.displayName)
-                                .font(.system(size: 12.2, weight: isSelected ? .medium : .regular))
+                            Text(backend.localizedDisplayName(for: lang))
+                                .font(.system(size: 12, weight: isSelected ? .medium : .regular))
                                 .foregroundStyle(palette.textPrimaryColor)
+                                .lineLimit(1)
                             Spacer()
                             if isSelected {
                                 Image(systemName: "checkmark")
@@ -59,10 +71,24 @@ struct RightAIChatWebSearchPopover: View {
                     }
                     .buttonStyle(.plain)
                 }
+
+                if viewModel.webSearchBackend == .builtInBrowser {
+                    let chain = settingsStore.settings.webSearchEngines
+                        .filter(\.isEnabled)
+                        .map(\.name)
+                        .joined(separator: " → ")
+                    if !chain.isEmpty {
+                        Rectangle().fill(palette.subtleBorderColor).frame(height: 1).padding(.vertical, 2)
+                        Text(L10n.text("回退顺序：\(chain)", "Fallback: \(chain)", language: lang))
+                            .font(.system(size: 10.3))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .lineLimit(2)
+                    }
+                }
             }
         }
         .padding(12)
-        .frame(width: 262)
+        .frame(width: 282)
         .themedPopoverChrome(palette: palette)
     }
 }

@@ -709,6 +709,9 @@ extension OCRAISplitViewModel {
             webSearchBackend: webSearchBackend,
             searxngBaseURL: settings.searxngBaseURL,
             includeCitations: settings.includeSearchCitations,
+            webSearchEngines: settings.webSearchEngines,
+            verticalSearchEngines: settings.verticalSearchEngines,
+            enableChineseVerticalSearchRouting: settings.enableChineseVerticalSearchRouting,
             enabledMCPServers: Array(mcpEnabledServers),
             confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool,
             sessionSystemPrompt: sessionPersona.resolvedSystemInstruction(customPrompt: customSessionSystemPrompt)
