@@ -299,8 +299,8 @@ enum BrandIcons {
                 outerFlameStops: [srgb(0x67E8F9), srgb(0x0EA5E9), srgb(0x0369A1)],
                 innerFlameStops: [srgb(0xBAE6FD), srgb(0x38BDF8)],
                 frameStroke: srgb(0xE0F2FE),
-                rimColor: srgb(0xFFFFFF, alpha: 0.62),
-                rimWidth: 1.75
+                rimColor: srgb(0xFFFFFF, alpha: 0.0),
+                rimWidth: 0
             )
         case .mistFrosted:
             return ThemeIconSpec(
