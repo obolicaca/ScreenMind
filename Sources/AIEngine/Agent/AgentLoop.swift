@@ -391,7 +391,7 @@ public struct AgentLoop: Sendable {
 
         if let ocrText = context.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines),
            !ocrText.isEmpty {
-            sections.append("【当前屏幕识别文本（OCR）】\n\(ocrText)")
+            sections.append("【当前屏幕识别文本（OCR，仅在用户提问与当前画面相关时参考，无关通用问题无需强行关联）】\n\(ocrText)")
         }
 
         let validSnippets = context.clipboardSnippets

@@ -700,54 +700,14 @@ struct RightAIChatPaneView: View {
     }
 
     private var hasAnyContextChip: Bool {
-        viewModel.capturedAsset != nil
-            || !viewModel.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !viewModel.droppedTextFiles.isEmpty
+        !viewModel.droppedTextFiles.isEmpty
     }
 
     @ViewBuilder
     private var contextChipsStrip: some View {
-        if hasAnyContextChip {
+        if !viewModel.droppedTextFiles.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
-                    if let asset = viewModel.capturedAsset {
-                        if viewModel.includeScreenshotInContext {
-                            contextChip(
-                                icon: "photo",
-                                title: t("原始截图", "Screenshot"),
-                                isMuted: false,
-                                onTap: { viewModel.onRequestPreviewOriginalImage?(asset) },
-                                onRemove: { viewModel.includeScreenshotInContext = false }
-                            )
-                        } else {
-                            restoreContextChip(
-                                icon: "photo",
-                                title: t("+ 截图", "+ Screenshot")
-                            ) {
-                                viewModel.includeScreenshotInContext = true
-                            }
-                        }
-                    }
-
-                    if !viewModel.ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        if viewModel.includeOCRTextInContext {
-                            contextChip(
-                                icon: "doc.text.viewfinder",
-                                title: t("左侧 OCR（\(viewModel.ocrCharacterCount) 字）", "OCR (\(viewModel.ocrCharacterCount))"),
-                                isMuted: false,
-                                onTap: nil,
-                                onRemove: { viewModel.includeOCRTextInContext = false }
-                            )
-                        } else {
-                            restoreContextChip(
-                                icon: "doc.text.viewfinder",
-                                title: t("+ OCR 文本", "+ OCR")
-                            ) {
-                                viewModel.includeOCRTextInContext = true
-                            }
-                        }
-                    }
-
                     ForEach(viewModel.droppedTextFiles) { file in
                         contextChip(
                             icon: "doc.text",
