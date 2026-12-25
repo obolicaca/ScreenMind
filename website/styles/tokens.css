@@ -1,0 +1,350 @@
+/* ==========================================================================
+   ScreenMind Official Website — Exact 6-Theme Token Matrix
+   Synced 1:1 from Sources/ScreenMindCore/ScreenMindCore.swift
+   & Sources/ScreenMindApp/BrandIcons.swift
+   ========================================================================== */
+
+:root {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 26px;
+  --radius-pill: 999px;
+
+  --container-max: 1180px;
+  --nav-height: 64px;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --transition-theme: 260ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Default: Mist Frosted (airily luminous, instant Apple native feel) */
+  --bg-page: #ebf0f2;
+  --bg-ambient-1: rgba(10, 132, 255, 0.16);
+  --bg-ambient-2: rgba(125, 211, 252, 0.22);
+  --bg-ambient-3: rgba(167, 243, 208, 0.14);
+
+  --surface-nav: rgba(245, 249, 252, 0.78);
+  --surface-window: rgba(242, 246, 248, 0.76);
+  --surface-pane-alt: rgba(246, 249, 248, 0.62);
+  --surface-card: rgba(255, 255, 255, 0.72);
+  --surface-card-hover: rgba(255, 255, 255, 0.90);
+  --surface-card-solid: #ffffff;
+  --surface-control: rgba(15, 23, 42, 0.06);
+  --surface-control-active: rgba(255, 255, 255, 0.94);
+  --surface-code: rgba(238, 244, 250, 0.85);
+  --surface-bubble-user: rgba(10, 132, 255, 0.14);
+  --surface-bubble-ai: rgba(245, 250, 255, 0.78);
+
+  --text-primary: #141a1f;
+  --text-secondary: #4d5964;
+  --text-tertiary: #6b7885;
+  --text-on-accent: #ffffff;
+  --text-bubble-user: #141a1f;
+
+  --accent: #0a84ff;
+  --accent-ink: #0066cc;
+  --accent-soft: rgba(10, 132, 255, 0.13);
+  --accent-border: rgba(10, 132, 255, 0.32);
+
+  --status-success: #15733a;
+  --status-success-soft: rgba(21, 115, 58, 0.12);
+  --status-warning: #a14607;
+  --status-danger: #dc2626;
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-card: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --border-luminous: rgba(255, 255, 255, 0.80);
+
+  --glass-blur: blur(22px) saturate(155%);
+  --shadow-window: 0 32px 72px -18px rgba(15, 23, 42, 0.18), 0 8px 24px -8px rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 10px 28px -10px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-card-hover: 0 18px 42px -14px rgba(15, 23, 42, 0.14);
+  --rim-inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+/* 1. Apple Monochrome (Classic Solid) */
+[data-theme="apple_monochrome"] {
+  --bg-page: #f5f5f7;
+  --bg-ambient-1: rgba(29, 29, 31, 0.035);
+  --bg-ambient-2: rgba(110, 110, 115, 0.03);
+  --bg-ambient-3: rgba(0, 0, 0, 0.02);
+
+  --surface-nav: rgba(255, 255, 255, 0.88);
+  --surface-window: #ffffff;
+  --surface-pane-alt: #fbfbfd;
+  --surface-card: #ffffff;
+  --surface-card-hover: #f7f7f9;
+  --surface-card-solid: #ffffff;
+  --surface-control: #f2f2f5;
+  --surface-control-active: #ffffff;
+  --surface-code: #f5f5f7;
+  --surface-bubble-user: #f2f2f5;
+  --surface-bubble-ai: #fbfbfd;
+
+  --text-primary: #1d1d1f;
+  --text-secondary: #5c5c62;
+  --text-tertiary: #7c7c82;
+  --text-on-accent: #ffffff;
+  --text-bubble-user: #1d1d1f;
+
+  --accent: #1d1d1f;
+  --accent-ink: #1d1d1f;
+  --accent-soft: #ebebef;
+  --accent-border: rgba(29, 29, 31, 0.22);
+
+  --status-success: #15733a;
+  --status-success-soft: rgba(21, 115, 58, 0.10);
+  --status-warning: #a14607;
+  --status-danger: #dc2626;
+
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-card: rgba(0, 0, 0, 0.09);
+  --border-strong: rgba(0, 0, 0, 0.16);
+  --border-luminous: rgba(0, 0, 0, 0.08);
+
+  --glass-blur: blur(12px);
+  --shadow-window: 0 30px 70px -18px rgba(0, 0, 0, 0.14), 0 4px 16px -4px rgba(0, 0, 0, 0.06);
+  --shadow-card: 0 8px 24px -10px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-card-hover: 0 16px 38px -12px rgba(0, 0, 0, 0.12);
+  --rim-inset: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+/* 2. Citrus Frost (Warm Solid) */
+[data-theme="citrus_frost"] {
+  --bg-page: #f5f5f3;
+  --bg-ambient-1: rgba(234, 88, 12, 0.09);
+  --bg-ambient-2: rgba(251, 146, 60, 0.10);
+  --bg-ambient-3: rgba(254, 215, 170, 0.14);
+
+  --surface-nav: rgba(255, 253, 251, 0.88);
+  --surface-window: #ffffff;
+  --surface-pane-alt: #faf8f6;
+  --surface-card: #ffffff;
+  --surface-card-hover: #fff7f2;
+  --surface-card-solid: #ffffff;
+  --surface-control: #f4efea;
+  --surface-control-active: #ffffff;
+  --surface-code: #f6f3ef;
+  --surface-bubble-user: #fdece2;
+  --surface-bubble-ai: #faf8f6;
+
+  --text-primary: #1c1917;
+  --text-secondary: #625b53;
+  --text-tertiary: #847b72;
+  --text-on-accent: #ffffff;
+  --text-bubble-user: #1c1917;
+
+  --accent: #ea580c;
+  --accent-ink: #c2410c;
+  --accent-soft: #fdece2;
+  --accent-border: rgba(234, 88, 12, 0.30);
+
+  --status-success: #15733a;
+  --status-success-soft: rgba(21, 115, 58, 0.11);
+  --status-warning: #a14607;
+  --status-danger: #dc2626;
+
+  --border-subtle: rgba(28, 25, 23, 0.08);
+  --border-card: rgba(28, 25, 23, 0.09);
+  --border-strong: rgba(28, 25, 23, 0.15);
+  --border-luminous: rgba(255, 255, 255, 0.85);
+
+  --glass-blur: blur(14px);
+  --shadow-window: 0 32px 72px -18px rgba(124, 45, 18, 0.14), 0 6px 18px -6px rgba(28, 25, 23, 0.06);
+  --shadow-card: 0 8px 24px -10px rgba(28, 25, 23, 0.07), 0 1px 2px rgba(28, 25, 23, 0.04);
+  --shadow-card-hover: 0 18px 40px -14px rgba(194, 65, 12, 0.14);
+  --rim-inset: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+/* 3. Liquid Crystal (Smoked Refractive Glass) */
+[data-theme="liquid_crystal"] {
+  --bg-page: #1e2725;
+  --bg-ambient-1: rgba(56, 189, 248, 0.22);
+  --bg-ambient-2: rgba(107, 141, 135, 0.32);
+  --bg-ambient-3: rgba(14, 165, 233, 0.16);
+
+  --surface-nav: rgba(34, 45, 42, 0.72);
+  --surface-window: rgba(46, 56, 53, 0.62);
+  --surface-pane-alt: rgba(30, 39, 37, 0.48);
+  --surface-card: rgba(255, 255, 255, 0.09);
+  --surface-card-hover: rgba(255, 255, 255, 0.15);
+  --surface-card-solid: #26312e;
+  --surface-control: rgba(20, 29, 27, 0.42);
+  --surface-control-active: rgba(255, 255, 255, 0.22);
+  --surface-code: rgba(16, 24, 22, 0.52);
+  --surface-bubble-user: rgba(56, 189, 248, 0.26);
+  --surface-bubble-ai: rgba(26, 35, 33, 0.48);
+
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.86);
+  --text-tertiary: rgba(255, 255, 255, 0.70);
+  --text-on-accent: #081824;
+  --text-bubble-user: #ffffff;
+
+  --accent: #38bdf8;
+  --accent-ink: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.22);
+  --accent-border: rgba(56, 189, 248, 0.45);
+
+  --status-success: #86efac;
+  --status-success-soft: rgba(134, 239, 172, 0.16);
+  --status-warning: #fde047;
+  --status-danger: #fca5a5;
+
+  --border-subtle: rgba(255, 255, 255, 0.18);
+  --border-card: rgba(255, 255, 255, 0.30);
+  --border-strong: rgba(255, 255, 255, 0.48);
+  --border-luminous: rgba(255, 255, 255, 0.62);
+
+  --glass-blur: blur(26px) saturate(165%);
+  --shadow-window: 0 36px 84px -16px rgba(0, 0, 0, 0.48), 0 8px 24px rgba(0, 0, 0, 0.24);
+  --shadow-card: 0 12px 32px -12px rgba(0, 0, 0, 0.34);
+  --shadow-card-hover: 0 20px 48px -12px rgba(0, 0, 0, 0.44);
+  --rim-inset: inset 0 1px 0 rgba(255, 255, 255, 0.42), inset 0 -1px 0 rgba(255, 255, 255, 0.10);
+}
+
+/* 4. Mist Frosted (Porcelain Light Glass) */
+[data-theme="mist_frosted"] {
+  --bg-page: #ebf0f2;
+  --bg-ambient-1: rgba(10, 132, 255, 0.16);
+  --bg-ambient-2: rgba(125, 211, 252, 0.24);
+  --bg-ambient-3: rgba(186, 230, 253, 0.20);
+
+  --surface-nav: rgba(244, 248, 251, 0.76);
+  --surface-window: rgba(242, 246, 248, 0.72);
+  --surface-pane-alt: rgba(246, 249, 248, 0.58);
+  --surface-card: rgba(255, 255, 255, 0.68);
+  --surface-card-hover: rgba(255, 255, 255, 0.88);
+  --surface-card-solid: #f7fafc;
+  --surface-control: rgba(15, 23, 42, 0.065);
+  --surface-control-active: rgba(255, 255, 255, 0.94);
+  --surface-code: rgba(238, 244, 250, 0.82);
+  --surface-bubble-user: rgba(10, 132, 255, 0.14);
+  --surface-bubble-ai: rgba(245, 250, 255, 0.76);
+
+  --text-primary: #141a1f;
+  --text-secondary: #4d5964;
+  --text-tertiary: #6b7885;
+  --text-on-accent: #ffffff;
+  --text-bubble-user: #141a1f;
+
+  --accent: #0a84ff;
+  --accent-ink: #0066cc;
+  --accent-soft: rgba(10, 132, 255, 0.14);
+  --accent-border: rgba(10, 132, 255, 0.34);
+
+  --status-success: #15733a;
+  --status-success-soft: rgba(21, 115, 58, 0.12);
+  --status-warning: #a14607;
+  --status-danger: #dc2626;
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-card: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --border-luminous: rgba(255, 255, 255, 0.82);
+
+  --glass-blur: blur(22px) saturate(160%);
+  --shadow-window: 0 32px 72px -18px rgba(15, 23, 42, 0.17), 0 8px 24px -8px rgba(15, 23, 42, 0.08);
+  --shadow-card: 0 10px 28px -10px rgba(15, 23, 42, 0.08);
+  --shadow-card-hover: 0 18px 42px -14px rgba(10, 132, 255, 0.14);
+  --rim-inset: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+/* 5. Obsidian Smoked (Deep Dark Glass) */
+[data-theme="obsidian_smoked"] {
+  --bg-page: #0f131b;
+  --bg-ambient-1: rgba(56, 189, 248, 0.15);
+  --bg-ambient-2: rgba(59, 130, 246, 0.12);
+  --bg-ambient-3: rgba(14, 165, 233, 0.09);
+
+  --surface-nav: rgba(18, 24, 34, 0.78);
+  --surface-window: rgba(20, 25, 34, 0.78);
+  --surface-pane-alt: rgba(15, 19, 27, 0.64);
+  --surface-card: rgba(255, 255, 255, 0.075);
+  --surface-card-hover: rgba(255, 255, 255, 0.13);
+  --surface-card-solid: #161d29;
+  --surface-control: rgba(255, 255, 255, 0.09);
+  --surface-control-active: rgba(255, 255, 255, 0.18);
+  --surface-code: rgba(11, 15, 23, 0.62);
+  --surface-bubble-user: rgba(56, 189, 248, 0.20);
+  --surface-bubble-ai: rgba(255, 255, 255, 0.085);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #a3b1c2;
+  --text-tertiary: #7b899b;
+  --text-on-accent: #08131e;
+  --text-bubble-user: #f1f5f9;
+
+  --accent: #38bdf8;
+  --accent-ink: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.18);
+  --accent-border: rgba(56, 189, 248, 0.36);
+
+  --status-success: #4ade80;
+  --status-success-soft: rgba(74, 222, 128, 0.14);
+  --status-warning: #fbbf24;
+  --status-danger: #f87171;
+
+  --border-subtle: rgba(255, 255, 255, 0.11);
+  --border-card: rgba(255, 255, 255, 0.15);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --border-luminous: rgba(255, 255, 255, 0.24);
+
+  --glass-blur: blur(24px) saturate(150%);
+  --shadow-window: 0 38px 90px -16px rgba(0, 0, 0, 0.64), 0 8px 28px rgba(0, 0, 0, 0.32);
+  --shadow-card: 0 12px 32px -12px rgba(0, 0, 0, 0.42);
+  --shadow-card-hover: 0 20px 50px -14px rgba(0, 0, 0, 0.56);
+  --rim-inset: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* 6. Sakura Mist (Luminous Sakura-Pink Frosted Glass) */
+[data-theme="sakura_mist"] {
+  --bg-page: #fdebf2;
+  --bg-ambient-1: rgba(242, 139, 176, 0.26);
+  --bg-ambient-2: rgba(255, 214, 232, 0.42);
+  --bg-ambient-3: rgba(232, 114, 158, 0.16);
+
+  --surface-nav: rgba(255, 240, 246, 0.78);
+  --surface-window: rgba(255, 234, 243, 0.68);
+  --surface-pane-alt: rgba(255, 242, 248, 0.54);
+  --surface-card: rgba(255, 255, 255, 0.56);
+  --surface-card-hover: rgba(255, 255, 255, 0.80);
+  --surface-card-solid: #fff7fa;
+  --surface-control: rgba(232, 114, 158, 0.11);
+  --surface-control-active: rgba(255, 255, 255, 0.90);
+  --surface-code: rgba(255, 242, 247, 0.80);
+  --surface-bubble-user: rgba(242, 139, 176, 0.24);
+  --surface-bubble-ai: rgba(255, 245, 249, 0.66);
+
+  --text-primary: #2b1821;
+  --text-secondary: #684857;
+  --text-tertiary: #8c6678;
+  --text-on-accent: #ffffff;
+  --text-bubble-user: #2b1821;
+
+  --accent: #e86b9a;
+  --accent-ink: #b92a62;
+  --accent-soft: rgba(242, 139, 176, 0.22);
+  --accent-border: rgba(219, 112, 152, 0.36);
+
+  --status-success: #15733a;
+  --status-success-soft: rgba(21, 115, 58, 0.12);
+  --status-warning: #a14607;
+  --status-danger: #dc2626;
+
+  --border-subtle: rgba(219, 112, 152, 0.16);
+  --border-card: rgba(219, 112, 152, 0.20);
+  --border-strong: rgba(219, 112, 152, 0.30);
+  --border-luminous: rgba(255, 255, 255, 0.90);
+
+  --glass-blur: blur(22px) saturate(160%);
+  --shadow-window: 0 32px 72px -18px rgba(157, 23, 77, 0.16), 0 8px 24px -8px rgba(43, 24, 33, 0.08);
+  --shadow-card: 0 10px 28px -10px rgba(157, 23, 77, 0.09);
+  --shadow-card-hover: 0 18px 42px -14px rgba(219, 112, 152, 0.20);
+  --rim-inset: inset 0 1px 0 rgba(255, 255, 255, 0.90);
+}

@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hans" data-theme="mist_frosted">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScreenMind — 所见即所捕获，所捕获即所问答</title>
+  <meta
+    name="description"
+    content="ScreenMind 是专为 macOS 14+ 打造的原生菜单栏效率套件：纯 Swift 6 + SwiftUI + AppKit，集成截图标注与滚动长截图、离线 Vision OCR、多模态 AI Agent 与 MCP、超级剪贴板记忆、以及硬件加速录屏剪辑。"
+  />
+  <link id="dynamic-favicon" rel="icon" type="image/svg+xml" href="" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/main.css" />
+</head>
+<body>
+  <div class="ambient-canvas" aria-hidden="true">
+    <div class="ambient-orb ambient-orb-1"></div>
+    <div class="ambient-orb ambient-orb-2"></div>
+    <div class="ambient-orb ambient-orb-3"></div>
+  </div>
+
+  <!-- 1. Sticky Top Navigation -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <div class="nav-left">
+        <div class="brand-lockup">
+          <button
+            type="button"
+            id="nav-logo-toggle"
+            class="brand-logo-btn"
+            aria-label="切换 ScreenMind Logo 样式"
+            title="点击切换灵流 S 焰 / 取景灵焰"
+          ></button>
+          <a href="#top" class="brand-name">ScreenMind</a>
+        </div>
+        <nav class="nav-links" aria-label="主导航">
+          <a href="#top" class="nav-link" data-i18n="nav.home">首页</a>
+          <a href="#features" class="nav-link" data-i18n="nav.features">核心功能</a>
+          <a href="#themes" class="nav-link" data-i18n="nav.themes">主题体验</a>
+          <a href="#guide" class="nav-link" data-i18n="nav.guide">使用指南</a>
+          <a href="#changelog" class="nav-link" data-i18n="nav.changelog">更新日志</a>
+          <a href="#download" class="nav-link" data-i18n="nav.github">GitHub</a>
+        </nav>
+      </div>
+
+      <div class="nav-right">
+        <div class="nav-theme-pills" id="nav-theme-pills" role="group" aria-label="内置主题切换"></div>
+
+        <button type="button" id="lang-toggle-btn" class="nav-pill-btn" aria-label="切换界面语言">
+          <span id="lang-toggle-label">EN</span>
+        </button>
+
+        <a href="#download" class="nav-cta-btn" data-i18n="nav.download">下载 macOS 版</a>
+
+        <button type="button" id="mobile-menu-btn" class="mobile-menu-btn" aria-label="展开导航菜单">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="mobile-drawer" id="mobile-drawer">
+    <a href="#top" class="nav-link" data-i18n="nav.home">首页</a>
+    <a href="#features" class="nav-link" data-i18n="nav.features">核心功能</a>
+    <a href="#themes" class="nav-link" data-i18n="nav.themes">主题体验</a>
+    <a href="#guide" class="nav-link" data-i18n="nav.guide">使用指南</a>
+    <a href="#changelog" class="nav-link" data-i18n="nav.changelog">更新日志</a>
+    <a href="#download" class="nav-link" data-i18n="nav.download">下载 macOS 版</a>
+  </div>
+
+  <main id="top">
+    <!-- 2. Hero Section -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="hero-eyebrow">
+            <span class="eyebrow-dot"></span>
+            <span data-i18n="hero.eyebrow">macOS 14+ Apple Silicon · 纯 Swift 6 原生</span>
+          </div>
+
+          <h1 class="hero-title">
+            <span data-i18n="hero.titleLine1">所见即所捕获</span>
+            <span class="hero-title-accent" data-i18n="hero.titleLine2">所捕获即所问答</span>
+          </h1>
+
+          <p class="hero-subtitle" data-i18n="hero.subtitle">
+            常驻 macOS 菜单栏的原生效率套件。以纯 Swift 6 + SwiftUI + AppKit 打造，零 Electron 臃肿；整合截图滚动标注、离线 Vision OCR、免 Key 联网 AI Agent 与 MCP、SQLite 超级剪贴板及多段录屏剪辑。
+          </p>
+
+          <div class="hero-actions">
+            <a href="#download" class="btn-primary">
+              <span data-i18n="hero.ctaPrimary">下载 macOS 版</span>
+              <span aria-hidden="true">→</span>
+            </a>
+            <a href="#guide" class="btn-secondary" data-i18n="hero.ctaSecondary">快速上手</a>
+          </div>
+
+          <div class="hero-trust-strip">
+            <span class="hero-trust-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 1.8 13.2 4v4.1c0 3-2.2 5.3-5.2 6.2-3-.9-5.2-3.2-5.2-6.2V4L8 1.8Z"/></svg>
+              <span data-i18n="hero.trust1">API Key 仅存 macOS Keychain</span>
+            </span>
+            <span class="hero-trust-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.2 7.2 9.9 10.7 6.3"/></svg>
+              <span data-i18n="hero.trust2">无需注册账号 · 本地优先</span>
+            </span>
+            <span class="hero-trust-item">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9.5 1.8 3.8 9h4.1l-.9 5.2L12.7 7H8.6l.9-5.2Z"/></svg>
+              <span data-i18n="hero.trust3">零 Electron · 原生丝滑</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="hero-stage">
+          <div class="hero-stage-tabs" id="hero-stage-tabs" role="tablist" aria-label="交互工作台预览切换"></div>
+          <div class="hero-tilt-shell" id="hero-preview-shell" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Six-Theme & Glass Refraction Laboratory -->
+    <section class="section" id="themes">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker" data-i18n="themes.kicker">6 套内置主题 × 2 套矢量 Logo</div>
+          <h2 class="section-title" data-i18n="themes.title">从极简画廊到液态玻璃折射，随壁纸与心情实时换肤</h2>
+          <p class="section-desc" data-i18n="themes.desc">
+            每一套主题的色值、毛玻璃透明度与折光亮边均直接提取自 ScreenMind 真实客户端。点击任意主题或下方桌面壁纸，立即体验整站与窗口的实时联动。
+          </p>
+        </div>
+
+        <div class="theme-lab-layout">
+          <div>
+            <div class="theme-cards-grid" id="theme-cards-grid"></div>
+            <div class="logo-selector-row" id="logo-selector-row"></div>
+          </div>
+
+          <div class="refraction-lab" id="refraction-lab">
+            <div class="refraction-lab-top">
+              <span class="refraction-lab-caption" id="lab-theme-caption"></span>
+              <div class="wallpaper-pills" id="wallpaper-pills" role="group" aria-label="切换背景壁纸"></div>
+            </div>
+            <div class="refraction-floating-card" id="refraction-floating-card"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Deep Feature Showcases -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker" data-i18n="features.kicker">五大核心工作流闭环</div>
+          <h2 class="section-title" data-i18n="features.title">少装五个工具，把屏幕捕获到 AI 回答压进一次快捷键</h2>
+          <p class="section-desc" data-i18n="features.desc">
+            每一个模块都原生打通：截图可直接 OCR、问 AI 或置顶贴图；剪贴板里的图片后台自动识字可搜索；录屏成片剪辑后自动入库。
+          </p>
+        </div>
+
+        <div class="feature-stories" id="feature-stories"></div>
+
+        <!-- Privacy & Architecture Bento -->
+        <div class="privacy-grid" id="privacy-grid"></div>
+      </div>
+    </section>
+
+    <!-- 5. Quick Start & Filterable Shortcuts -->
+    <section class="section" id="guide">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-kicker" data-i18n="guide.kicker">3 步快速上手</div>
+          <h2 class="section-title" data-i18n="guide.title">开箱即用，几分钟跑通你的全键盘效率流</h2>
+          <p class="section-desc" data-i18n="guide.desc">
+            无需复杂配置，所有常用快捷键均支持在「偏好设置 → 快捷键」自由改键。点击任意快捷键卡片即可复制。
+          </p>
+        </div>
+
+        <div class="steps-grid" id="steps-grid"></div>
+
+        <div class="shortcuts-panel">
+          <div class="shortcuts-toolbar">
+            <div class="shortcut-filters" id="shortcut-filters" role="group" aria-label="快捷键分组筛选"></div>
+            <input
+              type="search"
+              id="shortcut-search"
+              class="shortcut-search"
+              placeholder="搜索功能或快捷键…"
+              aria-label="搜索快捷键"
+            />
+          </div>
+          <div class="shortcuts-grid" id="shortcuts-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Changelog Timeline & FAQ -->
+    <section class="section" id="changelog">
+      <div class="container dual-lower-grid">
+        <div>
+          <div class="section-kicker" data-i18n="changelog.kicker">更新日志</div>
+          <h2 class="section-title" style="text-align:left;font-size:28px;" data-i18n="changelog.title">持续打磨原生细节</h2>
+          <div class="changelog-list" id="changelog-list"></div>
+        </div>
+
+        <div>
+          <div class="section-kicker" data-i18n="faq.kicker">常见问题</div>
+          <h2 class="section-title" style="text-align:left;font-size:28px;" data-i18n="faq.title">使用前你最关心的几个问题</h2>
+          <div class="faq-list" id="faq-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Final Download Banner -->
+    <section class="section" id="download" style="padding-top:32px;">
+      <div class="container">
+        <div class="download-banner">
+          <div>
+            <h2 data-i18n="download.title">把 ScreenMind 放进你的 macOS 菜单栏</h2>
+            <p data-i18n="download.desc">支持 macOS 14.0 (Sonoma) 及以上 · Apple Silicon 原生构建 · v0.1.0</p>
+          </div>
+          <div class="download-banner-actions">
+            <a href="https://github.com" target="_blank" rel="noopener noreferrer" class="btn-primary" id="download-dmg-btn">
+              <span data-i18n="download.primary">前往 GitHub Releases 下载</span>
+              <span aria-hidden="true">↗</span>
+            </a>
+            <button type="button" class="btn-secondary" id="copy-build-cmd-btn" data-i18n="download.secondary">
+              复制源码构建命令
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span id="footer-logo-slot" style="width:24px;height:24px;display:inline-flex;"></span>
+        <span data-i18n="footer.copy">ScreenMind · 纯 Swift 6 原生 macOS 菜单栏效率套件（macOS 14.0+ Apple Silicon）</span>
+      </div>
+      <div class="footer-links">
+        <a href="#features" data-i18n="nav.features">核心功能</a>
+        <a href="#themes" data-i18n="nav.themes">主题体验</a>
+        <a href="#guide" data-i18n="nav.guide">使用指南</a>
+        <a href="#changelog" data-i18n="nav.changelog">更新日志</a>
+        <a href="https://github.com" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="site-toast" id="site-toast" role="status" aria-live="polite"></div>
+
+  <script defer src="./scripts/theme-data.js"></script>
+  <script defer src="./scripts/previews.js"></script>
+  <script defer src="./scripts/app.js"></script>
+</body>
+</html>
