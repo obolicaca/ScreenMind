@@ -143,10 +143,19 @@ struct ChatBubbleView: View {
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.readStatusDangerColor)
                                 .padding(.top, 1)
-                            Text(classified.message)
-                                .font(.system(size: 11.8))
-                                .foregroundStyle(palette.readTextPrimaryColor)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(classified.message)
+                                    .font(.system(size: 11.8))
+                                    .foregroundStyle(palette.readTextPrimaryColor)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if classified.message != err {
+                                    Text(err)
+                                        .font(.system(size: 10.6))
+                                        .foregroundStyle(palette.readTextSecondaryColor)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                         }
                         HStack(spacing: 8) {
                             if classified.canRetry, let onRetryError {

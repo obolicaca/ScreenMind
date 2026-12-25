@@ -6,6 +6,7 @@ public enum AgentEvent: Equatable, Sendable {
     case turnStart(Int)
     case webSearchStart(query: String, backend: WebSearchBackend)
     case webSearchCompleted([SearchCitation])
+    case webSearchFailed(String)
     case reasoningDelta(String)
     case textDelta(String)
     case toolCallRequested(serverName: String, toolCall: AIToolCallRequest, isMutating: Bool)

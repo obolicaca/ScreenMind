@@ -147,4 +147,46 @@ struct AIUXHelpersTests {
         try Data([0x50, 0x4B, 0x03, 0x04]).write(to: binFile)
         #expect(AIDroppedFileLoader.load(url: binFile) == nil)
     }
+
+    @Test("AgentLoop gracefully degrades to LLM response when web search fails due to missing API key")
+    func agentLoopWebSearchGracefulDegradation() async throws {
+        struct MockStreamer: AIModelStreaming {
+            func streamChat(
+                config: AIProviderConfig,
+                messages: [AIMessage],
+                tools: [MCPToolDefinition]
+            ) -> AsyncThrowingStream<ProviderStreamEvent, Error> {
+                AsyncThrowingStream { (continuation: AsyncThrowingStream<ProviderStreamEvent, Error>.Continuation) in
+                    continuation.yield(.textDelta("Direct LLM answer"))
+                    continuation.finish()
+                }
+            }
+        }
+
+        struct FailingSearch: WebSearchProviding {
+            func search(_ request: WebSearchRequest) async throws -> WebSearchResponse {
+                throw ScreenMindError.webSearchFailed("未配置 Tavily AI Search 的 API Key")
+            }
+        }
+
+        let loop = AgentLoop(streamer: MockStreamer(), webSearch: FailingSearch())
+        let config = AIProviderConfig(kind: .openAICompatible, baseURL: "http://127.0.0.1:8000/v1", modelName: "openai/gpt-4o-mini")
+        let context = AgentContextInput(webSearchEnabled: true, webSearchBackend: .tavily)
+
+        var sawWebSearchFailed = false
+        var finalReply = ""
+        for try await event in loop.run(config: config, messages: [AIMessage(role: .user, content: "看看")], context: context) {
+            switch event {
+            case .webSearchFailed:
+                sawWebSearchFailed = true
+            case let .agentEnd(text, _, _):
+                finalReply = text
+            default:
+                break
+            }
+        }
+
+        #expect(sawWebSearchFailed == true)
+        #expect(finalReply == "Direct LLM answer")
+    }
 }

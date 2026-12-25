@@ -239,6 +239,17 @@ public enum AIChatErrorClassifier: Sendable {
     public static func classify(_ rawMessage: String, language: AppLanguage = .zhHans) -> AIActionableError {
         let lower = rawMessage.lowercased()
 
+        if lower.contains("tavily") || lower.contains("brave") || lower.contains("searxng")
+            || rawMessage.contains("搜索与联网") || rawMessage.contains("联网搜索") {
+            return AIActionableError(
+                category: .generic,
+                message: rawMessage,
+                canRetry: true,
+                canSwitchModel: false,
+                canOpenSettings: true
+            )
+        }
+
         if lower.contains("401") || lower.contains("403") || lower.contains("invalid api key")
             || lower.contains("unauthorized") || lower.contains("api key") || rawMessage.contains("密钥") {
             return AIActionableError(

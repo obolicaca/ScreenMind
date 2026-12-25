@@ -524,6 +524,13 @@ final class ActiveWindowAIViewModel: ObservableObject {
                         self.statusHint = L10n.text("正在通过 \(backend.displayName) 检索…", "Searching via \(backend.displayName)…", language: lang)
                     case let .webSearchCompleted(citations):
                         self.mutateAssistant(id: assistantID) { $0.citations = citations }
+                    case let .webSearchFailed(reason):
+                        self.statusHint = L10n.text("联网搜索已跳过，正在由模型直接回答…", "Web search skipped, answering directly…", language: lang)
+                        ToastHUD.shared.show(
+                            L10n.text("联网搜索跳过：\(reason)", "Web search skipped: \(reason)", language: lang),
+                            systemImage: "globe",
+                            palette: self.coordinator.settingsStore.settings.resolvedPalette
+                        )
                     case let .reasoningDelta(delta):
                         accumulatedReasoning += delta
                         self.statusHint = L10n.text("模型深度思考中…", "Reasoning…", language: lang)

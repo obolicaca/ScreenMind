@@ -884,6 +884,13 @@ extension OCRAISplitViewModel {
             activeStatusHint = citations.isEmpty
                 ? L10n.text("正在生成回答…", "Generating response…", language: lang)
                 : L10n.text("已检索 \(citations.count) 条参考来源…", "Found \(citations.count) sources…", language: lang)
+        case let .webSearchFailed(reason):
+            activeStatusHint = L10n.text("联网搜索已跳过，正在由模型直接回答…", "Web search skipped, answering directly…", language: lang)
+            ToastHUD.shared.show(
+                L10n.text("联网搜索跳过：\(reason)", "Web search skipped: \(reason)", language: lang),
+                systemImage: "globe",
+                palette: palette
+            )
         case let .reasoningDelta(delta):
             finalReasoning += delta
             activeStatusHint = L10n.text("模型深度思考中…", "Reasoning…", language: lang)

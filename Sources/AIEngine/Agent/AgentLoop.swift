@@ -87,12 +87,19 @@ public struct AgentLoop: Sendable {
                             maxResults: 5,
                             baseURL: context.webSearchBackend == .searxng ? context.searxngBaseURL : nil
                         )
-                        let response = try await webSearch.search(request)
-                        try Task.checkCancellation()
+                        do {
+                            let response = try await webSearch.search(request)
+                            try Task.checkCancellation()
 
-                        searchResponse = response
-                        citations = response.citations
-                        continuation.yield(.webSearchCompleted(citations))
+                            searchResponse = response
+                            citations = response.citations
+                            continuation.yield(.webSearchCompleted(citations))
+                        } catch is CancellationError {
+                            throw CancellationError()
+                        } catch {
+                            // Gracefully degrade: never block the user's configured LLM if web search is unconfigured or unavailable.
+                            continuation.yield(.webSearchFailed(error.localizedDescription))
+                        }
                     }
 
                     // 2. Transparent context assembly (zero hidden prompt injection when inputs are empty)
