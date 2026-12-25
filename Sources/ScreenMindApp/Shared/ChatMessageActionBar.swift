@@ -8,6 +8,7 @@ struct ChatMessageActionHandlers {
     var onCopyPlainText: (() -> Void)?
     var onCopyMarkdown: (() -> Void)?
     var onRetry: (() -> Void)?
+    var onSwitchModelRetry: (() -> Void)?
     var onQuote: (() -> Void)?
     var onToggleSpeak: (() -> Void)?
     var onPinToClipboard: (() -> Void)?
@@ -245,6 +246,19 @@ struct ChatMessageActionBar: View {
                     onExport()
                 } glyph: {
                     ExportTrayGlyph()
+                }
+            }
+
+            if isAssistant, let onSwitchModel = handlers.onSwitchModelRetry {
+                PopoverMenuHoverRow(
+                    title: t("换模型重答", "Switch Model & Retry"),
+                    isDanger: false,
+                    palette: palette
+                ) {
+                    showMorePopover = false
+                    onSwitchModel()
+                } glyph: {
+                    RetryArcGlyph()
                 }
             }
 

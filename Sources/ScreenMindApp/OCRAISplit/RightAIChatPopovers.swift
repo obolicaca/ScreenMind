@@ -358,6 +358,103 @@ struct RightAIChatPromptManagerPopover: View {
     }
 }
 
+struct RightAIChatPersonaPopover: View {
+    @ObservedObject var viewModel: OCRAISplitViewModel
+    let palette: ThemePalette
+    var language: AppLanguage = .zhHans
+    let onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(L10n.text("会话角色与风格", "Session Persona", language: language))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimaryColor)
+                Spacer()
+                if viewModel.sessionPersona != .defaultAssistant {
+                    Button {
+                        viewModel.sessionPersona = .defaultAssistant
+                        onDismiss()
+                    } label: {
+                        Text(L10n.text("恢复默认", "Reset", language: language))
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(palette.accentInkColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
+
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(AISessionPersona.allCases) { persona in
+                    let isSelected = viewModel.sessionPersona == persona
+                    Button {
+                        viewModel.sessionPersona = persona
+                        if persona != .custom {
+                            onDismiss()
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: persona.icon)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(isSelected ? palette.accentInkColor : palette.textSecondaryColor)
+                                .frame(width: 16)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(persona.localizedTitle(for: language))
+                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(palette.textPrimaryColor)
+                                Text(persona.localizedSubtitle(for: language))
+                                    .font(.system(size: 10.2))
+                                    .foregroundStyle(palette.textSecondaryColor)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(palette.accentInkColor)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: CompactPopoverTokens.itemCornerRadius, style: .continuous)
+                                .fill(isSelected ? palette.accentSoftColor : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if viewModel.sessionPersona == .custom {
+                Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
+                TextField(
+                    L10n.text("输入当前会话的系统指令…", "Enter custom system prompt for this session…", language: language),
+                    text: $viewModel.customSessionSystemPrompt,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.8))
+                .foregroundStyle(palette.textPrimaryColor)
+                .lineLimit(2...4)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(palette.controlFillColor)
+                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .stroke(palette.cardBorderColor, lineWidth: 1)
+                )
+            }
+        }
+        .padding(12)
+        .frame(width: 286)
+        .themedPopoverChrome(palette: palette)
+    }
+}
+
 struct RightAIChatHistoryPopover: View {
     @ObservedObject var viewModel: OCRAISplitViewModel
     let palette: ThemePalette
@@ -365,33 +462,101 @@ struct RightAIChatHistoryPopover: View {
     let onDismiss: () -> Void
 
     @State private var hoveredID: UUID?
+    @State private var searchQuery = ""
+
+    private var filteredConversations: [AIConversationRecord] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let base = q.isEmpty
+            ? viewModel.conversations
+            : viewModel.conversations.filter {
+                $0.title.lowercased().contains(q) || $0.modelName.lowercased().contains(q)
+            }
+        return base.sorted { lhs, rhs in
+            let lPin = viewModel.pinnedConversationIDs.contains(lhs.id)
+            let rPin = viewModel.pinnedConversationIDs.contains(rhs.id)
+            if lPin != rPin { return lPin }
+            return lhs.updatedAt > rhs.updatedAt
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.text("历史对话记录", "Conversation History", language: language))
-                .font(.system(size: 12.5, weight: .semibold))
+            HStack {
+                Text(L10n.text("历史对话记录", "Conversation History", language: language))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimaryColor)
+                Spacer()
+                Text("\(filteredConversations.count)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(palette.textSecondaryColor)
+            }
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSecondaryColor)
+                TextField(
+                    L10n.text("搜索历史标题或模型…", "Search title or model…", language: language),
+                    text: $searchQuery
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.8))
                 .foregroundStyle(palette.textPrimaryColor)
+                if !searchQuery.isEmpty {
+                    Button {
+                        searchQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.textSecondaryColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(palette.controlFillColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    .stroke(palette.cardBorderColor, lineWidth: 1)
+            )
+
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
-            if viewModel.conversations.isEmpty {
-                Text(L10n.text("暂无本地保存的历史对话。", "No saved conversations yet.", language: language))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(palette.textSecondaryColor)
+            if filteredConversations.isEmpty {
+                Text(
+                    searchQuery.isEmpty
+                        ? L10n.text("暂无本地保存的历史对话。", "No saved conversations yet.", language: language)
+                        : L10n.text("未找到匹配的历史对话。", "No matching conversations.", language: language)
+                )
+                .font(.system(size: 11.5))
+                .foregroundStyle(palette.textSecondaryColor)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 12)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(viewModel.conversations) { conv in
+                        ForEach(filteredConversations) { conv in
                             let isCurrent = conv.id == viewModel.currentConversationID
-                            HStack(spacing: 6) {
+                            let isPinned = viewModel.pinnedConversationIDs.contains(conv.id)
+                            HStack(spacing: 5) {
                                 Button {
                                     onDismiss()
                                     viewModel.loadSavedConversation(conv)
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(conv.title)
-                                            .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
-                                            .foregroundStyle(palette.textPrimaryColor)
-                                            .lineLimit(1)
+                                        HStack(spacing: 4) {
+                                            if isPinned {
+                                                Image(systemName: "pin.fill")
+                                                    .font(.system(size: 9))
+                                                    .foregroundStyle(palette.accentInkColor)
+                                            }
+                                            Text(conv.title)
+                                                .font(.system(size: 12, weight: isCurrent ? .semibold : .regular))
+                                                .foregroundStyle(palette.textPrimaryColor)
+                                                .lineLimit(1)
+                                        }
                                         Text(conv.modelName)
                                             .font(.system(size: 10.2, design: .monospaced))
                                             .foregroundStyle(palette.textSecondaryColor)
@@ -402,15 +567,41 @@ struct RightAIChatHistoryPopover: View {
                                 .buttonStyle(.plain)
 
                                 Button {
-                                    viewModel.deleteSavedConversation(conv)
+                                    viewModel.togglePinConversation(conv)
                                 } label: {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(palette.textSecondaryColor)
-                                        .frame(width: 22, height: 22)
+                                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(isPinned ? palette.accentInkColor : palette.textSecondaryColor)
+                                        .frame(width: 20, height: 20)
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .darkTooltip(L10n.text(isPinned ? "取消置顶" : "置顶对话", isPinned ? "Unpin" : "Pin", language: language), edge: .bottom)
+
+                                Button {
+                                    onDismiss()
+                                    viewModel.exportConversationMarkdown(conv)
+                                } label: {
+                                    Image(systemName: "arrow.down.doc")
+                                        .font(.system(size: 10.2))
+                                        .foregroundStyle(palette.textSecondaryColor)
+                                        .frame(width: 20, height: 20)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .darkTooltip(L10n.text("导出为 Markdown", "Export Markdown", language: language), edge: .bottom)
+
+                                Button {
+                                    viewModel.deleteSavedConversation(conv)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10.2))
+                                        .foregroundStyle(palette.textSecondaryColor)
+                                        .frame(width: 20, height: 20)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .darkTooltip(L10n.text("删除对话", "Delete", language: language), edge: .bottom)
                             }
                             .padding(.horizontal, 7)
                             .padding(.vertical, 5)
@@ -430,11 +621,11 @@ struct RightAIChatHistoryPopover: View {
                         }
                     }
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 240)
             }
         }
         .padding(12)
-        .frame(width: 274)
+        .frame(width: 304)
         .themedPopoverChrome(palette: palette)
         .themedWindowSlimScrollbars(palette: palette)
     }

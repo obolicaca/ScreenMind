@@ -83,6 +83,8 @@ struct ChatDisplayMessage: Identifiable, Equatable {
     let role: AIMessageRole
     var content: String
     var reasoningContent: String
+    var reasoningStartedAt: Date?
+    var reasoningDurationSeconds: TimeInterval?
     var citations: [SearchCitation]
     var toolCalls: [ChatDisplayToolCall]
     var isStreaming: Bool
@@ -159,6 +161,20 @@ struct ClipboardReferenceSnippet: Identifiable, Equatable {
 
     var isImage: Bool {
         contentType == "image"
+    }
+}
+
+struct AIDroppedFileAttachment: Identifiable, Equatable {
+    let id: UUID
+    let fileName: String
+    let content: String
+    let wasTruncated: Bool
+
+    init(id: UUID = UUID(), fileName: String, content: String, wasTruncated: Bool = false) {
+        self.id = id
+        self.fileName = fileName
+        self.content = content
+        self.wasTruncated = wasTruncated
     }
 }
 
@@ -250,6 +266,18 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
     @Published var activeStatusHint: String?
     @Published var pendingApproval: PendingMCPApproval?
 
+    // MARK: - AI UX Upgrade State (Context Chips, Persona, Smart Scroll, Pins)
+    @Published var includeScreenshotInContext: Bool = true
+    @Published var includeOCRTextInContext: Bool = true
+    @Published var droppedTextFiles: [AIDroppedFileAttachment] = []
+    @Published var sessionPersona: AISessionPersona = .defaultAssistant
+    @Published var customSessionSystemPrompt: String = ""
+    @Published var sessionApprovedMCPTools: Set<String> = []
+    @Published var smartAutoScroll = AIChatSmartAutoScrollState()
+    @Published var pinnedConversationIDs: Set<UUID> = []
+
+    static let pinnedConversationsDefaultsKey = "screenmind.ai.pinnedConversations"
+
     var queuedReferencesByTaskID: [UUID: [ComposerInlineReference]] = [:]
     var chatTurnGeneration: UInt64 = 0
     var localOCRGeneration: UInt64 = 0
@@ -287,6 +315,9 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.coordinator = coordinator
         super.init()
         self.speechSynthesizer.delegate = self
+        if let savedIDs = UserDefaults.standard.stringArray(forKey: Self.pinnedConversationsDefaultsKey) {
+            self.pinnedConversationIDs = Set(savedIDs.compactMap(UUID.init(uuidString:)))
+        }
         syncDefaultsFromSettings()
         observeSettingsSync()
         Task {
@@ -482,6 +513,10 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.activeStatusHint = nil
         self.inlineComposerReferences.removeAll()
         self.pendingInlineInsertion = nil
+        self.includeScreenshotInContext = true
+        self.includeOCRTextInContext = true
+        self.droppedTextFiles.removeAll()
+        self.smartAutoScroll.jumpToBottom()
 
         if let ocrResult {
             applyOCRResult(ocrResult)
@@ -533,6 +568,10 @@ final class OCRAISplitViewModel: NSObject, ObservableObject, AVSpeechSynthesizer
         self.activeStatusHint = nil
         self.inlineComposerReferences.removeAll()
         self.pendingInlineInsertion = nil
+        self.includeScreenshotInContext = true
+        self.includeOCRTextInContext = true
+        self.droppedTextFiles.removeAll()
+        self.smartAutoScroll.jumpToBottom()
         self.ocrEngineLabel = sourceLabel
         self.ocrDurationMs = 0
         self.detectedLanguageTags = []

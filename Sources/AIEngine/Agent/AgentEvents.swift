@@ -32,6 +32,7 @@ public struct AgentContextInput: Equatable, Sendable {
     public var enabledMCPServers: [String]
     public var confirmBeforeWriteMCPTool: Bool
     public var maxTurns: Int
+    public var sessionSystemPrompt: String?
 
     public init(
         ocrText: String? = nil,
@@ -43,7 +44,8 @@ public struct AgentContextInput: Equatable, Sendable {
         includeCitations: Bool = true,
         enabledMCPServers: [String] = [],
         confirmBeforeWriteMCPTool: Bool = true,
-        maxTurns: Int = 8
+        maxTurns: Int = 8,
+        sessionSystemPrompt: String? = nil
     ) {
         self.ocrText = ocrText
         self.imagePNGData = imagePNGData
@@ -55,5 +57,6 @@ public struct AgentContextInput: Equatable, Sendable {
         self.enabledMCPServers = enabledMCPServers
         self.confirmBeforeWriteMCPTool = confirmBeforeWriteMCPTool
         self.maxTurns = max(1, maxTurns)
+        self.sessionSystemPrompt = sessionSystemPrompt
     }
 }

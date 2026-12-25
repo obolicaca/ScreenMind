@@ -370,10 +370,11 @@ extension OCRAISplitViewModel {
         voiceSession.stopSilentlyWithoutRestoring()
         let rawPrompt = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
         let refs = inlineComposerReferences
-        guard !rawPrompt.isEmpty || !refs.isEmpty else { return }
+        let files = droppedTextFiles
+        guard !rawPrompt.isEmpty || !refs.isEmpty || !files.isEmpty else { return }
 
         let prompt = rawPrompt.isEmpty
-            ? L10n.text("请结合引用的剪贴板内容进行分析说明。", "Please analyze and explain the referenced clipboard content.", language: settings.language)
+            ? L10n.text("请结合引用的内容进行分析说明。", "Please analyze and explain the referenced content.", language: settings.language)
             : rawPrompt
 
         let attachedImageData = refs.first(where: { $0.imagePNGData != nil })?.imagePNGData
@@ -381,9 +382,17 @@ extension OCRAISplitViewModel {
             ? refs.first(where: { $0.contentType == "image" && $0.mediaRelativePath != nil })?.mediaRelativePath
             : nil
 
+        let fileSnippets = files.map { file -> String in
+            let suffix = file.wasTruncated ? "\n[... truncated]" : ""
+            return "[\(L10n.text("拖入文件", "Dropped File", language: settings.language)): \(file.fileName)]\n\(file.content)\(suffix)"
+        }
+        let allSnippets = refs.map(\.fullText) + fileSnippets
+
         composerText = ""
         inlineComposerReferences.removeAll()
+        droppedTextFiles.removeAll()
         pendingInlineInsertion = nil
+        smartAutoScroll.jumpToBottom()
 
         if isStreamingChat {
             enqueueTask(prompt: prompt, references: refs)
@@ -393,17 +402,171 @@ extension OCRAISplitViewModel {
                 let loaded = try? await self.coordinator.clipboardService.loadMediaData(relativePath: attachedMediaPath)
                 self.sendChatTurn(
                     userPrompt: prompt,
-                    clipboardSnippets: refs.map(\.fullText),
+                    clipboardSnippets: allSnippets,
                     attachedImagePNGData: loaded
                 )
             }
         } else {
             sendChatTurn(
                 userPrompt: prompt,
-                clipboardSnippets: refs.map(\.fullText),
+                clipboardSnippets: allSnippets,
                 attachedImagePNGData: attachedImageData
             )
         }
+    }
+
+    // MARK: - Slash Commands, Drag-Drop & Session Helpers
+
+    var slashCommandItems: [AISlashCommandItem] {
+        let lang = settings.language
+        return quickPrompts.map { prompt in
+            let titleZH = prompt.localizedDisplayName(for: .zhHans)
+            let titleEN = prompt.localizedDisplayName(for: .en)
+            let key = titleEN
+                .lowercased()
+                .replacingOccurrences(of: " ", with: "-")
+            return AISlashCommandItem(
+                id: prompt.id.uuidString,
+                slashKey: key,
+                titleZH: titleZH,
+                titleEN: titleEN,
+                icon: prompt.icon,
+                prompt: prompt.localizedPromptBody(for: lang),
+                isCustom: !prompt.isBuiltin
+            )
+        }
+    }
+
+    func applySlashCommand(_ item: AISlashCommandItem, sendImmediately: Bool = false) {
+        if sendImmediately {
+            composerText = ""
+            if isStreamingChat {
+                enqueueTask(prompt: item.prompt, references: [])
+            } else {
+                sendChatTurn(userPrompt: item.prompt)
+            }
+        } else {
+            composerText = item.prompt
+            composerFocusTrigger &+= 1
+        }
+    }
+
+    func handleDroppedFileURLs(_ urls: [URL]) {
+        let lang = settings.language
+        var addedCount = 0
+        for url in urls {
+            guard let payload = AIDroppedFileLoader.load(url: url) else { continue }
+            switch payload {
+            case let .image(fileName, data):
+                if let image = NSImage(data: data),
+                   let tiff = image.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff),
+                   rep.pixelsWide > 0, rep.pixelsHigh > 0,
+                   let pngData = rep.representation(using: .png, properties: [:]) {
+                    attachPastedImage(
+                        pngData: pngData,
+                        pixelSize: CGSize(width: rep.pixelsWide, height: rep.pixelsHigh),
+                        fileName: fileName
+                    )
+                    addedCount += 1
+                }
+            case let .textFile(fileName, content, wasTruncated):
+                if !droppedTextFiles.contains(where: { $0.fileName == fileName }) {
+                    droppedTextFiles.append(
+                        AIDroppedFileAttachment(fileName: fileName, content: content, wasTruncated: wasTruncated)
+                    )
+                    addedCount += 1
+                }
+            }
+        }
+        if addedCount > 0 {
+            composerFocusTrigger &+= 1
+            ToastHUD.shared.show(
+                L10n.text("已挂载 \(addedCount) 个文件", "Attached \(addedCount) file(s)", language: lang),
+                systemImage: "paperclip",
+                palette: palette
+            )
+        } else if !urls.isEmpty {
+            ToastHUD.shared.show(
+                L10n.text("仅支持拖入图片或常见文本/代码文件", "Only images and text/code files are supported", language: lang),
+                systemImage: "exclamationmark.triangle",
+                palette: palette
+            )
+        }
+    }
+
+    func removeDroppedTextFile(_ id: UUID) {
+        droppedTextFiles.removeAll { $0.id == id }
+    }
+
+    func approvePendingToolForSession() {
+        guard let pending = pendingApproval else { return }
+        let key = "\(pending.request.serverName)::\(pending.request.toolName)"
+        sessionApprovedMCPTools.insert(key)
+        pendingApproval = nil
+        pending.resolveOnce(true)
+    }
+
+    func togglePinConversation(_ conversation: AIConversationRecord) {
+        if pinnedConversationIDs.contains(conversation.id) {
+            pinnedConversationIDs.remove(conversation.id)
+        } else {
+            pinnedConversationIDs.insert(conversation.id)
+        }
+        UserDefaults.standard.set(
+            pinnedConversationIDs.map(\.uuidString),
+            forKey: Self.pinnedConversationsDefaultsKey
+        )
+    }
+
+    func exportConversationMarkdown(_ conversation: AIConversationRecord) {
+        let lang = settings.language
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let stored = try await self.coordinator.storage.fetchMessages(conversationID: conversation.id)
+                let items = stored.map { rec in
+                    AIHistoryMessageExportItem(
+                        role: AIMessageRole(rawValue: rec.role) ?? .assistant,
+                        content: rec.content,
+                        createdAt: rec.createdAt
+                    )
+                }
+                let md = AIChatHistoryExporter.exportMarkdown(
+                    title: conversation.title,
+                    messages: items,
+                    language: lang
+                )
+                let panel = NSSavePanel()
+                panel.title = L10n.text("导出完整对话为 Markdown", "Export Conversation as Markdown", language: lang)
+                let safeTitle = conversation.title
+                    .replacingOccurrences(of: "/", with: "-")
+                    .replacingOccurrences(of: ":", with: "-")
+                    .prefix(36)
+                panel.nameFieldStringValue = "ScreenMind-\(safeTitle).md"
+                panel.allowedContentTypes = [.plainText]
+                panel.canCreateDirectories = true
+                if panel.runModal() == .OK, let url = panel.url {
+                    try md.write(to: url, atomically: true, encoding: .utf8)
+                    ToastHUD.shared.show(
+                        L10n.text("已导出 \(url.lastPathComponent)", "Exported \(url.lastPathComponent)", language: lang),
+                        systemImage: "arrow.down.doc.fill",
+                        palette: self.palette
+                    )
+                }
+            } catch {
+                ToastHUD.shared.show(
+                    L10n.text("导出失败：\(error.localizedDescription)", "Export failed: \(error.localizedDescription)", language: lang),
+                    systemImage: "exclamationmark.triangle",
+                    palette: self.palette
+                )
+            }
+        }
+    }
+
+    func retryAssistantMessageWithModel(_ message: ChatDisplayMessage, modelID: String) {
+        selectModel(modelID)
+        retryAssistantMessage(message)
     }
 
     func enqueueTask(prompt: String, references: [ComposerInlineReference]) {
@@ -533,9 +696,13 @@ extension OCRAISplitViewModel {
             )
         }
 
-        let imagePayload: Data? = selectedModelSupportsVision ? (attachedImagePNGData ?? capturedPNGData) : nil
+        let screenshotPayload: Data? = includeScreenshotInContext ? capturedPNGData : nil
+        let imagePayload: Data? = selectedModelSupportsVision ? (attachedImagePNGData ?? screenshotPayload) : nil
+        let effectiveOCRText: String? = (includeOCRTextInContext && !ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            ? ocrText
+            : nil
         let contextInput = AgentContextInput(
-            ocrText: ocrText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : ocrText,
+            ocrText: effectiveOCRText,
             imagePNGData: imagePayload,
             clipboardSnippets: clipboardSnippets,
             webSearchEnabled: webSearchEnabled,
@@ -543,7 +710,8 @@ extension OCRAISplitViewModel {
             searxngBaseURL: settings.searxngBaseURL,
             includeCitations: settings.includeSearchCitations,
             enabledMCPServers: Array(mcpEnabledServers),
-            confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool
+            confirmBeforeWriteMCPTool: settings.confirmBeforeWriteMCPTool,
+            sessionSystemPrompt: sessionPersona.resolvedSystemInstruction(customPrompt: customSessionSystemPrompt)
         )
 
         let shouldStream = settings.enableAIStreaming
@@ -618,6 +786,9 @@ extension OCRAISplitViewModel {
                 let finalUsage = accumulatedUsage
                 self.updateAssistantMessage(id: assistantID) { msg in
                     msg.isStreaming = false
+                    if let startedAt = msg.reasoningStartedAt, msg.reasoningDurationSeconds == nil {
+                        msg.reasoningDurationSeconds = max(0.1, completedAt.timeIntervalSince(startedAt))
+                    }
                     if !shouldStream {
                         msg.content = finalText
                         msg.reasoningContent = finalReasoning
@@ -717,13 +888,23 @@ extension OCRAISplitViewModel {
             finalReasoning += delta
             activeStatusHint = L10n.text("模型深度思考中…", "Reasoning…", language: lang)
             if streamIncrementally {
-                updateAssistantMessage(id: assistantID) { $0.reasoningContent += delta }
+                updateAssistantMessage(id: assistantID) { msg in
+                    if msg.reasoningStartedAt == nil {
+                        msg.reasoningStartedAt = Date()
+                    }
+                    msg.reasoningContent += delta
+                }
             }
         case let .textDelta(delta):
             finalText += delta
             if streamIncrementally {
                 activeStatusHint = nil
-                updateAssistantMessage(id: assistantID) { $0.content += delta }
+                updateAssistantMessage(id: assistantID) { msg in
+                    if let startedAt = msg.reasoningStartedAt, msg.reasoningDurationSeconds == nil {
+                        msg.reasoningDurationSeconds = max(0.1, Date().timeIntervalSince(startedAt))
+                    }
+                    msg.content += delta
+                }
             } else {
                 activeStatusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
             }
@@ -1146,6 +1327,10 @@ extension OCRAISplitViewModel {
 
     private func requestUserToolApproval(_ request: MCPToolApprovalRequest) async -> Bool {
         if Task.isCancelled { return false }
+        let toolKey = "\(request.serverName)::\(request.toolName)"
+        if sessionApprovedMCPTools.contains(toolKey) {
+            return true
+        }
         cancelPendingApproval()
         return await withCheckedContinuation { continuation in
             self.pendingApproval = PendingMCPApproval(request: request) { [weak self] allowed in

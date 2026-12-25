@@ -14,9 +14,13 @@ struct ChatBubbleView: View {
     var isSpeaking: Bool = false
     var actions: ChatMessageActionHandlers?
     var onOpenModelSettings: (() -> Void)?
+    var onRetryError: (() -> Void)?
+    var onSwitchModelError: (() -> Void)?
 
     @State private var showReasoning = false
+    @State private var userToggledReasoning = false
     @State private var expandedToolCallIDs: Set<String> = []
+    @State private var copiedToolCallID: String?
 
     var body: some View {
         if message.role == .user {
@@ -54,7 +58,17 @@ struct ChatBubbleView: View {
             VStack(alignment: .leading, spacing: 4) {
                 VStack(alignment: .leading, spacing: 8) {
                 if !message.reasoningContent.isEmpty {
-                    DisclosureGroup(isExpanded: $showReasoning) {
+                    let isActivelyThinking = message.isStreaming && message.content.isEmpty
+                    let effectiveExpanded = userToggledReasoning ? showReasoning : isActivelyThinking
+                    DisclosureGroup(
+                        isExpanded: Binding(
+                            get: { effectiveExpanded },
+                            set: { next in
+                                userToggledReasoning = true
+                                showReasoning = next
+                            }
+                        )
+                    ) {
                         Text(message.reasoningContent)
                             .font(.system(size: max(11, fontSize - 1.4)))
                             .lineSpacing(3)
@@ -66,8 +80,31 @@ struct ChatBubbleView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "brain")
                                 .font(.system(size: 11))
-                            Text(L10n.text("思考过程（\(message.reasoningContent.count) 字）", "Reasoning (\(message.reasoningContent.count) chars)", language: language))
+                            if isActivelyThinking {
+                                TimelineView(.periodic(from: .now, by: 0.2)) { ctx in
+                                    let elapsed = max(0.1, ctx.date.timeIntervalSince(message.reasoningStartedAt ?? message.createdAt))
+                                    Text(
+                                        L10n.text(
+                                            String(format: "正在思考… %.1fs（%d 字）", elapsed, message.reasoningContent.count),
+                                            String(format: "Thinking… %.1fs (%d chars)", elapsed, message.reasoningContent.count),
+                                            language: language
+                                        )
+                                    )
+                                    .font(.system(size: 11.2, weight: .medium))
+                                }
+                            } else if let secs = message.reasoningDurationSeconds {
+                                Text(
+                                    L10n.text(
+                                        String(format: "已思考 %.1fs（%d 字）", secs, message.reasoningContent.count),
+                                        String(format: "Thought for %.1fs (%d chars)", secs, message.reasoningContent.count),
+                                        language: language
+                                    )
+                                )
                                 .font(.system(size: 11.2, weight: .medium))
+                            } else {
+                                Text(L10n.text("思考过程（\(message.reasoningContent.count) 字）", "Reasoning (\(message.reasoningContent.count) chars)", language: language))
+                                    .font(.system(size: 11.2, weight: .medium))
+                            }
                         }
                         .foregroundStyle(palette.readTextSecondaryColor)
                     }
@@ -99,29 +136,40 @@ struct ChatBubbleView: View {
                 }
 
                 if let err = message.errorMessage {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 6) {
+                    let classified = AIChatErrorClassifier.classify(err, language: language)
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .top, spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(palette.readStatusDangerColor)
-                            Text(err)
                                 .font(.system(size: 12))
+                                .foregroundStyle(palette.readStatusDangerColor)
+                                .padding(.top, 1)
+                            Text(classified.message)
+                                .font(.system(size: 11.8))
                                 .foregroundStyle(palette.readTextPrimaryColor)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        if let onOpenModelSettings {
-                            Button {
-                                onOpenModelSettings()
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                    Text(L10n.text("前往偏好设置检查大模型 / 密钥配置", "Check AI Provider / API Key in Settings", language: language))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .underline()
-                                }
-                                .foregroundStyle(palette.readAccentColor)
+                        HStack(spacing: 8) {
+                            if classified.canRetry, let onRetryError {
+                                errorRecoveryButton(
+                                    icon: "arrow.clockwise",
+                                    title: L10n.text("重试", "Retry", language: language),
+                                    action: onRetryError
+                                )
                             }
-                            .buttonStyle(.plain)
+                            if classified.canSwitchModel, let onSwitchModelError {
+                                errorRecoveryButton(
+                                    icon: "cpu",
+                                    title: L10n.text("换模型", "Switch Model", language: language),
+                                    action: onSwitchModelError
+                                )
+                            }
+                            if classified.canOpenSettings, let onOpenModelSettings {
+                                errorRecoveryButton(
+                                    icon: "slider.horizontal.3",
+                                    title: L10n.text("模型设置", "Model Settings", language: language),
+                                    action: onOpenModelSettings
+                                )
+                            }
                         }
                     }
                     .padding(9)
@@ -258,9 +306,38 @@ struct ChatBubbleView: View {
                     }
                     if !output.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.text("返回结果", "Result", language: language))
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(palette.readTextSecondaryColor.opacity(0.78))
+                            HStack {
+                                Text(L10n.text("返回结果", "Result", language: language))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(palette.readTextSecondaryColor.opacity(0.78))
+                                Spacer()
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(output, forType: .string)
+                                    copiedToolCallID = call.id
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                                        if copiedToolCallID == call.id { copiedToolCallID = nil }
+                                    }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        if copiedToolCallID == call.id {
+                                            Image(systemName: "checkmark")
+                                                .font(.system(size: 9.5, weight: .semibold))
+                                        } else {
+                                            CopySquaresIcon()
+                                                .stroke(
+                                                    palette.readTextSecondaryColor,
+                                                    style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round)
+                                                )
+                                                .frame(width: 10, height: 10)
+                                        }
+                                        Text(copiedToolCallID == call.id ? L10n.text("已复制", "Copied", language: language) : L10n.text("复制结果", "Copy", language: language))
+                                            .font(.system(size: 9.8, weight: .medium))
+                                    }
+                                    .foregroundStyle(copiedToolCallID == call.id ? palette.readStatusSuccessColor : palette.readTextSecondaryColor)
+                                }
+                                .buttonStyle(.plain)
+                            }
                             ScrollView {
                                 Text(String(output.prefix(2400)))
                                     .font(.system(size: 10.5, design: .monospaced))
@@ -282,6 +359,27 @@ struct ChatBubbleView: View {
         .padding(.vertical, 6)
         .background(palette.codeBlockColor)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private func errorRecoveryButton(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .medium))
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(palette.readAccentColor)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(palette.surfaceReadColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(palette.readSubtleBorderColor, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -400,5 +498,124 @@ struct MCPWriteApprovalSheet: View {
         .themedPopoverChrome(palette: palette)
         .environment(\.locale, language.locale)
         .interactiveDismissDisabled(true)
+    }
+}
+
+/// Compact inline MCP mutating-tool approval card rendered directly inside the conversation stream.
+/// Supports one-time approval, session-wide approval for the same tool, and denial with graceful fallback.
+struct InlineMCPWriteApprovalCard: View {
+    let approval: PendingMCPApproval
+    let palette: ThemePalette
+    var language: AppLanguage = .zhHans
+    let onApproveOnce: () -> Void
+    let onApproveForSession: () -> Void
+    let onDeny: () -> Void
+
+    @State private var showArgs = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 7) {
+                Image(systemName: "exclamationmark.shield.fill")
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(palette.statusWarningColor)
+                Text(L10n.text("确认执行写入工具", "Approve Mutating Tool", language: language))
+                    .font(.system(size: 12.2, weight: .semibold))
+                    .foregroundStyle(palette.textPrimaryColor)
+                Text("\(approval.request.serverName) / \(approval.request.toolName)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.accentInkColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(palette.accentSoftColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        showArgs.toggle()
+                    }
+                } label: {
+                    Image(systemName: showArgs ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.textSecondaryColor)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !approval.request.description.isEmpty {
+                Text(approval.request.description)
+                    .font(.system(size: 11.2))
+                    .foregroundStyle(palette.textSecondaryColor)
+                    .lineLimit(2)
+            }
+
+            if showArgs, !approval.request.argumentsJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                ScrollView {
+                    Text(approval.request.argumentsJSON)
+                        .font(.system(size: 10.8, design: .monospaced))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(7)
+                }
+                .frame(maxHeight: 88)
+                .background(palette.controlFillColor)
+                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        .stroke(palette.subtleBorderColor, lineWidth: 1)
+                )
+            }
+
+            HStack(spacing: 7) {
+                Button(action: onDeny) {
+                    Text(L10n.text("拒绝", "Deny", language: language))
+                        .font(.system(size: 11.2, weight: .medium))
+                        .foregroundStyle(palette.statusDangerColor)
+                        .padding(.horizontal, 10)
+                        .frame(height: 25)
+                        .background(palette.statusDangerColor.opacity(0.10))
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button(action: onApproveForSession) {
+                    Text(L10n.text("本会话允许该工具", "Allow in Session", language: language))
+                        .font(.system(size: 11.2, weight: .medium))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .padding(.horizontal, 10)
+                        .frame(height: 25)
+                        .background(palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(palette.cardBorderColor, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onApproveOnce) {
+                    Text(L10n.text("允许一次", "Allow Once", language: language))
+                        .font(.system(size: 11.2, weight: .semibold))
+                        .foregroundStyle(palette.accentForegroundColor)
+                        .padding(.horizontal, 11)
+                        .frame(height: 25)
+                        .background(palette.accentPrimaryColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .background(palette.cardSurfaceColor)
+        .clipShape(RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                .stroke(palette.statusWarningColor.opacity(0.45), lineWidth: 1.1)
+        )
     }
 }

@@ -5,6 +5,7 @@ import OCREngine
 import ScreenMindCore
 import ScreenMindStorage
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Compact floating `NSPanel` controller for `⌥⌘A` "Capture Frontmost Window & Ask AI" (`FR-04.2`).
 /// Width 440pt, adaptive height from 370pt up to 560pt as streaming responses grow;
@@ -182,6 +183,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
     @Published var isStreaming: Bool = false
     @Published var statusHint: String?
     @Published var pendingApproval: PendingMCPApproval?
+    @Published var droppedTextFiles: [AIDroppedFileAttachment] = []
+    @Published var smartAutoScroll = AIChatSmartAutoScrollState()
+    @Published var sessionApprovedMCPTools: Set<String> = []
 
     let voiceSession = VoiceInputSession()
     private var streamTask: Task<Void, Never>?
@@ -210,6 +214,8 @@ final class ActiveWindowAIViewModel: ObservableObject {
         self.messages = []
         self.inputText = ""
         self.statusHint = nil
+        self.droppedTextFiles.removeAll()
+        self.smartAutoScroll.jumpToBottom()
 
         Task {
             do {
@@ -257,13 +263,75 @@ final class ActiveWindowAIViewModel: ObservableObject {
     func sendCurrentInput() {
         voiceSession.stopSilentlyWithoutRestoring()
         let trimmed = inputText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        inputText = ""
-        if isStreaming {
-            taskQueue.enqueue(prompt: trimmed)
-        } else {
-            runTurn(prompt: trimmed)
+        let files = droppedTextFiles
+        guard !trimmed.isEmpty || !files.isEmpty else { return }
+        let lang = coordinator.settingsStore.settings.language
+        let prompt = trimmed.isEmpty
+            ? L10n.text("请结合拖入的文件进行分析说明。", "Please analyze the attached file(s).", language: lang)
+            : trimmed
+        let fileSnippets = files.map { file -> String in
+            let suffix = file.wasTruncated ? "\n[... truncated]" : ""
+            return "[\(L10n.text("拖入文件", "Dropped File", language: lang)): \(file.fileName)]\n\(file.content)\(suffix)"
         }
+        inputText = ""
+        droppedTextFiles.removeAll()
+        smartAutoScroll.jumpToBottom()
+        if isStreaming {
+            taskQueue.enqueue(prompt: prompt, clipboardSnippetTexts: fileSnippets, attachmentCount: files.count)
+        } else {
+            runTurn(prompt: prompt, extraSnippets: fileSnippets)
+        }
+    }
+
+    func handleDroppedFileURLs(_ urls: [URL]) {
+        let lang = coordinator.settingsStore.settings.language
+        var added = 0
+        for url in urls {
+            guard let payload = AIDroppedFileLoader.load(url: url) else { continue }
+            switch payload {
+            case let .image(_, data):
+                if let image = NSImage(data: data),
+                   let tiff = image.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:]) {
+                    self.pngData = png
+                    added += 1
+                }
+            case let .textFile(fileName, content, wasTruncated):
+                if !droppedTextFiles.contains(where: { $0.fileName == fileName }) {
+                    droppedTextFiles.append(AIDroppedFileAttachment(fileName: fileName, content: content, wasTruncated: wasTruncated))
+                    added += 1
+                }
+            }
+        }
+        if added > 0 {
+            ToastHUD.shared.show(
+                L10n.text("已挂载 \(added) 个文件", "Attached \(added) file(s)", language: lang),
+                systemImage: "paperclip",
+                palette: coordinator.settingsStore.settings.resolvedPalette
+            )
+        }
+    }
+
+    func removeDroppedTextFile(_ id: UUID) {
+        droppedTextFiles.removeAll { $0.id == id }
+    }
+
+    func approvePendingToolForSession() {
+        guard let pending = pendingApproval else { return }
+        let key = "\(pending.request.serverName)::\(pending.request.toolName)"
+        sessionApprovedMCPTools.insert(key)
+        pendingApproval = nil
+        pending.resolveOnce(true)
+    }
+
+    func retryAssistantMessage(_ message: ChatDisplayMessage) {
+        if isStreaming { stopStreaming() }
+        guard let targetIdx = messages.firstIndex(where: { $0.id == message.id }),
+              let promptIdx = messages[..<targetIdx].lastIndex(where: { $0.role == .user }) else { return }
+        let prompt = messages[promptIdx].content
+        messages = Array(messages.prefix(promptIdx))
+        runTurn(prompt: prompt)
     }
 
     func steerQueuedTask(id: UUID) {
@@ -351,7 +419,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
         )
     }
 
-    private func runTurn(prompt: String, isSteering: Bool = false) {
+    private func runTurn(prompt: String, extraSnippets: [String] = [], isSteering: Bool = false) {
         turnGeneration &+= 1
         let runGen = turnGeneration
         streamTask?.cancel()
@@ -400,6 +468,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
         let context = AgentContextInput(
             ocrText: ocrResult?.text.isEmpty == false ? ocrResult?.text : nil,
             imagePNGData: pngData,
+            clipboardSnippets: extraSnippets,
             webSearchEnabled: settings.aiWebSearchEnabledByDefault,
             webSearchBackend: WebSearchBackend.from(settingValue: settings.defaultAISearchBackend),
             searxngBaseURL: settings.searxngBaseURL,
@@ -459,13 +528,23 @@ final class ActiveWindowAIViewModel: ObservableObject {
                         accumulatedReasoning += delta
                         self.statusHint = L10n.text("模型深度思考中…", "Reasoning…", language: lang)
                         if shouldStream {
-                            self.mutateAssistant(id: assistantID) { $0.reasoningContent += delta }
+                            self.mutateAssistant(id: assistantID) { msg in
+                                if msg.reasoningStartedAt == nil {
+                                    msg.reasoningStartedAt = Date()
+                                }
+                                msg.reasoningContent += delta
+                            }
                         }
                     case let .textDelta(delta):
                         accumulatedText += delta
                         if shouldStream {
                             self.statusHint = nil
-                            self.mutateAssistant(id: assistantID) { $0.content += delta }
+                            self.mutateAssistant(id: assistantID) { msg in
+                                if let startedAt = msg.reasoningStartedAt, msg.reasoningDurationSeconds == nil {
+                                    msg.reasoningDurationSeconds = max(0.1, Date().timeIntervalSince(startedAt))
+                                }
+                                msg.content += delta
+                            }
                             self.updateAdaptiveHeight()
                         } else {
                             self.statusHint = L10n.text("正在生成完整回答…", "Generating complete reply…", language: lang)
@@ -539,6 +618,9 @@ final class ActiveWindowAIViewModel: ObservableObject {
                 let finalUsage = accumulatedUsage
                 self.mutateAssistant(id: assistantID) { msg in
                     msg.isStreaming = false
+                    if let startedAt = msg.reasoningStartedAt, msg.reasoningDurationSeconds == nil {
+                        msg.reasoningDurationSeconds = max(0.1, completedAt.timeIntervalSince(startedAt))
+                    }
                     if !shouldStream && msg.content.isEmpty && !accumulatedText.isEmpty {
                         msg.content = accumulatedText
                     }
@@ -551,7 +633,7 @@ final class ActiveWindowAIViewModel: ObservableObject {
                 self.activeAssistantID = nil
                 self.updateAdaptiveHeight()
                 if let next = self.taskQueue.dequeueNext() {
-                    self.runTurn(prompt: next.prompt)
+                    self.runTurn(prompt: next.prompt, extraSnippets: next.clipboardSnippetTexts)
                 } else {
                     self.isStreaming = false
                     self.statusHint = nil
@@ -585,6 +667,10 @@ final class ActiveWindowAIViewModel: ObservableObject {
 
     private func requestUserToolApproval(_ req: MCPToolApprovalRequest) async -> Bool {
         if Task.isCancelled { return false }
+        let key = "\(req.serverName)::\(req.toolName)"
+        if sessionApprovedMCPTools.contains(key) {
+            return true
+        }
         cancelPendingApproval()
         return await withCheckedContinuation { cont in
             self.pendingApproval = PendingMCPApproval(request: req) { [weak self] ok in
@@ -605,6 +691,7 @@ private struct ActiveWindowAIPanelView: View {
     @ObservedObject var viewModel: ActiveWindowAIViewModel
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
+    @State private var isDropTargeted = false
 
     private var theme: AppTheme {
         settingsStore.settings.theme
@@ -796,10 +883,28 @@ private struct ActiveWindowAIPanelView: View {
                                             viewModel.messages.removeAll { $0.id == msg.id }
                                         }
                                     ),
-                                    onOpenModelSettings: { coordinator.openSettings(tab: .models) }
+                                    onOpenModelSettings: { coordinator.openSettings(tab: .models) },
+                                    onRetryError: { viewModel.retryAssistantMessage(msg) }
                                 )
                                 .id(msg.id)
                             }
+                        }
+                        if let approval = viewModel.pendingApproval {
+                            InlineMCPWriteApprovalCard(
+                                approval: approval,
+                                palette: palette,
+                                language: language,
+                                onApproveOnce: {
+                                    viewModel.pendingApproval = nil
+                                    approval.resolveOnce(true)
+                                },
+                                onApproveForSession: {
+                                    viewModel.approvePendingToolForSession()
+                                },
+                                onDeny: {
+                                    viewModel.cancelPendingApproval()
+                                }
+                            )
                         }
                         if let statusHint = viewModel.statusHint {
                             HStack(spacing: 6) {
@@ -809,12 +914,53 @@ private struct ActiveWindowAIPanelView: View {
                                     .foregroundStyle(palette.textSecondaryColor)
                             }
                         }
-                        Color.clear.frame(height: 1).id("active-win-bottom")
+                        Color.clear
+                            .frame(height: 1)
+                            .id("active-win-bottom")
+                            .onAppear {
+                                viewModel.smartAutoScroll.reachedBottom()
+                            }
+                            .onDisappear {
+                                if !viewModel.messages.isEmpty {
+                                    viewModel.smartAutoScroll.userScrolledAway()
+                                }
+                            }
                     }
                     .padding(12)
                 }
                 .onChange(of: viewModel.messages.last?.content) { _, _ in
-                    proxy.scrollTo("active-win-bottom", anchor: .bottom)
+                    if viewModel.smartAutoScroll.shouldAutoScrollOnNewDelta() {
+                        proxy.scrollTo("active-win-bottom", anchor: .bottom)
+                    }
+                }
+                .onChange(of: viewModel.pendingApproval?.id) { _, newID in
+                    if newID != nil {
+                        proxy.scrollTo("active-win-bottom", anchor: .bottom)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if !viewModel.smartAutoScroll.isFollowingBottom && !viewModel.messages.isEmpty {
+                        Button {
+                            viewModel.smartAutoScroll.jumpToBottom()
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                proxy.scrollTo("active-win-bottom", anchor: .bottom)
+                            }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.down")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(L10n.text("回到最新", "Latest", language: language))
+                                    .font(.system(size: 10.5, weight: .medium))
+                            }
+                            .foregroundStyle(palette.accentForegroundColor)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(palette.accentPrimaryColor)
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(10)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -823,6 +969,7 @@ private struct ActiveWindowAIPanelView: View {
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
 
             let hasInput = !viewModel.inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !viewModel.droppedTextFiles.isEmpty
 
             VStack(spacing: 0) {
                 QueuedTasksTrayView(
@@ -838,6 +985,36 @@ private struct ActiveWindowAIPanelView: View {
                 .padding(.top, viewModel.taskQueue.isEmpty ? 0 : 6)
 
                 VStack(alignment: .leading, spacing: 5) {
+                    if !viewModel.droppedTextFiles.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                ForEach(viewModel.droppedTextFiles) { file in
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "doc.text")
+                                            .font(.system(size: 10))
+                                        Text(file.fileName)
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .lineLimit(1)
+                                        Button {
+                                            viewModel.removeDroppedTextFile(file.id)
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .foregroundStyle(palette.accentInkColor)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(palette.accentSoftColor)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 6)
+                        }
+                    }
+
                     VoiceErrorNoticeView(
                         session: viewModel.voiceSession,
                         palette: palette,
@@ -911,6 +1088,27 @@ private struct ActiveWindowAIPanelView: View {
                 }
             }
             .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgWindowHex))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(isDropTargeted ? palette.accentPrimaryColor : Color.clear, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                    .padding(2)
+            )
+            .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+                guard !fileProviders.isEmpty else { return false }
+                for provider in fileProviders {
+                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                        let url: URL? = (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                            ?? (item as? URL)
+                            ?? (item as? String).flatMap(URL.init(string:))
+                        guard let url else { return }
+                        Task { @MainActor in
+                            viewModel.handleDroppedFileURLs([url])
+                        }
+                    }
+                }
+                return true
+            }
             .onKeyPress(.escape) {
                 if viewModel.voiceSession.state.isBusy {
                     viewModel.voiceSession.cancel()
@@ -925,11 +1123,5 @@ private struct ActiveWindowAIPanelView: View {
         .tint(palette.accentPrimaryColor)
         .themedWindowSlimScrollbars(palette: palette)
         .ignoresSafeArea(.container, edges: .top)
-        .sheet(
-            item: $viewModel.pendingApproval,
-            onDismiss: { viewModel.cancelPendingApproval() }
-        ) { approval in
-            MCPWriteApprovalSheet(approval: approval, palette: palette, language: language)
-        }
     }
 }

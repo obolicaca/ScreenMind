@@ -277,6 +277,11 @@ public struct AgentLoop: Sendable {
     ) -> [AIMessage] {
         var sections: [String] = []
 
+        if let sessionPrompt = context.sessionSystemPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !sessionPrompt.isEmpty {
+            sections.append(sessionPrompt)
+        }
+
         if let ocrText = context.ocrText?.trimmingCharacters(in: .whitespacesAndNewlines),
            !ocrText.isEmpty {
             sections.append("【当前屏幕识别文本（OCR）】\n\(ocrText)")

@@ -71,6 +71,7 @@ struct ComposerMultilineTextView: View {
     let onConsumeInsertion: () -> Void
     let onPasteImage: ((Data, CGSize, String?) -> Void)?
     let onPreviewReference: ((ComposerInlineReference) -> Void)?
+    let onSpecialKeyDown: ((UInt16) -> Bool)?
     let onSubmit: () -> Void
 
     @State private var measuredHeight: CGFloat = 24
@@ -88,6 +89,7 @@ struct ComposerMultilineTextView: View {
         onConsumeInsertion: @escaping () -> Void = {},
         onPasteImage: ((Data, CGSize, String?) -> Void)? = nil,
         onPreviewReference: ((ComposerInlineReference) -> Void)? = nil,
+        onSpecialKeyDown: ((UInt16) -> Bool)? = nil,
         onSubmit: @escaping () -> Void
     ) {
         self._text = text
@@ -102,6 +104,7 @@ struct ComposerMultilineTextView: View {
         self.onConsumeInsertion = onConsumeInsertion
         self.onPasteImage = onPasteImage
         self.onPreviewReference = onPreviewReference
+        self.onSpecialKeyDown = onSpecialKeyDown
         self.onSubmit = onSubmit
         self._measuredHeight = State(initialValue: minHeight)
     }
@@ -131,6 +134,7 @@ struct ComposerMultilineTextView: View {
                 onConsumeInsertion: onConsumeInsertion,
                 onPasteImage: onPasteImage,
                 onPreviewReference: onPreviewReference,
+                onSpecialKeyDown: onSpecialKeyDown,
                 onSubmit: onSubmit
             )
             .frame(height: min(max(minHeight, measuredHeight), maxHeight))
@@ -302,6 +306,7 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
     let onConsumeInsertion: () -> Void
     let onPasteImage: ((Data, CGSize, String?) -> Void)?
     let onPreviewReference: ((ComposerInlineReference) -> Void)?
+    let onSpecialKeyDown: ((UInt16) -> Bool)?
     let onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -352,6 +357,9 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onPreviewReferenceAction = { [weak coordinator = context.coordinator] reference in
             coordinator?.parent.onPreviewReference?(reference)
+        }
+        textView.onSpecialKeyDownAction = { [weak coordinator = context.coordinator] keyCode in
+            coordinator?.parent.onSpecialKeyDown?(keyCode) ?? false
         }
 
         context.coordinator.textView = textView
@@ -410,6 +418,9 @@ private struct ComposerNSTextViewRepresentable: NSViewRepresentable {
         }
         textView.onPreviewReferenceAction = { [weak coordinator = context.coordinator] reference in
             coordinator?.parent.onPreviewReference?(reference)
+        }
+        textView.onSpecialKeyDownAction = { [weak coordinator = context.coordinator] keyCode in
+            coordinator?.parent.onSpecialKeyDown?(keyCode) ?? false
         }
 
         // 1. Handle explicit inline insertion request at current cursor position
@@ -639,6 +650,7 @@ private final class MultilineComposerNSTextView: NSTextView {
     var onAttachmentsMutated: (() -> Void)?
     var onPasteImageAction: ((Data, CGSize, String?) -> Void)?
     var onPreviewReferenceAction: ((ComposerInlineReference) -> Void)?
+    var onSpecialKeyDownAction: ((UInt16) -> Bool)?
 
     private weak var hoveredAttachment: InlineReferenceAttachment?
     private var hoverTrackingArea: NSTrackingArea?
@@ -807,6 +819,11 @@ private final class MultilineComposerNSTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if !hasMarkedText(),
+           let onSpecialKeyDownAction,
+           onSpecialKeyDownAction(event.keyCode) {
+            return
+        }
         let action = classify(event: event)
         switch action {
         case .insertNewline:
