@@ -300,13 +300,45 @@ final class AppCoordinator: ObservableObject {
         applyAppIconForCurrentTheme()
     }
 
-    func applyAppIconForCurrentTheme() {
+    func currentThemedAppIconImage(size: CGFloat = 512) -> NSImage {
         let theme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
-        NSApp.applicationIconImage = BrandIcons.appIconImage(
+        return BrandIcons.appIconImage(
             for: theme,
             style: settingsStore.settings.logoStyle,
-            size: 256
+            size: size
         )
+    }
+
+    func applyAppIconForCurrentTheme() {
+        let icon = currentThemedAppIconImage(size: 512)
+        NSApp.applicationIconImage = icon
+        NSApp.dockTile.display()
+        splitWindowControllerStorage?.updateMiniwindowIcon(icon)
+    }
+
+    func onOCRWindowMinimizedToDock() {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        applyAppIconForCurrentTheme()
+        DispatchQueue.main.async { [weak self] in
+            self?.applyAppIconForCurrentTheme()
+        }
+    }
+
+    func onOCRWindowRestoredFromDock() {
+        applyAppIconForCurrentTheme()
+    }
+
+    func onOCRWindowClosed() {
+        if NSApp.activationPolicy() == .regular {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    func restoreMinimizedOrOpenOCRWindow() -> Bool {
+        guard let controller = splitWindowControllerStorage else { return false }
+        return controller.restoreFromDockIfAvailable()
     }
 
     func restoreClickThroughPins() {

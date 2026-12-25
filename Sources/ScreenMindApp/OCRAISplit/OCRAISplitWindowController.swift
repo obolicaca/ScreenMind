@@ -96,8 +96,28 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         let win = ensureWindow()
         installLocalKeyboardShortcuts(for: win)
         win.level = viewModel.isWindowPinned ? .floating : .normal
+        if win.isMiniaturized {
+            win.deminiaturize(nil)
+        }
         win.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func restoreFromDockIfAvailable() -> Bool {
+        guard let win = window else { return false }
+        guard win.isMiniaturized || win.isVisible else { return false }
+        installLocalKeyboardShortcuts(for: win)
+        win.level = viewModel.isWindowPinned ? .floating : .normal
+        if win.isMiniaturized {
+            win.deminiaturize(nil)
+        }
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
+
+    func updateMiniwindowIcon(_ image: NSImage) {
+        window?.miniwindowImage = image
     }
 
     func closeWindow() {
@@ -277,11 +297,22 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func windowWillMiniaturize(_ notification: Notification) {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
+        window?.miniwindowImage = coordinator.currentThemedAppIconImage(size: 512)
+        coordinator.onOCRWindowMinimizedToDock()
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        coordinator.onOCRWindowRestoredFromDock()
+    }
+
     func windowWillClose(_ notification: Notification) {
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         imagePreviewController.close()
         removeKeyEventMonitor()
         viewModel.stopAllTasks()
+        coordinator.onOCRWindowClosed()
     }
 }
 
