@@ -1,10 +1,13 @@
 //! Native multi-HWND floating window pool for ScreenMind Windows:
-//! - `tray-popover` (312px smart-docked Control Center)
+//! - `tray-popover` (312×396 smart-docked Control Center — default entry UI matching macOS)
+//! - `main` (760×540 clean Preferences window — hidden until opened)
+//! - `ocr-split` (1080×700 dedicated 1:1 Split OCR / AI / Translate Workbench)
+//! - `recorder-studio` (1120×680 dedicated Recording Studio)
 //! - `selection-overlay` (PerMonitorV2 full-virtual-screen frozen capture + window snap)
-//! - `clipboard-panel` (480x600 `WS_EX_NOACTIVATE` click-to-paste floating panel)
-//! - `active-window-ai` (440x420 floating card from foreground window OCR)
+//! - `clipboard-panel` (480×600 `WS_EX_NOACTIVATE` click-to-paste floating panel)
+//! - `active-window-ai` (440×420 floating card from foreground window OCR)
 //! - `pin-<uuid>` (borderless always-on-top pins with click-through & Space inline edit)
-//! - `recorder-hud` (440x52 `WDA_EXCLUDEFROMCAPTURE` floating recording control bar)
+//! - `recorder-hud` (440×52 `WDA_EXCLUDEFROMCAPTURE` floating recording control bar)
 
 use crate::{save_capture_png, win32_window, AppState};
 use screenmind_capture::capture_win32::{
@@ -115,28 +118,58 @@ fn cursor_and_primary_work_area() -> ((i32, i32), ScreenRect) {
     )
 }
 
-pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
+pub fn hide_tray_popover(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("tray-popover") {
-        if win.is_visible().unwrap_or(false) {
+        let _ = win.hide();
+    }
+}
+
+pub fn show_tray_popover_near_corner(app: &AppHandle) -> Result<(), String> {
+    let (_, area) = cursor_and_primary_work_area();
+    // Initial launch anchors cleanly near the bottom-right Windows tray zone (matching macOS launch popover).
+    let anchor_x = area.x + area.width - 170;
+    let anchor_y = area.y + area.height;
+    open_or_position_tray_popover(app, anchor_x, anchor_y, false)
+}
+
+pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
+    let ((cx, cy), _) = cursor_and_primary_work_area();
+    open_or_position_tray_popover(app, cx, cy, true)
+}
+
+fn open_or_position_tray_popover(
+    app: &AppHandle,
+    anchor_x: i32,
+    anchor_y: i32,
+    toggle_if_visible: bool,
+) -> Result<(), String> {
+    const POP_W: i32 = 312;
+    const POP_H: i32 = 408;
+    let (_, area) = cursor_and_primary_work_area();
+    let (px, py) = tray_popover_position(anchor_x, anchor_y, area, POP_W, POP_H, 10);
+
+    if let Some(win) = app.get_webview_window("tray-popover") {
+        if toggle_if_visible && win.is_visible().unwrap_or(false) {
             let _ = win.hide();
             return Ok(());
         }
-        let ((cx, cy), area) = cursor_and_primary_work_area();
-        let (px, py) = tray_popover_position(cx, cy, area, 312, 460, 8);
         let _ = win.set_position(PhysicalPosition::new(px, py));
+        #[cfg(windows)]
+        if let Some(state) = app.try_state::<AppState>() {
+            apply_theme_backdrop(&win, &state);
+        }
         let _ = win.show();
         let _ = win.set_focus();
         return Ok(());
     }
-    let ((cx, cy), area) = cursor_and_primary_work_area();
-    let (px, py) = tray_popover_position(cx, cy, area, 312, 460, 8);
+
     let win = WebviewWindowBuilder::new(
         app,
         "tray-popover",
         WebviewUrl::App("index.html#surface=tray-popover".into()),
     )
-    .title("ScreenMind Tray")
-    .inner_size(312.0, 460.0)
+    .title("ScreenMind")
+    .inner_size(POP_W as f64, POP_H as f64)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -155,7 +188,93 @@ pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+pub fn open_settings_window(app: &AppHandle, tab: Option<&str>) -> Result<(), String> {
+    hide_tray_popover(app);
+    if let Some(win) = app.get_webview_window("main") {
+        #[cfg(windows)]
+        if let Some(state) = app.try_state::<AppState>() {
+            apply_theme_backdrop(&win, &state);
+        }
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+    }
+    if let Some(tab_id) = tab {
+        let _ = app.emit("screenmind://settings-tab", tab_id);
+    }
+    Ok(())
+}
+
+pub fn open_ocr_split_window(
+    app: &AppHandle,
+    payload: Option<SplitHandoffPayload>,
+) -> Result<(), String> {
+    hide_tray_popover(app);
+    let win = if let Some(existing) = app.get_webview_window("ocr-split") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "ocr-split",
+            WebviewUrl::App("index.html#surface=ocr-split".into()),
+        )
+        .title("ScreenMind — OCR & AI")
+        .inner_size(1080.0, 700.0)
+        .min_inner_size(920.0, 560.0)
+        .decorations(true)
+        .transparent(true)
+        .resizable(true)
+        .center()
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    #[cfg(windows)]
+    if let Some(state) = app.try_state::<AppState>() {
+        apply_theme_backdrop(&win, &state);
+    }
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_focus();
+    if let Some(ctx) = payload {
+        let _ = app.emit("screenmind://open-split-with-context", &ctx);
+    }
+    Ok(())
+}
+
+pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
+    hide_tray_popover(app);
+    let win = if let Some(existing) = app.get_webview_window("recorder-studio") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "recorder-studio",
+            WebviewUrl::App("index.html#surface=recorder-studio".into()),
+        )
+        .title("ScreenMind — 录屏工作台")
+        .inner_size(1120.0, 680.0)
+        .min_inner_size(960.0, 580.0)
+        .decorations(true)
+        .transparent(true)
+        .resizable(true)
+        .center()
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    #[cfg(windows)]
+    if let Some(state) = app.try_state::<AppState>() {
+        apply_theme_backdrop(&win, &state);
+    }
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_focus();
+    Ok(())
+}
+
 pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionReadyPayload, String> {
+    hide_tray_popover(app);
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| "app state unavailable".to_string())?;
@@ -200,6 +319,7 @@ pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionRe
 }
 
 pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
+    hide_tray_popover(app);
     if let Some(win) = app.get_webview_window("clipboard-panel") {
         if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
@@ -217,7 +337,7 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
         "clipboard-panel",
         WebviewUrl::App("index.html#surface=clipboard-panel".into()),
     )
-    .title("ScreenMind Clipboard")
+    .title("ScreenMind 超级剪贴板")
     .inner_size(480.0, 600.0)
     .min_inner_size(420.0, 420.0)
     .decorations(false)
@@ -225,6 +345,7 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(true)
+    .center()
     .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
@@ -240,6 +361,7 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload, String> {
+    hide_tray_popover(app);
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| "app state unavailable".to_string())?;
@@ -270,6 +392,7 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
         .always_on_top(true)
         .skip_taskbar(false)
         .resizable(true)
+        .center()
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?
@@ -405,11 +528,5 @@ pub fn expand_active_ai_to_split(app: &AppHandle, payload: SplitHandoffPayload) 
     if let Some(active) = app.get_webview_window("active-window-ai") {
         let _ = active.hide();
     }
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.show();
-        let _ = main.unminimize();
-        let _ = main.set_focus();
-    }
-    let _ = app.emit("screenmind://open-split-with-context", &payload);
-    Ok(())
+    open_ocr_split_window(app, Some(payload))
 }

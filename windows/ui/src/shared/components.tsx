@@ -1,5 +1,87 @@
 import React from 'react';
 
+export const SettingsPaneHeader: React.FC<{
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+}> = ({ icon, title, subtitle }) => (
+  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11 }}>
+    <div
+      style={{
+        width: 32,
+        height: 32,
+        borderRadius: 9,
+        background: 'var(--sm-card-surface)',
+        border: '1px solid var(--sm-border-card)',
+        color: 'var(--sm-text-primary)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+      }}
+    >
+      {icon}
+    </div>
+    <div style={{ minWidth: 0 }}>
+      <div
+        style={{
+          fontSize: 14.5,
+          fontWeight: 600,
+          color: 'var(--sm-text-primary)',
+          lineHeight: 1.25,
+        }}
+      >
+        {title}
+      </div>
+      <div style={{ fontSize: 11.8, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
+        {subtitle}
+      </div>
+    </div>
+  </div>
+);
+
+export const SettingsSectionLabel: React.FC<{ text: string }> = ({ text }) => (
+  <div
+    style={{
+      fontSize: 11,
+      fontWeight: 600,
+      color: 'var(--sm-text-tertiary)',
+      paddingLeft: 4,
+      marginBottom: -6,
+    }}
+  >
+    {text}
+  </div>
+);
+
+export function SettingsSegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <div className="sm-segmented" role="tablist">
+      {options.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          role="tab"
+          aria-selected={value === opt.value}
+          data-selected={value === opt.value ? 'true' : 'false'}
+          className="sm-segmented-btn"
+          onClick={() => onChange(opt.value)}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export const ThemedSwitch: React.FC<{
   checked: boolean;
   onChange: (next: boolean) => void;
@@ -24,6 +106,7 @@ export const SettingsCard: React.FC<{ children: React.ReactNode }> = ({ children
       background: 'var(--sm-card-surface)',
       border: '1px solid var(--sm-border-card)',
       borderRadius: 'var(--radius-card)',
+      padding: '4px 15px',
       overflow: 'hidden',
     }}
   >
@@ -32,7 +115,7 @@ export const SettingsCard: React.FC<{ children: React.ReactNode }> = ({ children
 );
 
 export const SettingsDivider: React.FC = () => (
-  <div style={{ height: 1, background: 'var(--sm-border-subtle)', margin: '0 14px' }} />
+  <div style={{ height: 1, background: 'var(--sm-border-subtle)' }} />
 );
 
 export const SettingsRow: React.FC<{
@@ -45,8 +128,8 @@ export const SettingsRow: React.FC<{
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 14,
-      padding: '11px 14px',
+      gap: 12,
+      padding: '8px 0',
     }}
   >
     <div style={{ minWidth: 0, flex: 1 }}>
@@ -69,7 +152,8 @@ export const PrimaryButton: React.FC<{
     disabled={disabled}
     onClick={onClick}
     style={{
-      padding: '6px 12px',
+      padding: '0 12px',
+      height: 26,
       borderRadius: 'var(--radius-btn)',
       border: 0,
       background: 'var(--sm-accent)',
@@ -81,6 +165,7 @@ export const PrimaryButton: React.FC<{
       display: 'inline-flex',
       alignItems: 'center',
       gap: 4,
+      whiteSpace: 'nowrap',
     }}
   >
     {children}
@@ -98,9 +183,10 @@ export const SecondaryButton: React.FC<{
     disabled={disabled}
     onClick={onClick}
     style={{
-      padding: '5px 10px',
+      padding: '0 10px',
+      height: 26,
       borderRadius: 'var(--radius-btn)',
-      border: active ? '1px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+      border: active ? '1px solid var(--sm-accent)' : '1px solid var(--sm-border-strong)',
       background: active ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
       color: active ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
       fontSize: 12,
@@ -110,6 +196,7 @@ export const SecondaryButton: React.FC<{
       display: 'inline-flex',
       alignItems: 'center',
       gap: 4,
+      whiteSpace: 'nowrap',
     }}
   >
     {children}

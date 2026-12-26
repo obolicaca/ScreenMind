@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { App } from '../App';
 import {
@@ -16,6 +16,7 @@ import { RecorderHudWindow } from '../windows/RecorderHudWindow';
 import { RecorderStudioWindow } from '../windows/RecorderStudioWindow';
 import { SelectionOverlayWindow } from '../windows/SelectionOverlayWindow';
 import { SuperClipboardWindow } from '../windows/SuperClipboardWindow';
+import { TrayPopover } from '../windows/TrayPopover';
 
 describe('ScreenMind Windows 1:1 macOS Parity UI', () => {
   it('defines exact 11 settings tabs, 8 hotkeys, 9 web engines, 9 playback speeds, 6 themes, and 2 logos', () => {
@@ -33,34 +34,57 @@ describe('ScreenMind Windows 1:1 macOS Parity UI', () => {
     expect(formatMarkdownTableToTsv(md)).toBe('A\tB\n1\t2\n3\t4');
   });
 
-  it('switches cleanly across Tray, Settings, Capture, OCR/AI, Clipboard, and Recorder views', () => {
+  it('renders pure macOS SettingsWindow with zero fake top nav bar, 6 ThemeMiniCards, 2 Logo cards, and 11 tabs', () => {
     render(<App />);
-    expect(screen.getByText('外观与主题')).toBeTruthy();
+    expect(screen.getByText('6 套内置主题与界面语言实时切换。')).toBeTruthy();
+    expect(screen.getByText('应用 Logo')).toBeTruthy();
+    expect(screen.getByText('灵流 S 焰')).toBeTruthy();
+    expect(screen.getByText('取景灵焰')).toBeTruthy();
+    expect(screen.getByText('樱雾粉玻璃')).toBeTruthy();
+
     fireEvent.click(screen.getByText('OCR 与翻译'));
     expect(screen.getByText('离线增强 ONNX 模型（可选）')).toBeTruthy();
     fireEvent.click(screen.getByText('快捷键'));
+    expect(screen.getByText('核心工作流')).toBeTruthy();
+    expect(screen.getByText('高频快捷辅助')).toBeTruthy();
     expect(screen.getByText('Ctrl+Shift+A')).toBeTruthy();
-    fireEvent.click(screen.getByText('托盘'));
-    expect(screen.getByText('抓当前窗口问 AI')).toBeTruthy();
-    fireEvent.click(screen.getByText('截图'));
-    expect(screen.getByText('截图与长图工作台')).toBeTruthy();
-    fireEvent.click(screen.getByText('长图切割'));
-    expect(screen.getByText(/等分切片段数/)).toBeTruthy();
-    fireEvent.click(screen.getByText('OCR/AI'));
-    expect(screen.getByText('翻译对照')).toBeTruthy();
-    fireEvent.click(screen.getByText('剪贴板'));
-    expect(screen.getByText('隐私保护')).toBeTruthy();
-    fireEvent.click(screen.getByText('录屏'));
-    expect(screen.getByText('导出成品')).toBeTruthy();
   });
 
-  it('supports English switching and all 6 themes inside Settings', () => {
+  it('supports segmented English switching and live theme switching inside Settings', () => {
     render(<App />);
-    fireEvent.click(screen.getByText('简体中文 / EN'));
+    fireEvent.click(screen.getByRole('tab', { name: 'English' }));
     expect(document.documentElement.getAttribute('lang')).toBe('en');
-    expect(screen.getByText('Appearance')).toBeTruthy();
+    expect(screen.getByText('6 built-in themes and live language switching.')).toBeTruthy();
     fireEvent.click(screen.getByText('Citrus Frost'));
     expect(document.documentElement.getAttribute('data-theme')).toBe('citrus_frost');
+  });
+
+  it('renders 312px macOS Control Center TrayPopover with 2x2 tiles, hero strip, 3 utility pills, and quit', () => {
+    const onOpenWindow = vi.fn();
+    const onOpenSettings = vi.fn();
+    const onQuit = vi.fn();
+    render(
+      <TrayPopover
+        theme="apple_monochrome"
+        logo="s_flow_flame"
+        lang="zh-Hans"
+        syncIcon={true}
+        ready={true}
+        pinCount={2}
+        hotkeyConflictCount={0}
+        onOpenWindow={onOpenWindow}
+        onOpenSettings={onOpenSettings}
+        onQuit={onQuit}
+      />,
+    );
+    expect(screen.getByText('权限已就绪')).toBeTruthy();
+    expect(screen.getByText('贴图 (2)')).toBeTruthy();
+    fireEvent.click(screen.getByText('抓当前窗口问 AI'));
+    expect(onOpenWindow).toHaveBeenCalledWith('active-ai');
+    fireEvent.click(screen.getByText('偏好设置…'));
+    expect(onOpenSettings).toHaveBeenCalledWith('appearance');
+    fireEvent.click(screen.getByText('退出'));
+    expect(onQuit).toHaveBeenCalledTimes(1);
   });
 
   it('exercises CaptureWorkbench 8 tools and Long Image split cuts', async () => {

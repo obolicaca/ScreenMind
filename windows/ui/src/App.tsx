@@ -1,10 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { BrandLogo } from './shared/BrandLogo';
-import { t } from './shared/i18n';
 import { safeInvoke, safeListen } from './shared/tauriBridge';
-import type { AppLanguageId } from './shared/types';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
-import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
 import { PinWindow } from './windows/PinWindow';
 import { RecorderHudWindow } from './windows/RecorderHudWindow';
@@ -13,8 +9,6 @@ import { SelectionOverlayWindow } from './windows/SelectionOverlayWindow';
 import { SettingsWindow, type SettingsState } from './windows/SettingsWindow';
 import { SuperClipboardWindow } from './windows/SuperClipboardWindow';
 import { TrayPopover } from './windows/TrayPopover';
-
-type ActiveView = 'settings' | 'tray' | 'capture' | 'ocr' | 'active-ai' | 'clipboard' | 'recorder';
 
 const DEFAULT_SETTINGS: SettingsState = {
   theme: 'apple_monochrome',
@@ -64,8 +58,6 @@ function parseSurfaceHash(): { surface: string; params: URLSearchParams } {
 
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<SettingsState>(DEFAULT_SETTINGS);
-  const [view, setView] = useState<ActiveView>('settings');
-  const [settingsTab, setSettingsTab] = useState<string>('appearance');
   const [hotkeyConflicts, setHotkeyConflicts] = useState<Record<string, string>>({});
   const { surface, params } = parseSurfaceHash();
 
@@ -111,33 +103,28 @@ export const App: React.FC = () => {
     );
 
     let unlistenSettings: (() => void) | undefined;
-    let unlistenSplit: (() => void) | undefined;
     safeListen<{
       theme?: SettingsState['theme'];
       logoStyle?: SettingsState['logo'];
       language?: SettingsState['lang'];
+      syncIconWithTheme?: boolean;
     }>('screenmind://settings-changed', (next) => {
       setSettings((prev) => ({
         ...prev,
         theme: next.theme ?? prev.theme,
         logo: next.logoStyle ?? prev.logo,
         lang: next.language ?? prev.lang,
+        syncIconWithTheme: next.syncIconWithTheme ?? prev.syncIconWithTheme,
       }));
     }).then((fn) => {
       unlistenSettings = fn;
     });
-    safeListen('screenmind://open-split-with-context', () => {
-      if (surface === 'main') setView('ocr');
-    }).then((fn) => {
-      unlistenSplit = fn;
-    });
     return () => {
       if (unlistenSettings) unlistenSettings();
-      if (unlistenSplit) unlistenSplit();
     };
-  }, [surface]);
+  }, []);
 
-  const lang: AppLanguageId = settings.lang;
+  const lang = settings.lang;
   const patchSettings = (patch: Partial<SettingsState>) =>
     setSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -187,7 +174,7 @@ export const App: React.FC = () => {
       return next;
     });
 
-  // Dedicated native floating HWND surfaces via hash route
+  // Dedicated native windows per surface — zero fake horizontal nav bar (1:1 macOS parity)
   if (surface === 'tray-popover') {
     return (
       <TrayPopover
@@ -200,15 +187,22 @@ export const App: React.FC = () => {
         hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
         onOpenWindow={(w) => {
           if (w === 'capture') safeInvoke('open_selection_overlay', { mode: 'capture' });
+          else if (w === 'ocr') safeInvoke('open_ocr_split_window', { payload: null });
+          else if (w === 'recorder') safeInvoke('open_recorder_studio_window');
           else if (w === 'clipboard') safeInvoke('toggle_clipboard_panel');
           else if (w === 'active-ai') safeInvoke('open_active_window_ai');
-          else safeInvoke('restore_main_window');
+          else if (w === 'pins') safeInvoke('toggle_all_pins');
+          else if (w === 'repeat') safeInvoke('trigger_repeat_last_capture');
+          else if (w === 'picker') safeInvoke('open_selection_overlay', { mode: 'colorPicker' });
         }}
-        onOpenSettings={() => safeInvoke('restore_main_window')}
+        onOpenSettings={(tab) => safeInvoke('open_settings_window', { tab: tab || 'appearance' })}
+        onQuit={() => safeInvoke('quit_app')}
       />
     );
   }
   if (surface === 'selection-overlay') return <SelectionOverlayWindow lang={lang} />;
+  if (surface === 'ocr-split') return <OCRAISplitWindow lang={lang} />;
+  if (surface === 'recorder-studio') return <RecorderStudioWindow lang={lang} />;
   if (surface === 'clipboard-panel') return <SuperClipboardWindow lang={lang} />;
   if (surface === 'active-window-ai') {
     return (
@@ -233,112 +227,12 @@ export const App: React.FC = () => {
   }
   if (surface === 'recorder-hud') return <RecorderHudWindow lang={lang} />;
 
-  const navItems: { id: ActiveView; zh: string; en: string }[] = [
-    { id: 'tray', zh: '托盘', en: 'Tray' },
-    { id: 'settings', zh: '设置', en: 'Settings' },
-    { id: 'capture', zh: '截图', en: 'Capture' },
-    { id: 'ocr', zh: 'OCR/AI', en: 'OCR/AI' },
-    { id: 'active-ai', zh: '抓窗口', en: 'Window AI' },
-    { id: 'clipboard', zh: '剪贴板', en: 'Clipboard' },
-    { id: 'recorder', zh: '录屏', en: 'Recorder' },
-  ];
-
+  // Default `main` window is the pure 760×540 macOS Preferences window.
   return (
-    <div
-      style={{
-        width: '100%',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        background: 'var(--sm-bg-window)',
-        backdropFilter: 'var(--sm-backdrop)',
-        border: 'var(--sm-rim-width) solid var(--sm-border-outer)',
-        textShadow: 'var(--sm-text-shadow)',
-      }}
-    >
-      <header
-        style={{
-          height: 40,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 12px',
-          borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-chrome-tint)',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <BrandLogo
-            theme={settings.syncIconWithTheme ? settings.theme : 'apple_monochrome'}
-            style={settings.logo}
-            size={20}
-          />
-          <span style={{ fontSize: 12.8, fontWeight: 700 }}>ScreenMind</span>
-        </div>
-        <nav style={{ display: 'flex', gap: 4 }}>
-          {navItems.map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              onClick={() => setView(n.id)}
-              style={{
-                padding: '3px 8px',
-                borderRadius: 6,
-                border: 0,
-                background: view === n.id ? 'var(--sm-accent-soft)' : 'transparent',
-                color: view === n.id ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
-                fontSize: 11.5,
-                fontWeight: view === n.id ? 600 : 500,
-                cursor: 'pointer',
-              }}
-            >
-              {t(lang, n.zh, n.en)}
-            </button>
-          ))}
-        </nav>
-      </header>
-
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-        {view === 'settings' && (
-          <SettingsWindow
-            initialTab={settingsTab}
-            state={settings}
-            hotkeyConflicts={hotkeyConflicts}
-            onChange={patchSettings}
-          />
-        )}
-        {view === 'tray' && (
-          <TrayPopover
-            theme={settings.theme}
-            logo={settings.logo}
-            lang={lang}
-            syncIcon={settings.syncIconWithTheme}
-            ready={true}
-            pinCount={0}
-            hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
-            onOpenWindow={(w) => {
-              if (w === 'capture') setView('capture');
-              else if (w === 'ocr' || w === 'active-ai' || w === 'clipboard' || w === 'recorder') {
-                setView(w);
-              }
-            }}
-            onOpenSettings={(tab) => {
-              if (tab) setSettingsTab(tab);
-              setView('settings');
-            }}
-          />
-        )}
-        {view === 'capture' && (
-          <CaptureWorkbenchWindow lang={lang} onSendToOcr={() => setView('ocr')} />
-        )}
-        {view === 'ocr' && <OCRAISplitWindow lang={lang} />}
-        {view === 'active-ai' && (
-          <ActiveWindowAI lang={lang} onExpandToSplit={() => setView('ocr')} />
-        )}
-        {view === 'clipboard' && <SuperClipboardWindow lang={lang} />}
-        {view === 'recorder' && <RecorderStudioWindow lang={lang} />}
-      </div>
-    </div>
+    <SettingsWindow
+      state={settings}
+      hotkeyConflicts={hotkeyConflicts}
+      onChange={patchSettings}
+    />
   );
 };

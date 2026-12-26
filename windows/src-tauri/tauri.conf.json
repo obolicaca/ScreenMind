@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "ScreenMind",
+        "title": "ScreenMind 设置",
         "width": 760,
         "height": 540,
         "minWidth": 720,
@@ -21,7 +21,7 @@
         "resizable": true,
         "decorations": true,
         "transparent": true,
-        "visible": true
+        "visible": false
       }
     ],
     "security": {

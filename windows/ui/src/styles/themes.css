@@ -309,3 +309,115 @@ body,
 *::-webkit-scrollbar-thumb:hover {
   background: var(--sm-text-tertiary);
 }
+
+/* macOS MenuBarPopoverView tile wash & hover states */
+.sm-popover-tile {
+  background: var(--sm-card-surface);
+  border: 1px solid var(--sm-border-card);
+  color: var(--sm-text-primary);
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  cursor: pointer;
+}
+.sm-popover-tile:hover,
+.sm-popover-tile[data-active="true"] {
+  background: var(--sm-accent-soft);
+  border-color: color-mix(in srgb, var(--sm-accent) 44%, transparent);
+  color: var(--sm-accent-ink);
+}
+.sm-popover-tile .sm-tile-icon {
+  background: var(--sm-control-fill);
+  color: var(--sm-text-primary);
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.sm-popover-tile:hover .sm-tile-icon,
+.sm-popover-tile[data-active="true"] .sm-tile-icon {
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--sm-accent-ink);
+}
+[data-theme="liquid_crystal"] .sm-popover-tile:hover .sm-tile-icon,
+[data-theme="obsidian_smoked"] .sm-popover-tile:hover .sm-tile-icon,
+[data-theme="liquid_crystal"] .sm-popover-tile[data-active="true"] .sm-tile-icon,
+[data-theme="obsidian_smoked"] .sm-popover-tile[data-active="true"] .sm-tile-icon {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* macOS SettingsSidebarRowButton */
+.sm-sidebar-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 7.5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sm-text-secondary);
+  font-size: 12.6px;
+  font-weight: 400;
+  cursor: pointer;
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+.sm-sidebar-btn:hover {
+  background: var(--sm-card-hover);
+  color: var(--sm-text-primary);
+}
+.sm-sidebar-btn[data-selected="true"] {
+  background: var(--sm-card-surface);
+  border-color: var(--sm-border-card);
+  color: var(--sm-text-primary);
+  font-weight: 600;
+}
+.sm-sidebar-btn[data-selected="true"] .sm-sidebar-icon {
+  color: var(--sm-accent-ink);
+}
+
+/* macOS SettingsSegmentedControl */
+.sm-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8.5px;
+  background: var(--sm-control-fill);
+  border: 1px solid var(--sm-border-card);
+}
+.sm-segmented-btn {
+  padding: 0 12px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sm-text-primary);
+  font-size: 11.8px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease-in-out, color 140ms ease-in-out;
+  white-space: nowrap;
+}
+.sm-segmented-btn:hover:not([data-selected="true"]) {
+  background: var(--sm-card-hover);
+}
+.sm-segmented-btn[data-selected="true"] {
+  background: var(--sm-accent);
+  color: var(--sm-accent-fg);
+  font-weight: 600;
+}
+
+/* macOS ThemeMiniCard & LogoStyleOptionCard */
+.sm-option-card {
+  position: relative;
+  border-radius: 11.5px;
+  background: var(--sm-card-surface);
+  border: 1px solid var(--sm-border-card);
+  cursor: pointer;
+  transition: background 120ms ease-out, border-color 120ms ease-out, box-shadow 120ms ease-out;
+  text-align: left;
+}
+.sm-option-card:hover {
+  background: var(--sm-card-hover);
+}
+.sm-option-card[data-selected="true"] {
+  border: 1.8px solid var(--sm-accent);
+  box-shadow: 0 0 0 3px var(--sm-accent-soft);
+}

@@ -139,9 +139,10 @@ fn apply_dynamic_icons(app: &tauri::AppHandle, state: &AppState, settings: &AppS
         let _ = tray.set_icon(Some(tray_img));
     }
     let rgba_64 = render_theme_icon_rgba(icon_theme, settings.logo_style, 64);
-    let win_img = Image::new_owned(rgba_64, 64, 64);
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_icon(win_img);
+    for label in ["main", "ocr-split", "recorder-studio", "clipboard-panel", "active-window-ai"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.set_icon(Image::new_owned(rgba_64.clone(), 64, 64));
+        }
     }
 }
 
@@ -185,13 +186,15 @@ fn save_settings(
         .update_retention(next.clipboard_retention_days, next.clipboard_max_items);
     #[cfg(windows)]
     {
-        if let Some(win) = app.get_webview_window("main") {
-            if let Ok(hwnd) = win.hwnd() {
-                win32_window::apply_window_backdrop(
-                    hwnd.0 as isize,
-                    next.theme.is_glass(),
-                    next.theme.is_dark_surface(),
-                );
+        for label in ["main", "tray-popover", "ocr-split", "recorder-studio", "clipboard-panel", "active-window-ai"] {
+            if let Some(win) = app.get_webview_window(label) {
+                if let Ok(hwnd) = win.hwnd() {
+                    win32_window::apply_window_backdrop(
+                        hwnd.0 as isize,
+                        next.theme.is_glass(),
+                        next.theme.is_dark_surface(),
+                    );
+                }
             }
         }
         let _ = win32_window::set_launch_at_login(next.launch_at_login);
@@ -889,6 +892,57 @@ fn expand_active_ai_to_split(
 }
 
 #[tauri::command]
+fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
+    windows_pool::open_settings_window(&app, tab.as_deref())
+}
+
+#[tauri::command]
+fn open_ocr_split_window(
+    app: tauri::AppHandle,
+    payload: Option<SplitHandoffPayload>,
+) -> Result<(), String> {
+    windows_pool::open_ocr_split_window(&app, payload)
+}
+
+#[tauri::command]
+fn open_recorder_studio_window(app: tauri::AppHandle) -> Result<(), String> {
+    windows_pool::open_recorder_studio_window(&app)
+}
+
+#[tauri::command]
+fn hide_tray_popover(app: tauri::AppHandle) {
+    windows_pool::hide_tray_popover(&app);
+}
+
+#[tauri::command]
+fn trigger_repeat_last_capture(app: tauri::AppHandle) -> Result<(), String> {
+    let rect = app
+        .try_state::<AppState>()
+        .and_then(|s| *s.last_capture_rect.lock().unwrap());
+    if let Some((x, y, w, h)) = rect {
+        if let Ok(img) = capture_region_rgba(x, y, w as i32, h as i32) {
+            if let Ok(png) = encode_rgba_to_png(&img.data, img.width, img.height) {
+                if let Some(st) = app.try_state::<AppState>() {
+                    if let Ok(p) = save_capture_png(&st.app_data, &png) {
+                        let _ = windows_pool::create_pin_window(
+                            &app,
+                            p.to_string_lossy().to_string(),
+                            Some(x),
+                            Some(y),
+                            w,
+                            h,
+                        );
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    let _ = windows_pool::open_selection_overlay(&app, "capture")?;
+    Ok(())
+}
+
+#[tauri::command]
 fn save_last_capture_rect(state: State<'_, AppState>, x: i32, y: i32, width: u32, height: u32) {
     *state.last_capture_rect.lock().unwrap() = Some((x, y, width, height));
 }
@@ -919,9 +973,10 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(move |app| {
-            let show_item = MenuItem::with_id(app, "show", "打开 ScreenMind", true, None::<&str>)?;
+            let popover_item = MenuItem::with_id(app, "popover", "控制中心", true, None::<&str>)?;
+            let settings_item = MenuItem::with_id(app, "settings", "偏好设置…", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&popover_item, &settings_item, &quit_item])?;
 
             let icon_theme = if initial_settings.sync_icon_with_theme {
                 initial_settings.theme
@@ -939,12 +994,11 @@ pub fn run() {
                 .menu(&menu)
                 .tooltip("ScreenMind")
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
+                    "popover" => {
+                        let _ = windows_pool::toggle_tray_popover(app);
+                    }
+                    "settings" => {
+                        let _ = windows_pool::open_settings_window(app, None);
                     }
                     "quit" => {
                         app.exit(0);
@@ -1069,6 +1123,8 @@ pub fn run() {
                     );
                 }
             }
+            // Mirror macOS ScreenMindApp.swift: launch straight into the 312px Control Center popover.
+            let _ = windows_pool::show_tray_popover_near_corner(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1132,6 +1188,11 @@ pub fn run() {
             open_recorder_hud,
             close_recorder_hud,
             expand_active_ai_to_split,
+            open_settings_window,
+            open_ocr_split_window,
+            open_recorder_studio_window,
+            hide_tray_popover,
+            trigger_repeat_last_capture,
             save_last_capture_rect,
         ])
         .run(tauri::generate_context!())
