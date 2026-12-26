@@ -324,7 +324,6 @@ public struct OpenAICompatibleProvider: AIProvider {
                 || lowerID.contains("claude-3")
                 || lowerID.contains("claude-4")
                 || lowerID.contains("gemini-")
-                || lowerID.contains("gpt-4o")
         }
 
         // Reasoning detection
@@ -339,7 +338,6 @@ public struct OpenAICompatibleProvider: AIProvider {
                 || lowerID.contains("thinking")
                 || lowerID.contains("r1")
                 || lowerID.contains("qwq")
-                || lowerID.contains("gpt-4o")
                 || lowerID.contains("qwen3")
                 || lowerID.hasPrefix("o1")
                 || lowerID.hasPrefix("o3")

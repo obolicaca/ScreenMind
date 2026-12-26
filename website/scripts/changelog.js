@@ -11,9 +11,6 @@
       titleEn: 'AI UX Upgrade, Zero-Key 9-Engine Web Search & Theme-Synced Dock Icons',
       summaryZh: '全面打磨双栏与悬浮 AI 的日常输入、阅读与检索体验，内置免 API Key 自动回退联网搜索，并补齐各主窗口最小化至 Dock 恢复能力。',
       summaryEn: 'A major upgrade to AI chat ergonomics, built-in 9-engine zero-key web search with auto-fallback, and full Dock minimize/restore with live theme-synced icons.',
-      shot: './assets/screenshots/ocr-ai-split.png',
-      shotCapZh: '升级后的双栏 OCR + AI 问答工作台（更清爽的输入框与原生 Agent 联网/MCP 能力）',
-      shotCapEn: 'Upgraded Split OCR & AI Workbench with streamlined composer, web search & MCP',
       items: [
         { type: 'add', zh: '内置免 API Key 9 引擎统一联网搜索（Bing / Brave / Google / DuckDuckGo / 百度 + 360 / 搜狗微信 / 知乎 / 今日头条），支持自动回退、中文意图路由与单一列表拖拽排序', en: 'Added zero-API-key 9-engine web search (Bing, Brave, Google, DuckDuckGo, Baidu + 4 Chinese vertical engines) with auto-fallback and unified drag-to-reorder settings' },
         { type: 'add', zh: 'AI 输入框新增 / 斜杠指令菜单、拖拽图片与代码/文档文件、用户消息编辑重发、AI 回复一键换模型重答、思考过程计时折叠与 Markdown 表格一键复制', en: 'Added / slash command menu, drag-and-drop image/file composer, edit-and-resend, re-answer with another model, reasoning timer, and one-click Markdown table copy' },
@@ -44,9 +41,6 @@
       titleEn: 'Scrolling Capture Stitching, Inline Canvas Text & Click-to-Paste Clipboard',
       summaryZh: '打通横/纵向滚动长截图与长图编辑工作台，全面统一全应用画布文字编辑与滚轮交互，并升级超级剪贴板单击直接输入体验。',
       summaryEn: 'Introduced vertical/horizontal scrolling capture and Long Image Studio, unified inline text editing and scroll-wheel routing, and upgraded Super Clipboard to click-to-paste.',
-      shot: './assets/screenshots/super-clipboard.jpg',
-      shotCapZh: '超级剪贴板支持单击直接输入到原光标处，并提供「加入时间 / 最近使用」双排序切换',
-      shotCapEn: 'Super Clipboard click-to-paste without stealing focus plus Added Time / Recently Used sorting',
       items: [
         { type: 'add', zh: '新增横/纵向滚动长截图（手动免权限 + 自动滚轮双模式），多尺度条带匹配自动去重固定顶栏与滚动条，完成后直达长图编辑与分割工作台', en: 'Added horizontal & vertical scrolling capture with sticky-header/scrollbar deduplication and unified Long Image Studio' },
         { type: 'add', zh: '超级剪贴板支持非激活面板「单击直接粘贴到原输入框光标处」，新增「加入时间 / 最近使用」双排序与右键直接导出', en: 'Upgraded Super Clipboard with non-activating click-to-paste, Added Time / Recently Used sorting, and right-click export' },

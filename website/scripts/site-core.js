@@ -249,7 +249,7 @@
                 <a href="./index.html" class="nav-link ${activePage === 'home' ? 'is-active' : ''}">${isZH ? '首页' : 'Home'}</a>
                 <a href="./docs.html" class="nav-link ${activePage === 'docs' ? 'is-active' : ''}">${isZH ? '文档' : 'Docs'}</a>
                 <a href="./changelog.html" class="nav-link ${activePage === 'changelog' ? 'is-active' : ''}">${isZH ? '更新日志' : 'Changelog'}</a>
-                <a href="https://github.com" target="_blank" rel="noopener noreferrer" class="nav-link">GitHub</a>
+                <a href="https://github.com/obolicaca/ScreenMind" target="_blank" rel="noopener noreferrer" class="nav-link">GitHub</a>
               </nav>
             </div>
             <div class="nav-right">
@@ -296,7 +296,7 @@
               <a href="./index.html">${isZH ? '首页' : 'Home'}</a>
               <a href="./docs.html">${isZH ? '产品文档' : 'Docs'}</a>
               <a href="./changelog.html">${isZH ? '更新日志' : 'Changelog'}</a>
-              <a href="https://github.com" target="_blank" rel="noopener noreferrer">GitHub</a>
+              <a href="https://github.com/obolicaca/ScreenMind" target="_blank" rel="noopener noreferrer">GitHub</a>
             </div>
           </div>
         </footer>

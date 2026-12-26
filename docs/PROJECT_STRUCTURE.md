@@ -71,10 +71,9 @@ ScreenMind/
 │
 ├── website/                         # 官方对客产品展示网站（纯静态多页 HTML/CSS/JS，零构建依赖，直出 GitHub Pages）
 │   ├── .nojekyll                    # 禁用 GitHub Pages Jekyll 处理，原样托管静态资源
-│   ├── index.html                   # 产品首页（真机截图展示、核心卖点、方案对比与下载入口）
-│   ├── docs.html                    # 完整产品文档中心（11 章使用说明、目录搜索、实拍图与页内 TOC）
+│   ├── index.html                   # 产品首页（主题联动模块预览、核心卖点、方案对比与下载入口）
+│   ├── docs.html                    # 完整产品文档中心（11 章使用说明、目录搜索与页内 TOC）
 │   ├── changelog.html               # 独立版本更新日志页（按新增/优化/修复筛选）
-│   ├── assets/screenshots/          # ScreenMind macOS 客户端真实高清截图素材
 │   ├── styles/                      # 6 套主题精确 Token（tokens.css）与全站多页排版样式（site.css）
 │   └── scripts/                     # 共享壳层/主题/灯箱（site-core.js）及首页/文档/更新日志脚本
 │

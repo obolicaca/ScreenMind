@@ -262,7 +262,7 @@ public enum AIModelSearchFilter {
             return TokenMatch(score: 95, shortRange: nil, groupRange: nil)
         }
 
-        // Ordered subsequence fallback (e.g. "q4m" -> "gpt-4o", "ds4" -> "deepseek-v4")
+        // Ordered subsequence fallback (e.g. "g4o" -> "gpt-4o", "dsr1" -> "deepseek-r1")
         if let subseqScore = subsequenceScore(token: token, in: shortName) {
             return TokenMatch(score: subseqScore, shortRange: nil, groupRange: nil)
         }

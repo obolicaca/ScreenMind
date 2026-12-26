@@ -55,14 +55,9 @@
         </ol>
 
         <h3>方式二：从源码一键编译运行</h3>
-        <pre><code>git clone https://github.com/&lt;your-org&gt;/ScreenMind.git
+        <pre><code>git clone https://github.com/obolicaca/ScreenMind.git
 cd ScreenMind
 ./scripts/run.sh</code></pre>
-
-        <figure class="docs-figure" data-lightbox-src="./assets/screenshots/menubar-control-center.png" data-lightbox-cap="ScreenMind 312pt 原生菜单栏控制中心">
-          <img src="./assets/screenshots/menubar-control-center.png" alt="ScreenMind Menu Bar Control Center" />
-          <figcaption><span>ScreenMind 菜单栏控制中心：顶部右侧显示系统权限就绪状态</span><span>点击放大 ↗</span></figcaption>
-        </figure>
 
         <h2 id="permissions">首次权限授权说明</h2>
         <p>为保障截图、全局热键、超级剪贴板单击直贴与录屏正常工作，请在「偏好设置 → 系统权限」按需开启以下 macOS 权限：</p>
@@ -99,14 +94,9 @@ cd ScreenMind
         </ol>
 
         <h3>Option 2: Build from Source</h3>
-        <pre><code>git clone https://github.com/&lt;your-org&gt;/ScreenMind.git
+        <pre><code>git clone https://github.com/obolicaca/ScreenMind.git
 cd ScreenMind
 ./scripts/run.sh</code></pre>
-
-        <figure class="docs-figure" data-lightbox-src="./assets/screenshots/menubar-control-center.png" data-lightbox-cap="ScreenMind 312pt Native Menu Bar Control Center">
-          <img src="./assets/screenshots/menubar-control-center.png" alt="ScreenMind Menu Bar Control Center" />
-          <figcaption><span>ScreenMind Menu Bar Control Center with live permission indicator</span><span>Zoom ↗</span></figcaption>
-        </figure>
 
         <h2 id="permissions">macOS Permissions</h2>
         <div class="docs-table-wrap">
@@ -188,11 +178,6 @@ cd ScreenMind
       leadZh: '1:1 等宽双栏工作台：左侧离线 Vision 识字与原图对照，右侧多模态 AI 流式对话、翻译与工具调用。',
       leadEn: 'A 1:1 dual-pane workbench pairing offline Apple Vision OCR with multimodal AI streaming, translation, and tools.',
       htmlZh: `
-        <figure class="docs-figure" data-lightbox-src="./assets/screenshots/ocr-ai-split.png" data-lightbox-cap="ScreenMind 1:1 双栏 OCR 与 AI 问答工作台">
-          <img src="./assets/screenshots/ocr-ai-split.png" alt="ScreenMind Dual-Pane OCR and AI Workbench" />
-          <figcaption><span>左侧离线 Vision OCR + 原始截图对照，右侧多模态 AI 问答与快捷指令</span><span>点击放大 ↗</span></figcaption>
-        </figure>
-
         <h2 id="ocr-left">左栏：100% 离线 Apple Vision OCR</h2>
         <ul>
           <li>按 <code>⇧⌘O</code> 框选任意区域，松手即调用系统原生 <code>VNRecognizeTextRequest (.accurate)</code> 离线识别中/繁/英/日/韩文字，无需联网、毫秒出结果。</li>
@@ -212,10 +197,6 @@ cd ScreenMind
         <p>点击顶栏中轴的「翻译对照」即可将右栏切换为多语种逐段翻译界面，与左侧原文 1:1 并排阅读，支持一键复制译文或切回 AI 问答继续追问。</p>
       `,
       htmlEn: `
-        <figure class="docs-figure" data-lightbox-src="./assets/screenshots/ocr-ai-split.png" data-lightbox-cap="ScreenMind 1:1 Split OCR & AI Workbench">
-          <img src="./assets/screenshots/ocr-ai-split.png" alt="ScreenMind Dual-Pane OCR and AI Workbench" />
-          <figcaption><span>Left: offline Vision OCR & source capture · Right: multimodal AI chat & slash commands</span><span>Zoom ↗</span></figcaption>
-        </figure>
         <h2 id="ocr-left">Left Pane: 100% Offline Apple Vision OCR</h2>
         <ul>
           <li>Press <code>⇧⌘O</code> to capture and recognize Chinese, English, Japanese, and Korean text completely offline.</li>
@@ -238,11 +219,6 @@ cd ScreenMind
       leadZh: '按下 ⌥⌘A，无需框选、无需切屏，直接在当前窗口上方浮出 AI 卡片秒问屏幕内容。',
       leadEn: 'Press ⌥⌘A to silently capture your active window and ask AI in a compact floating card without leaving context.',
       htmlZh: `
-        <figure class="docs-figure" style="max-width:480px;" data-lightbox-src="./assets/screenshots/active-window-ai.jpg" data-lightbox-cap="⌥⌘A 抓当前活动窗口悬浮 AI 卡片">
-          <img src="./assets/screenshots/active-window-ai.jpg" alt="ScreenMind Active Window AI" />
-          <figcaption><span>自动静默捕获当前窗口画面与离线 OCR 文本，支持一键快捷提问</span><span>点击放大 ↗</span></figcaption>
-        </figure>
-
         <h2 id="workflow">典型使用场景</h2>
         <ul>
           <li><strong>IDE / 终端报错诊断</strong>：看到满屏红色堆栈时按 <code>⌥⌘A</code> → 点「诊断报错」，无需复制日志直接获得根因与修复代码。</li>
@@ -252,10 +228,6 @@ cd ScreenMind
         </ul>
       `,
       htmlEn: `
-        <figure class="docs-figure" style="max-width:480px;" data-lightbox-src="./assets/screenshots/active-window-ai.jpg" data-lightbox-cap="⌥⌘A Active Window Floating AI Card">
-          <img src="./assets/screenshots/active-window-ai.jpg" alt="ScreenMind Active Window AI" />
-          <figcaption><span>Silent active-window capture + offline OCR in a compact floating card</span><span>Zoom ↗</span></figcaption>
-        </figure>
         <h2 id="workflow">Key Workflows</h2>
         <ul>
           <li>Press <code>⌥⌘A</code> over any IDE error, spreadsheet, or document and hit Summarize, Explain Code, Diagnose Error, or Extract Table.</li>
@@ -273,11 +245,6 @@ cd ScreenMind
       leadZh: '按 ⇧⌘V 唤出本地剪贴板记忆库：全文秒搜、图内 OCR 搜截图、单击直接贴回原光标、自动过滤密码应用。',
       leadEn: 'Press ⇧⌘V for local SQLite FTS5 clipboard history with background image OCR search, click-to-paste, and privacy filtering.',
       htmlZh: `
-        <figure class="docs-figure" data-lightbox-src="./assets/screenshots/super-clipboard.jpg" data-lightbox-cap="ScreenMind 超级剪贴板（支持全屏展开、图内 OCR 徽标与时间排序）">
-          <img src="./assets/screenshots/super-clipboard.jpg" alt="ScreenMind Super Clipboard" />
-          <figcaption><span>支持 480pt 紧凑模式、960pt 双栏详情及全屏铺满，图片行带 OCR 检索徽标</span><span>点击放大 ↗</span></figcaption>
-        </figure>
-
         <h2 id="fts5-ocr">SQLite FTS5 毫秒检索 + 后台图片 OCR</h2>
         <ul>
           <li>所有文本、代码、链接、文件与图片均采用 <code>SHA-256</code> 去重并存入本地 SQLite WAL 数据库，通过 FTS5 <code>trigram</code> 倒排索引实现中英文毫秒级子串检索。</li>
@@ -295,10 +262,6 @@ cd ScreenMind
         <p>默认拦截系统标记为 <code>ConcealedType</code> / <code>TransientType</code> 的敏感剪贴板，以及 1Password、macOS 钥匙串等隐私应用；你也可以在「偏好设置 → 剪贴板」自由增删黑名单应用与保留周期。</p>
       `,
       htmlEn: `
-        <figure class="docs-figure" data-lightbox-src="./assets/screenshots/super-clipboard.jpg" data-lightbox-cap="ScreenMind Super Clipboard">
-          <img src="./assets/screenshots/super-clipboard.jpg" alt="ScreenMind Super Clipboard" />
-          <figcaption><span>Expandable 480pt / 960pt / full-width layout with image OCR badges</span><span>Zoom ↗</span></figcaption>
-        </figure>
         <h2 id="fts5-ocr">SQLite FTS5 + Background Image OCR</h2>
         <p>Every text snippet, code block, link, and screenshot is deduplicated via SHA-256 in local SQLite. Images are OCR'd offline in the background so you can search inside screenshots by keyword.</p>
         <h2 id="click-paste">Click-to-Paste & Dual Time Sorting</h2>
@@ -360,10 +323,10 @@ cd ScreenMind
           <table class="docs-table">
             <thead><tr><th>服务商类型</th><th>适用模型与协议</th><th>说明</th></tr></thead>
             <tbody>
-              <tr><td><strong>OpenAI 兼容接口</strong></td><td>GPT-4o / o3、DeepSeek、DeepSeek、OpenRouter 等</td><td>支持自定义 Base URL、自动拉取 <code>/v1/models</code>、多模态图片、推理过程与工具调用</td></tr>
+              <tr><td><strong>OpenAI 兼容接口</strong></td><td>GPT-4o / o3、DeepSeek、OpenRouter 等</td><td>支持自定义 Base URL、自动拉取 <code>/v1/models</code>、多模态图片、推理过程与工具调用</td></tr>
               <tr><td><strong>Anthropic Claude</strong></td><td>Claude Sonnet / Opus / Haiku</td><td>原生 Messages API 流式输出与多轮 Tool Calling</td></tr>
               <tr><td><strong>Google Gemini</strong></td><td>Gemini 2.5 Pro / Flash 等</td><td>原生流式生成、多模态图像理解与函数调用</td></tr>
-              <tr><td><strong>Ollama（本地）</strong></td><td>Qwen / Llama / DeepSeek 本地部署模型</td><td>100% 离线隐私对话，无需 API Key</td></tr>
+              <tr><td><strong>Ollama（本地）</strong></td><td>Llama / DeepSeek / Gemma / Mistral 本地部署模型</td><td>100% 离线隐私对话，无需 API Key</td></tr>
             </tbody>
           </table>
         </div>

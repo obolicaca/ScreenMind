@@ -3,12 +3,11 @@
 
   const SITE = window.ScreenMindSite;
 
-  const HERO_SHOTS = [
+  const HERO_PREVIEWS = [
     {
       id: 'ocr-ai',
       tabZh: '双栏 OCR & AI',
       tabEn: 'Split OCR & AI',
-      src: './assets/screenshots/ocr-ai-split.png',
       capZh: '双栏工作台：左侧离线 Vision 识字与原图对照，右侧多模态 AI 流式问答、联网检索与 MCP 工具调用',
       capEn: 'Dual-pane workbench: offline Apple Vision OCR + original image on the left, multimodal AI + web search + MCP on the right'
     },
@@ -16,7 +15,6 @@
       id: 'clipboard',
       tabZh: '超级剪贴板',
       tabEn: 'Super Clipboard',
-      src: './assets/screenshots/super-clipboard.jpg',
       capZh: '超级剪贴板：SQLite FTS5 毫秒搜索、图片后台离线 OCR 搜图、单击直贴不抢光标与隐私应用过滤',
       capEn: 'Super Clipboard: SQLite FTS5 search, background offline image OCR, click-to-paste without stealing focus, and privacy filter'
     },
@@ -24,7 +22,6 @@
       id: 'active-ai',
       tabZh: '抓当前窗口 AI',
       tabEn: 'Active Window AI',
-      src: './assets/screenshots/active-window-ai.jpg',
       capZh: '⌥⌘A 静默抓取当前活动窗口并离线提取文字，悬浮窗内秒问 AI，支持一键无损展开至双栏深聊',
       capEn: 'Press ⌥⌘A to silently capture the active window with offline OCR and ask AI immediately, or expand to Split View'
     },
@@ -32,7 +29,6 @@
       id: 'menubar',
       tabZh: '菜单栏控制中心',
       tabEn: 'Menu Bar Center',
-      src: './assets/screenshots/menubar-control-center.png',
       capZh: '312pt 原生菜单栏控制中心：截图贴图、OCR 翻译、屏幕录制、超级剪贴板、抓窗口问 AI 与屏幕取色一触即达',
       capEn: '312pt native Menu Bar Control Center: Capture & Pin, OCR & Translate, Screen Recording, Super Clipboard, Active Window AI & Eyedropper'
     }
@@ -40,13 +36,106 @@
 
   let activeShotId = 'ocr-ai';
 
+  function renderPreviewCard(id, isZH) {
+    if (id === 'ocr-ai') {
+      return `
+        <div class="ui-mockup-card">
+          <div class="ui-mockup-bar">
+            <span class="ui-mockup-dots"><i></i><i></i><i></i></span>
+            <span class="ui-mockup-title">${isZH ? '双栏 OCR 与 AI 问答' : 'Split OCR & AI'}</span>
+            <span class="ui-mockup-pill">${isZH ? '⇧⌘O' : '⇧⌘O'}</span>
+          </div>
+          <div class="ui-mockup-split">
+            <div class="ui-mockup-pane">
+              <div class="ui-mockup-pane-hd">${isZH ? '离线 Vision OCR' : 'Offline Vision OCR'}</div>
+              <div class="ui-mockup-line w-90"></div>
+              <div class="ui-mockup-line w-75"></div>
+              <div class="ui-mockup-code">VNRecognizeTextRequest (.accurate)<br/>zh-Hans · en-US · ja-JP · ko-KR</div>
+              <div class="ui-mockup-line w-60"></div>
+            </div>
+            <div class="ui-mockup-pane">
+              <div class="ui-mockup-pane-hd is-accent">${isZH ? '多模态 AI · 联网 · MCP' : 'AI · Web Search · MCP'}</div>
+              <div class="ui-mockup-bubble">${isZH ? '帮我总结报错原因并给出修复方案' : 'Summarize this error and suggest a fix'}</div>
+              <div class="ui-mockup-bubble is-ai">${isZH ? '已检索并结合左侧原文，建议检查并发隔离与超时取消逻辑…' : 'Analyzed context — check actor isolation and timeout cancellation…'}</div>
+              <div class="ui-mockup-tags">
+                <span>/ ${isZH ? '快捷指令' : 'Slash'}</span>
+                <span>🌐 ${isZH ? '联网' : 'Search'}</span>
+                <span>MCP</span>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    }
+    if (id === 'clipboard') {
+      return `
+        <div class="ui-mockup-card">
+          <div class="ui-mockup-bar">
+            <span class="ui-mockup-dots"><i></i><i></i><i></i></span>
+            <span class="ui-mockup-title">${isZH ? '超级剪贴板 · SQLite FTS5' : 'Super Clipboard · SQLite FTS5'}</span>
+            <span class="ui-mockup-pill">⇧⌘V</span>
+          </div>
+          <div class="ui-mockup-search">${isZH ? '🔍 搜索文字、代码或截图内的关键词…' : '🔍 Search text, code, or text inside screenshots…'}</div>
+          <div class="ui-mockup-list">
+            <div class="ui-mockup-row is-selected">
+              <span class="ui-mockup-badge">OCR</span>
+              <span class="ui-mockup-row-text">${isZH ? '截图记录 · 已自动提取图内文字' : 'Image clip · Background OCR indexed'}</span>
+              <kbd>⌥1</kbd>
+            </div>
+            <div class="ui-mockup-row">
+              <span class="ui-mockup-badge">CODE</span>
+              <span class="ui-mockup-row-text">swift build -c release</span>
+              <kbd>⌥2</kbd>
+            </div>
+            <div class="ui-mockup-row">
+              <span class="ui-mockup-badge">LINK</span>
+              <span class="ui-mockup-row-text">https://github.com/obolicaca/ScreenMind</span>
+              <kbd>⌥3</kbd>
+            </div>
+          </div>
+        </div>`;
+    }
+    if (id === 'active-ai') {
+      return `
+        <div class="ui-mockup-card is-compact">
+          <div class="ui-mockup-bar">
+            <span class="ui-mockup-dots"><i></i><i></i><i></i></span>
+            <span class="ui-mockup-title">${isZH ? '抓当前窗口问 AI' : 'Active Window AI'}</span>
+            <span class="ui-mockup-pill">⌥⌘A</span>
+          </div>
+          <div class="ui-mockup-status">● ${isZH ? '已静默捕获当前窗口并提取离线 OCR 文本' : 'Active window captured with offline Vision OCR'}</div>
+          <div class="ui-mockup-chips">
+            <span>${isZH ? '总结要点' : 'Summarize'}</span>
+            <span>${isZH ? '解释代码' : 'Explain Code'}</span>
+            <span>${isZH ? '诊断报错' : 'Diagnose'}</span>
+            <span>${isZH ? '提取表格' : 'Table'}</span>
+          </div>
+          <div class="ui-mockup-input">${isZH ? '直接提问当前画面，或一键展开至双栏深聊 ↗' : 'Ask about this window or expand to Split View ↗'}</div>
+        </div>`;
+    }
+    return `
+      <div class="ui-mockup-card is-compact">
+        <div class="ui-mockup-bar">
+          <span class="ui-mockup-dots"><i></i><i></i><i></i></span>
+          <span class="ui-mockup-title">${isZH ? '菜单栏控制中心' : 'Menu Bar Control Center'}</span>
+          <span class="ui-mockup-pill is-ok">● ${isZH ? '就绪' : 'Ready'}</span>
+        </div>
+        <div class="ui-mockup-grid">
+          <div class="ui-mockup-tile"><strong>${isZH ? '截图与贴图' : 'Capture & Pin'}</strong><span>⇧⌘A · ⌥⌘P</span></div>
+          <div class="ui-mockup-tile"><strong>${isZH ? 'OCR 与翻译' : 'OCR & Translate'}</strong><span>⇧⌘O</span></div>
+          <div class="ui-mockup-tile"><strong>${isZH ? '屏幕录制' : 'Recording'}</strong><span>⇧⌘R</span></div>
+          <div class="ui-mockup-tile"><strong>${isZH ? '超级剪贴板' : 'Super Clipboard'}</strong><span>⇧⌘V</span></div>
+        </div>
+        <div class="ui-mockup-wide-tile"><strong>${isZH ? '抓当前窗口问 AI' : 'Ask Active Window AI'}</strong><span>⌥⌘A</span></div>
+      </div>`;
+  }
+
   function renderHome() {
     const isZH = SITE.state.lang === 'zh';
     document.title = isZH
       ? 'ScreenMind — 常驻 macOS 菜单栏的所见即所问 AI 效率套件'
       : 'ScreenMind — Native macOS Menu Bar AI Efficiency Suite';
 
-    const curShot = HERO_SHOTS.find((s) => s.id === activeShotId) || HERO_SHOTS[0];
+    const curShot = HERO_PREVIEWS.find((s) => s.id === activeShotId) || HERO_PREVIEWS[0];
     const root = document.getElementById('home-root');
     if (!root) return;
 
@@ -85,8 +174,8 @@
           </div>
 
           <div class="hero-stage">
-            <div class="hero-shot-tabs" role="tablist" aria-label="${isZH ? '真机界面截图切换' : 'Real App Screenshots'}">
-              ${HERO_SHOTS.map(
+            <div class="hero-shot-tabs" role="tablist" aria-label="${isZH ? '核心模块交互预览' : 'Interactive Module Previews'}">
+              ${HERO_PREVIEWS.map(
                 (s) => `
                 <button type="button" role="tab" aria-selected="${s.id === activeShotId ? 'true' : 'false'}" class="hero-shot-tab ${s.id === activeShotId ? 'is-active' : ''}" data-hero-shot="${s.id}">
                   ${isZH ? s.tabZh : s.tabEn}
@@ -94,11 +183,10 @@
               `
               ).join('')}
             </div>
-            <div class="hero-shot-frame" id="hero-shot-frame" data-lightbox-src="${curShot.src}" data-lightbox-cap="${isZH ? curShot.capZh : curShot.capEn}">
-              <img src="${curShot.src}" alt="${isZH ? curShot.tabZh : curShot.tabEn}" />
+            <div class="hero-shot-frame" id="hero-shot-frame">
+              ${renderPreviewCard(curShot.id, isZH)}
               <div class="shot-caption-bar">
                 <span>${isZH ? curShot.capZh : curShot.capEn}</span>
-                <span class="shot-zoom-hint">${isZH ? '点击放大 ↗' : 'Zoom ↗'}</span>
               </div>
             </div>
           </div>
@@ -137,9 +225,9 @@
       <section class="section" id="features">
         <div class="container">
           <div class="section-header">
-            <div class="section-kicker">${isZH ? '真实界面 · 真实效率闭环' : 'Real Screenshots · Real Workflows'}</div>
+            <div class="section-kicker">${isZH ? '核心模块 · 效率闭环' : 'Core Modules · Unified Workflow'}</div>
             <h2 class="section-title">${isZH ? '屏幕上看到的每一帧，都能立刻识别、检索、剪辑与问 AI' : 'Capture, Recognize, Search, Edit & Ask AI on Anything You See'}</h2>
-            <p class="section-desc">${isZH ? '以下均为 ScreenMind macOS 客户端真实运行截图，点击任意图片可全屏放大查看细节。' : 'Every image below is a real Retina capture of ScreenMind on macOS. Click any screenshot to inspect full-size.'}</p>
+            <p class="section-desc">${isZH ? '以下为 ScreenMind 各核心模块的结构化界面示意图，随页面 6 套内置主题实时联动。' : 'Structured interface previews of ScreenMind core modules that adapt live to all 6 built-in themes.'}</p>
           </div>
 
           <div class="feature-stories">
@@ -160,9 +248,7 @@
                 <a href="./docs.html#ocr-ai" class="doc-jump-link">${isZH ? '阅读双栏 OCR 与 AI 完整文档 →' : 'Read Split OCR & AI Docs →'}</a>
               </div>
               <div class="feature-media">
-                <div class="real-shot-card" data-lightbox-src="./assets/screenshots/ocr-ai-split.png" data-lightbox-cap="${isZH ? 'ScreenMind 1:1 双栏 OCR 与多模态 AI 问答工作台' : 'ScreenMind 1:1 Split OCR & Multimodal AI Workbench'}">
-                  <img src="./assets/screenshots/ocr-ai-split.png" alt="ScreenMind Dual-Pane OCR and AI Workbench" loading="lazy" />
-                </div>
+                ${renderPreviewCard('ocr-ai', isZH)}
               </div>
             </div>
 
@@ -183,9 +269,7 @@
                 <a href="./docs.html#active-window" class="doc-jump-link">${isZH ? '阅读抓窗口问 AI 使用指南 →' : 'Read Active Window AI Guide →'}</a>
               </div>
               <div class="feature-media">
-                <div class="real-shot-card is-compact-shot" data-lightbox-src="./assets/screenshots/active-window-ai.jpg" data-lightbox-cap="${isZH ? '⌥⌘A 抓当前活动窗口悬浮 AI 问答卡片' : '⌥⌘A Active Window Floating AI Card'}">
-                  <img src="./assets/screenshots/active-window-ai.jpg" alt="ScreenMind Active Window AI" loading="lazy" />
-                </div>
+                ${renderPreviewCard('active-ai', isZH)}
               </div>
             </div>
 
@@ -206,9 +290,7 @@
                 <a href="./docs.html#clipboard" class="doc-jump-link">${isZH ? '阅读超级剪贴板详细文档 →' : 'Read Super Clipboard Docs →'}</a>
               </div>
               <div class="feature-media">
-                <div class="real-shot-card" data-lightbox-src="./assets/screenshots/super-clipboard.jpg" data-lightbox-cap="${isZH ? '超级剪贴板（支持后台图片 OCR、单击直贴与全屏铺满）' : 'Super Clipboard with background image OCR & click-to-paste'}">
-                  <img src="./assets/screenshots/super-clipboard.jpg" alt="ScreenMind Super Clipboard" loading="lazy" />
-                </div>
+                ${renderPreviewCard('clipboard', isZH)}
               </div>
             </div>
 
@@ -231,9 +313,7 @@
                 <a href="./docs.html#capture" class="doc-jump-link">${isZH ? '阅读截图、贴图与录屏完整指南 →' : 'Read Capture, Pin & Recording Docs →'}</a>
               </div>
               <div class="feature-media">
-                <div class="real-shot-card is-compact-shot" data-lightbox-src="./assets/screenshots/menubar-control-center.png" data-lightbox-cap="${isZH ? 'ScreenMind 312pt 原生菜单栏控制中心' : 'ScreenMind 312pt Native Menu Bar Control Center'}">
-                  <img src="./assets/screenshots/menubar-control-center.png" alt="ScreenMind Menu Bar Control Center" loading="lazy" />
-                </div>
+                ${renderPreviewCard('menubar', isZH)}
               </div>
             </div>
           </div>
@@ -325,7 +405,7 @@
               <p>${isZH ? '要求 macOS 14.0 (Sonoma) 及以上 · Apple Silicon (arm64) 原生构建 · 纯 SwiftPM 源码可自编译' : 'Requires macOS 14.0 (Sonoma)+ · Apple Silicon (arm64) Native · Pure SwiftPM Source Buildable'}</p>
             </div>
             <div class="download-actions">
-              <a href="https://github.com" target="_blank" rel="noopener noreferrer" class="btn-primary">
+              <a href="https://github.com/obolicaca/ScreenMind/releases" target="_blank" rel="noopener noreferrer" class="btn-primary">
                 <span>${isZH ? '前往 GitHub Releases 下载' : 'Download on GitHub Releases'}</span>
                 <span aria-hidden="true">↗</span>
               </a>

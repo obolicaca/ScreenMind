@@ -5,13 +5,13 @@ import Testing
 struct AIModelSearchFilterTests {
     private let sampleModels: [AIModelInfo] = [
         AIModelInfo(id: "group/cheap-first"),
-        AIModelInfo(id: "openai/gpt-4.1"),
-        AIModelInfo(id: "openai/gpt-4o-mini"),
+        AIModelInfo(id: "auto/gpt-4.1"),
+        AIModelInfo(id: "auto/gpt-4o-mini"),
         AIModelInfo(id: "openai/gpt-4o-mini"),
         AIModelInfo(id: "openai/gpt-4o"),
-        AIModelInfo(id: "deepseek/deepseek-chat"),
-        AIModelInfo(id: "deepseek/deepseek-r1"),
-        AIModelInfo(id: "openrouter/anthropic/claude-3.7-sonnet"),
+        AIModelInfo(id: "openai/deepseek-chat"),
+        AIModelInfo(id: "openai/deepseek-r1"),
+        AIModelInfo(id: "openai/openrouter/claude-3.7-sonnet"),
     ]
 
     @Test("Parses group prefix and short name cleanly including nested slashes")
@@ -20,9 +20,9 @@ struct AIModelSearchFilterTests {
         #expect(single.groupName == "openai")
         #expect(single.shortName == "gpt-4o")
 
-        let nested = AIModelSearchFilter.parseName("openrouter/anthropic/claude-3.7-sonnet")
+        let nested = AIModelSearchFilter.parseName("openai/openrouter/claude-3.7-sonnet")
         #expect(nested.groupName == "openai")
-        #expect(nested.shortName == "MiniMax/MiniMax-M4")
+        #expect(nested.shortName == "openrouter/claude-3.7-sonnet")
 
         let plain = AIModelSearchFilter.parseName("claude-3-7-sonnet")
         #expect(plain.groupName == nil)
@@ -63,25 +63,24 @@ struct AIModelSearchFilterTests {
     func multiTokenSearchAndRanking() {
         let results = AIModelSearchFilter.filter(
             models: sampleModels,
-            query: "qwen max",
+            query: "gpt 4o",
             activeModelID: "openai/gpt-4o"
         )
         #expect(results.first?.id == "openai/gpt-4o")
-        #expect(results.map(\.id) == ["openai/gpt-4o", "openrouter/anthropic/claude-3.7-sonnet"])
+        #expect(results.map(\.id) == ["openai/gpt-4o", "openai/gpt-4o-mini", "auto/gpt-4o-mini"])
         #expect(results[0].matchedShortRanges.count == 2)
 
-        let gptResults = AIModelSearchFilter.filter(models: sampleModels, query: "gpt 6.3")
-        #expect(gptResults.map(\.id) == ["openai/gpt-4.1"])
+        let gptResults = AIModelSearchFilter.filter(models: sampleModels, query: "gpt 4.1")
+        #expect(gptResults.map(\.id) == ["auto/gpt-4.1"])
     }
 
-    @Test("Fuzzy subsequence search matches abbreviations like q4m or dsv4")
+    @Test("Fuzzy subsequence search matches abbreviations like g4o or dsr1")
     func fuzzySubsequenceMatching() {
-        let results = AIModelSearchFilter.filter(models: sampleModels, query: "q4m")
+        let results = AIModelSearchFilter.filter(models: sampleModels, query: "g4o")
         #expect(results.first?.id == "openai/gpt-4o")
 
-        let dsResults = AIModelSearchFilter.filter(models: sampleModels, query: "dsv4")
-        #expect(dsResults.contains(where: { $0.id == "deepseek/deepseek-r1" }))
-        #expect(dsResults.contains(where: { $0.id == "deepseek/deepseek-chat" }))
+        let dsResults = AIModelSearchFilter.filter(models: sampleModels, query: "dsr1")
+        #expect(dsResults.contains(where: { $0.id == "openai/deepseek-r1" }))
     }
 
     @Test("Keyboard highlight stepping wraps around cleanly")
