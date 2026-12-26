@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { PrimaryButton, SecondaryButton } from '../shared/components';
-import { SmIcon, type SmIconName } from '../shared/Icons';
+import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
   CompactPopover,
@@ -39,10 +38,14 @@ function formatTs(ts: number): string {
 }
 
 /**
- * Exact 1:1 port of `screenmind-ui-blueprint.html` Section 05:
- * 480px ↔ 960px (+ Full-Width) Super Clipboard with WS_EX_NOACTIVATE click-to-paste,
- * SQLite FTS5 + image OCR search, 242px Sort popover, 268px two-tier ClearAll popover,
- * fixed 4-row Maccy metadata card, 42px bottom action bar, and 13-item context menu.
+ * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 05:
+ * - 480px ↔ 960px (+ Full-Width) Super Clipboard (`WS_EX_NOACTIVATE`)
+ * - 5 solid-accent 28×24 filter tiles (`tray.full`, `photo`, `doc.text`, `chevron.left.forwardslash.chevron.right`, `pin`)
+ * - Dual-state sort button (`clock` Added vs soft-accent `clock.arrow.circlepath` Recent) + 242px Sort Popover
+ * - 268px two-tier ClearAll Popover
+ * - 5px `.sm-split-divider`, detail `square.and.arrow.down` export, accent zoom pill, fixed 4-row metadata card with 14×14 app icon
+ * - 42px bottom bar (`pin`, `character.book.closed OCR / 翻译`, `textformat 纯文本`, `sparkles 送入 AI`, `return 直接粘贴`)
+ * - Complete 10-action + 3-separator context menu.
  */
 export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [expanded, setExpanded] = useState(true);
@@ -54,7 +57,7 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
   const [multiSelectMode, setMultiSelectMode] = useState(false);
 
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'all' | 'image' | 'text' | 'code' | 'link' | 'pinned'>('all');
+  const [filter, setFilter] = useState<'all' | 'image' | 'text' | 'code' | 'pinned'>('all');
   const [items, setItems] = useState<ClipboardItemRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
@@ -156,29 +159,30 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
 
   const selected = items.find((i) => i.id === selectedId) || null;
   const selectedImgUrl = selected?.mediaPath && isTauriRuntime() ? convertFileSrc(selected.mediaPath) : null;
+  const isRecent = sortOrder === 'recent_used';
 
-  const filterTabs: { id: typeof filter; icon: SmIconName; zh: string; en: string }[] = [
-    { id: 'all', icon: 'clipboard', zh: '全部', en: 'All' },
-    { id: 'image', icon: 'photo', zh: '图片', en: 'Image' },
-    { id: 'text', icon: 'text', zh: '文本', en: 'Text' },
-    { id: 'code', icon: 'code', zh: '代码', en: 'Code' },
-    { id: 'link', icon: 'globe', zh: '链接', en: 'Link' },
-    { id: 'pinned', icon: 'pin', zh: '置顶', en: 'Pinned' },
+  // Exact 5 Solid-Accent Filter Buttons from blueprint
+  const filterTabs: { id: typeof filter; sfName: string; zh: string; en: string }[] = [
+    { id: 'all', sfName: 'tray.full', zh: '全部', en: 'All' },
+    { id: 'image', sfName: 'photo', zh: '图片', en: 'Image' },
+    { id: 'text', sfName: 'doc.text', zh: '文本', en: 'Text' },
+    { id: 'code', sfName: 'chevron.left.forwardslash.chevron.right', zh: '代码', en: 'Code' },
+    { id: 'pinned', sfName: 'pin', zh: '置顶', en: 'Pinned' },
   ];
 
-  // Full 13-item Clipboard Context Menu matching blueprint
+  // Exact 10-Action + 3-Separator Clipboard Context Menu
   const buildContextItems = (item: ClipboardItemRecord): ContextMenuEntry[] => [
-    { id: 'paste', label: t(lang, '直接粘贴', 'Paste'), shortcut: '↵', onSelect: () => handlePasteItem(item) },
     { id: 'copy', label: t(lang, '复制', 'Copy'), shortcut: 'Ctrl+C', onSelect: () => { safeInvoke('write_text_to_clipboard', { text: item.textContent || item.ocrText || '' }); emitToast(t(lang, '已复制', 'Copied')); } },
     { id: 'plain', label: t(lang, '复制纯文本', 'Copy Plain Text'), onSelect: () => handlePasteItem(item, true) },
+    { id: 'paste', label: t(lang, '直接粘贴', 'Direct Paste'), shortcut: '↵', onSelect: () => handlePasteItem(item) },
     { type: 'sep' },
-    { id: 'download', label: t(lang, '下载到本地', 'Download'), onSelect: () => emitToast(t(lang, '已保存到默认目录', 'Saved to default folder')) },
-    { id: 'save-as', label: t(lang, '另存为… (.png / .jpg / .md)', 'Save As…'), onSelect: () => setExportOpen(true) },
+    { id: 'download', label: t(lang, '下载到本地', 'Save to Folder'), onSelect: () => emitToast(t(lang, '已保存到默认目录', 'Saved to default folder')) },
+    { id: 'save-as', label: t(lang, '另存为…', 'Save As…'), shortcut: '▸', onSelect: () => setExportOpen(true) },
     { type: 'sep' },
-    { id: 'pin', label: item.isPinned ? t(lang, '取消置顶', 'Unpin') : t(lang, '置顶收藏', 'Pin Item'), onSelect: () => handleTogglePin(item) },
+    { id: 'pin', label: item.isPinned ? t(lang, '取消置顶', 'Unpin') : t(lang, '置顶 / 取消置顶', 'Pin / Unpin'), onSelect: () => handleTogglePin(item) },
     {
       id: 'desk-pin',
-      label: t(lang, '贴图到桌面', 'Pin to Desktop'),
+      label: t(lang, '贴图', 'Pin to Desktop'),
       disabled: !item.mediaPath,
       onSelect: () => {
         if (item.mediaPath) {
@@ -186,14 +190,15 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
         }
       },
     },
-    { id: 'ocr-ai', label: t(lang, 'OCR·翻译 / 问 AI', 'OCR / Ask AI'), onSelect: () => handleSendToAi([item]) },
+    { id: 'ocr-translate', label: t(lang, 'OCR / 翻译', 'OCR / Translate'), onSelect: () => handleSendToAi([item]) },
+    { id: 'ask-ai', label: t(lang, '问 AI', 'Ask AI'), onSelect: () => handleSendToAi([item]) },
     { type: 'sep' },
-    { id: 'delete', label: t(lang, '删除', 'Delete'), danger: true, onSelect: () => handleDelete(item) },
+    { id: 'delete', label: t(lang, '删除', 'Delete'), shortcut: '⌫', danger: true, onSelect: () => handleDelete(item) },
   ];
 
   return (
     <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 40px Draggable Titlebar */}
+      {/* 44px Titlebar + Privacy Guard */}
       <div
         data-tauri-drag-region
         onMouseDown={(e) => {
@@ -201,193 +206,261 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           if (isTauriRuntime()) getCurrentWindow().startDragging().catch(() => {});
         }}
         style={{
-          height: 40,
+          height: 44,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 12px',
+          padding: '0 10px 0 12px',
           borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-chrome-tint)',
+          background: 'var(--sm-titlebar-bg)',
           flexShrink: 0,
           cursor: 'move',
         }}
       >
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ fontSize: 13.2 }}>{t(lang, '超级剪贴板', 'Super Clipboard')}</strong>
-          <span className="sm-badge sm-badge-ok">● {t(lang, '隐私保护', 'Privacy Guard')}</span>
+          <strong style={{ fontSize: 13, fontWeight: 600 }}>{t(lang, '超级剪贴板', 'Super Clipboard')}</strong>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '3px 7px',
+              borderRadius: 999,
+              background: 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
+              color: 'var(--sm-status-success)',
+              fontSize: 10.6,
+              fontWeight: 500,
+            }}
+          >
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--sm-status-success)' }} />
+            {t(lang, '隐私保护', 'Privacy Guard')}
+          </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           {checkedIds.length > 0 && (
-            <PrimaryButton onClick={() => handleSendToAi(items.filter((i) => checkedIds.includes(i.id)))}>
-              <SmIcon name="sparkles" size={12} /> {t(lang, `送入 AI (${checkedIds.length})`, `AI (${checkedIds.length})`)}
-            </PrimaryButton>
+            <button type="button" className="sm-primary-btn" onClick={() => handleSendToAi(items.filter((i) => checkedIds.includes(i.id)))}>
+              <SfIcon name="sparkles" pt={11} /> {t(lang, `送入 AI (${checkedIds.length})`, `AI (${checkedIds.length})`)}
+            </button>
           )}
           <button
             type="button"
             aria-label={t(lang, '切换双栏预览', 'Toggle Split Preview')}
-            className={`sm-btn-26 ${expanded ? 'is-active' : ''}`}
+            className={`sm-tile-28-r7 ${expanded ? 'is-soft-active' : ''}`}
             onClick={() => setExpanded((v) => !v)}
           >
-            <SmIcon name="sidebar" size={13} />
+            <SfIcon name="sidebar.right" pt={13} />
           </button>
           <span className="sm-vdiv" />
-          <button type="button" className="sm-btn-26" onClick={() => safeInvoke('open_settings_window', { tab: 'clipboard' })}>
-            <SmIcon name="gear" size={13} />
+          <button type="button" className="sm-tile-28-r7" onClick={() => safeInvoke('open_settings_window', { tab: 'clipboard' })}>
+            <SfIcon name="gearshape" pt={12.6} />
           </button>
           <button
             type="button"
-            className="sm-btn-26"
+            className="sm-tile-28-r7"
             aria-label={t(lang, '关闭', 'Close')}
             onClick={() => isTauriRuntime() && getCurrentWindow().hide().catch(() => {})}
           >
-            <SmIcon name="x" size={13} />
+            <SfIcon name="xmark" pt={12.2} />
           </button>
         </div>
       </div>
 
       {/* Main Split Body */}
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-        {/* Left List Pane (460px in split, 100% in compact) */}
+        {/* Left List Pane (480px in split, 100% in compact) */}
         <div
           style={{
-            width: expanded ? '48%' : '100%',
-            maxWidth: expanded ? 480 : '100%',
+            width: expanded ? 480 : '100%',
             flexShrink: 0,
             display: 'flex',
             flexDirection: 'column',
             minHeight: 0,
+            background: 'var(--sm-pane-bg)',
           }}
         >
-          {/* Search + Filter + Sort + Clear Header */}
-          <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div
-              className="sm-input"
-              style={{ height: 32, borderRadius: 8.5, display: 'flex', alignItems: 'center', gap: 6 }}
-            >
-              <SmIcon name="search" size={13} />
+          {/* Search + 5 Solid Filter Tiles + Dual Sort + Select + Clear */}
+          <div style={{ padding: '10px 10px 8px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ height: 30, padding: '0 10px', borderRadius: 7, background: 'var(--sm-btn-sec-bg)', border: '1px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', gap: 7, color: 'var(--sm-text-secondary)', fontSize: 12.6 }}>
+              <SfIcon name="magnifyingglass" pt={12} />
               <input
                 value={query}
                 {...ime.compositionProps}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t(lang, '搜索剪贴板历史或图内 OCR 文字…', 'Search clipboard history or image OCR…')}
-                style={{ flex: 1, border: 0, background: 'transparent', outline: 'none', color: 'var(--sm-text-primary)', fontSize: 12.2 }}
+                style={{ flex: 1, border: 0, background: 'transparent', outline: 'none', color: 'var(--sm-text-primary)', fontSize: 12.6 }}
               />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-              {filterTabs.map((ft) => (
-                <button
-                  key={ft.id}
-                  type="button"
-                  title={t(lang, ft.zh, ft.en)}
-                  aria-label={t(lang, ft.zh, ft.en)}
-                  className={`sm-btn-24 ${filter === ft.id ? 'is-active' : ''}`}
-                  style={{ width: 'auto', padding: '0 6px', gap: 3, fontSize: 11 }}
-                  onClick={() => setFilter(ft.id)}
-                >
-                  <SmIcon name={ft.icon} size={12} />
-                  <span>{t(lang, ft.zh, ft.en)}</span>
-                </button>
-              ))}
-              <span className="sm-vdiv" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              {filterTabs.map((ft) => {
+                const active = filter === ft.id;
+                return (
+                  <button
+                    key={ft.id}
+                    type="button"
+                    title={t(lang, ft.zh, ft.en)}
+                    aria-label={t(lang, ft.zh, ft.en)}
+                    onClick={() => setFilter(ft.id)}
+                    style={{
+                      width: 28,
+                      height: 24,
+                      borderRadius: 6.5,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: active ? 'var(--sm-accent)' : 'var(--sm-card-surface)',
+                      color: active ? 'var(--sm-accent-fg)' : 'var(--sm-text-primary)',
+                      border: active ? 0 : '1px solid var(--sm-border-card)',
+                      flexShrink: 0,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <SfIcon name={ft.sfName} pt={12} />
+                  </button>
+                );
+              })}
+              <span className="sm-vdiv" style={{ margin: '0 2px' }} />
 
-              {/* 242px Sort Popover Trigger */}
+              {/* Dual-State Sort Button + 242px Popover */}
               <span style={{ position: 'relative', display: 'inline-flex' }}>
                 <button
                   type="button"
                   onClick={() => setSortPopoverOpen((o) => !o)}
                   style={{
                     height: 24,
-                    padding: '0 8px',
+                    padding: '0 7px',
                     borderRadius: 6.5,
-                    border: 0,
-                    background: 'var(--sm-control-fill)',
-                    color: 'var(--sm-text-primary)',
+                    background: isRecent ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
+                    border: isRecent ? '1px solid color-mix(in srgb,var(--sm-accent) 45%,transparent)' : '1px solid var(--sm-border-card)',
+                    color: isRecent ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
                     fontSize: 11,
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 4,
+                    whiteSpace: 'nowrap',
                     cursor: 'pointer',
                   }}
                 >
-                  <SmIcon name="clock" size={11} />
-                  <span>{sortOrder === 'added_time' ? t(lang, '加入时间', 'Added') : t(lang, '最近使用', 'Recent')}</span>
-                  <span>▾</span>
+                  <SfIcon name={isRecent ? 'clock.arrow.circlepath' : 'clock'} pt={11} />
+                  <span>{isRecent ? t(lang, '最近使用', 'Recent') : t(lang, '加入时间', 'Added')}</span>
+                  <SfIcon name="chevron.down" pt={8.5} />
                 </button>
                 <CompactPopover open={sortPopoverOpen} onClose={() => setSortPopoverOpen(false)} width={242} align="left">
-                  <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 6 }}>{t(lang, '时间排序', 'Sort by Time')}</div>
+                  <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--sm-text-secondary)', padding: '2px 6px 5px' }}>{t(lang, '排序方式', 'Sort Order')}</div>
                   <button
                     type="button"
-                    className={`sm-pop-row ${sortOrder === 'added_time' ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setSortOrder('added_time');
-                      setSortPopoverOpen(false);
-                    }}
+                    className={`sm-pop-row ${!isRecent ? 'is-active' : ''}`}
+                    onClick={() => { setSortOrder('added_time'); setSortPopoverOpen(false); }}
                   >
-                    <div>
-                      <strong>{t(lang, '按加入时间', 'Date Added')}</strong>
-                      <div style={{ fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>{t(lang, '按首次加入时间排列，点击不移动', 'Fixed chronological order')}</div>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
+                      <span style={{ width: 16, paddingTop: 2, display: 'inline-flex', justifyContent: 'center' }}><SfIcon name="clock" pt={12} /></span>
+                      <div>
+                        <div style={{ fontWeight: !isRecent ? 600 : 500 }}>{t(lang, '按加入时间', 'By Time Added')}</div>
+                        <div style={{ fontSize: 10, opacity: 0.85 }}>{t(lang, '按复制入库先后固定排列', 'Fixed order by time added')}</div>
+                      </div>
                     </div>
-                    {sortOrder === 'added_time' && <span>✓</span>}
+                    {!isRecent && <SfIcon name="checkmark" pt={11} />}
                   </button>
                   <button
                     type="button"
-                    className={`sm-pop-row ${sortOrder === 'recent_used' ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setSortOrder('recent_used');
-                      setSortPopoverOpen(false);
-                    }}
+                    className={`sm-pop-row ${isRecent ? 'is-active' : ''}`}
+                    onClick={() => { setSortOrder('recent_used'); setSortPopoverOpen(false); }}
                   >
-                    <div>
-                      <strong>{t(lang, '按最近使用', 'Recently Used')}</strong>
-                      <div style={{ fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>{t(lang, '点击条目后实时置顶到第一位', 'Moves clicked item to top')}</div>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
+                      <span style={{ width: 16, paddingTop: 2, display: 'inline-flex', justifyContent: 'center' }}><SfIcon name="clock.arrow.circlepath" pt={12} /></span>
+                      <div>
+                        <div style={{ fontWeight: isRecent ? 600 : 500 }}>{t(lang, '按最近使用', 'By Recently Used')}</div>
+                        <div style={{ fontSize: 10, opacity: 0.85 }}>{t(lang, '单击条目实时置顶到第一位', 'Moves clicked item to top live')}</div>
+                      </div>
                     </div>
-                    {sortOrder === 'recent_used' && <span>✓</span>}
+                    {isRecent && <SfIcon name="checkmark" pt={11} />}
                   </button>
                 </CompactPopover>
               </span>
 
               <div style={{ flex: 1 }} />
 
-              <SecondaryButton active={multiSelectMode} onClick={() => setMultiSelectMode((v) => !v)}>
-                ☑ {t(lang, '多选', 'Select')}
-              </SecondaryButton>
+              <button
+                type="button"
+                onClick={() => setMultiSelectMode((v) => !v)}
+                style={{
+                  height: 25,
+                  padding: '0 7.5px',
+                  borderRadius: 7,
+                  background: multiSelectMode ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
+                  border: '0.9px solid var(--sm-border-strong)',
+                  color: multiSelectMode ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
+                  fontSize: 11.2,
+                  fontWeight: 500,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name="checkmark.square" pt={11} /> {t(lang, '多选清空', 'Select')}
+              </button>
 
               {/* 268px Two-Tier ClearAll Popover */}
               <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <SecondaryButton onClick={() => setClearPopoverOpen((o) => !o)}>
-                  <SmIcon name="trash" size={11} /> {t(lang, '清空', 'Clear')}
-                </SecondaryButton>
-                <CompactPopover open={clearPopoverOpen} onClose={() => setClearPopoverOpen(false)} width={268} align="right">
-                  <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 4 }}>{t(lang, '选择清空范围', 'Choose Clear Scope')}</div>
-                  <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', marginBottom: 8 }}>
-                    {t(lang, '置顶收藏默认保留，同步清扫缓存图。', 'Pinned items protected by default.')}
+                <button
+                  type="button"
+                  onClick={() => setClearPopoverOpen((o) => !o)}
+                  style={{
+                    height: 25,
+                    padding: '0 7.5px',
+                    borderRadius: 7,
+                    background: 'var(--sm-card-surface)',
+                    border: '0.9px solid color-mix(in srgb,var(--sm-status-danger) 42%,transparent)',
+                    color: 'var(--sm-status-danger)',
+                    fontSize: 11.2,
+                    fontWeight: 500,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    whiteSpace: 'nowrap',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <SfIcon name="trash" pt={11} /> {t(lang, '一键清空', 'Clear')}
+                </button>
+                <CompactPopover open={clearPopoverOpen} onClose={() => setClearPopoverOpen(false)} width={268} align="right" style={{ padding: 12 }}>
+                  <strong style={{ fontSize: 12 }}>{t(lang, '清空剪贴板历史', 'Clear Clipboard History')}</strong>
+                  <p style={{ margin: '5px 0 8px', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
+                    {t(lang, '置顶收藏记录默认免受普通清理影响，同步清理磁盘截图缓存。', 'Pinned items are protected by default. Cached screenshot files are pruned too.')}
+                  </p>
+                  <div className="sm-hdiv" style={{ marginBottom: 8 }} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="sm-secondary-btn"
+                      style={{ height: 'auto', padding: '6px 10px', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}
+                      onClick={async () => {
+                        await safeInvoke('clear_unpinned_clipboard');
+                        setClearPopoverOpen(false);
+                        refresh();
+                        emitToast(t(lang, '已清空未置顶记录', 'Cleared unpinned items'));
+                      }}
+                    >
+                      <span style={{ fontSize: 11.6, fontWeight: 600 }}>{t(lang, '清空未置顶记录（保留收藏）', 'Clear Unpinned (Keep Pinned)')}</span>
+                      <span style={{ fontSize: 10, color: 'var(--sm-text-secondary)' }}>{t(lang, '推荐 · 保留你固定置顶的常用片段', 'Recommended · Keeps your pinned favorites')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sm-secondary-btn is-danger"
+                      style={{ height: 'auto', padding: '6px 10px', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}
+                      onClick={async () => {
+                        await safeInvoke('clear_unpinned_clipboard');
+                        setClearPopoverOpen(false);
+                        refresh();
+                        emitToast(t(lang, '已执行彻底清理', 'Erased clipboard history'));
+                      }}
+                    >
+                      <span style={{ fontSize: 11.6, fontWeight: 600 }}>{t(lang, '彻底清空全部（含置顶）', 'Erase All History (Including Pinned)')}</span>
+                      <span style={{ fontSize: 10, opacity: 0.85 }}>{t(lang, '不可撤销 · 删除全部历史记录与缓存图', 'Cannot be undone · Removes all items & caches')}</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="sm-pop-row"
-                    style={{ background: 'var(--sm-control-fill)', marginBottom: 5 }}
-                    onClick={async () => {
-                      await safeInvoke('clear_unpinned_clipboard');
-                      setClearPopoverOpen(false);
-                      refresh();
-                      emitToast(t(lang, '已清空全部非置顶记录', 'Cleared unpinned history'));
-                    }}
-                  >
-                    <span>📌 {t(lang, '清空全部非置顶记录（保留收藏）', 'Clear Unpinned (Keep Pinned)')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="sm-pop-row is-danger"
-                    onClick={async () => {
-                      await safeInvoke('clear_unpinned_clipboard');
-                      setClearPopoverOpen(false);
-                      refresh();
-                      emitToast(t(lang, '已执行彻底清理', 'Erased clipboard history'));
-                    }}
-                  >
-                    <span>🗑 {t(lang, '彻底清空全部历史（含置顶）', 'Erase All History (Incl. Pinned)')}</span>
-                  </button>
                 </CompactPopover>
               </span>
             </div>
@@ -399,12 +472,12 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
               {t(lang, '监听已就绪 · 复制文本或图片将自动入库（SQLite FTS5 + 后台离线 OCR）', 'Listener ready · Copied items index automatically into SQLite FTS5 + background OCR')}
             </div>
           ) : (
-            <div style={{ flex: 1, overflowY: 'auto', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <div style={{ flex: 1, overflowY: 'auto', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
               {items.map((item, idx) => {
                 const thumbSrc = item.thumbPath && isTauriRuntime() ? convertFileSrc(item.thumbPath) : null;
                 const isSelected = selectedId === item.id;
                 const isChecked = checkedIds.includes(item.id);
-                const ocrHit = Boolean(query && item.ocrText && item.ocrText.toLowerCase().includes(query.toLowerCase()));
+                const hasOcr = Boolean(item.ocrText);
                 return (
                   <div
                     key={item.id}
@@ -416,9 +489,9 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
                       setMenuState({ x: e.clientX, y: e.clientY, item });
                     }}
                     style={{
-                      padding: '7px 9px',
+                      padding: '8px 9px',
                       borderRadius: 9,
-                      border: isSelected ? '1.2px solid var(--sm-accent)' : '0.85px solid var(--sm-border-card)',
+                      border: isSelected ? '1.2px solid color-mix(in srgb,var(--sm-accent) 60%,transparent)' : '0.85px solid var(--sm-border-subtle)',
                       background: isSelected ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
                       cursor: 'pointer',
                       display: 'flex',
@@ -438,44 +511,40 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
                         }
                       />
                     )}
-                    <span
-                      style={{
-                        width: 20,
-                        height: 20,
-                        borderRadius: 4.5,
-                        background: isSelected ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
-                        color: isSelected ? 'var(--sm-accent-fg)' : 'var(--sm-text-primary)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        flexShrink: 0,
-                      }}
-                    >
-                      <SmIcon name={item.contentType === 'image' ? 'photo' : item.contentType === 'code' ? 'code' : 'text'} size={11} />
+                    <span style={{ width: 24, height: 24, borderRadius: 6, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                      <SfIcon name={item.contentType === 'image' ? 'photo' : item.contentType === 'code' ? 'chevron.left.forwardslash.chevron.right' : 'doc.text'} pt={11.5} />
                     </span>
                     {thumbSrc && (
-                      <img
-                        src={thumbSrc}
-                        alt="thumb"
-                        style={{ width: 44, height: 28, objectFit: 'cover', borderRadius: 5, border: '1px solid var(--sm-border-card)', flexShrink: 0 }}
-                      />
+                      <img src={thumbSrc} alt="thumb" style={{ width: 36, height: 26, objectFit: 'cover', borderRadius: 4, border: '0.7px solid var(--sm-border-card)', flexShrink: 0 }} />
                     )}
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: isSelected ? 600 : 500, display: 'flex', alignItems: 'center', gap: 5 }}>
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <span style={{ fontSize: 12.2, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: item.contentType === 'code' ? 'var(--font-mono)' : 'inherit' }}>
                           {item.textContent || item.ocrText || item.metaSummary || `[${item.contentType}]`}
                         </span>
-                        {ocrHit && <span className="sm-badge sm-badge-soft" style={{ fontSize: 9.5 }}>{t(lang, 'OCR 命中', 'OCR Match')}</span>}
+                        {hasOcr && (
+                          <span style={{ padding: '1.5px 5px', borderRadius: 999, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.2, fontWeight: 600, flexShrink: 0 }}>
+                            OCR
+                          </span>
+                        )}
                       </div>
-                      <div style={{ fontSize: 10.4, color: 'var(--sm-text-secondary)', marginTop: 1 }}>
-                        {item.sourceAppName || 'System'} · {item.metaSummary || item.contentType} · ×{item.copyCount}
-                        {item.isPinned ? ` · 📌 ${t(lang, '已置顶', 'Pinned')}` : ''}
+                      <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ fontSize: 10.4, fontWeight: 500 }}>{item.sourceAppName || 'System'}</span>
+                        <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>· {item.metaSummary || item.contentType}</span>
+                        {item.copyCount > 1 && (
+                          <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 600, color: 'var(--sm-accent-ink)' }}>
+                            ×{item.copyCount}
+                          </span>
+                        )}
                       </div>
                     </div>
+                    {item.isPinned && (
+                      <span style={{ width: 20, height: 20, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-accent-ink)', flexShrink: 0 }}>
+                        <SfIcon name="pin.fill" pt={10.5} />
+                      </span>
+                    )}
                     {idx < 9 && (
-                      <span className="sm-badge sm-badge-muted" style={{ fontFamily: 'var(--font-mono)', fontSize: 10 }}>
+                      <span className="tabular" style={{ padding: '2px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
                         Alt+{idx + 1}
                       </span>
                     )}
@@ -485,60 +554,89 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
             </div>
           )}
 
-          {/* 36px Footer */}
-          <div
-            style={{
-              height: 36,
-              padding: '0 12px',
-              borderTop: '1px solid var(--sm-border-subtle)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              fontSize: 11,
-              color: 'var(--sm-text-secondary)',
-              flexShrink: 0,
-            }}
-          >
-            <span>{t(lang, `共 ${items.length} 条`, `${items.length} items`)}</span>
-            <span>{t(lang, '双击直贴 · Ctrl+I 收起/展开', 'Dbl-Click Paste · Ctrl+I Split')}</span>
+          {/* 32px Footer */}
+          <div style={{ height: 32, padding: '0 12px', borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setMultiSelectMode(true);
+                  setCheckedIds(checkedIds.length === items.length ? [] : items.map((i) => i.id));
+                }}
+                style={{ border: 0, background: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.2, color: 'var(--sm-text-primary)', cursor: 'pointer', padding: 0 }}
+              >
+                <SfIcon name={checkedIds.length === items.length && items.length > 0 ? 'checkmark.square.fill' : 'square'} pt={11.5} /> {t(lang, '全选', 'Select All')}
+              </button>
+              <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
+                {t(lang, `共 ${items.length} 条`, `${items.length} items`)}
+              </span>
+            </div>
+            <span style={{ fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>
+              {expanded ? t(lang, '单击直贴 · Ctrl+I 收起', 'Click Paste · Ctrl+I Collapse') : t(lang, '单击直贴 · 双击详情 · Ctrl+I 展开', 'Click Paste · Double-Click · Ctrl+I')}
+            </span>
           </div>
         </div>
 
+        {expanded && <div className="sm-split-divider" />}
+
         {/* Right Detail Pane (960px Split) */}
         {expanded && (
-          <div style={{ flex: 1, minWidth: 320, borderLeft: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', background: 'var(--sm-pane-bg)' }}>
             {/* 40px Detail Header */}
             <div style={{ height: 40, padding: '0 12px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                <strong style={{ fontSize: 12.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                <span style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <SfIcon name="macwindow" pt={10.5} />
+                </span>
+                <strong style={{ fontSize: 12.2, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {selected?.sourceAppName || 'ScreenMind'}
                 </strong>
-                {selected && <span className="sm-badge sm-badge-muted">{selected.contentType}</span>}
+                {selected && (
+                  <span style={{ padding: '2px 6px', borderRadius: 999, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontSize: 10.2, fontWeight: 500 }}>
+                    {selected.contentType}
+                  </span>
+                )}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                <div className="sm-segmented" style={{ padding: 2, borderRadius: 7.5 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'inline-flex', gap: 2, padding: 2, borderRadius: 7, background: 'var(--sm-control-fill)' }}>
                   <button
                     type="button"
-                    data-selected={detailTab === 'image' ? 'true' : 'false'}
-                    className="sm-segmented-btn"
-                    style={{ height: 22, fontSize: 11, padding: '0 8px' }}
                     onClick={() => setDetailTab('image')}
+                    style={{
+                      height: 22,
+                      padding: '0 9px',
+                      borderRadius: 5.5,
+                      border: 0,
+                      fontSize: 10.8,
+                      fontWeight: detailTab === 'image' ? 600 : 500,
+                      background: detailTab === 'image' ? 'var(--sm-control-active)' : 'transparent',
+                      color: detailTab === 'image' ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)',
+                      cursor: 'pointer',
+                    }}
                   >
-                    {t(lang, '原图 / 原文', 'Content')}
+                    {t(lang, '原图', 'Image')}
                   </button>
                   <button
                     type="button"
-                    data-selected={detailTab === 'ocr' ? 'true' : 'false'}
-                    className="sm-segmented-btn"
-                    style={{ height: 22, fontSize: 11, padding: '0 8px' }}
                     onClick={() => setDetailTab('ocr')}
+                    style={{
+                      height: 22,
+                      padding: '0 9px',
+                      borderRadius: 5.5,
+                      border: 0,
+                      fontSize: 10.8,
+                      fontWeight: detailTab === 'ocr' ? 600 : 500,
+                      background: detailTab === 'ocr' ? 'var(--sm-control-active)' : 'transparent',
+                      color: detailTab === 'ocr' ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)',
+                      cursor: 'pointer',
+                    }}
                   >
-                    {t(lang, '图内 OCR 文字', 'Image OCR')}
+                    {t(lang, '图内 OCR 文字', 'OCR Text')}
                   </button>
                 </div>
                 <span style={{ position: 'relative', display: 'inline-flex' }}>
-                  <button type="button" className="sm-btn-24" onClick={() => setExportOpen((o) => !o)}>
-                    <SmIcon name="save" size={13} />
+                  <button type="button" className="sm-btn-24" title={t(lang, '导出', 'Export')} onClick={() => setExportOpen((o) => !o)}>
+                    <SfIcon name="square.and.arrow.down" pt={11.8} />
                   </button>
                   <UnifiedExportPopover
                     open={exportOpen}
@@ -551,76 +649,151 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
                 {selected && (
                   <>
                     <button type="button" className={`sm-btn-24 ${selected.isPinned ? 'is-active' : ''}`} onClick={() => handleTogglePin(selected)}>
-                      <SmIcon name="pin" size={13} />
+                      <SfIcon name="pin" pt={11.8} />
                     </button>
                     <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} onClick={() => handleDelete(selected)}>
-                      <SmIcon name="trash" size={13} />
+                      <SfIcon name="trash" pt={11.8} />
                     </button>
                   </>
                 )}
               </div>
             </div>
 
-            {/* Preview Sheet + Fixed 4-Row Maccy Metadata Card */}
+            {/* Preview Sheet + Fixed 4-Row Metadata Card (with 14×14 source app icon) */}
             <div style={{ flex: 1, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
-              <div className="sm-read-sheet" style={{ flex: 1, padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minHeight: 140 }}>
+              <div className="sm-read-sheet" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minHeight: 140 }}>
                 {!selected ? (
-                  <div style={{ color: 'var(--sm-text-tertiary)', fontSize: 12.2 }}>
+                  <div style={{ padding: 14, color: 'var(--sm-text-tertiary)', fontSize: 12.2 }}>
                     {t(lang, '选择左侧任意剪贴板记录以预览详情与图内 OCR。', 'Select an item on the left to inspect content and offline OCR.')}
                   </div>
                 ) : detailTab === 'image' && selectedImgUrl ? (
-                  <img src={selectedImgUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 6 }} />
+                  <>
+                    <div style={{ flex: 1, background: 'color-mix(in srgb,var(--sm-code-bg) 65%,transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden' }}>
+                      <img src={selectedImgUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                      <span style={{ position: 'absolute', right: 10, bottom: 10, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 999, background: 'color-mix(in srgb,var(--sm-accent) 92%,transparent)', color: 'var(--sm-accent-fg)', fontSize: 10.5, fontWeight: 500 }}>
+                        <SfIcon name="magnifyingglass" pt={10} /> {t(lang, '点击放大预览', 'Click to Preview')}
+                      </span>
+                    </div>
+                    {selected.ocrText && (
+                      <>
+                        <div className="sm-hdiv" />
+                        <div style={{ padding: '8px 12px', background: 'var(--sm-read-footer-bg)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.2 }}>
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--sm-read-text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <span style={{ color: 'var(--sm-read-accent)', display: 'inline-flex' }}><SfIcon name="text.viewfinder" pt={11.5} /></span>
+                            {selected.ocrText}
+                          </span>
+                          <button type="button" onClick={() => setDetailTab('ocr')} style={{ border: 0, background: 'none', color: 'var(--sm-read-accent)', fontWeight: 600, fontSize: 11.2, cursor: 'pointer', flexShrink: 0 }}>
+                            {t(lang, '查看完整 OCR', 'View Full OCR')}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </>
                 ) : (
-                  <div style={{ fontSize: 12.5, lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>
-                    {detailTab === 'ocr'
-                      ? selected.ocrText || t(lang, '该条目暂无图内 OCR 文本。', 'No OCR text indexed for this item.')
-                      : selected.textContent || selected.ocrText || selected.metaSummary}
+                  <div style={{ flex: 1, padding: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflowY: 'auto' }}>
+                    <div style={{ fontSize: 12.8, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+                      {detailTab === 'ocr'
+                        ? selected.ocrText || t(lang, '该条目暂无图内 OCR 文本。', 'No OCR text indexed for this item.')
+                        : selected.textContent || selected.ocrText || selected.metaSummary}
+                    </div>
+                    {detailTab === 'ocr' && selected.ocrText && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTop: '1px solid var(--sm-border-subtle)', fontSize: 11, color: 'var(--sm-read-text2)' }}>
+                        <span>{t(lang, '离线 OCR 识别结果 · 支持自由划选', 'Offline OCR · Selectable')}</span>
+                        <button
+                          type="button"
+                          className="sm-primary-btn"
+                          style={{ height: 24, padding: '0 9px', borderRadius: 6, fontSize: 11 }}
+                          onClick={() => { navigator.clipboard?.writeText(selected.ocrText || ''); emitToast(t(lang, '已复制 OCR 全文', 'Copied OCR text')); }}
+                        >
+                          <CustomIcon name="copy_squares" size={12} /> {t(lang, '复制 OCR 全文', 'Copy OCR')}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* Fixed 4-Row Metadata Card (28px/row) */}
-              <div style={{ borderRadius: 10, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', overflow: 'hidden', fontSize: 11.5, flexShrink: 0 }}>
-                <div style={{ height: 28, padding: '0 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--sm-border-subtle)' }}>
-                  <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '应用', 'Source App')}</span>
-                  <span>{selected ? `${selected.sourceAppName || 'System'} · ${selected.metaSummary || selected.contentType}` : '—'}</span>
+              {/* Fixed 4-Row Metadata Card with 14×14 App Icon */}
+              <div className="sm-card" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11.4, flexShrink: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '应用', 'Application')}</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span style={{ width: 14, height: 14, borderRadius: 3, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <SfIcon name="macwindow" pt={9.5} />
+                    </span>
+                    <span style={{ fontWeight: 500 }}>{selected?.sourceAppName || '—'}</span>
+                    {selected && <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>· {selected.metaSummary || selected.contentType}</span>}
+                  </span>
                 </div>
-                <div style={{ height: 28, padding: '0 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--sm-border-subtle)' }}>
+                <div className="sm-hdiv" />
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '首次复制时间', 'First Copied')}</span>
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>{selected ? formatTs(selected.createdAt) : '—'}</span>
+                  <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>{selected ? formatTs(selected.createdAt) : '—'}</span>
                 </div>
-                <div style={{ height: 28, padding: '0 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--sm-border-subtle)' }}>
+                <div className="sm-hdiv" />
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '上次复制时间', 'Last Copied')}</span>
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>{selected ? formatTs(selected.lastUsedAt) : '—'}</span>
+                  <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>{selected ? formatTs(selected.lastUsedAt) : '—'}</span>
                 </div>
-                <div style={{ height: 28, padding: '0 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div className="sm-hdiv" />
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '复制次数', 'Copy Count')}</span>
-                  <strong style={{ color: 'var(--sm-accent-ink)' }}>{selected ? `${selected.copyCount} ${t(lang, '次', 'x')}` : '—'}</strong>
+                  <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, color: 'var(--sm-accent-ink)' }}>
+                    {selected ? t(lang, `${selected.copyCount} 次`, `${selected.copyCount}x`) : '—'}
+                  </span>
                 </div>
               </div>
             </div>
 
             {/* 42px Bottom Action Bar */}
-            <div style={{ height: 42, padding: '0 12px', borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-              <SecondaryButton
-                disabled={!selected?.mediaPath}
-                onClick={() => selected?.mediaPath && safeInvoke('create_pin_window', { imagePath: selected.mediaPath, x: null, y: null, width: 420, height: 300 })}
+            <div style={{ height: 42, padding: '0 12px', borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexShrink: 0 }}>
+              <div style={{ display: 'flex', gap: 5 }}>
+                <button
+                  type="button"
+                  className="sm-secondary-btn"
+                  style={{ height: 26, padding: '0 8px', fontSize: 11, borderColor: 'var(--sm-border-card)' }}
+                  disabled={!selected?.mediaPath}
+                  onClick={() => selected?.mediaPath && safeInvoke('create_pin_window', { imagePath: selected.mediaPath, x: null, y: null, width: 420, height: 300 })}
+                >
+                  <SfIcon name="pin" pt={10.5} /> {t(lang, '贴图', 'Pin')}
+                </button>
+                <button
+                  type="button"
+                  className="sm-secondary-btn"
+                  style={{ height: 26, padding: '0 8px', fontSize: 11, borderColor: 'var(--sm-border-card)' }}
+                  disabled={!selected}
+                  onClick={() => selected && handleSendToAi([selected])}
+                >
+                  <SfIcon name="character.book.closed" pt={10.5} /> {t(lang, 'OCR / 翻译', 'OCR / Translate')}
+                </button>
+                <button
+                  type="button"
+                  className="sm-secondary-btn"
+                  style={{ height: 26, padding: '0 8px', fontSize: 11, borderColor: 'var(--sm-border-card)' }}
+                  disabled={!selected}
+                  onClick={() => selected && handlePasteItem(selected, true)}
+                >
+                  <SfIcon name="textformat" pt={10.5} /> {t(lang, '纯文本', 'Plain Text')}
+                </button>
+                <button
+                  type="button"
+                  className="sm-secondary-btn"
+                  style={{ height: 26, padding: '0 8px', fontSize: 11, borderColor: 'var(--sm-border-card)' }}
+                  disabled={!selected}
+                  onClick={() => selected && handleSendToAi([selected])}
+                >
+                  <SfIcon name="sparkles" pt={10.5} /> {t(lang, '送入 AI', 'Send AI')}
+                </button>
+              </div>
+              <button
+                type="button"
+                className="sm-primary-btn"
+                style={{ height: 26, padding: '0 11px', fontSize: 11.5 }}
+                disabled={!selected}
+                onClick={() => selected && handlePasteItem(selected)}
               >
-                <SmIcon name="pin" size={12} /> {t(lang, '贴图', 'Pin')}
-              </SecondaryButton>
-              <SecondaryButton disabled={!selected} onClick={() => selected && handleSendToAi([selected])}>
-                <SmIcon name="translate" size={12} /> {t(lang, 'OCR / 翻译', 'OCR / Translate')}
-              </SecondaryButton>
-              <SecondaryButton disabled={!selected} onClick={() => selected && handlePasteItem(selected, true)}>
-                {t(lang, '纯文本', 'Plain')}
-              </SecondaryButton>
-              <SecondaryButton disabled={!selected} onClick={() => selected && handleSendToAi([selected])}>
-                <SmIcon name="sparkles" size={12} /> {t(lang, '送入 AI', 'Ask AI')}
-              </SecondaryButton>
-              <div style={{ flex: 1 }} />
-              <PrimaryButton disabled={!selected} onClick={() => selected && handlePasteItem(selected)}>
-                ↵ {t(lang, '直接粘贴', 'Paste')}
-              </PrimaryButton>
+                <SfIcon name="return" pt={10.5} /> {t(lang, '直接粘贴', 'Direct Paste')}
+              </button>
             </div>
           </div>
         )}

@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SmIcon } from '../shared/Icons';
+import { SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import { ContextMenu, emitToast, type ContextMenuEntry } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 /**
- * Exact 1:1 port of `screenmind-ui-blueprint.html` Section 06 Desktop Pin (`PinnedImagePanel`):
- * Frameless borderless topmost pin (r=4px), Scroll zoom 35-200%, Alt+Scroll opacity 25-100%,
- * Space zero-veil inline annotation toolbar, WS_EX_TRANSPARENT click-through + floating exit pill,
+ * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 06 Desktop Pin (`PinnedImagePanel`):
+ * Frameless borderless topmost pin (`r=4px`), Scroll zoom 35-200%, Alt/Shift+Scroll opacity 25-100%,
+ * `Space` zero-veil inline annotation toolbar, `WS_EX_TRANSPARENT` click-through + accent exit pill,
  * and full 5-group context menu.
  */
 export const PinWindow: React.FC<{
@@ -70,49 +70,29 @@ export const PinWindow: React.FC<{
 
   // Full 5-Group Pin Context Menu matching blueprint verbatim
   const contextItems: ContextMenuEntry[] = [
-    // Group 1: Copy / Save / Save As / OCR & AI
     {
       id: 'copy',
-      label: t(lang, '复制图片', 'Copy Image'),
+      label: t(lang, '复制', 'Copy'),
       shortcut: 'Ctrl+C',
       onSelect: () => emitToast(t(lang, '已复制贴图至剪贴板', 'Copied pin image')),
     },
     {
       id: 'save',
-      label: t(lang, '一键保存', 'Quick Save'),
+      label: t(lang, '保存 / 另存为…', 'Save / Save As…'),
       shortcut: 'Ctrl+S',
       onSelect: () => emitToast(t(lang, '已保存至默认截图目录', 'Saved to default folder')),
     },
     {
-      id: 'ocr-ai',
-      label: t(lang, 'OCR 识字 · 问 AI', 'OCR · Ask AI'),
-      onSelect: async () => {
-        const ocr = imagePath
-          ? await safeInvoke<{ text: string }>('run_ocr_on_file', { path: imagePath })
-          : null;
-        await safeInvoke('expand_active_ai_to_split', {
-          payload: { imagePath: imagePath || null, ocrText: ocr?.text || '', prompt: null, messages: [] },
-        });
-      },
-    },
-    { type: 'sep' },
-    // Group 2: Toolbar (Space) / Shadow / On Top / Click-Through
-    {
       id: 'toolbar',
-      label: t(lang, '原地标注工具条', 'Inline Annotation Bar'),
+      label: t(lang, '原图标注', 'Annotate'),
       shortcut: 'Space',
       checked: inlineEdit,
       onSelect: () => setInlineEdit((v) => !v),
     },
-    {
-      id: 'shadow',
-      label: t(lang, '窗口阴影', 'Window Shadow'),
-      checked: shadowEnabled,
-      onSelect: () => setShadowEnabled((v) => !v),
-    },
+    { type: 'sep' },
     {
       id: 'top',
-      label: t(lang, '窗口置顶', 'Always on Top'),
+      label: t(lang, '始终置顶', 'Always on Top'),
       checked: alwaysOnTop,
       onSelect: () => setAlwaysOnTop((v) => !v),
     },
@@ -123,17 +103,41 @@ export const PinWindow: React.FC<{
       checked: clickThrough,
       onSelect: () => toggleClickThrough(),
     },
-    { type: 'sep' },
-    // Group 3: Zoom / Opacity / Transform (Rotate / Flip / Grayscale)
+    {
+      id: 'opacity-toggle',
+      label: t(lang, `不透明度 (${Math.round(opacity * 100)}%)`, `Opacity (${Math.round(opacity * 100)}%)`),
+      onSelect: () => setOpacity((o) => (o > 0.7 ? 0.55 : 1.0)),
+    },
     {
       id: 'zoom-reset',
       label: t(lang, `重置缩放 (${Math.round(zoom * 100)}%)`, `Reset Zoom (${Math.round(zoom * 100)}%)`),
       onSelect: () => setZoom(1.0),
     },
     {
-      id: 'opacity-toggle',
-      label: t(lang, `切换不透明度 (${Math.round(opacity * 100)}%)`, `Toggle Opacity (${Math.round(opacity * 100)}%)`),
-      onSelect: () => setOpacity((o) => (o > 0.7 ? 0.55 : 1.0)),
+      id: 'shadow',
+      label: t(lang, '窗口阴影', 'Window Shadow'),
+      checked: shadowEnabled,
+      onSelect: () => setShadowEnabled((v) => !v),
+    },
+    { type: 'sep' },
+    {
+      id: 'ocr-ai',
+      label: t(lang, '识别文字 (OCR) · 问 AI', 'OCR · Ask AI'),
+      onSelect: async () => {
+        const ocr = imagePath
+          ? await safeInvoke<{ text: string }>('run_ocr_on_file', { path: imagePath })
+          : null;
+        await safeInvoke('expand_active_ai_to_split', {
+          payload: { imagePath: imagePath || null, ocrText: ocr?.text || '', prompt: null, messages: [] },
+        });
+      },
+    },
+    { type: 'sep' },
+    {
+      id: 'new-from-clip',
+      label: t(lang, '剪贴板新建贴图', 'New Pin from Clipboard'),
+      shortcut: 'Ctrl+V',
+      onSelect: () => emitToast(t(lang, '已尝试从剪贴板新建贴图', 'Creating pin from clipboard')),
     },
     {
       id: 'rotate',
@@ -152,8 +156,6 @@ export const PinWindow: React.FC<{
       checked: grayscale,
       onSelect: () => setGrayscale((g) => !g),
     },
-    { type: 'sep' },
-    // Group 4: Mini thumbnail / Group
     {
       id: 'mini',
       label: t(lang, '迷你圆标模式', 'Mini Thumbnail'),
@@ -162,10 +164,9 @@ export const PinWindow: React.FC<{
       onSelect: () => setMiniMode((m) => !m),
     },
     { type: 'sep' },
-    // Group 5: Close / Destroy
     {
       id: 'destroy',
-      label: t(lang, '关闭并销毁贴图', 'Close & Destroy Pin'),
+      label: t(lang, '关闭 (双击) / 销毁', 'Close / Destroy'),
       shortcut: 'Ctrl+Shift+W',
       danger: true,
       onSelect: () => safeInvoke('close_pin_window', { label }),
@@ -189,7 +190,7 @@ export const PinWindow: React.FC<{
         else safeInvoke('close_pin_window', { label });
       }}
       onWheel={(e) => {
-        if (e.altKey) {
+        if (e.altKey || e.shiftKey) {
           setOpacity((o) => Math.max(0.25, Math.min(1, o + (e.deltaY < 0 ? 0.05 : -0.05))));
         } else {
           setZoom((z) => Math.max(0.35, Math.min(2.0, z + (e.deltaY < 0 ? 0.08 : -0.08))));
@@ -203,10 +204,10 @@ export const PinWindow: React.FC<{
         alignItems: 'center',
         justifyContent: 'center',
         opacity,
-        background: imgUrl ? 'transparent' : 'var(--sm-card-surface)',
-        border: inlineEdit ? '2.5px solid var(--sm-accent)' : '1px solid var(--sm-border-outer)',
+        background: imgUrl ? 'transparent' : 'var(--sm-bg-window)',
+        border: inlineEdit ? '2px solid var(--sm-accent)' : '1px solid var(--sm-border-strong)',
         borderRadius: miniMode ? 999 : 4,
-        boxShadow: shadowEnabled ? '0 12px 32px rgba(0, 0, 0, 0.35)' : 'none',
+        boxShadow: shadowEnabled ? '0 16px 36px rgba(0, 0, 0, 0.45)' : 'none',
         overflow: 'hidden',
         cursor: 'move',
       }}
@@ -217,19 +218,23 @@ export const PinWindow: React.FC<{
           onClick={() => toggleClickThrough(false)}
           style={{
             position: 'fixed',
-            top: 6,
-            right: 8,
-            padding: '2px 8px',
+            top: 7,
+            right: 7,
+            padding: '4px 9px',
             borderRadius: 999,
             border: 0,
-            background: 'var(--sm-tooltip-bg)',
-            color: '#fff',
-            fontSize: 10,
+            background: 'color-mix(in srgb, var(--sm-accent) 94%, transparent)',
+            color: 'var(--sm-accent-fg)',
+            fontSize: 10.5,
+            fontWeight: 500,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
             cursor: 'pointer',
             zIndex: 20,
           }}
         >
-          {t(lang, '退出穿透', 'Exit Click-Through')}
+          <SfIcon name="cursorarrow.click" pt={10} /> {t(lang, '退出穿透', 'Exit Pass-Through')}
         </button>
       )}
 
@@ -249,15 +254,15 @@ export const PinWindow: React.FC<{
       ) : (
         <div style={{ padding: 14, textAlign: 'center' }}>
           <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
-            {t(lang, '桌面无边框置顶贴图（Pin）', 'Frameless Desktop Pin')}
+            {t(lang, '桌面置顶无边框贴图 (Pin)', 'Borderless Desktop Pin')}
           </div>
           <div style={{ fontSize: 10.5, color: 'var(--sm-text-secondary)', marginTop: 4 }}>
-            {t(lang, '按 Space 原地标注 · 右键打开 5 组菜单', 'Press Space to annotate · Right-click for 5-group menu')}
+            {t(lang, 'Space 原地标注 · 滚轮缩放 · Alt/Shift+滚轮调透明 · 双击关闭', 'Space Edit · Scroll Zoom · Alt/Shift+Scroll Opacity · DblClick Close')}
           </div>
         </div>
       )}
 
-      {/* Space Zero-Veil Inline 38px Annotation Bar */}
+      {/* Space Zero-Veil Inline 38px Shadowless Annotation Bar */}
       {inlineEdit && (
         <div
           className="sm-floating-bar"
@@ -271,19 +276,19 @@ export const PinWindow: React.FC<{
         >
           {(
             [
-              ['shape', 'shapes'],
-              ['arrow', 'arrow'],
-              ['pen', 'pen'],
-              ['blur', 'blur'],
+              ['shape', 'square.on.circle'],
+              ['arrow', 'arrow.up.right'],
+              ['pen', 'highlighter'],
+              ['blur', 'aqi.medium'],
             ] as const
-          ).map(([id, ic]) => (
+          ).map(([id, sfName]) => (
             <button
               key={id}
               type="button"
               className={`sm-tile-28 ${activeTool === id ? 'is-active' : ''}`}
               onClick={() => setActiveTool(id)}
             >
-              <SmIcon name={ic} size={13} />
+              <SfIcon name={sfName} pt={13} />
             </button>
           ))}
           <button
@@ -291,17 +296,17 @@ export const PinWindow: React.FC<{
             className={`sm-tile-28 ${activeTool === 'text' ? 'is-active' : ''}`}
             onClick={() => setActiveTool('text')}
           >
-            <span style={{ fontFamily: 'Georgia, serif', fontSize: 14, fontWeight: 600 }}>T</span>
+            <span style={{ fontFamily: 'Georgia, serif', fontSize: 15, fontWeight: activeTool === 'text' ? 600 : 400 }}>T</span>
           </button>
           <span className="sm-vdiv-18" />
           <button type="button" className="sm-tile-28" onClick={() => setRotation((r) => (r + 90) % 360)} aria-label="Rotate">
-            <SmIcon name="repeat" size={13} />
+            <SfIcon name="rotate.right" pt={12.5} />
           </button>
           <button type="button" className="sm-tile-28" onClick={() => toggleClickThrough()} aria-label="Click-through">
-            <SmIcon name="pin" size={13} />
+            <SfIcon name="cursorarrow.click" pt={12.5} />
           </button>
           <button type="button" className="sm-tile-28" onClick={() => safeInvoke('close_pin_window', { label })} aria-label="Close">
-            <SmIcon name="x" size={13} />
+            <SfIcon name="xmark" pt={12.5} />
           </button>
         </div>
       )}

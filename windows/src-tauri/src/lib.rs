@@ -1202,6 +1202,7 @@ pub fn run() {
             app.manage(state);
 
             if let Some(win) = app.get_webview_window("main") {
+                windows_pool::normalize_webview_zoom(&win);
                 let win_icon_img = Image::new_owned(
                     render_taskbar_icon_rgba(icon_theme, initial_settings.logo_style, 64),
                     64,
@@ -1220,6 +1221,19 @@ pub fn run() {
             // Mirror macOS ScreenMindApp.swift: launch straight into the 312px Control Center popover.
             let _ = windows_pool::show_tray_popover_near_corner(app.handle());
             Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                #[cfg(windows)]
+                {
+                    let ts = win32_window::windows_text_scale_factor();
+                    if ts > 1.01 {
+                        let _ = webview.set_zoom(1.0 / ts);
+                    }
+                }
+                #[cfg(not(windows))]
+                let _ = webview;
+            }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

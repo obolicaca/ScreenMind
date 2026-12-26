@@ -49,7 +49,7 @@ impl HotkeyAction {
             Self::AskActiveWindow => KeyCombo::new(true, false, true, false, "A"),
             Self::TogglePins => KeyCombo::new(true, false, true, false, "P"),
             Self::RepeatLastCapture => KeyCombo::new(true, true, true, false, "A"),
-            Self::ColorPicker => KeyCombo::new(true, false, true, false, "C"),
+            Self::ColorPicker => KeyCombo::new(true, true, false, false, "C"),
         }
     }
 }

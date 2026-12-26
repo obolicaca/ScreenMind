@@ -82,6 +82,55 @@ fn windows_build_number() -> u32 {
     }
 }
 
+/// Reads Windows Accessibility "Make text bigger" (`TextScaleFactor`, 100..225) from HKCU.
+/// Edge WebView2 multiplies page scale by `TextScaleFactor / 100.0` on top of display DPI,
+/// which overflows fixed-geometry desktop utility windows unless compensated via `set_zoom(1.0 / scale)`.
+#[cfg(windows)]
+pub fn windows_text_scale_factor() -> f64 {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+
+    let subkey: Vec<u16> = "Software\\Microsoft\\Accessibility"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let val_name: Vec<u16> = "TextScaleFactor"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey).is_err()
+        {
+            return 1.0;
+        }
+        let mut val: u32 = 100;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let ok = RegQueryValueExW(
+            hkey,
+            PCWSTR(val_name.as_ptr()),
+            None,
+            None,
+            Some(&mut val as *mut u32 as *mut u8),
+            Some(&mut size),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if !ok || val < 100 {
+            return 1.0;
+        }
+        (val as f64 / 100.0).clamp(1.0, 2.5)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn windows_text_scale_factor() -> f64 {
+    1.0
+}
+
 /// Applies `WDA_EXCLUDEFROMCAPTURE` on Win10 2004+ / Win11 so recording border/HUD stay invisible in video.
 #[cfg(windows)]
 pub fn set_exclude_from_capture(hwnd_raw: isize, exclude: bool) -> bool {
@@ -300,5 +349,17 @@ impl Drop for ChildProcessJob {
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_scale_factor_stays_within_supported_bounds() {
+        let s = windows_text_scale_factor();
+        assert!(s.is_finite());
+        assert!((1.0..=2.5).contains(&s), "unexpected text scale factor: {s}");
     }
 }

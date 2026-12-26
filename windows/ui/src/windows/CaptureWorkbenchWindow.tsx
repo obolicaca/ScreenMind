@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { PrimaryButton, SecondaryButton, SettingsSegmentedControl } from '../shared/components';
-import { SmIcon, type SmIconName } from '../shared/Icons';
+import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import { emitToast, UnifiedExportPopover } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
@@ -17,7 +16,7 @@ type ToolId =
   | 'text'
   | 'eraser';
 
-type StudioStage = 'capturing' | 'completed' | 'studio_edit' | 'studio_split';
+type StudioStage = 'capturing' | 'studio_edit' | 'studio_split';
 
 interface CaptureResult {
   path: string;
@@ -40,9 +39,13 @@ interface AnnotationStroke {
 }
 
 /**
- * Exact 1:1 port of `screenmind-ui-blueprint.html` Section 07:
- * Scrolling Capture (38px draggable HUD + 178px side live preview) + 920×620 Long Image Edit / Split Studio
- * (280px Split Inspector: Vertical/Horizontal/Grid, Smart/Equal/Exact, Overlap 0..500px, PDF & batch export).
+ * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 07:
+ * - Click-through scrolling capture with 4×12px L-corner brackets, shadowless 178px side live preview,
+ *   38px Capturing HUD + Completed HUD (22×22 thumb & `arrow.down.to.line` save)
+ * - 920×620 `LongImageStudio`:
+ *   - Edit tab: bottom 36px transform/zoom capsule, optional crop confirm bar, full 18-button AnnotationToolbarView
+ *   - Split tab: 28px top & left pixel rulers, dark 22×22 slice index badges, 4-button bottom capsule,
+ *     280px split inspector (`pad 18`), and 30px height footer CTAs (`doc.text` PDF + `square.and.arrow.down` Save All).
  */
 export const CaptureWorkbenchWindow: React.FC<{
   lang: AppLanguageId;
@@ -51,14 +54,17 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [stage, setStage] = useState<StudioStage>('studio_edit');
   const [scrollDirection, setScrollDirection] = useState<'vertical' | 'horizontal'>('vertical');
   const [autoScrolling, setAutoScrolling] = useState(true);
-  const [framesCount, setFramesCount] = useState(3);
+  const [captureEnabled, setCaptureEnabled] = useState(true);
+  const [previewOpen, setPreviewOpen] = useState(true);
+  const [scrollCompleted, setScrollCompleted] = useState(false);
 
   // Edit studio state
   const [tool, setTool] = useState<ToolId>('shape');
-  const [color, setColor] = useState('#EA580C');
-  const [zoom, setZoom] = useState(1.0);
+  const [color] = useState('#E30000');
+  const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
+  const [cropMode, setCropMode] = useState(false);
   const [capture, setCapture] = useState<CaptureResult | null>(null);
   const [items, setItems] = useState<AnnotationStroke[]>([]);
   const [undoStack, setUndoStack] = useState<AnnotationStroke[][]>([]);
@@ -66,25 +72,26 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [exportOpen, setExportOpen] = useState(false);
 
   // Split inspector state (280px right pane)
-  const [splitDir, setSplitDir] = useState<'vertical' | 'horizontal' | 'grid'>('vertical');
+  const [splitDir, setSplitDir] = useState<'horizontal' | 'vertical'>('horizontal');
   const [splitMode, setSplitMode] = useState<'smart' | 'equal' | 'exact'>('smart');
   const [overlapPx, setOverlapPx] = useState(0);
   const [splitPieces, setSplitPieces] = useState<number>(3);
   const [splitCuts, setSplitCuts] = useState<number[]>([333, 666]);
 
-  const tools: { id: ToolId; zh: string; en: string; icon?: SmIconName; glyph?: string }[] = [
-    { id: 'shape', zh: '形状', en: 'Shape', icon: 'shapes' },
-    { id: 'lineArrow', zh: '箭头', en: 'Arrow', icon: 'arrow' },
-    { id: 'pen', zh: '画笔', en: 'Pen', icon: 'pen' },
-    { id: 'highlighter', zh: '荧光', en: 'Highlight', icon: 'edit' },
-    { id: 'gaussianBlur', zh: '马赛克', en: 'Blur', icon: 'blur' },
-    { id: 'stepCounter', zh: '序号', en: 'Step', icon: 'step' },
+  const tools: { id: ToolId; zh: string; en: string; sfName?: string; glyph?: string }[] = [
+    { id: 'shape', zh: '形状', en: 'Shape', sfName: 'square.on.circle' },
+    { id: 'lineArrow', zh: '箭头', en: 'Arrow', sfName: 'arrow.up.right' },
+    { id: 'pen', zh: '画笔', en: 'Pen', sfName: 'highlighter' },
+    { id: 'highlighter', zh: '荧光笔', en: 'Highlight', sfName: 'pencil.tip' },
+    { id: 'gaussianBlur', zh: '打码', en: 'Blur', sfName: 'aqi.medium' },
+    { id: 'stepCounter', zh: '序号', en: 'Step', sfName: '1.circle' },
     { id: 'text', zh: '文字', en: 'Text', glyph: 'T' },
-    { id: 'eraser', zh: '橡皮', en: 'Eraser', icon: 'eraser' },
+    { id: 'eraser', zh: '橡皮', en: 'Eraser', sfName: 'eraser' },
   ];
 
   const totalW = capture?.width || 1080;
   const totalH = capture?.height || 5420;
+  const numericZoom = zoom === 'fit' ? 1.0 : zoom;
 
   useEffect(() => {
     const baseTotal = capture?.height || 1000;
@@ -151,470 +158,539 @@ export const CaptureWorkbenchWindow: React.FC<{
   };
 
   const imgUrl = capture?.path && isTauriRuntime() ? convertFileSrc(capture.path) : null;
-  const pieceHeight = Math.round(totalH / Math.max(1, splitPieces));
 
   return (
     <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 44px Unified Titlebar */}
+      {/* 44px Unified Titlebar (padding 0 14px, center solid-accent tabs WITH icons) */}
       <div
         style={{
           height: 44,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 12px',
+          padding: '0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-chrome-tint)',
-          gap: 10,
+          background: 'var(--sm-titlebar-bg)',
+          position: 'relative',
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ fontSize: 13 }}>
-            {stage === 'studio_split'
-              ? t(lang, '图像分割', 'Image Splitter')
-              : stage === 'studio_edit'
-                ? t(lang, '图像编辑', 'Image Editor')
-                : t(lang, '滚动长截图', 'Scrolling Capture')}
-          </strong>
-        </div>
+        <strong style={{ fontSize: 13, fontWeight: 600 }}>
+          {stage === 'capturing'
+            ? t(lang, '滚动长截图', 'Scrolling Capture')
+            : t(lang, '图像编辑与分割', 'Image Edit & Split')}
+        </strong>
 
-        <SettingsSegmentedControl
-          options={[
-            { value: 'capturing', label: t(lang, '滚动捕获', 'Scroll') },
-            { value: 'studio_edit', label: t(lang, '图像编辑', 'Edit') },
-            { value: 'studio_split', label: t(lang, '图像分割', 'Split') },
-          ]}
-          value={stage === 'completed' ? 'capturing' : stage}
-          onChange={(v) => setStage(v)}
-        />
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span className="sm-badge sm-badge-muted" style={{ fontFamily: 'var(--font-mono)' }}>
-            {totalW} × {totalH} px
-          </span>
+        <div
+          style={{
+            position: 'absolute',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            display: 'inline-flex',
+            gap: 3,
+            padding: 2,
+            borderRadius: 8,
+            background: 'var(--sm-control-fill)',
+            border: '1px solid var(--sm-border-card)',
+          }}
+        >
           <button
             type="button"
-            className="sm-btn-26"
-            title={t(lang, '重新捕获', 'Capture')}
-            onClick={handleCaptureScreen}
+            onClick={() => setStage('capturing')}
+            style={{
+              height: 26,
+              padding: '0 10px',
+              borderRadius: 6,
+              border: 0,
+              fontSize: 11.8,
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              background: stage === 'capturing' ? 'var(--sm-accent)' : 'transparent',
+              color: stage === 'capturing' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+              cursor: 'pointer',
+            }}
           >
-            <SmIcon name="scroll" size={13} />
+            <SfIcon name="arrow.up.and.down.text.horizontal" pt={11.5} /> {t(lang, '滚动捕获', 'Scroll')}
           </button>
           <button
             type="button"
-            className="sm-btn-26"
-            title={t(lang, '偏好设置', 'Settings')}
-            onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}
+            onClick={() => setStage('studio_edit')}
+            style={{
+              height: 26,
+              padding: '0 12px',
+              borderRadius: 6,
+              border: 0,
+              fontSize: 11.8,
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              background: stage === 'studio_edit' ? 'var(--sm-accent)' : 'transparent',
+              color: stage === 'studio_edit' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+              cursor: 'pointer',
+            }}
           >
-            <SmIcon name="gear" size={13} />
+            <SfIcon name="slider.horizontal.below.rectangle" pt={11.5} /> {t(lang, '图像编辑', 'Edit')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setStage('studio_split')}
+            style={{
+              height: 26,
+              padding: '0 12px',
+              borderRadius: 6,
+              border: 0,
+              fontSize: 11.8,
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              background: stage === 'studio_split' ? 'var(--sm-accent)' : 'transparent',
+              color: stage === 'studio_split' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+              cursor: 'pointer',
+            }}
+          >
+            <SfIcon name="rectangle.split.2x1" pt={11.5} /> {t(lang, '图像分割', 'Split')}
+          </button>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span className="tabular" style={{ padding: '3px 7px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
+            {totalW} × {totalH}
+          </span>
+          <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
+          <button type="button" className="sm-tile-28-r7" title={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} onClick={handleCaptureScreen}>
+            <SfIcon name="arrow.up.and.down.text.horizontal" pt={12.5} />
+          </button>
+          <button type="button" className="sm-tile-28-r7" title={t(lang, '偏好设置', 'Settings')} onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
+            <SfIcon name="gearshape" pt={12.5} />
+          </button>
+          <button type="button" className="sm-tile-28-r7" title={t(lang, '置顶', 'Pin')} onClick={() => emitToast(t(lang, '窗口置顶状态已切换', 'Toggled always-on-top'))}>
+            <SfIcon name="pin" pt={12.5} />
           </button>
         </div>
       </div>
 
-      {/* Stage 1 & 2: Scroll Capturing / Completed HUD + 178px Side Live Preview */}
-      {(stage === 'capturing' || stage === 'completed') && (
-        <div style={{ flex: 1, padding: 18, display: 'flex', gap: 16, alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto' }}>
-          <div style={{ flex: 1, maxWidth: 520, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+      {/* Stage 1: Scroll Capturing + Completed HUD + Shadowless 178px Side Live Preview */}
+      {stage === 'capturing' && (
+        <div style={{ flex: 1, padding: 20, display: 'flex', gap: 16, alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto', background: 'rgba(0,0,0,0.28)' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+            {/* Click-Through Selection Border (2.5px, r=3) + 4×12px L-Shaped Corner Brackets (3.5px) */}
             <div
               style={{
-                width: '100%',
-                height: 290,
+                position: 'relative',
+                width: 460,
+                height: 212,
                 border: '2.5px solid var(--sm-selection)',
-                borderRadius: 4,
-                background: 'rgba(15, 23, 42, 0.08)',
+                borderRadius: 3,
+                background: 'rgba(255,255,255,0.04)',
                 display: 'flex',
-                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 6,
-                textAlign: 'center',
+                color: 'var(--sm-text-primary)',
+                fontSize: 12.5,
                 padding: 16,
+                textAlign: 'center',
               }}
             >
-              <strong style={{ fontSize: 13 }}>
-                {t(lang, '选区内部透明穿透 · 支持自动滚轮与手动滚动', 'Click-Through Region · Auto & Manual Scroll')}
-              </strong>
-              <span style={{ fontSize: 11.5, color: 'var(--sm-text-secondary)' }}>
-                {t(lang, '自动忽略右侧 18px 滚动条 · 自动去重固定顶栏/底栏', 'Ignores 18px scrollbar · Deduplicates sticky headers/footers')}
-              </span>
+              <span style={{ position: 'absolute', top: -2.5, left: -2.5, width: 12, height: 12, borderTop: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderTopLeftRadius: 3 }} />
+              <span style={{ position: 'absolute', top: -2.5, right: -2.5, width: 12, height: 12, borderTop: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderTopRightRadius: 3 }} />
+              <span style={{ position: 'absolute', bottom: -2.5, left: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderBottomLeftRadius: 3 }} />
+              <span style={{ position: 'absolute', bottom: -2.5, right: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderBottomRightRadius: 3 }} />
+              {t(lang, '透明鼠标穿透选区（直接滚轮 / 触控板滚动下方窗口）', 'Click-Through Region (Scroll target window directly)')}
             </div>
 
-            {/* 38px Draggable Scroll HUD */}
-            <div className="sm-floating-bar">
-              <span className="sm-tile-28" style={{ opacity: 0.65, cursor: 'grab' }}>
-                <SmIcon name="grip" size={13} />
-              </span>
-              {stage === 'capturing' ? (
-                <>
-                  <button
-                    type="button"
-                    className={`sm-tile-28 ${autoScrolling ? 'is-active' : ''}`}
-                    title={t(lang, '自动滚动 (Space)', 'Auto Scroll')}
-                    onClick={() => {
-                      setAutoScrolling((v) => !v);
-                      setFramesCount((n) => n + 1);
-                    }}
-                  >
-                    <SmIcon name={autoScrolling ? 'pause' : 'play'} size={12} />
-                  </button>
-                  <span className="sm-vdiv-18" />
-                  <button
-                    type="button"
-                    className={`sm-tile-28 ${scrollDirection === 'vertical' ? 'is-active' : ''}`}
-                    onClick={() => setScrollDirection('vertical')}
-                  >
-                    ↕
-                  </button>
-                  <button
-                    type="button"
-                    className={`sm-tile-28 ${scrollDirection === 'horizontal' ? 'is-active' : ''}`}
-                    onClick={() => setScrollDirection('horizontal')}
-                  >
-                    ↔
-                  </button>
-                  <span className="sm-vdiv-18" />
-                  <button type="button" className="sm-tile-28" onClick={() => setFramesCount(1)} title={t(lang, '重置', 'Reset')}>
-                    <SmIcon name="repeat" size={13} />
-                  </button>
-                  <button type="button" className="sm-tile-28" onClick={() => setStage('studio_split')} title={t(lang, '长图分割', 'Split')}>
-                    <SmIcon name="split" size={13} />
-                  </button>
-                  <button type="button" className="sm-tile-28" onClick={() => setStage('studio_edit')} title={t(lang, '长图编辑', 'Edit')}>
-                    <SmIcon name="edit" size={13} />
-                  </button>
-                  <span className="sm-vdiv-18" />
-                  <button type="button" className="sm-tile-30-cta" onClick={() => setStage('completed')} title={t(lang, '完成捕获', 'Finish')}>
-                    <SmIcon name="check" size={14} />
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setStage('studio_edit')}
-                    style={{
-                      height: 28,
-                      padding: '0 8px',
-                      borderRadius: 7,
-                      border: 0,
-                      background: 'var(--sm-control-fill)',
-                      color: 'var(--sm-text-primary)',
-                      fontSize: 11,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <span>{totalW} × {totalH}</span>
-                    <SmIcon name="expand" size={11} />
-                  </button>
-                  <span className="sm-vdiv-18" />
-                  <button type="button" className="sm-tile-28" onClick={() => setStage('studio_split')}>
-                    <SmIcon name="split" size={13} />
-                  </button>
-                  <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已置顶为桌面贴图', 'Pinned long image'))}>
-                    <SmIcon name="pin" size={13} />
-                  </button>
-                  <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')}>
-                    <SmIcon name="ocr" size={13} />
-                  </button>
-                  <button type="button" className="sm-tile-30-cta" onClick={() => emitToast(t(lang, '已复制长图至剪贴板', 'Copied stitched image'))}>
-                    <SmIcon name="copy" size={14} />
-                  </button>
-                </>
-              )}
-            </div>
+            {/* Live Capturing HUD (38px, 14×24 grip) */}
+            {!scrollCompleted ? (
+              <div className="sm-floating-bar">
+                <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75, cursor: 'grab' }}>
+                  <SfIcon name="line.3.horizontal" pt={9.5} />
+                </span>
+                <button type="button" className={`sm-tile-28 ${autoScrolling ? 'is-soft-active' : ''}`} title="Auto Scroll" onClick={() => setAutoScrolling((v) => !v)}>
+                  <SfIcon name={autoScrolling ? 'pause.circle' : 'play.circle'} pt={12.5} />
+                </button>
+                <button type="button" className={`sm-tile-28 ${captureEnabled ? 'is-soft-active' : ''}`} title="Capture Enabled" onClick={() => setCaptureEnabled((v) => !v)}>
+                  <SfIcon name="camera.viewfinder" pt={12.5} />
+                </button>
+                <span className="sm-vdiv-18" />
+                <button type="button" className={`sm-tile-28 ${scrollDirection === 'vertical' ? 'is-soft-active' : ''}`} title="Vertical" onClick={() => setScrollDirection('vertical')}>
+                  <SfIcon name="arrow.up.and.down" pt={12.5} />
+                </button>
+                <button type="button" className={`sm-tile-28 ${scrollDirection === 'horizontal' ? 'is-soft-active' : ''}`} title="Horizontal" onClick={() => setScrollDirection('horizontal')}>
+                  <SfIcon name="arrow.left.and.right" pt={12.5} />
+                </button>
+                <span className="sm-vdiv-18" />
+                <button type="button" className="sm-tile-28" title="Reset" onClick={() => emitToast(t(lang, '已重置滚动拼接缓存', 'Reset scroll buffer'))}>
+                  <SfIcon name="arrow.counterclockwise" pt={12.5} />
+                </button>
+                <button type="button" className={`sm-tile-28 ${previewOpen ? 'is-soft-active' : ''}`} title="Toggle Preview" onClick={() => setPreviewOpen((v) => !v)}>
+                  <SfIcon name="sidebar.right" pt={12.5} />
+                </button>
+                <span className="sm-vdiv-18" />
+                <button type="button" className="sm-tile-28" title="Cancel" onClick={() => setStage('studio_edit')}>
+                  <SfIcon name="xmark" pt={12.5} />
+                </button>
+                <button type="button" className="sm-tile-30-cta" title="Finish" onClick={() => setScrollCompleted(true)}>
+                  <SfIcon name="checkmark" pt={12.5} />
+                </button>
+              </div>
+            ) : (
+              /* Completed HUD: 22×22 thumbnail + bordered dim pill + arrow.down.to.line Save + copy_squares CTA */
+              <div className="sm-floating-bar">
+                <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75 }}>
+                  <SfIcon name="line.3.horizontal" pt={9.5} />
+                </span>
+                <span className="tabular" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px 2px 3px', borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 10.8 }}>
+                  <span style={{ width: 22, height: 22, borderRadius: 4, background: 'linear-gradient(180deg,#38bdf8,#1e293b)', display: 'inline-block' }} />
+                  {totalW} × {totalH}
+                </span>
+                <span className="sm-vdiv-18" />
+                <button type="button" className="sm-tile-28" title="Edit / Split Studio" onClick={() => setStage('studio_edit')}>
+                  <SfIcon name="slider.horizontal.3" pt={12.5} />
+                </button>
+                <button type="button" className="sm-tile-28" title="Pin" onClick={() => emitToast(t(lang, '已置顶为桌面贴图', 'Pinned long image'))}>
+                  <SfIcon name="pin" pt={12.5} />
+                </button>
+                <button type="button" className="sm-tile-28" title="OCR" onClick={() => onSendToOcr?.(capture?.path || '')}>
+                  <SfIcon name="text.viewfinder" pt={12.5} />
+                </button>
+                <button type="button" className="sm-tile-28" title="Ask AI" onClick={() => onSendToOcr?.(capture?.path || '')}>
+                  <SfIcon name="sparkles" pt={12.5} />
+                </button>
+                <span className="sm-vdiv-18" />
+                <button type="button" className="sm-tile-28" title="Resume" onClick={() => setScrollCompleted(false)}>
+                  <SfIcon name="xmark" pt={12.5} />
+                </button>
+                <button type="button" className="sm-tile-28" title="Save" onClick={() => emitToast(t(lang, '已保存滚动长图', 'Saved stitched long image'))}>
+                  <SfIcon name="arrow.down.to.line" pt={12.5} />
+                </button>
+                <button type="button" className="sm-tile-30-cta" title="Copy" onClick={() => emitToast(t(lang, '已复制滚动长图', 'Copied stitched long image'))}>
+                  <CustomIcon name="copy_squares" size={14} />
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* 178px Side Live Preview */}
-          <div
-            className="sm-win"
-            style={{ width: 178, height: 340, borderRadius: 11, display: 'flex', flexDirection: 'column', flexShrink: 0 }}
-          >
-            <div style={{ padding: '9px 10px', borderBottom: '1px solid var(--sm-border-subtle)' }}>
-              <div style={{ fontSize: 11.5, fontWeight: 700 }}>{t(lang, '滚动截图预览', 'Scroll Preview')}</div>
-              <div style={{ fontSize: 10.2, color: 'var(--sm-status-success)', marginTop: 2 }}>
-                ● {stage === 'capturing' ? t(lang, '正在拼接…', 'Stitching…') : t(lang, '已滚动到底', 'Reached end')}
-              </div>
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-tertiary)' }}>
-                {totalW} × {totalH} px
-              </div>
-            </div>
-            <div style={{ flex: 1, padding: 8, display: 'flex', flexDirection: 'column', gap: 6, overflowY: 'auto' }}>
-              {Array.from({ length: framesCount }, (_, i) => (
-                <div
-                  key={i}
-                  style={{
-                    height: 68,
-                    borderRadius: 6,
-                    background: 'var(--sm-code-block)',
-                    border: i === framesCount - 1 ? '1px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
-                    padding: 6,
-                    fontSize: 10,
-                    color: i === framesCount - 1 ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
-                  }}
-                >
-                  {i === 0
-                    ? t(lang, 'Frame #1（顶栏仅保留一次）', 'Frame #1 (Header once)')
-                    : `Frame #${i + 1} (+620px ${scrollDirection === 'vertical' ? 'dy' : 'dx'})`}
+          {/* 178px Shadowless Side Live Preview */}
+          {previewOpen && (
+            <div className="sm-floating-panel" style={{ width: 178, flexShrink: 0 }}>
+              <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: scrollCompleted ? 'var(--sm-status-success)' : 'var(--sm-accent)', flexShrink: 0 }} />
+                  <span style={{ fontSize: 11, fontWeight: 600 }}>{t(lang, '滚动截图预览', 'Scroll Preview')}</span>
                 </div>
-              ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>
+                    {scrollCompleted ? t(lang, '已完成', 'Completed') : t(lang, '拼接中…', 'Stitching…')}
+                  </span>
+                  <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 9.8, color: 'var(--sm-text-tertiary)' }}>
+                    {totalW} × {totalH}
+                  </span>
+                </div>
+              </div>
+              <div style={{ padding: 8 }}>
+                <div style={{ height: 178, borderRadius: 4, background: 'linear-gradient(180deg,rgba(56,189,248,0.22) 0%,rgba(255,255,255,0.08) 45%,rgba(56,189,248,0.16) 100%)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--sm-text-secondary)', textAlign: 'center', padding: 8 }}>
+                  {t(lang, '连续实时拼接长图流', 'Continuous Live Stitched Strip')}
+                </div>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {/* Stage 3a: 920×620 Long Image Edit Studio */}
+      {/* Stage 2: 920×620 Long Image Edit Studio (BOTTOM 36px Transform Capsule + Full 18-Btn Bar) */}
       {stage === 'studio_edit' && (
-        <div
-          className="sm-checker"
-          onWheel={(e) => {
-            if (e.ctrlKey) {
-              setZoom((z) => Math.max(0.25, Math.min(3, Number((z + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2)))));
-            }
-          }}
-          style={{ flex: 1, minHeight: 0, padding: 14, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-        >
-          {/* Transform & Zoom Capsule */}
-          <div className="sm-floating-bar" style={{ height: 32, borderRadius: 10 }}>
-            <button type="button" className="sm-btn-24" onClick={() => setRotation((r) => (r - 90 + 360) % 360)} title="Rotate CCW">↺</button>
-            <button type="button" className="sm-btn-24" onClick={() => setRotation((r) => (r + 90) % 360)} title="Rotate CW">↻</button>
-            <button type="button" className={`sm-btn-24 ${flipH ? 'is-active' : ''}`} onClick={() => setFlipH((f) => !f)} title="Flip">⇄</button>
-            <span className="sm-vdiv" />
-            <button type="button" className="sm-btn-24" onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.1).toFixed(2))))}>−</button>
-            <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', padding: '0 4px' }}>{Math.round(zoom * 100)}%</span>
-            <button type="button" className="sm-btn-24" onClick={() => setZoom((z) => Math.min(3, Number((z + 0.1).toFixed(2))))}>+</button>
-          </div>
-
-          {/* Interactive Canvas */}
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <div
-            onClick={addQuickAnnotation}
-            style={{
-              position: 'relative',
-              flex: 1,
-              width: '100%',
-              maxWidth: 760,
-              minHeight: 180,
-              borderRadius: 10,
-              border: '1px solid var(--sm-border-strong)',
-              background: 'var(--sm-card-surface)',
-              overflow: 'hidden',
-              cursor: 'crosshair',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+            className="sm-checker"
+            onWheel={(e) => {
+              if (e.ctrlKey) {
+                setZoom((z) => {
+                  const cur = z === 'fit' ? 1.0 : z;
+                  return Math.max(0.25, Math.min(3, Number((cur + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))));
+                });
+              }
             }}
+            style={{ flex: 1, minHeight: 0, padding: '16px 14px 12px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
           >
-            {imgUrl ? (
-              <img
-                src={imgUrl}
-                alt="long-image"
-                style={{
-                  maxWidth: '100%',
-                  maxHeight: '100%',
-                  objectFit: 'contain',
-                  transform: `scale(${zoom}) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1})`,
-                }}
-              />
-            ) : (
-              <span style={{ fontSize: 12, color: 'var(--sm-text-secondary)' }}>
-                {t(lang, '滚轮缩放画布 · 点击画布放置标注 · Ctrl+滚轮强制缩放', 'Scroll to zoom · Click to annotate · Ctrl+Scroll always zooms')}
-              </span>
-            )}
-            {items.map((it) => (
+            <div style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
               <div
-                key={it.id}
+                onClick={addQuickAnnotation}
                 style={{
-                  position: 'absolute',
-                  left: it.x - it.w / 2,
-                  top: it.y - it.h / 2,
-                  width: it.w,
-                  height: it.h,
-                  borderRadius: it.tool === 'stepCounter' ? 999 : 6,
-                  border: it.tool === 'stepCounter' ? 'none' : `2px solid ${it.color}`,
-                  background:
-                    it.tool === 'stepCounter'
-                      ? it.color
-                      : it.tool === 'gaussianBlur'
-                        ? 'rgba(128,128,128,0.45)'
-                        : it.tool === 'highlighter'
-                          ? `${it.color}44`
-                          : 'transparent',
-                  backdropFilter: it.tool === 'gaussianBlur' ? 'blur(8px)' : undefined,
-                  color: '#fff',
-                  fontSize: 11.5,
-                  fontWeight: 700,
+                  position: 'relative',
+                  width: 420,
+                  maxWidth: '100%',
+                  height: 300,
+                  borderRadius: 6,
+                  border: cropMode ? '2px dashed var(--sm-accent)' : '1px solid var(--sm-border-strong)',
+                  background: 'var(--sm-bg-window)',
+                  overflow: 'hidden',
+                  cursor: 'crosshair',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  pointerEvents: 'none',
+                  padding: 16,
+                  textAlign: 'center',
                 }}
               >
-                {it.label}
+                {cropMode && (
+                  <>
+                    <span style={{ position: 'absolute', top: -6, left: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
+                    <span style={{ position: 'absolute', top: -6, right: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
+                    <span style={{ position: 'absolute', bottom: -6, left: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
+                    <span style={{ position: 'absolute', bottom: -6, right: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
+                  </>
+                )}
+                {imgUrl ? (
+                  <img
+                    src={imgUrl}
+                    alt="long-image"
+                    style={{
+                      maxWidth: '100%',
+                      maxHeight: '100%',
+                      objectFit: 'contain',
+                      transform: `scale(${numericZoom}) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1})`,
+                    }}
+                  />
+                ) : (
+                  <span style={{ fontSize: 12, color: 'var(--sm-text-secondary)' }}>
+                    {t(lang, '画布支持左键拖拽平移与滚轮智能分流：浏览=缩放 / 标注=调粗细 / Ctrl+滚轮=强制缩放', 'Left-drag pan + smart wheel: Browse=Zoom / Markup=Size / Ctrl+Scroll=Force Zoom')}
+                  </span>
+                )}
+                {items.map((it) => (
+                  <div
+                    key={it.id}
+                    style={{
+                      position: 'absolute',
+                      left: it.x - it.w / 2,
+                      top: it.y - it.h / 2,
+                      width: it.w,
+                      height: it.h,
+                      borderRadius: it.tool === 'stepCounter' ? 999 : 6,
+                      border: it.tool === 'stepCounter' ? 'none' : `2px solid ${it.color}`,
+                      background:
+                        it.tool === 'stepCounter'
+                          ? it.color
+                          : it.tool === 'gaussianBlur'
+                            ? 'rgba(128,128,128,0.45)'
+                            : it.tool === 'highlighter'
+                              ? `${it.color}44`
+                              : 'transparent',
+                      backdropFilter: it.tool === 'gaussianBlur' ? 'blur(8px)' : undefined,
+                      color: '#fff',
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    {it.label}
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
+
+            {/* BOTTOM Floating 36px Transform & Zoom Capsule */}
+            <div className="sm-floating-bar" style={{ height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
+              <button type="button" className={`sm-btn-26 ${cropMode ? 'is-active' : ''}`} title="Crop" onClick={() => setCropMode((v) => !v)}>
+                <SfIcon name="crop" pt={12} />
+              </button>
+              <button type="button" className="sm-btn-26" title="Rotate Left" onClick={() => setRotation((r) => (r - 90 + 360) % 360)}>
+                <SfIcon name="rotate.left" pt={12} />
+              </button>
+              <button type="button" className="sm-btn-26" title="Rotate Right" onClick={() => setRotation((r) => (r + 90) % 360)}>
+                <SfIcon name="rotate.right" pt={12} />
+              </button>
+              <button type="button" className={`sm-btn-26 ${flipH ? 'is-active' : ''}`} title="Flip Horizontal" onClick={() => setFlipH((f) => !f)}>
+                <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
+              </button>
+              <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
+              <button type="button" className="sm-btn-26" title="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
+                <SfIcon name="minus.magnifyingglass" pt={12} />
+              </button>
+              <span className="tabular" style={{ minWidth: 42, textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500 }}>
+                {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
+              </span>
+              <button type="button" className="sm-btn-26" title="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
+                <SfIcon name="plus.magnifyingglass" pt={12} />
+              </button>
+              <button type="button" className="sm-btn-26" title="100% Actual Size" onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}>
+                <SfIcon name="1.magnifyingglass" pt={12} />
+              </button>
+            </div>
           </div>
 
-          {/* Bottom 38px Reused Annotation Toolbar */}
-          <div className="sm-floating-bar">
-            {tools.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={t(lang, item.zh, item.en)}
-                className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
-                onClick={() => setTool(item.id)}
-                title={t(lang, item.zh, item.en)}
-              >
-                {item.glyph ? (
-                  <span style={{ fontFamily: 'Georgia, serif', fontSize: 14, fontWeight: 600 }}>{item.glyph}</span>
-                ) : (
-                  <SmIcon name={item.icon!} size={13} />
-                )}
+          {cropMode && (
+            <div style={{ padding: '8px 14px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontSize: 12, color: 'var(--sm-text-secondary)' }}>{t(lang, '拖动边框调整裁剪范围', 'Drag edges to adjust crop frame')}</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" className="sm-secondary-btn" onClick={() => setCropMode(false)}>{t(lang, '取消裁剪', 'Cancel Crop')}</button>
+                <button type="button" className="sm-primary-btn" onClick={() => { setCropMode(false); emitToast(t(lang, '已应用裁剪区域', 'Applied crop region')); }}>{t(lang, '应用裁剪', 'Apply Crop')}</button>
+              </div>
+            </div>
+          )}
+
+          {/* Bottom Chrome Bar: FULL 18-Button AnnotationToolbarView */}
+          <div style={{ padding: '10px 14px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', justifyContent: 'center' }}>
+            <div className="sm-floating-bar">
+              {tools.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={t(lang, item.zh, item.en)}
+                  className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
+                  onClick={() => setTool(item.id)}
+                  title={t(lang, item.zh, item.en)}
+                >
+                  {item.glyph ? (
+                    <span style={{ fontFamily: 'Georgia, serif', fontSize: 15.5, fontWeight: tool === item.id ? 600 : 400 }}>{item.glyph}</span>
+                  ) : (
+                    <SfIcon name={item.sfName!} pt={13} />
+                  )}
+                </button>
+              ))}
+              <span className="sm-vdiv-18" />
+              <button type="button" className={`sm-tile-28 ${undoStack.length === 0 ? 'is-disabled' : ''}`} onClick={handleUndo} disabled={undoStack.length === 0}>
+                <SfIcon name="arrow.uturn.backward" pt={12.5} />
               </button>
-            ))}
-            <span className="sm-vdiv-18" />
-            {['#E30000', '#EA580C', '#0A84FF', '#248A3D', '#1D1D1F'].map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-label={`Color ${c}`}
-                onClick={() => setColor(c)}
-                style={{
-                  width: 14,
-                  height: 14,
-                  borderRadius: '50%',
-                  background: c,
-                  border: color === c ? '2px solid var(--sm-text-primary)' : '1px solid rgba(128,128,128,0.4)',
-                  cursor: 'pointer',
-                  padding: 0,
-                  margin: '0 2px',
-                }}
-              />
-            ))}
-            <span className="sm-vdiv-18" />
-            <button type="button" className="sm-tile-28" onClick={handleUndo} disabled={undoStack.length === 0}>
-              <SmIcon name="undo" size={13} />
-            </button>
-            <button type="button" className="sm-tile-28" onClick={handleRedo} disabled={redoStack.length === 0}>
-              <SmIcon name="redo" size={13} />
-            </button>
-            <span className="sm-vdiv-18" />
-            <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} title="OCR">
-              <SmIcon name="ocr" size={13} />
-            </button>
-            <span style={{ position: 'relative', display: 'inline-flex' }}>
-              <button type="button" className="sm-tile-28" onClick={() => setExportOpen((o) => !o)} title={t(lang, '导出', 'Export')}>
-                <SmIcon name="save" size={14} />
+              <button type="button" className={`sm-tile-28 ${redoStack.length === 0 ? 'is-disabled' : ''}`} onClick={handleRedo} disabled={redoStack.length === 0}>
+                <SfIcon name="arrow.uturn.forward" pt={12.5} />
               </button>
-              <UnifiedExportPopover
-                open={exportOpen}
-                lang={lang}
-                defaultDir="%USERPROFILE%\Pictures\ScreenMind"
-                placement="top"
-                onClose={() => setExportOpen(false)}
-                onExport={(fmt) => emitToast(t(lang, `已保存长图 (.${fmt})`, `Saved long image (.${fmt})`))}
-              />
-            </span>
-            <button
-              type="button"
-              className="sm-tile-30-cta"
-              onClick={() => emitToast(t(lang, '已复制编辑后的长图', 'Copied annotated long image'))}
-            >
-              <SmIcon name="copy" size={14} />
-            </button>
+              <button type="button" className={`sm-tile-28 ${items.length === 0 ? 'is-disabled' : ''}`} onClick={() => setItems([])} disabled={items.length === 0}>
+                <SfIcon name="trash" pt={12.5} />
+              </button>
+              <span className="sm-vdiv-18" />
+              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已置顶贴图', 'Pinned'))} title="Pin">
+                <SfIcon name="pin" pt={12.5} />
+              </button>
+              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} title="OCR">
+                <SfIcon name="text.viewfinder" pt={12.5} />
+              </button>
+              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} title="Ask AI">
+                <SfIcon name="sparkles" pt={12.5} />
+              </button>
+              <span className="sm-vdiv-18" />
+              <button type="button" className="sm-tile-28" onClick={() => setItems([])} title="Cancel">
+                <SfIcon name="xmark" pt={12.5} />
+              </button>
+              <span style={{ position: 'relative', display: 'inline-flex' }}>
+                <button type="button" className="sm-tile-28" onClick={() => setExportOpen((o) => !o)} title={t(lang, '保存', 'Save')}>
+                  <CustomIcon name="save_tray" size={14.5} />
+                </button>
+                <UnifiedExportPopover
+                  open={exportOpen}
+                  lang={lang}
+                  defaultDir="%USERPROFILE%\Pictures\ScreenMind"
+                  placement="top"
+                  onClose={() => setExportOpen(false)}
+                  onExport={(fmt) => emitToast(t(lang, `已保存长图 (.${fmt})`, `Saved long image (.${fmt})`))}
+                />
+              </span>
+              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已复制编辑后的长图', 'Copied annotated long image'))} title="Copy">
+                <CustomIcon name="copy_squares" size={14.5} />
+              </button>
+              <button type="button" className="sm-tile-30-cta" onClick={() => emitToast(t(lang, '已完成编辑并复制', 'Completed edit'))} title="Complete">
+                <SfIcon name="checkmark" pt={12.5} />
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Stage 3b: 920×620 Long Image Split Studio + 280px Inspector */}
+      {/* Stage 3: 920×620 Split Studio (28px Top/Left Rulers + 4-Btn Capsule + 280px Inspector + 30px CTAs) */}
       {stage === 'studio_split' && (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-            {/* Left Cut Preview Canvas */}
-            <div className="sm-checker" style={{ flex: 1, padding: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, overflowY: 'auto' }}>
-              <div style={{ width: 240, borderRadius: 6, overflow: 'hidden', border: '1px solid var(--sm-border-strong)', background: 'var(--sm-card-surface)' }}>
-                {Array.from({ length: Math.max(1, splitPieces) }, (_, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      height: 70,
-                      borderBottom: idx < splitPieces - 1 ? '2px dashed var(--sm-accent)' : 'none',
-                      padding: 8,
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'flex-start',
-                    }}
-                  >
-                    <span className="sm-badge sm-badge-soft">{idx + 1}</span>
-                    <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)' }}>
-                      {totalW} × {pieceHeight}
-                    </span>
-                  </div>
-                ))}
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', background: 'var(--sm-bg-pane-alt)' }}>
+              {/* 28px Top Pixel Ruler */}
+              <div className="tabular" style={{ height: 28, paddingLeft: 28, borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--sm-text-tertiary)' }}>
+                <span>0</span><span>{Math.round(totalW * 0.25)}</span><span>{Math.round(totalW * 0.5)}</span><span>{Math.round(totalW * 0.75)}</span><span>{totalW}</span>
               </div>
-              <div style={{ fontSize: 11.2, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)' }}>
-                {t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines y = [${splitCuts.join(', ')}]`)}
+              <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+                {/* 28px Left Pixel Ruler */}
+                <div className="tabular" style={{ width: 28, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-around', paddingRight: 3, fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--sm-text-tertiary)' }}>
+                  <span>0</span><span>{Math.round(totalH / 3)}</span><span>{Math.round((totalH * 2) / 3)}</span><span>{totalH}</span>
+                </div>
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflowY: 'auto' }}>
+                  <div style={{ width: 260, height: 340, borderRadius: 6, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', overflow: 'hidden', display: 'flex', flexDirection: splitDir === 'horizontal' ? 'column' : 'row' }}>
+                    {Array.from({ length: Math.max(1, splitPieces) }, (_, idx) => (
+                      <div
+                        key={idx}
+                        style={{
+                          flex: 1,
+                          position: 'relative',
+                          borderBottom: splitDir === 'horizontal' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
+                          borderRight: splitDir === 'vertical' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          padding: 7,
+                        }}
+                      >
+                        <span className="tabular" style={{ width: 22, height: 22, borderRadius: 5, background: 'rgba(0,0,0,0.62)', color: '#fff', fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                          {idx + 1}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="tabular" style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)', marginTop: 8 }}>
+                    {t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines y = [${splitCuts.join(', ')}]`)}
+                  </div>
+                </div>
+                {/* 4-Button Floating Bottom Split Capsule */}
+                <div className="sm-floating-bar" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
+                  <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.max(1, p - 1))}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
+                  <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.min(32, p + 1))}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
+                  <button type="button" className="sm-btn-26" onClick={() => setZoom('fit')}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
+                  <button type="button" className="sm-btn-26" onClick={() => { setSplitPieces(3); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
+                </div>
               </div>
             </div>
 
-            {/* 280px Split Inspector */}
-            <div
-              style={{
-                width: 280,
-                borderLeft: '1px solid var(--sm-border-subtle)',
-                padding: 14,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 12,
-                background: 'var(--sm-bg-pane-alt)',
-                flexShrink: 0,
-              }}
-            >
+            {/* 280px Split Inspector (pad 18, gap 16) */}
+            <div style={{ width: 280, borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 16, flexShrink: 0 }}>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--sm-text-secondary)', marginBottom: 5 }}>
-                  {t(lang, '分割方向', 'Split Direction')}
+                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割方向', 'Split Direction')}</div>
+                <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
+                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'horizontal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6 }} onClick={() => setSplitDir('horizontal')}>
+                    {t(lang, '水平分割', 'Horizontal')}
+                  </button>
+                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'vertical' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6 }} onClick={() => setSplitDir('vertical')}>
+                    {t(lang, '垂直分割', 'Vertical')}
+                  </button>
                 </div>
-                <SettingsSegmentedControl
-                  options={[
-                    { value: 'vertical', label: t(lang, '垂直', 'Vertical') },
-                    { value: 'horizontal', label: t(lang, '水平', 'Horiz') },
-                    { value: 'grid', label: t(lang, '网格', 'Grid') },
-                  ]}
-                  value={splitDir}
-                  onChange={setSplitDir}
-                />
               </div>
               <div>
-                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--sm-text-secondary)', marginBottom: 5 }}>
-                  {t(lang, '分割类型', 'Split Mode')}
+                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割模式', 'Split Mode')}</div>
+                <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
+                  <button type="button" className={`sm-seg-clean-btn ${splitMode === 'smart' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('smart')}>
+                    {t(lang, '智能分割', 'Smart')}
+                  </button>
+                  <button type="button" className={`sm-seg-clean-btn ${splitMode === 'equal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('equal')}>
+                    {t(lang, '均等分割', 'Equal')}
+                  </button>
+                  <button type="button" className={`sm-seg-clean-btn ${splitMode === 'exact' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('exact')}>
+                    {t(lang, '精确分割', 'Fixed')}
+                  </button>
                 </div>
-                <SettingsSegmentedControl
-                  options={[
-                    { value: 'smart', label: t(lang, '智能', 'Smart') },
-                    { value: 'equal', label: t(lang, '均等', 'Equal') },
-                    { value: 'exact', label: t(lang, '精确', 'Exact') },
-                  ]}
-                  value={splitMode}
-                  onChange={setSplitMode}
-                />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 12 }}>{t(lang, '重叠宽度 (0–500px)', 'Overlap (px)')}</span>
+              <div>
+                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '重叠边距（像素）', 'Overlap (px)')}</div>
                 <input
                   type="number"
                   min={0}
                   max={500}
                   value={overlapPx}
                   onChange={(e) => setOverlapPx(Math.max(0, Math.min(500, Number(e.target.value) || 0)))}
-                  className="sm-input"
-                  style={{ width: 84 }}
+                  className="sm-input tabular"
+                  style={{ width: '100%', height: 32, fontFamily: 'var(--font-mono)' }}
                 />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 12 }}>{t(lang, '图像数量 (1–32)', 'Image Count')}</span>
+              <div>
+                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
                 <input
                   type="number"
                   min={1}
@@ -622,26 +698,31 @@ export const CaptureWorkbenchWindow: React.FC<{
                   aria-label="split-pieces"
                   value={splitPieces}
                   onChange={(e) => setSplitPieces(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
-                  className="sm-input"
-                  style={{ width: 84 }}
+                  className="sm-input tabular"
+                  style={{ width: '100%', height: 32, fontFamily: 'var(--font-mono)' }}
                 />
+              </div>
+              <div style={{ marginTop: 'auto', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
+                {t(lang, '提示：可直接拖动左侧画布中的虚线微调每处分割位置。', 'Tip: Drag dashed cut lines on the canvas to fine-tune splits.')}
               </div>
             </div>
           </div>
 
-          {/* Bottom Action Bar */}
-          <div style={{ padding: '10px 18px', borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: 11.5, color: 'var(--sm-text-secondary)' }}>
-              {totalW} × {totalH} px · {t(lang, `共 ${splitPieces} 张图像`, `${splitPieces} images`)}
+          {/* 48px Footer Bar with 30px Height Buttons */}
+          <div style={{ height: 48, padding: '0 16px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--sm-text-secondary)' }}>
+              {totalW} × {totalH} {t(lang, `像素 · 共 ${splitPieces} 张图像`, `px · ${splitPieces} tiles`)}
             </span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <SecondaryButton onClick={() => setStage('studio_edit')}>{t(lang, '返回编辑', 'Back')}</SecondaryButton>
-              <SecondaryButton onClick={() => emitToast(t(lang, `已拼接导出 ${splitPieces} 页 PDF`, `Exported ${splitPieces}-page PDF`))}>
-                {t(lang, '拼接为 PDF', 'Export PDF')}
-              </SecondaryButton>
-              <PrimaryButton onClick={() => emitToast(t(lang, `已批量保存 ${splitPieces} 张切片`, `Saved ${splitPieces} split images`))}>
-                {t(lang, '全部保存', 'Save All')}
-              </PrimaryButton>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => setStage('studio_edit')}>
+                {t(lang, '取消', 'Cancel')}
+              </button>
+              <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已拼接导出 ${splitPieces} 页 PDF`, `Exported ${splitPieces}-page PDF`))}>
+                <SfIcon name="doc.text" pt={12} /> {t(lang, '拼接为 PDF', 'Export PDF')}
+              </button>
+              <button type="button" className="sm-primary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已批量保存 ${splitPieces} 张切片`, `Saved ${splitPieces} split images`))}>
+                <SfIcon name="square.and.arrow.down" pt={12} /> {t(lang, '全部保存', 'Save All')}
+              </button>
             </div>
           </div>
         </div>

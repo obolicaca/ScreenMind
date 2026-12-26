@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { SmIcon, type SmIconName } from './Icons';
+import { SfIcon, SmIcon, type SmIconName } from './Icons';
 import { t } from './i18n';
 import type { AppLanguageId } from './types';
 
@@ -51,7 +51,9 @@ export const ToastHUD: React.FC<{
       }}
     >
       <div className="sm-toast">
-        <SmIcon name={icon} size={13} />
+        <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex' }}>
+          {icon === 'check' ? <SfIcon name="checkmark.circle.fill" pt={12.5} /> : <SmIcon name={icon} size={13} />}
+        </span>
         <span>{text}</span>
       </div>
     </div>
@@ -174,6 +176,7 @@ export interface ExportFormatOption {
   label: string;
   ext: string;
   icon: SmIconName;
+  sfIcon?: string;
 }
 
 export const UnifiedExportPopover: React.FC<{
@@ -199,16 +202,23 @@ export const UnifiedExportPopover: React.FC<{
 }) => {
   const [mode, setMode] = useState<'quick' | 'save_as'>(initialMode);
   const list: ExportFormatOption[] = formats ?? [
-    { id: 'png', label: t(lang, '无损原图', 'Lossless'), ext: '.png', icon: 'photo' },
-    { id: 'jpg', label: t(lang, '压缩图片', 'Compressed'), ext: '.jpg', icon: 'photo' },
-    { id: 'md', label: 'Markdown', ext: '.md', icon: 'text' },
+    { id: 'png', label: t(lang, '无损原图', 'Lossless'), ext: '.png', icon: 'photo', sfIcon: 'photo' },
+    { id: 'jpg', label: t(lang, '压缩图片', 'Compressed'), ext: '.jpg', icon: 'photo', sfIcon: 'photo.stack' },
+    { id: 'md', label: 'Markdown', ext: '.md', icon: 'text', sfIcon: 'doc.text' },
   ];
 
   return (
     <CompactPopover open={open} onClose={onClose} width={218} align={align} placement={placement}>
       <div
-        className="sm-segmented"
-        style={{ width: '100%', padding: 2.5, borderRadius: 7 }}
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '1fr 1fr',
+          gap: 3,
+          padding: 2,
+          borderRadius: 7,
+          background: 'var(--sm-control-fill)',
+          marginBottom: 6,
+        }}
         role="tablist"
       >
         <button
@@ -216,8 +226,19 @@ export const UnifiedExportPopover: React.FC<{
           role="tab"
           aria-selected={mode === 'quick'}
           data-selected={mode === 'quick' ? 'true' : 'false'}
-          className="sm-segmented-btn"
-          style={{ flex: 1, height: 24, padding: '0 6px', fontSize: 11.5 }}
+          style={{
+            height: 22,
+            border: 0,
+            borderRadius: 5.5,
+            background: mode === 'quick' ? 'var(--sm-accent)' : 'transparent',
+            color: mode === 'quick' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+            fontSize: 11.2,
+            fontWeight: mode === 'quick' ? 600 : 500,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
           onClick={() => setMode('quick')}
         >
           {t(lang, '一键保存', 'Quick Save')}
@@ -227,44 +248,58 @@ export const UnifiedExportPopover: React.FC<{
           role="tab"
           aria-selected={mode === 'save_as'}
           data-selected={mode === 'save_as' ? 'true' : 'false'}
-          className="sm-segmented-btn"
-          style={{ flex: 1, height: 24, padding: '0 6px', fontSize: 11.5 }}
+          style={{
+            height: 22,
+            border: 0,
+            borderRadius: 5.5,
+            background: mode === 'save_as' ? 'var(--sm-accent)' : 'transparent',
+            color: mode === 'save_as' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+            fontSize: 11.2,
+            fontWeight: mode === 'save_as' ? 600 : 500,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
           onClick={() => setMode('save_as')}
         >
           {t(lang, '另存为…', 'Save As…')}
         </button>
       </div>
 
-      <div className="sm-hdiv" style={{ margin: '7px 0' }} />
+      <div className="sm-hdiv" style={{ margin: '6px 0' }} />
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {list.map((fmt) => (
           <button
             key={fmt.id}
             type="button"
             className="sm-pop-row"
+            style={{ fontWeight: 500 }}
             onClick={() => {
               onExport(fmt.id, mode);
               onClose();
             }}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <SmIcon name={fmt.icon} size={13} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ width: 16, display: 'inline-flex', justifyContent: 'center' }}>
+                {fmt.sfIcon ? <SfIcon name={fmt.sfIcon} pt={12.2} /> : <SmIcon name={fmt.icon} size={12.2} />}
+              </span>
               <span>{fmt.label}</span>
             </span>
-            <span className="sm-kbd">{fmt.ext}</span>
+            <span className="sm-kbd" style={{ opacity: 0.85 }}>{fmt.ext}</span>
           </button>
         ))}
       </div>
 
-      <div className="sm-hdiv" style={{ margin: '7px 0' }} />
+      <div className="sm-hdiv" style={{ margin: '6px 0' }} />
 
       <div
         style={{
           fontFamily: 'var(--font-mono)',
-          fontSize: 10.5,
-          color: 'var(--sm-text-tertiary)',
-          padding: '0 4px',
+          fontSize: 10,
+          color: 'var(--sm-text-secondary)',
+          padding: '1px 6px',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',

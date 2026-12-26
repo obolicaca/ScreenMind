@@ -4,39 +4,43 @@ export const SettingsPaneHeader: React.FC<{
   icon: React.ReactNode;
   title: string;
   subtitle: string;
-}> = ({ icon, title, subtitle }) => (
-  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11 }}>
-    <div
-      style={{
-        width: 32,
-        height: 32,
-        borderRadius: 9,
-        background: 'var(--sm-card-surface)',
-        border: '1px solid var(--sm-border-card)',
-        color: 'var(--sm-text-primary)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-      }}
-    >
-      {icon}
-    </div>
-    <div style={{ minWidth: 0 }}>
+  trailing?: React.ReactNode;
+}> = ({ icon, title, subtitle, trailing }) => (
+  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 11, minWidth: 0 }}>
       <div
         style={{
-          fontSize: 14.5,
-          fontWeight: 600,
+          width: 32,
+          height: 32,
+          borderRadius: 9,
+          background: 'var(--sm-card-surface)',
+          border: '1px solid var(--sm-border-card)',
           color: 'var(--sm-text-primary)',
-          lineHeight: 1.25,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
         }}
       >
-        {title}
+        {icon}
       </div>
-      <div style={{ fontSize: 11.8, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
-        {subtitle}
+      <div style={{ minWidth: 0 }}>
+        <div
+          style={{
+            fontSize: 14.5,
+            fontWeight: 600,
+            color: 'var(--sm-text-primary)',
+            lineHeight: 1.22,
+          }}
+        >
+          {title}
+        </div>
+        <div style={{ fontSize: 11.8, color: 'var(--sm-text-secondary)', marginTop: 2, lineHeight: 1.3 }}>
+          {subtitle}
+        </div>
       </div>
     </div>
+    {trailing && <div style={{ flexShrink: 0 }}>{trailing}</div>}
   </div>
 );
 

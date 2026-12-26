@@ -1,6 +1,6 @@
 import React from 'react';
 import { BrandLogo } from '../shared/BrandLogo';
-import { SmIcon, type SmIconName } from '../shared/Icons';
+import { SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
@@ -10,7 +10,14 @@ function formatElapsed(secs: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-/** Exact 1:1 port of `screenmind-ui-blueprint.html` Section 02 / macOS `MenuBarPopoverView.swift` (312px Control Center). */
+/**
+ * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 02 / macOS `MenuBarPopoverView.swift`:
+ * - 312–324px Control Center (`pad 11`, `gap 8`, `r=12`, solid themes use `--sm-menubar-bg` canvas elevation)
+ * - 2×2 tiles (`pad 9`, `r=10`, `24×24 r=6.5` icon chip, 12pt SF icon, mono tabular shortcut)
+ * - Hero Strip (`pad 8×10`, `r=10`, `26×26 r=7` chip, 12.5pt `macwindow`)
+ * - 3 Utility Pills (`padV 5`, `r=8`, `22×22` icon container, 11.5pt SF icon)
+ * - Live Recording banner (`r=9`), Click-Through recovery bar (`cursorarrow.click`), always-visible Footer.
+ */
 export const TrayPopover: React.FC<{
   theme: AppThemeId;
   logo: AppLogoStyleId;
@@ -51,31 +58,31 @@ export const TrayPopover: React.FC<{
   onQuit,
 }) => {
   const iconTheme: AppThemeId = syncIcon ? theme : 'apple_monochrome';
-  const tiles: { id: string; icon: SmIconName; title: string; sub: string; key: string }[] = [
+  const tiles: { id: string; sfName: string; title: string; sub: string; key: string }[] = [
     {
       id: 'capture',
-      icon: 'crop',
+      sfName: 'crop',
       title: t(lang, '截图与贴图', 'Capture & Pin'),
       sub: t(lang, '选区 · 窗口吸附 · Pin', 'Area · Snap · Pin'),
       key: 'Ctrl+Shift+A',
     },
     {
       id: 'ocr',
-      icon: 'ocr',
+      sfName: 'text.viewfinder',
       title: t(lang, 'OCR 与翻译', 'OCR & Translate'),
       sub: t(lang, '本地识字 · 双栏问答', 'Offline OCR · Split AI'),
       key: 'Ctrl+Shift+O',
     },
     {
       id: 'recorder',
-      icon: 'record',
+      sfName: 'record.circle',
       title: t(lang, '屏幕录制', 'Screen Record'),
       sub: t(lang, '区域 / 全屏 · 剪辑导出', 'Region · Trim · GIF/MP4'),
       key: 'Ctrl+Shift+R',
     },
     {
       id: 'clipboard',
-      icon: 'clipboard',
+      sfName: 'clipboard',
       title: t(lang, '超级剪贴板', 'Super Clipboard'),
       sub: t(lang, '历史记忆 · 图内 OCR', 'FTS5 · Image OCR'),
       key: 'Ctrl+Shift+V',
@@ -88,19 +95,21 @@ export const TrayPopover: React.FC<{
       style={{
         width: '100%',
         height: '100%',
-        padding: '10px 11px',
-        borderRadius: 12,
+        padding: 11,
+        borderRadius: 8,
+        background: 'var(--sm-menubar-bg)',
+        backgroundImage: 'var(--sm-sheen)',
         display: 'flex',
         flexDirection: 'column',
-        gap: 7,
+        gap: 8,
         boxSizing: 'border-box',
         overflow: 'hidden',
       }}
     >
       {/* 1. Brand header + 22px status pill */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <div style={{ width: 20, height: 20, borderRadius: 5.5, overflow: 'hidden', lineHeight: 0 }}>
+          <div style={{ width: 20, height: 20, borderRadius: 5, overflow: 'hidden', lineHeight: 0 }}>
             <BrandLogo theme={iconTheme} style={logo} size={20} />
           </div>
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--sm-text-primary)' }}>
@@ -127,8 +136,8 @@ export const TrayPopover: React.FC<{
         >
           <span
             style={{
-              width: 6.5,
-              height: 6.5,
+              width: 6,
+              height: 6,
               borderRadius: '50%',
               background:
                 hotkeyConflictCount > 0
@@ -157,6 +166,7 @@ export const TrayPopover: React.FC<{
             borderRadius: 9,
             background: 'var(--sm-card-surface)',
             border: '1px solid color-mix(in srgb, var(--sm-accent) 48%, transparent)',
+            flexShrink: 0,
           }}
         >
           <span
@@ -168,22 +178,22 @@ export const TrayPopover: React.FC<{
               flexShrink: 0,
             }}
           />
-          <div style={{ flex: 1, lineHeight: 1.25 }}>
+          <div style={{ flex: 1, lineHeight: 1.2 }}>
             <div style={{ fontSize: 11.5, fontWeight: 600 }}>
               {isRecordingPaused ? t(lang, '录屏已暂停', 'Paused') : t(lang, '录屏中', 'Recording')}
             </div>
-            <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)' }}>
+            <div className="tabular" style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)' }}>
               {formatElapsed(recordingElapsedSecs)}
             </div>
           </div>
           <button
             type="button"
             className="sm-btn-24"
-            style={{ background: 'var(--sm-control-fill)' }}
+            style={{ borderRadius: 6, background: 'var(--sm-control-fill)' }}
             aria-label={isRecordingPaused ? 'Resume' : 'Pause'}
             onClick={() => onTogglePauseRecording?.()}
           >
-            <SmIcon name={isRecordingPaused ? 'play' : 'pause'} size={11} />
+            <SfIcon name={isRecordingPaused ? 'play.fill' : 'pause.fill'} pt={11} />
           </button>
           <button
             type="button"
@@ -205,7 +215,7 @@ export const TrayPopover: React.FC<{
         </div>
       )}
 
-      {/* 2. 2×2 Core Workflow Tiles (minmax(0,1fr) prevents right-edge clipping) */}
+      {/* 2. 2×2 Core Workflow Tiles (pad 9px · r=10 · 24×24 r=6.5 chip) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 7, flexShrink: 0 }}>
         {tiles.map((tile) => (
           <button
@@ -214,12 +224,12 @@ export const TrayPopover: React.FC<{
             className="sm-popover-tile"
             onClick={() => onOpenWindow(tile.id)}
             style={{
-              padding: '7px 9px',
+              padding: 9,
               borderRadius: 10,
               textAlign: 'left',
               display: 'flex',
               flexDirection: 'column',
-              gap: 4,
+              gap: 5,
               minWidth: 0,
               overflow: 'hidden',
             }}
@@ -230,16 +240,17 @@ export const TrayPopover: React.FC<{
                 style={{
                   width: 24,
                   height: 24,
-                  borderRadius: 7,
+                  borderRadius: 6.5,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   flexShrink: 0,
                 }}
               >
-                <SmIcon name={tile.icon} size={13.5} />
+                <SfIcon name={tile.sfName} pt={12} />
               </span>
               <span
+                className="tabular"
                 style={{
                   fontSize: 9.2,
                   fontFamily: 'var(--font-mono)',
@@ -252,15 +263,15 @@ export const TrayPopover: React.FC<{
               </span>
             </div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div style={{ fontSize: 12.2, fontWeight: 600, lineHeight: 1.22, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {tile.title}
               </div>
               <div
                 style={{
-                  fontSize: 9.8,
+                  fontSize: 10.2,
                   color: 'var(--sm-text-secondary)',
                   marginTop: 2,
-                  lineHeight: 1.2,
+                  lineHeight: 1.22,
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
@@ -273,13 +284,13 @@ export const TrayPopover: React.FC<{
         ))}
       </div>
 
-      {/* 3. Hero Strip: Ask AI on Active Window */}
+      {/* 3. Hero Strip: Ask AI on Active Window (pad 8×10 · 26×26 r=7 chip) */}
       <button
         type="button"
         className="sm-popover-tile"
         onClick={() => onOpenWindow('active-ai')}
         style={{
-          padding: '7px 10px',
+          padding: '8px 10px',
           borderRadius: 10,
           display: 'flex',
           alignItems: 'center',
@@ -288,12 +299,12 @@ export const TrayPopover: React.FC<{
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
           <span
             className="sm-tile-icon"
             style={{
-              width: 24,
-              height: 24,
+              width: 26,
+              height: 26,
               borderRadius: 7,
               display: 'inline-flex',
               alignItems: 'center',
@@ -301,17 +312,16 @@ export const TrayPopover: React.FC<{
               flexShrink: 0,
             }}
           >
-            <SmIcon name="window" size={13.5} />
+            <SfIcon name="macwindow" pt={12.5} />
           </span>
-          <div style={{ textAlign: 'left', minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.2 }}>
+          <div style={{ textAlign: 'left', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+            <div style={{ fontSize: 12.2, fontWeight: 600, lineHeight: 1.2 }}>
               {t(lang, '抓当前窗口问 AI', 'Ask AI on Window')}
             </div>
             <div
               style={{
-                fontSize: 10,
+                fontSize: 10.5,
                 color: 'var(--sm-text-secondary)',
-                marginTop: 1.5,
                 lineHeight: 1.2,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
@@ -322,18 +332,18 @@ export const TrayPopover: React.FC<{
             </div>
           </div>
         </div>
-        <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>
-          Alt+Ctrl+A
+        <span className="tabular" style={{ fontSize: 10.2, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>
+          Ctrl+Alt+A
         </span>
       </button>
 
-      {/* 4. Three Utility Pills (gap=6px) */}
+      {/* 4. Three Utility Pills (padV 5px · r=8 · 22×22 icon box) */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, flexShrink: 0 }}>
         {(
           [
-            { id: 'pins', icon: 'pin' as SmIconName, label: t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`), active: pinCount > 0 },
-            { id: 'repeat', icon: 'repeat' as SmIconName, label: t(lang, '重复选区', 'Repeat'), active: false },
-            { id: 'picker', icon: 'eyedropper' as SmIconName, label: t(lang, '屏幕取色', 'Color'), active: false },
+            { id: 'pins', sfName: 'pin', label: t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`), active: pinCount > 0 },
+            { id: 'repeat', sfName: 'arrow.counterclockwise', label: t(lang, '重复选区', 'Repeat'), active: false },
+            { id: 'picker', sfName: 'eyedropper', label: t(lang, '屏幕取色', 'Color'), active: false },
           ]
         ).map((p) => (
           <button
@@ -343,18 +353,20 @@ export const TrayPopover: React.FC<{
             data-active={p.active ? 'true' : 'false'}
             onClick={() => onOpenWindow(p.id)}
             style={{
-              padding: '6px 4px',
-              borderRadius: 9,
+              padding: '5px 4px',
+              borderRadius: 8,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              gap: 2.5,
+              gap: 3,
               fontSize: 10.5,
               fontWeight: p.active ? 600 : 500,
               lineHeight: 1.2,
             }}
           >
-            <SmIcon name={p.icon} size={13} />
+            <span style={{ width: 22, height: 22, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+              <SfIcon name={p.sfName} pt={11.5} />
+            </span>
             <span>{p.label}</span>
           </button>
         ))}
@@ -371,10 +383,14 @@ export const TrayPopover: React.FC<{
             borderRadius: 8,
             background: 'var(--sm-card-surface)',
             border: '1px solid var(--sm-border-card)',
-            fontSize: 11,
+            fontSize: 11.2,
+            flexShrink: 0,
           }}
         >
-          <span>{t(lang, `穿透贴图 (${clickThroughCount})`, `Click-Through (${clickThroughCount})`)}</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 500 }}>
+            <SfIcon name="cursorarrow.click" pt={11} />
+            {t(lang, `穿透贴图 (${clickThroughCount})`, `Click-Through (${clickThroughCount})`)}
+          </span>
           <button
             type="button"
             onClick={() => onExitClickThrough?.()}
@@ -383,7 +399,7 @@ export const TrayPopover: React.FC<{
               background: 'none',
               color: 'var(--sm-accent-ink)',
               fontWeight: 600,
-              fontSize: 11,
+              fontSize: 10.5,
               cursor: 'pointer',
               padding: 0,
             }}
@@ -401,7 +417,7 @@ export const TrayPopover: React.FC<{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '2px 2px 0',
+          padding: '0 2px',
           fontSize: 11.8,
           fontWeight: 500,
           color: 'var(--sm-text-secondary)',
@@ -424,9 +440,9 @@ export const TrayPopover: React.FC<{
             fontWeight: 500,
           }}
         >
-          <SmIcon name="gear" size={12} />
+          <SfIcon name="gearshape" pt={11.5} />
           <span>{t(lang, '偏好设置…', 'Settings…')}</span>
-          <span className="sm-kbd">Ctrl+,</span>
+          <span className="sm-kbd" style={{ color: 'var(--sm-text-tertiary)' }}>Ctrl+,</span>
         </button>
         <button
           type="button"
@@ -445,7 +461,7 @@ export const TrayPopover: React.FC<{
           }}
         >
           <span>{t(lang, '退出', 'Quit')}</span>
-          <span className="sm-kbd">Ctrl+Q</span>
+          <span className="sm-kbd" style={{ color: 'var(--sm-text-tertiary)' }}>Ctrl+Q</span>
         </button>
       </div>
     </div>

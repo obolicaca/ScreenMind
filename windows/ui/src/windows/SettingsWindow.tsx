@@ -11,7 +11,7 @@ import {
   SettingsSegmentedControl,
   ThemedSwitch,
 } from '../shared/components';
-import { SmIcon, type SmIconName } from '../shared/Icons';
+import { SfIcon } from '../shared/Icons';
 import { HOTKEY_SPECS, SETTINGS_TABS, UNIFIED_WEB_ENGINES, t, type UnifiedWebEngine } from '../shared/i18n';
 import { emitToast } from '../shared/Primitives';
 import { safeInvoke, safeListen, type WindowsCapabilities } from '../shared/tauriBridge';
@@ -41,6 +41,7 @@ export interface SettingsState {
   onnxInstalled: boolean;
   autoCopyAfterOcr: boolean;
   mergeOcrLineBreaks: boolean;
+  vlmModel?: string;
   translateStyle: string;
   translateTarget: string;
   confirmBeforeWriteMcp: boolean;
@@ -65,79 +66,18 @@ export interface SettingsState {
   exportSaveMode: 'default_directory' | 'ask_every_time';
 }
 
-const TAB_ICONS: Record<string, SmIconName> = {
-  appearance: 'sun',
+const TAB_SF_ICONS: Record<string, string> = {
+  appearance: 'sun.max',
   models: 'cpu',
-  mcp: 'mcp',
-  ocr: 'ocr',
-  search: 'search',
-  voice: 'mic',
-  capture: 'record',
+  mcp: 'point.3.connected.trianglepath.dotted',
+  ocr: 'text.viewfinder',
+  search: 'magnifyingglass',
+  voice: 'waveform.and.mic',
+  capture: 'record.circle',
   clipboard: 'clipboard',
   hotkeys: 'keyboard',
-  about: 'info',
-  permissions: 'shield',
-};
-
-const MINI_THEME_STYLES: Record<
-  AppThemeId,
-  {
-    bg: string;
-    border: string;
-    tagFg: string;
-    tagBg: string;
-    cardBg: string;
-    accentBg: string;
-  }
-> = {
-  apple_monochrome: {
-    bg: '#F5F5F7',
-    border: 'rgba(0,0,0,0.12)',
-    tagFg: '#1D1D1F',
-    tagBg: 'rgba(29,29,31,0.09)',
-    cardBg: '#FFFFFF',
-    accentBg: '#1D1D1F',
-  },
-  citrus_frost: {
-    bg: '#F5F5F3',
-    border: 'rgba(234,88,12,0.20)',
-    tagFg: '#EA580C',
-    tagBg: '#FDECE2',
-    cardBg: '#FFFFFF',
-    accentBg: '#EA580C',
-  },
-  liquid_crystal: {
-    bg: '#26302D',
-    border: 'rgba(255,255,255,0.34)',
-    tagFg: '#FFFFFF',
-    tagBg: 'rgba(255,255,255,0.18)',
-    cardBg: 'rgba(255,255,255,0.12)',
-    accentBg: '#38BDF8',
-  },
-  mist_frosted: {
-    bg: '#EBF0F2',
-    border: 'rgba(15,23,42,0.12)',
-    tagFg: '#141A1F',
-    tagBg: 'rgba(15,23,42,0.08)',
-    cardBg: 'rgba(255,255,255,0.72)',
-    accentBg: '#0A84FF',
-  },
-  obsidian_smoked: {
-    bg: '#0F131B',
-    border: 'rgba(255,255,255,0.20)',
-    tagFg: '#F1F5F9',
-    tagBg: 'rgba(255,255,255,0.12)',
-    cardBg: 'rgba(255,255,255,0.09)',
-    accentBg: '#38BDF8',
-  },
-  sakura_mist: {
-    bg: '#FDEBF2',
-    border: 'rgba(219,112,152,0.24)',
-    tagFg: '#2B1821',
-    tagBg: 'rgba(242,139,176,0.24)',
-    cardBg: 'rgba(255,255,255,0.62)',
-    accentBg: '#F28BB0',
-  },
+  about: 'info.circle',
+  permissions: 'checkmark.shield',
 };
 
 const ThemeMiniCard: React.FC<{
@@ -146,78 +86,114 @@ const ThemeMiniCard: React.FC<{
   lang: AppLanguageId;
   onSelect: () => void;
 }> = ({ meta, isSelected, lang, onSelect }) => {
-  const s = MINI_THEME_STYLES[meta.id];
+  const dots = (
+    <span style={{ display: 'inline-flex', gap: 3 }}>
+      <i style={{ width: 5, height: 5, borderRadius: '50%', background: '#ff5f57' }} />
+      <i style={{ width: 5, height: 5, borderRadius: '50%', background: '#febc2e' }} />
+      <i style={{ width: 5, height: 5, borderRadius: '50%', background: '#28c840' }} />
+    </span>
+  );
+
+  const preview =
+    meta.id === 'liquid_crystal' ? (
+      <div
+        style={{
+          height: 52,
+          borderRadius: 7.5,
+          padding: 6,
+          background: 'linear-gradient(135deg,#B7C6BC 0%,#7C9389 55%,#5C736B 100%)',
+          border: '1.2px solid rgba(255,255,255,0.84)',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          {dots}
+          <span
+            style={{
+              fontSize: 8.5,
+              fontWeight: 600,
+              padding: '1.5px 5px',
+              borderRadius: 999,
+              background: 'rgba(255,255,255,0.22)',
+              color: '#fff',
+              border: '0.6px solid rgba(255,255,255,0.45)',
+            }}
+          >
+            {t(lang, meta.tagZh, meta.tagEn)}
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+          <div style={{ height: 18, borderRadius: 4.5, background: 'rgba(255,255,255,0.16)', border: '0.9px solid rgba(76,194,255,0.88)' }} />
+          <div style={{ height: 18, borderRadius: 4.5, background: 'rgba(20,34,30,0.34)', border: '0.8px solid rgba(255,255,255,0.34)' }} />
+        </div>
+      </div>
+    ) : (() => {
+      const cfg = {
+        apple_monochrome: { bg: '#F5F5F7', b: '0.85px solid rgba(0,0,0,0.08)', pb: 'rgba(29,29,31,0.09)', pt: '#1D1D1F' },
+        citrus_frost: { bg: '#FAF5F0', b: '0.85px solid rgba(234,88,12,0.18)', pb: '#FDECE2', pt: '#EA580C' },
+        mist_frosted: { bg: 'linear-gradient(135deg,#EDF4F2 0%,#DCE8EE 100%)', b: '0.85px solid rgba(255,255,255,0.90)', pb: 'rgba(10,132,255,0.14)', pt: '#0A84FF' },
+        obsidian_smoked: { bg: 'linear-gradient(135deg,#1B2838 0%,#111827 100%)', b: '0.85px solid rgba(255,255,255,0.26)', pb: 'rgba(56,189,248,0.22)', pt: '#38BDF8' },
+        sakura_mist: { bg: 'linear-gradient(135deg,#FFF1F6 0%,#FFE0EC 55%,#F9C8DC 100%)', b: '0.85px solid rgba(255,255,255,0.94)', pb: 'rgba(242,139,176,0.28)', pt: '#A83862' },
+      }[meta.id];
+      const barBg = meta.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.88)';
+      const barBorder = meta.isDark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.07)';
+      return (
+        <div
+          style={{
+            height: 52,
+            borderRadius: 7.5,
+            padding: 6,
+            background: cfg.bg,
+            border: cfg.b,
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'space-between',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            {dots}
+            <span style={{ fontSize: 8.5, fontWeight: 600, padding: '1.5px 5px', borderRadius: 999, background: cfg.pb, color: cfg.pt }}>
+              {t(lang, meta.tagZh, meta.tagEn)}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <div style={{ flex: 1, height: 18, borderRadius: 4.5, background: barBg, border: `1px solid ${barBorder}` }} />
+            <div style={{ width: 18, height: 18, borderRadius: 4.5, background: meta.accentHex, flexShrink: 0 }} />
+          </div>
+        </div>
+      );
+    })();
+
   return (
     <button
       type="button"
       onClick={onSelect}
       style={{
         padding: 8,
-        borderRadius: 10,
+        borderRadius: 11.5,
         background: 'var(--sm-card-surface)',
-        border: isSelected ? '1.5px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+        border: isSelected ? '1.8px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+        boxShadow: isSelected ? '0 0 0 3px var(--sm-accent-soft)' : 'none',
         textAlign: 'left',
         display: 'flex',
         flexDirection: 'column',
-        gap: 6,
+        gap: 7,
         cursor: 'pointer',
       }}
     >
-      <div
-        style={{
-          height: 50,
-          borderRadius: 7,
-          padding: 6,
-          background: s.bg,
-          border: `1px solid ${s.border}`,
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ display: 'inline-flex', gap: 3 }}>
-            <i style={{ width: 5, height: 5, borderRadius: '50%', background: '#ff5f57' }} />
-            <i style={{ width: 5, height: 5, borderRadius: '50%', background: '#febc2e' }} />
-            <i style={{ width: 5, height: 5, borderRadius: '50%', background: '#28c840' }} />
-          </span>
-          <span
-            style={{
-              fontSize: 9,
-              padding: '1px 5px',
-              borderRadius: 99,
-              background: s.tagBg,
-              color: s.tagFg,
-              fontWeight: 600,
-            }}
-          >
-            {t(lang, meta.tagZh, meta.tagEn)}
-          </span>
-        </div>
-        <div
-          style={{
-            height: 14,
-            borderRadius: 4,
-            background: s.cardBg,
-            display: 'flex',
-            justifyContent: 'flex-end',
-            alignItems: 'center',
-            padding: 2,
-          }}
-        >
-          <span style={{ width: 10, height: 10, borderRadius: 3, background: s.accentBg }} />
-        </div>
-      </div>
-      <div style={{ minWidth: 0 }}>
+      {preview}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '0 1px', minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-          <span style={{ fontSize: 11.8, fontWeight: 650, color: 'var(--sm-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span style={{ fontSize: 11.8, fontWeight: 600, color: 'var(--sm-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {t(lang, meta.nameZh, meta.nameEn)}
           </span>
           {isSelected && (
             <span
               style={{
-                width: 14,
-                height: 14,
+                width: 15,
+                height: 15,
                 borderRadius: '50%',
                 background: 'var(--sm-accent)',
                 color: 'var(--sm-accent-fg)',
@@ -227,11 +203,11 @@ const ThemeMiniCard: React.FC<{
                 flexShrink: 0,
               }}
             >
-              <SmIcon name="check" size={9} />
+              <SfIcon name="checkmark" pt={8} />
             </span>
           )}
         </div>
-        <div style={{ fontSize: 10, color: 'var(--sm-text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <div style={{ fontSize: 9.8, color: 'var(--sm-text-tertiary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
           {t(lang, meta.subtitleZh, meta.subtitleEn)}
         </div>
       </div>
@@ -252,35 +228,43 @@ interface McpServerItem {
 
 const DEFAULT_MCP_SERVERS: McpServerItem[] = [
   {
-    id: 'github',
-    name: 'github',
+    id: 'github-mcp',
+    name: 'github-mcp',
     transport: 'streamable-http',
     status: 'connected',
     enabled: true,
-    lastVerified: '2026/12/26 15:20:08',
+    lastVerified: '2026/12/26 16:40:12',
     tools: [
-      { name: 'list_issues', desc: '列出仓库问题 / List issues', mutating: false, enabled: true },
-      { name: 'create_issue', desc: '创建新 Issue / Create issue', mutating: true, enabled: true },
+      { name: 'search_repositories', desc: '按关键词检索代码仓库与提交 / Search repositories', mutating: false, enabled: true },
+      { name: 'create_issue', desc: '在目标仓库创建 Issue（执行前二次确认）', mutating: true, enabled: true },
     ],
   },
   {
-    id: 'notion',
-    name: 'notion',
+    id: 'notion-workspace',
+    name: 'notion-workspace',
     transport: 'sse',
     status: 'auth_required',
     enabled: true,
-    errorMessage: '未通过身份验证 (401)。请点击「进行身份验证」在浏览器完成 OAuth 2.1 登录。',
+    errorMessage: '未通过身份验证 (401)。请检查登录状态或点击「进行身份验证」完成浏览器 OAuth 2.1 授权。',
     tools: [],
   },
   {
-    id: 'custom-docs',
-    name: 'custom-docs',
+    id: 'legacy-docs',
+    name: 'legacy-docs',
     transport: 'streamable-http',
     status: 'error',
-    enabled: false,
+    enabled: true,
     errorMessage: '找不到 MCP 端点 (404)。请检查服务器地址和路径。',
     tools: [],
   },
+];
+
+const DEFAULT_PRIVACY_BLOCKLIST = [
+  '1Password.exe',
+  '1Password7.exe',
+  'Bitwarden.exe',
+  'KeePassXC.exe',
+  'LastPass.exe',
 ];
 
 export const SettingsWindow: React.FC<{
@@ -293,35 +277,45 @@ export const SettingsWindow: React.FC<{
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [hasSavedKey, setHasSavedKey] = useState(false);
-  const [fetchedModels, setFetchedModels] = useState<string[]>(['claude-sonnet-4', 'gpt-4o', 'qwen3-vl-plus']);
+  const [fetchedModels, setFetchedModels] = useState<string[]>(['claude-sonnet-4', 'gpt-4.1-mini', 'gemini-2.5-flash', 'qwen3-vl-plus']);
   const [modelActionStatus, setModelActionStatus] = useState('');
 
-  // MCP sub-modes matching blueprint (list | add_http | add_stdio | import_step1 | import_step2)
-  const [mcpSubMode, setMcpSubMode] = useState<'list' | 'add_http' | 'add_stdio' | 'import_step1' | 'import_step2'>('list');
+  // MCP sub-modes matching blueprint
+  const [mcpSubMode, setMcpSubMode] = useState<'list' | 'add' | 'import_step1' | 'import_step2'>('list');
+  const [mcpTransport, setMcpTransport] = useState<'streamable-http' | 'sse' | 'stdio'>('streamable-http');
+  const [mcpAuth, setMcpAuth] = useState<'none' | 'bearer' | 'oauth'>('bearer');
+  const [mcpBearerDraft, setMcpBearerDraft] = useState('');
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>(DEFAULT_MCP_SERVERS);
-  const [mcpExpandedId, setMcpExpandedId] = useState<string | null>('github');
+  const [mcpExpandedId, setMcpExpandedId] = useState<string | null>('github-mcp');
   const [mcpToolSearchOpen, setMcpToolSearchOpen] = useState(false);
   const [mcpToolQuery, setMcpToolQuery] = useState('');
   const [mcpJsonDraft, setMcpJsonDraft] = useState('');
-  const [mcpImportPreview, setMcpImportPreview] = useState<{ name: string; transport: string; secrets: number }[]>([]);
+  const [mcpImportPreview, setMcpImportPreview] = useState<{ name: string; transport: string; endpoint: string; secrets: number }[]>([]);
   const [mcpStatus, setMcpStatus] = useState('');
   const [newMcpName, setNewMcpName] = useState('');
   const [newMcpUrlOrCmd, setNewMcpUrlOrCmd] = useState('');
+  const [newMcpArgs, setNewMcpArgs] = useState('');
 
   // Unified 14-engine Web Search list
   const [webEngines, setWebEngines] = useState<UnifiedWebEngine[]>(UNIFIED_WEB_ENGINES);
-  const [defaultWebSearch, setDefaultWebSearch] = useState(true);
+  const [defaultWebSearch, setDefaultWebSearch] = useState(false);
 
-  // Voice mic test 18-bar meter
+  // Voice mic test 18-bar red-peak meter + Whisper config
   const [testingMic, setTestingMic] = useState(false);
-  const [micLevel, setMicLevel] = useState(0.55);
+  const [micLevel, setMicLevel] = useState(0.78);
+  const [voicePreferOffline, setVoicePreferOffline] = useState(true);
+  const [voiceReuseKey, setVoiceReuseKey] = useState(false);
+  const [whisperBaseUrl, setWhisperBaseUrl] = useState('https://api.example.com/v1');
+  const [whisperModelId, setWhisperModelId] = useState('whisper-1');
+  const [whisperKeyDraft, setWhisperKeyDraft] = useState('');
 
-  // Capture folder paths
+  // Capture folder paths + default export format
   const [folderPaths, setFolderPaths] = useState({
     screenshots: '%USERPROFILE%\\Pictures\\ScreenMind',
     recordings: '%USERPROFILE%\\Videos\\ScreenMind',
     ocr: '%USERPROFILE%\\Documents\\ScreenMind',
   });
+  const [defaultExportFormat, setDefaultExportFormat] = useState('mp4_h264');
 
   // Clipboard blacklist & shortcuts recording
   const [newBlacklistApp, setNewBlacklistApp] = useState('');
@@ -371,9 +365,9 @@ export const SettingsWindow: React.FC<{
     const id = setInterval(() => {
       safeInvoke<number>('get_voice_rms').then((rms) => {
         if (typeof rms === 'number' && rms > 0) setMicLevel(Math.min(1, rms * 4));
-        else setMicLevel(0.25 + Math.random() * 0.6);
+        else setMicLevel(0.28 + Math.random() * 0.68);
       });
-    }, 160);
+    }, 150);
     return () => clearInterval(id);
   }, [testingMic]);
 
@@ -423,14 +417,14 @@ export const SettingsWindow: React.FC<{
       case 'appearance': {
         const previewTheme: AppThemeId = state.syncIconWithTheme ? state.theme : 'apple_monochrome';
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
-              icon={<SmIcon name="sun" size={15} />}
+              icon={<SfIcon name="sun.max" pt={14} />}
               title={t(lang, '外观与主题', 'Appearance')}
-              subtitle={t(lang, '6 套内置主题与界面语言实时切换。', 'Switch between 6 built-in themes and languages live.')}
+              subtitle={t(lang, '6 套内置主题与界面语言实时切换。', '6 built-in themes and live language switching.')}
             />
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 9 }}>
               {ALL_THEMES.map((meta) => (
                 <ThemeMiniCard
                   key={meta.id}
@@ -452,13 +446,14 @@ export const SettingsWindow: React.FC<{
                     type="button"
                     onClick={() => onChange({ logo: l.id })}
                     style={{
-                      padding: 10,
-                      borderRadius: 10,
+                      padding: '10px 11px',
+                      borderRadius: 11,
                       background: 'var(--sm-card-surface)',
-                      border: selected ? '1.5px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                      border: selected ? '1.8px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                      boxShadow: selected ? '0 0 0 3px var(--sm-accent-soft)' : 'none',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 10,
+                      gap: 11,
                       textAlign: 'left',
                       cursor: 'pointer',
                     }}
@@ -466,28 +461,60 @@ export const SettingsWindow: React.FC<{
                     <div style={{ width: 38, height: 38, borderRadius: 9, overflow: 'hidden', flexShrink: 0, lineHeight: 0 }}>
                       <BrandLogo theme={previewTheme} style={l.id} size={38} />
                     </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: 650, color: 'var(--sm-text-primary)' }}>
-                        {t(lang, l.nameZh, l.nameEn)}
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+                          {t(lang, l.nameZh, l.nameEn)}
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                          <span
+                            style={{
+                              padding: '3px 6px',
+                              borderRadius: 5.5,
+                              background: 'var(--sm-control-fill)',
+                              border: '0.7px solid var(--sm-border-card)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              color: 'var(--sm-text-primary)',
+                            }}
+                          >
+                            <MenuBarGlyph style={l.id} size={13} />
+                          </span>
+                          {selected && (
+                            <span
+                              style={{
+                                width: 15,
+                                height: 15,
+                                borderRadius: '50%',
+                                background: 'var(--sm-accent)',
+                                color: 'var(--sm-accent-fg)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <SfIcon name="checkmark" pt={8} />
+                            </span>
+                          )}
+                        </span>
                       </div>
-                      <div style={{ fontSize: 10, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
+                      <span style={{ display: 'block', fontSize: 10.2, color: 'var(--sm-text-tertiary)' }}>
                         {l.id === 's_flow_flame'
-                          ? t(lang, '焰心 S 光丝 · 菜单栏镂空 S 焰', 'Tapered S-wisp · S-cutout bar icon')
-                          : t(lang, '对角取景灵焰 · 菜单栏纯净火焰', 'Framed flame · Pure flame bar icon')}
-                      </div>
+                          ? t(lang, '焰心 S 光丝 · 托盘镂空 S 焰', 'Tapered S-wisp · S-cutout tray icon')
+                          : t(lang, '对角取景灵焰 · 托盘纯净火焰', 'Framed flame · Pure flame tray icon')}
+                      </span>
                     </div>
-                    <span style={{ opacity: 0.85, color: 'var(--sm-text-primary)', lineHeight: 0 }}>
-                      <MenuBarGlyph style={l.id} size={14} />
-                    </span>
                   </button>
                 );
               })}
             </div>
 
+            <SettingsSectionLabel text={t(lang, '界面语言', 'Language')} />
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '显示语言', 'Display Language')}
-                subtitle={t(lang, '实时切换界面与右键菜单语言', 'Switch UI & menu language immediately')}
+                subtitle={t(lang, '实时切换界面与右键菜单语言', 'Applies immediately across windows and menus')}
                 right={
                   <SettingsSegmentedControl
                     options={[
@@ -501,16 +528,17 @@ export const SettingsWindow: React.FC<{
               />
             </SettingsCard>
 
+            <SettingsSectionLabel text={t(lang, '窗口与启动', 'Window & Startup')} />
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '图标跟随主题切换', 'Sync Icon with Theme')}
-                subtitle={t(lang, '同步更新应用与任务栏/程序坞图标配色', 'Matches app and taskbar/Dock icon to active theme')}
+                subtitle={t(lang, '同步更新应用与任务栏/托盘图标配色', 'Matches app and taskbar/tray icon to active theme')}
                 right={<ThemedSwitch checked={state.syncIconWithTheme} onChange={(v) => onChange({ syncIconWithTheme: v })} label="sync-icon" />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '开机自启并常驻托盘与任务栏', 'Launch at Login')}
-                subtitle={t(lang, '开机自动启动，常驻托盘与任务栏', 'Launches automatically in system tray and taskbar')}
+                subtitle={t(lang, '开机自动启动，常驻系统托盘与任务栏', 'Launches automatically in system tray and taskbar')}
                 right={<ThemedSwitch checked={state.launchAtLogin} onChange={(v) => onChange({ launchAtLogin: v })} label="launch-login" />}
               />
               <SettingsDivider />
@@ -526,20 +554,22 @@ export const SettingsWindow: React.FC<{
 
       case 'models':
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
-              icon={<SmIcon name="cpu" size={15} />}
+              icon={<SfIcon name="cpu" pt={14} />}
               title={t(lang, '大模型', 'AI Models')}
-              subtitle={t(lang, '按服务商独立记忆端点与密钥，所有 API Key 仅存系统钥匙串 / 凭据管理器。', 'Per-provider endpoint & model memory; API keys stored exclusively in OS credential store.')}
+              subtitle={t(lang, '连接云端或本地多模态模型，密钥仅存 Windows 凭据管理器。', 'Connect cloud or local models. API keys stay in Credential Manager.')}
             />
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '默认服务商', 'Default Provider')}
+                subtitle={t(lang, '各服务商独立保存地址、模型与密钥', 'Each provider saves its own URL, model, and key')}
                 right={
                   <select
                     value={state.aiProvider}
                     onChange={(e) => onChange({ aiProvider: e.target.value })}
-                    style={{ ...inputStyle, width: 224 }}
+                    className="sm-picker"
+                    style={{ width: 196, height: 26 }}
                   >
                     <option value="openAICompatible">{t(lang, 'OpenAI 兼容（自定义端点）', 'OpenAI Compatible')}</option>
                     <option value="openAI">OpenAI</option>
@@ -553,14 +583,15 @@ export const SettingsWindow: React.FC<{
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '默认模型', 'Default Model')}
+                subtitle={t(lang, '手动输入或点击下方获取模型列表', 'Type model ID or fetch available models below')}
                 right={
-                  <div style={{ display: 'flex', gap: 4 }}>
+                  <div style={{ display: 'flex', gap: 5 }}>
                     <input
                       list="sm-fetched-models"
                       value={state.aiModel}
                       onChange={(e) => onChange({ aiModel: e.target.value })}
                       placeholder="claude-sonnet-4"
-                      style={{ ...inputStyle, width: 194, fontFamily: 'var(--font-mono)' }}
+                      style={{ ...inputStyle, width: 192, fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
                     />
                     <datalist id="sm-fetched-models">
                       {fetchedModels.map((m) => (
@@ -571,115 +602,122 @@ export const SettingsWindow: React.FC<{
                 }
               />
               <SettingsDivider />
-              <SettingsRow
-                title={
-                  hasSavedKey
-                    ? t(lang, 'API Key · 已存钥匙串', 'API Key · Saved')
-                    : 'API Key'
-                }
-                subtitle={t(lang, '严格托管于 Windows 凭据管理器 / DPAPI，零明文落盘', 'Stored strictly in Windows Credential Manager / DPAPI')}
-                right={
-                  <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                    <input
-                      type={showApiKey ? 'text' : 'password'}
-                      value={apiKeyDraft}
-                      onChange={(e) => setApiKeyDraft(e.target.value)}
-                      placeholder={hasSavedKey ? 'sk-••••••••••••••••' : 'sk-...'}
-                      style={{ ...inputStyle, width: 170, fontFamily: 'var(--font-mono)' }}
-                    />
-                    <button
-                      type="button"
-                      className="sm-btn-26"
-                      style={{ background: 'var(--sm-control-fill)' }}
-                      aria-label="Toggle reveal"
-                      onClick={() => setShowApiKey((v) => !v)}
-                    >
-                      <SmIcon name="eye" size={13} />
-                    </button>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 0' }}>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: 12.8, fontWeight: 500 }}>API Key</span>
                     {hasSavedKey && (
-                      <button
-                        type="button"
-                        className="sm-btn-26"
-                        style={{ color: 'var(--sm-status-danger)' }}
-                        aria-label="Delete API key"
-                        onClick={async () => {
-                          await safeInvoke('delete_secret', { namespace: 'ai', id: state.aiProvider });
-                          setHasSavedKey(false);
-                          emitToast(t(lang, '已从凭据管理器删除 API Key', 'Removed API key from Credential Store'));
-                        }}
-                      >
-                        <SmIcon name="trash" size={12} />
-                      </button>
+                      <span className="sm-badge sm-badge-ok" style={{ fontSize: 10 }}>
+                        ● {t(lang, '已存凭据库', 'Saved')}
+                      </span>
                     )}
                   </div>
-                }
-              />
+                  <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
+                    {t(lang, '仅存 Windows 凭据管理器 / DPAPI，绝不落盘明文', 'Stored exclusively in Windows Credential Manager / DPAPI')}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                  <input
+                    type={showApiKey ? 'text' : 'password'}
+                    value={apiKeyDraft}
+                    onChange={(e) => setApiKeyDraft(e.target.value)}
+                    placeholder={hasSavedKey ? 'sk-••••••••••••••••' : 'sk-...'}
+                    style={{ ...inputStyle, width: 174, fontFamily: 'var(--font-mono)' }}
+                  />
+                  <button
+                    type="button"
+                    className="sm-secondary-btn"
+                    style={{ width: 26, height: 26, padding: 0 }}
+                    aria-label="Toggle reveal"
+                    onClick={() => setShowApiKey((v) => !v)}
+                  >
+                    <SfIcon name="eye" pt={11.5} />
+                  </button>
+                  {hasSavedKey && (
+                    <button
+                      type="button"
+                      className="sm-secondary-btn is-danger"
+                      style={{ width: 26, height: 26, padding: 0 }}
+                      aria-label="Delete API key"
+                      onClick={async () => {
+                        await safeInvoke('delete_secret', { namespace: 'ai', id: state.aiProvider });
+                        setHasSavedKey(false);
+                        emitToast(t(lang, '已从凭据管理器删除 API Key', 'Removed API key from Credential Store'));
+                      }}
+                    >
+                      <SfIcon name="trash" pt={11} />
+                    </button>
+                  )}
+                </div>
+              </div>
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '自定义 Base URL', 'Custom Base URL')}
+                subtitle={t(lang, '留空使用官方默认地址，支持代理中转', 'Leave blank for official endpoint')}
                 right={
                   <input
                     value={state.aiBaseUrl}
                     onChange={(e) => onChange({ aiBaseUrl: e.target.value })}
                     placeholder="https://api.example.com/v1"
-                    style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                    style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                   />
                 }
               />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 0', gap: 8 }}>
-                <span style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>{modelActionStatus}</span>
-                <div style={{ display: 'flex', gap: 7 }}>
-                  <SecondaryButton
-                    onClick={async () => {
-                      const models = await safeInvoke<string[]>('list_ai_models', {
-                        baseUrl: state.aiBaseUrl || 'https://api.openai.com/v1',
-                        providerId: state.aiProvider,
-                      });
-                      if (models && models.length > 0) {
-                        setFetchedModels(models);
-                        setModelActionStatus(t(lang, `获取到 ${models.length} 个模型`, `Fetched ${models.length} models`));
-                      } else {
-                        setModelActionStatus(t(lang, '已刷新内置模型列表', 'Refreshed model list'));
-                      }
-                    }}
-                  >
-                    {t(lang, '自动获取模型', 'Fetch Models')}
-                  </SecondaryButton>
-                  <SecondaryButton
-                    onClick={() => {
-                      setModelActionStatus(t(lang, '连通性校验就绪', 'Endpoint check ready'));
-                      emitToast(t(lang, '端点格式与凭据检查通过', 'Endpoint & credentials verified'));
-                    }}
-                  >
-                    {t(lang, '测试连通性', 'Test Connection')}
-                  </SecondaryButton>
-                  <PrimaryButton
-                    onClick={async () => {
-                      const trimmed = apiKeyDraft.trim();
-                      if (!trimmed) return;
-                      await safeInvoke('save_secret', {
-                        namespace: 'ai',
-                        id: state.aiProvider,
-                        value: trimmed,
-                      });
-                      setHasSavedKey(true);
-                      setApiKeyDraft('');
-                      emitToast(t(lang, 'API Key 已加密存入凭据管理器', 'Saved API key to Credential Store'));
-                    }}
-                  >
-                    {t(lang, '保存至钥匙串', 'Save to Credential Store')}
-                  </PrimaryButton>
-                </div>
+              <SettingsDivider />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0 4px' }}>
+                <SecondaryButton
+                  onClick={async () => {
+                    const models = await safeInvoke<string[]>('list_ai_models', {
+                      baseUrl: state.aiBaseUrl || 'https://api.openai.com/v1',
+                      providerId: state.aiProvider,
+                    });
+                    if (models && models.length > 0) {
+                      setFetchedModels(models);
+                      setModelActionStatus(t(lang, `获取到 ${models.length} 个模型`, `Fetched ${models.length} models`));
+                    } else {
+                      setModelActionStatus(t(lang, '已刷新内置模型列表', 'Refreshed model list'));
+                    }
+                  }}
+                >
+                  {t(lang, '自动获取模型', 'Fetch Models')}
+                </SecondaryButton>
+                <span style={{ flex: 1, fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>{modelActionStatus}</span>
+                <SecondaryButton
+                  onClick={() => {
+                    setModelActionStatus(t(lang, '连通性校验就绪', 'Endpoint check ready'));
+                    emitToast(t(lang, '端点格式与凭据检查通过', 'Endpoint & credentials verified'));
+                  }}
+                >
+                  {t(lang, '测试连通性', 'Test Connection')}
+                </SecondaryButton>
+                <PrimaryButton
+                  onClick={async () => {
+                    const trimmed = apiKeyDraft.trim();
+                    if (!trimmed) return;
+                    await safeInvoke('save_secret', {
+                      namespace: 'ai',
+                      id: state.aiProvider,
+                      value: trimmed,
+                    });
+                    setHasSavedKey(true);
+                    setApiKeyDraft('');
+                    emitToast(t(lang, 'API Key 已加密存入凭据管理器', 'Saved API key to Credential Store'));
+                  }}
+                >
+                  {t(lang, '保存至凭据库', 'Save to Vault')}
+                </PrimaryButton>
               </div>
             </SettingsCard>
             <SettingsCard>
               <SettingsRow
-                title={t(lang, '抓窗口问 AI（Alt+Ctrl+A）仅发送当前活动窗口', 'Ask Active Window Captures Frontmost Only')}
+                title={t(lang, '抓窗口问 AI（Ctrl+Alt+A）仅发送当前活动窗口', 'Ask Active Window (Ctrl+Alt+A) Captures Frontmost Only')}
+                subtitle={t(lang, '避免将整块桌面无关内容上传至模型端点', 'Avoids uploading unrelated desktop windows to the model')}
                 right={<ThemedSwitch checked={state.activeWindowFrontmostOnly} onChange={(v) => onChange({ activeWindowFrontmostOnly: v })} />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '开启流式逐字输出（SSE）', 'Enable Streaming Output (SSE)')}
+                subtitle={t(lang, '实时呈现思考过程与正文进度，支持随时中断生成', 'Streams reasoning and answer tokens live with instant cancel')}
                 right={<ThemedSwitch checked={state.aiStreaming} onChange={(v) => onChange({ aiStreaming: v })} />}
               />
             </SettingsCard>
@@ -688,79 +726,186 @@ export const SettingsWindow: React.FC<{
 
       case 'mcp': {
         const totalTools = mcpServers.reduce((acc, s) => acc + s.tools.length, 0);
+        const addActive = mcpSubMode === 'add';
+        const impActive = mcpSubMode === 'import_step1' || mcpSubMode === 'import_step2';
+        const pillBtn = (label: string, active: boolean, onClick: () => void) => (
+          <button
+            type="button"
+            onClick={onClick}
+            style={{
+              height: 25,
+              padding: '0 10px',
+              borderRadius: 7.5,
+              fontSize: 11.6,
+              fontWeight: active ? 600 : 500,
+              background: active ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
+              color: active ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
+              border: active ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-card)',
+              cursor: 'pointer',
+            }}
+          >
+            {label}
+          </button>
+        );
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-              <SettingsPaneHeader
-                icon={<SmIcon name="mcp" size={15} />}
-                title={t(lang, 'MCP 扩展', 'MCP Tools')}
-                subtitle={t(lang, '管理 MCP 连接并查看上次验证发现的工具，支持浏览器 OAuth 2.1 与单工具开关。', 'Manage MCP servers, browser OAuth 2.1, and per-tool toggles.')}
-              />
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.2, flexShrink: 0, paddingTop: 4 }}>
-                <span>{t(lang, '写入前确认', 'Confirm Writes')}</span>
-                <ThemedSwitch checked={state.confirmBeforeWriteMcp} onChange={(v) => onChange({ confirmBeforeWriteMcp: v })} />
-              </div>
-            </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <SettingsPaneHeader
+              icon={<SfIcon name="point.3.connected.trianglepath.dotted" pt={14} />}
+              title={t(lang, 'MCP 扩展', 'MCP Extensions')}
+              subtitle={t(lang, '支持 STDIO 与 HTTP / SSE，密钥自动托管凭据管理器。', 'STDIO & HTTP/SSE servers with Credential Manager secrets.')}
+              trailing={
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '6px 10px',
+                    borderRadius: 8.5,
+                    background: 'var(--sm-card-surface)',
+                    border: '1px solid var(--sm-border-card)',
+                  }}
+                >
+                  <span style={{ fontSize: 11.5, fontWeight: 500 }}>{t(lang, '写入前确认', 'Confirm Writes')}</span>
+                  <ThemedSwitch checked={state.confirmBeforeWriteMcp} onChange={(v) => onChange({ confirmBeforeWriteMcp: v })} />
+                </div>
+              }
+            />
 
-            {/* Equal-width 30px action bar */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <SecondaryButton
-                active={mcpSubMode.startsWith('add')}
-                onClick={() => setMcpSubMode(mcpSubMode.startsWith('add') ? 'list' : 'add_http')}
-              >
-                + {t(lang, '添加 MCP 服务器', 'Add MCP Server')}
-              </SecondaryButton>
-              <SecondaryButton
-                active={mcpSubMode.startsWith('import')}
-                onClick={() => setMcpSubMode(mcpSubMode.startsWith('import') ? 'list' : 'import_step1')}
-              >
-                {'{ }'} {t(lang, '导入 JSON', 'Import JSON')}
-              </SecondaryButton>
-            </div>
-
-            {/* Inline Add MCP Form */}
-            {(mcpSubMode === 'add_http' || mcpSubMode === 'add_stdio') && (
-              <div
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <button
+                type="button"
+                onClick={() => setMcpSubMode(addActive ? 'list' : 'add')}
                 style={{
-                  padding: '12px 14px',
-                  borderRadius: 11,
-                  background: 'var(--sm-card-surface)',
-                  border: '1px solid var(--sm-accent)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 9,
+                  height: 30,
+                  borderRadius: 8,
+                  background: addActive ? 'var(--sm-accent-soft)' : 'var(--sm-btn-sec-bg)',
+                  border: addActive ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-strong)',
+                  color: addActive ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
+                  fontSize: 12,
+                  fontWeight: addActive ? 600 : 500,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <strong style={{ fontSize: 12.5 }}>{t(lang, '添加 MCP 服务器', 'Add MCP Server')}</strong>
-                  <SettingsSegmentedControl
-                    options={[
-                      { value: 'add_http', label: 'streamable-http / sse' },
-                      { value: 'add_stdio', label: 'stdio' },
-                    ]}
-                    value={mcpSubMode}
-                    onChange={(v) => setMcpSubMode(v)}
-                  />
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '84px 1fr', gap: 7, alignItems: 'center', fontSize: 12 }}>
-                  <span>{t(lang, '名称', 'Name')}</span>
+                <SfIcon name="plus" pt={11.2} /> {t(lang, '添加 MCP 服务器', 'Add MCP Server')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMcpSubMode(impActive ? 'list' : 'import_step1')}
+                style={{
+                  height: 30,
+                  borderRadius: 8,
+                  background: impActive ? 'var(--sm-accent-soft)' : 'var(--sm-btn-sec-bg)',
+                  border: impActive ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-strong)',
+                  color: impActive ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
+                  fontSize: 12,
+                  fontWeight: impActive ? 600 : 500,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name="curlybraces" pt={11.2} /> {t(lang, '导入 JSON', 'Import JSON')}
+              </button>
+            </div>
+
+            {addActive && (
+              <div
+                className="sm-card"
+                style={{
+                  padding: '12px 15px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 11,
+                  borderColor: 'color-mix(in srgb,var(--sm-accent) 45%,var(--sm-border-card))',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '名称', 'Name')}</div>
                   <input
                     value={newMcpName}
                     onChange={(e) => setNewMcpName(e.target.value)}
-                    placeholder={t(lang, '例如：weather、github、my-tools', 'e.g. weather, github')}
-                    style={inputStyle}
-                  />
-                  <span>{mcpSubMode === 'add_stdio' ? t(lang, '命令', 'Command') : 'URL'}</span>
-                  <input
-                    value={newMcpUrlOrCmd}
-                    onChange={(e) => setNewMcpUrlOrCmd(e.target.value)}
-                    placeholder={mcpSubMode === 'add_stdio' ? 'npx -y @modelcontextprotocol/server-filesystem' : 'https://api.example.com/mcp'}
-                    style={{ ...inputStyle, fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                    placeholder={mcpTransport === 'stdio' ? 'filesystem' : 'github-mcp'}
+                    style={{ ...inputStyle, width: '100%' }}
                   />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '传输协议', 'Transport')}</div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {pillBtn('streamable-http', mcpTransport === 'streamable-http', () => setMcpTransport('streamable-http'))}
+                    {pillBtn('sse', mcpTransport === 'sse', () => setMcpTransport('sse'))}
+                    {pillBtn('stdio', mcpTransport === 'stdio', () => setMcpTransport('stdio'))}
+                  </div>
+                </div>
+                {mcpTransport !== 'stdio' ? (
+                  <>
+                    <div>
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>URL</div>
+                      <input
+                        value={newMcpUrlOrCmd}
+                        onChange={(e) => setNewMcpUrlOrCmd(e.target.value)}
+                        placeholder="https://api.example.com/mcp"
+                        style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)' }}
+                      />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '认证方式', 'Authentication')}</div>
+                      <div style={{ display: 'flex', gap: 6, marginBottom: 7 }}>
+                        {pillBtn(t(lang, '无', 'None'), mcpAuth === 'none', () => setMcpAuth('none'))}
+                        {pillBtn('Bearer Token', mcpAuth === 'bearer', () => setMcpAuth('bearer'))}
+                        {pillBtn(t(lang, 'OAuth 浏览器登录', 'OAuth (Browser)'), mcpAuth === 'oauth', () => setMcpAuth('oauth'))}
+                      </div>
+                      {mcpAuth === 'bearer' && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <input
+                            type="password"
+                            value={mcpBearerDraft}
+                            onChange={(e) => setMcpBearerDraft(e.target.value)}
+                            placeholder="Bearer ••••••••••••••"
+                            style={{ ...inputStyle, flex: 1, fontFamily: 'var(--font-mono)' }}
+                          />
+                          <span style={{ padding: '3px 7px', borderRadius: 5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <SfIcon name="lock.fill" pt={8.5} /> {t(lang, '凭据库托管', 'Vault')}
+                          </span>
+                        </div>
+                      )}
+                      {mcpAuth === 'oauth' && (
+                        <div style={{ padding: '7px 9px', borderRadius: 7, background: 'var(--sm-control-fill)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                          {t(lang, '保存后遇到 401 将自动通过 127.0.0.1 本地回环与默认浏览器完成 OAuth 2.1 + PKCE 授权。', 'Auto-discovers OAuth 2.1 + PKCE and opens default browser via 127.0.0.1 callback.')}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '命令（Command）', 'Command')}</div>
+                      <input
+                        value={newMcpUrlOrCmd}
+                        onChange={(e) => setNewMcpUrlOrCmd(e.target.value)}
+                        placeholder="npx"
+                        style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)' }}
+                      />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '参数（Args，空格分隔）', 'Arguments (space-separated)')}</div>
+                      <input
+                        value={newMcpArgs}
+                        onChange={(e) => setNewMcpArgs(e.target.value)}
+                        placeholder="-y @modelcontextprotocol/server-filesystem"
+                        style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)' }}
+                      />
+                    </div>
+                  </>
+                )}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--sm-border-subtle)' }}>
                   <span style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
-                    {t(lang, '敏感 Header / Env 自动托管至凭据管理器。', 'Secret headers & env vars stored in Credential Manager.')}
+                    {t(lang, '新增服务器在保存后会自动连接并验证。', 'New servers auto-connect and verify on save.')}
                   </span>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
@@ -771,7 +916,7 @@ export const SettingsWindow: React.FC<{
                           {
                             id: `${name}-${Date.now()}`,
                             name,
-                            transport: mcpSubMode === 'add_stdio' ? 'stdio' : 'streamable-http',
+                            transport: mcpTransport,
                             status: 'connected',
                             enabled: true,
                             lastVerified: new Date().toLocaleString(),
@@ -781,6 +926,8 @@ export const SettingsWindow: React.FC<{
                         ]);
                         setNewMcpName('');
                         setNewMcpUrlOrCmd('');
+                        setNewMcpArgs('');
+                        setMcpBearerDraft('');
                         setMcpSubMode('list');
                         emitToast(t(lang, `已添加 MCP 服务：${name}`, `Added MCP server: ${name}`));
                       }}
@@ -792,24 +939,46 @@ export const SettingsWindow: React.FC<{
               </div>
             )}
 
-            {/* 2-Step JSON Import */}
-            {(mcpSubMode === 'import_step1' || mcpSubMode === 'import_step2') && (
+            {impActive && (
               <div
+                className="sm-card"
                 style={{
-                  padding: '12px 14px',
-                  borderRadius: 11,
-                  background: 'var(--sm-card-surface)',
-                  border: '1px solid var(--sm-accent)',
+                  padding: '12px 15px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 8,
+                  gap: 9,
+                  borderColor: 'color-mix(in srgb,var(--sm-accent) 45%,var(--sm-border-card))',
                 }}
               >
-                <strong style={{ fontSize: 12.5 }}>
-                  {mcpSubMode === 'import_step2'
-                    ? t(lang, `预览即将导入的配置 (${mcpImportPreview.length} 台服务器)`, `Preview Import (${mcpImportPreview.length} Servers)`)
-                    : t(lang, '粘贴 MCP 配置 JSON（自动剥离密钥）', 'Paste MCP Config JSON (auto-strips secrets)')}
-                </strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12.4, fontWeight: 600 }}>
+                    {mcpSubMode === 'import_step2'
+                      ? t(lang, `预览配置 (${mcpImportPreview.length} 台服务器)`, `Preview Import (${mcpImportPreview.length})`)
+                      : t(lang, '粘贴 MCP 配置 JSON', 'Paste MCP Config JSON')}
+                  </span>
+                  {mcpSubMode === 'import_step1' && (
+                    <button
+                      type="button"
+                      style={{ border: 0, background: 'none', fontSize: 11.2, fontWeight: 500, color: 'var(--sm-accent-ink)', cursor: 'pointer' }}
+                      onClick={() =>
+                        setMcpJsonDraft(
+                          JSON.stringify(
+                            {
+                              mcpServers: {
+                                github: { url: 'https://api.example.com/mcp', headers: { Authorization: 'Bearer ***' } },
+                                fs: { command: 'npx', args: ['-y', '@mcp/server-fs'] },
+                              },
+                            },
+                            null,
+                            2,
+                          ),
+                        )
+                      }
+                    >
+                      {t(lang, '填入示例', 'Load Sample')}
+                    </button>
+                  )}
+                </div>
                 {mcpSubMode === 'import_step1' ? (
                   <>
                     <textarea
@@ -817,26 +986,11 @@ export const SettingsWindow: React.FC<{
                       onChange={(e) => setMcpJsonDraft(e.target.value)}
                       rows={4}
                       placeholder='{"mcpServers": {"github": {"url": "https://api.example.com/mcp"}}}'
-                      style={{ ...inputStyle, height: 'auto', padding: 8, fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                      style={{ ...inputStyle, height: 'auto', padding: '9px 10px', fontFamily: 'var(--font-mono)', fontSize: 10.8 }}
                     />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <SecondaryButton
-                        onClick={() =>
-                          setMcpJsonDraft(
-                            JSON.stringify(
-                              {
-                                mcpServers: {
-                                  github: { url: 'https://api.example.com/mcp', headers: { Authorization: 'Bearer ***' } },
-                                  fs: { command: 'npx', args: ['-y', '@mcp/server-fs'] },
-                                },
-                              },
-                              null,
-                              2,
-                            ),
-                          )
-                        }
-                      >
-                        {t(lang, '填入示例', 'Sample')}
+                      <SecondaryButton onClick={() => emitToast(t(lang, '支持直接粘贴或拖入 mcp.json', 'Paste or drop mcp.json'))}>
+                        <SfIcon name="square.and.arrow.up" pt={11} /> {t(lang, '上传 JSON', 'Upload JSON')}
                       </SecondaryButton>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
@@ -851,6 +1005,7 @@ export const SettingsWindow: React.FC<{
                                   previews.map((p) => ({
                                     name: p.name,
                                     transport: (p.transport || 'STREAMABLE-HTTP').toUpperCase(),
+                                    endpoint: p.name,
                                     secrets: p.secretEnvKeys.length + p.secretHeaderKeys.length,
                                   })),
                                 );
@@ -858,11 +1013,15 @@ export const SettingsWindow: React.FC<{
                                 const parsed = JSON.parse(mcpJsonDraft);
                                 const entries = Object.entries(parsed.mcpServers ?? parsed.servers ?? {});
                                 setMcpImportPreview(
-                                  entries.map(([name, cfg]) => ({
-                                    name,
-                                    transport: (cfg as Record<string, unknown>)?.command ? 'STDIO' : 'STREAMABLE-HTTP',
-                                    secrets: Object.keys(((cfg as Record<string, unknown>)?.headers as Record<string, unknown>) ?? {}).length,
-                                  })),
+                                  entries.map(([name, cfg]) => {
+                                    const obj = cfg as Record<string, unknown>;
+                                    return {
+                                      name,
+                                      transport: obj?.command ? 'STDIO' : 'STREAMABLE-HTTP',
+                                      endpoint: String(obj?.url ?? obj?.command ?? ''),
+                                      secrets: Object.keys((obj?.headers as Record<string, unknown>) ?? {}).length,
+                                    };
+                                  }),
                                 );
                               }
                               setMcpStatus('');
@@ -872,7 +1031,7 @@ export const SettingsWindow: React.FC<{
                             }
                           }}
                         >
-                          {t(lang, '预览配置', 'Preview')}
+                          {t(lang, '预览配置', 'Preview Config')}
                         </PrimaryButton>
                       </div>
                     </div>
@@ -880,66 +1039,84 @@ export const SettingsWindow: React.FC<{
                   </>
                 ) : (
                   <>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.8 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11.6 }}>
                       {mcpImportPreview.map((p) => (
                         <div
                           key={p.name}
                           style={{
                             display: 'flex',
+                            alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '6px 8px',
+                            padding: '7px 9px',
                             borderRadius: 7,
                             background: 'var(--sm-control-fill)',
                           }}
                         >
-                          <span><strong>{p.name}</strong> · {p.transport}</span>
-                          <span className="sm-badge sm-badge-ok">
-                            {t(lang, `${p.secrets} 项密钥 → 钥匙串`, `${p.secrets} secret(s) → Credential Store`)}
-                          </span>
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                              <strong>{p.name}</strong>
+                              <span style={{ padding: '1px 5px', borderRadius: 5, background: 'var(--sm-card-surface)', fontFamily: 'var(--font-mono)', fontSize: 9.2 }}>
+                                {p.transport}
+                              </span>
+                              <span className="sm-badge sm-badge-ok" style={{ fontSize: 9.5 }}>{t(lang, '新增', 'New')}</span>
+                            </div>
+                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>{p.endpoint}</div>
+                          </div>
+                          {p.secrets > 0 && (
+                            <span style={{ padding: '2px 6px', borderRadius: 5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600 }}>
+                              {t(lang, `${p.secrets} 项密钥 → 凭据库`, `${p.secrets} secret(s) → Vault`)}
+                            </span>
+                          )}
                         </div>
                       ))}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                      <SecondaryButton onClick={() => setMcpSubMode('import_step1')}>{t(lang, '返回修改', 'Back')}</SecondaryButton>
-                      <PrimaryButton
-                        onClick={() => {
-                          setMcpSubMode('list');
-                          emitToast(t(lang, `已导入 ${mcpImportPreview.length} 台 MCP 服务器`, `Imported ${mcpImportPreview.length} MCP server(s)`));
-                        }}
-                      >
-                        {t(lang, `确认导入 (${mcpImportPreview.length})`, `Confirm Import (${mcpImportPreview.length})`)}
-                      </PrimaryButton>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <SecondaryButton onClick={() => setMcpSubMode('import_step1')}>{t(lang, '返回修改', 'Back to Edit')}</SecondaryButton>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
+                        <PrimaryButton
+                          onClick={() => {
+                            setMcpSubMode('list');
+                            emitToast(t(lang, `已导入 ${mcpImportPreview.length} 台 MCP 服务器`, `Imported ${mcpImportPreview.length} MCP server(s)`));
+                          }}
+                        >
+                          {t(lang, `确认导入 (${mcpImportPreview.length})`, `Confirm Import (${mcpImportPreview.length})`)}
+                        </PrimaryButton>
+                      </div>
                     </div>
                   </>
                 )}
               </div>
             )}
 
-            {/* Collapsible Cross-Server Tool Search */}
-            <div style={{ padding: '8px 12px', borderRadius: 11, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)' }}>
+            {/* Collapsible Cross-Server Tool Search (chevron LEFT, count RIGHT) */}
+            <div className="sm-card" style={{ padding: '8px 12px' }}>
               <button
                 type="button"
                 onClick={() => setMcpToolSearchOpen((v) => !v)}
-                style={{ width: '100%', border: 0, background: 'none', color: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.8, cursor: 'pointer', padding: 0 }}
+                style={{ width: '100%', border: 0, background: 'none', color: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, cursor: 'pointer', padding: 0 }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span>{mcpToolSearchOpen ? '▾' : '▸'}</span>
-                  <SmIcon name="search" size={12} />
-                  <strong>{t(lang, '搜索工具 · 来源排序', 'Search Tools · Sort by Source')}</strong>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 500 }}>
+                  <SfIcon name={mcpToolSearchOpen ? 'chevron.down' : 'chevron.right'} pt={10} />
+                  {t(lang, '搜索工具 · 来源排序', 'Search Tools · Sort by Source')}
                 </span>
-                <span className="sm-badge sm-badge-muted">{totalTools} {t(lang, '个工具', 'tools')}</span>
+                <span className="tabular" style={{ fontSize: 11.2, color: 'var(--sm-text-tertiary)' }}>
+                  {totalTools} {t(lang, '个工具', 'tools')}
+                </span>
               </button>
               {mcpToolSearchOpen && (
-                <input
-                  value={mcpToolQuery}
-                  onChange={(e) => setMcpToolQuery(e.target.value)}
-                  placeholder={t(lang, '按工具名筛选…', 'Filter tool names…')}
-                  style={{ ...inputStyle, width: '100%', marginTop: 8 }}
-                />
+                <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--sm-border-subtle)' }}>
+                  <input
+                    value={mcpToolQuery}
+                    onChange={(e) => setMcpToolQuery(e.target.value)}
+                    placeholder={t(lang, '按名称或描述搜索工具…', 'Search tools…')}
+                    style={{ ...inputStyle, width: '100%', height: 26 }}
+                  />
+                </div>
               )}
             </div>
 
-            {/* Server Cards (Connected / 401 OAuth / 404 Error) */}
+            {/* 3-State Server Cards */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {mcpServers.map((srv) => {
                 const expanded = mcpExpandedId === srv.id;
@@ -947,95 +1124,146 @@ export const SettingsWindow: React.FC<{
                   srv.status === 'connected'
                     ? 'var(--sm-status-success)'
                     : srv.status === 'auth_required'
-                      ? 'var(--sm-status-warning)'
+                      ? 'var(--sm-text-tertiary)'
                       : 'var(--sm-status-danger)';
                 const visibleTools = srv.tools.filter((tl) => !mcpToolQuery || tl.name.toLowerCase().includes(mcpToolQuery.toLowerCase()));
                 return (
-                  <div
-                    key={srv.id}
-                    style={{ padding: '10px 12px', borderRadius: 11, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)' }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <button
-                        type="button"
-                        onClick={() => setMcpExpandedId(expanded ? null : srv.id)}
-                        style={{ border: 0, background: 'none', color: 'inherit', textAlign: 'left', cursor: 'pointer', padding: 0 }}
-                      >
-                        <div style={{ fontSize: 12.4, fontWeight: 650, display: 'flex', alignItems: 'center', gap: 5 }}>
-                          <span>{expanded ? '▾' : '▸'}</span>
-                          <span style={{ color: dotColor }}>●</span>
-                          <span>{srv.name}</span>
-                          {srv.status === 'auth_required' && <span className="sm-badge sm-badge-soft">OAuth</span>}
-                          <span className="sm-badge sm-badge-muted">{srv.transport.toUpperCase()}</span>
-                        </div>
-                        <div style={{ fontSize: 10.5, color: 'var(--sm-text-tertiary)', marginTop: 2 }}>
-                          {srv.status === 'connected'
-                            ? `${t(lang, '上次验证', 'Last verified')}: ${srv.lastVerified} · ${srv.tools.length} ${t(lang, '个工具', 'tools')}`
-                            : srv.status === 'auth_required'
-                              ? t(lang, '需要身份验证', 'Authentication required')
-                              : t(lang, '端点异常', 'Endpoint error')}
-                        </div>
-                      </button>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        {srv.status === 'connected' && <span className="sm-badge sm-badge-ok">{t(lang, '已连接', 'Connected')}</span>}
-                        {srv.status === 'auth_required' && (
-                          <PrimaryButton
-                            onClick={async () => {
-                              await safeInvoke('create_oauth_pkce');
-                              emitToast(t(lang, '已生成本地 127.0.0.1 OAuth 2.1 PKCE 授权会话', 'OAuth 2.1 PKCE session started on 127.0.0.1'));
-                            }}
-                          >
-                            {t(lang, '进行身份验证', 'Authenticate')}
-                          </PrimaryButton>
-                        )}
-                        {srv.status === 'error' && <span className="sm-badge sm-badge-err">{t(lang, '需要处理', 'Needs Attention')}</span>}
-                        <ThemedSwitch
-                          checked={srv.enabled}
-                          onChange={(v) =>
-                            setMcpServers((prev) => prev.map((x) => (x.id === srv.id ? { ...x, enabled: v } : x)))
-                          }
-                        />
+                  <div key={srv.id} className="sm-card" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                         <button
                           type="button"
-                          className="sm-btn-24"
-                          onClick={() => setMcpServers((prev) => prev.filter((x) => x.id !== srv.id))}
+                          onClick={() => setMcpExpandedId(expanded ? null : srv.id)}
+                          style={{ border: 0, background: 'none', color: 'inherit', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: 0, minWidth: 0 }}
                         >
-                          <SmIcon name="trash" size={12} />
+                          <SfIcon name={expanded ? 'chevron.down' : 'chevron.right'} pt={10} />
+                          <span style={{ width: 7.5, height: 7.5, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+                          <span style={{ fontSize: 12.5, fontWeight: 600 }}>{srv.name}</span>
                         </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                          <span style={{ padding: '2px 5px', borderRadius: 5, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 9.2, color: 'var(--sm-text-secondary)' }}>
+                            {srv.transport.toUpperCase()}
+                          </span>
+                          {srv.status === 'connected' && (
+                            <>
+                              <span style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>{t(lang, '已连接', 'Connected')}</span>
+                              <span className="tabular" style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
+                                {srv.tools.length} {t(lang, '个工具', 'tools')}
+                              </span>
+                            </>
+                          )}
+                          {srv.status === 'auth_required' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await safeInvoke('create_oauth_pkce');
+                                emitToast(t(lang, '已启动本地 127.0.0.1 OAuth 2.1 PKCE 授权', 'Started local 127.0.0.1 OAuth 2.1 PKCE'));
+                              }}
+                              style={{
+                                height: 25,
+                                padding: '0 8px',
+                                borderRadius: 6.5,
+                                background: 'var(--sm-accent-soft)',
+                                color: 'var(--sm-accent-ink)',
+                                border: '1px solid color-mix(in srgb,var(--sm-accent) 55%,transparent)',
+                                fontSize: 11,
+                                fontWeight: 600,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              <SfIcon name="arrow.up.right.square" pt={10.5} /> {t(lang, '进行身份验证', 'Authenticate')}
+                            </button>
+                          )}
+                          {srv.status === 'error' && (
+                            <span style={{ fontSize: 11.2, color: 'var(--sm-status-danger)' }}>{t(lang, '需要处理', 'Needs Attention')}</span>
+                          )}
+                          <ThemedSwitch
+                            checked={srv.enabled}
+                            onChange={(v) => setMcpServers((prev) => prev.map((x) => (x.id === srv.id ? { ...x, enabled: v } : x)))}
+                          />
+                          <button type="button" className="sm-btn-24" title="Reconnect" onClick={() => emitToast(t(lang, `正在重新验证 ${srv.name}…`, `Re-verifying ${srv.name}…`))}>
+                            <SfIcon name="arrow.clockwise" pt={11.5} />
+                          </button>
+                          <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
+                          <button
+                            type="button"
+                            className="sm-btn-24"
+                            style={{ color: 'var(--sm-status-danger)' }}
+                            title="Delete"
+                            onClick={() => setMcpServers((prev) => prev.filter((x) => x.id !== srv.id))}
+                          >
+                            <SfIcon name="trash" pt={11.5} />
+                          </button>
+                        </div>
                       </div>
+                      {srv.lastVerified && (
+                        <div className="tabular" style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)', paddingLeft: 18, marginTop: 3 }}>
+                          {t(lang, `上次验证：${srv.lastVerified}`, `Verified: ${srv.lastVerified}`)}
+                        </div>
+                      )}
                     </div>
 
                     {expanded && visibleTools.length > 0 && (
-                      <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.2 }}>
+                      <div style={{ paddingTop: 7, borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 5 }}>
                         {visibleTools.map((tl) => (
-                          <label key={tl.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}>
-                            <span>
-                              <input
-                                type="checkbox"
-                                checked={tl.enabled}
-                                onChange={(e) =>
-                                  setMcpServers((prev) =>
-                                    prev.map((x) =>
-                                      x.id === srv.id
-                                        ? { ...x, tools: x.tools.map((item) => (item.name === tl.name ? { ...item, enabled: e.target.checked } : item)) }
-                                        : x,
-                                    ),
-                                  )
-                                }
-                                style={{ marginRight: 6 }}
-                              />
-                              <code style={{ fontFamily: 'var(--font-mono)' }}>{tl.name}</code> · {tl.desc}
-                            </span>
-                            <span className={`sm-badge ${tl.mutating ? 'sm-badge-warn' : 'sm-badge-ok'}`}>
+                          <button
+                            key={tl.name}
+                            type="button"
+                            onClick={() =>
+                              setMcpServers((prev) =>
+                                prev.map((x) =>
+                                  x.id === srv.id
+                                    ? { ...x, tools: x.tools.map((item) => (item.name === tl.name ? { ...item, enabled: !item.enabled } : item)) }
+                                    : x,
+                                ),
+                              )
+                            }
+                            style={{
+                              padding: '6px 8px',
+                              borderRadius: 6.5,
+                              border: 0,
+                              background: 'var(--sm-control-fill)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 8,
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
+                              <span style={{ color: tl.enabled ? 'var(--sm-accent)' : 'var(--sm-text-tertiary)', paddingTop: 1 }}>
+                                <SfIcon name={tl.enabled ? 'checkmark.square.fill' : 'square'} pt={13} />
+                              </span>
+                              <div>
+                                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 500 }}>{tl.name}</div>
+                                <div style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)' }}>{tl.desc}</div>
+                              </div>
+                            </div>
+                            <span
+                              style={{
+                                padding: '2px 5.5px',
+                                borderRadius: 4.5,
+                                background: tl.mutating
+                                  ? 'color-mix(in srgb,var(--sm-status-warning) 16%,transparent)'
+                                  : 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
+                                color: tl.mutating ? 'var(--sm-status-warning)' : 'var(--sm-status-success)',
+                                fontSize: 9.6,
+                                fontWeight: 600,
+                              }}
+                            >
                               {tl.mutating ? t(lang, '写入', 'Write') : t(lang, '只读', 'Read')}
                             </span>
-                          </label>
+                          </button>
                         ))}
                       </div>
                     )}
 
                     {srv.errorMessage && (
-                      <div style={{ marginTop: 7, paddingTop: 6, borderTop: '1px solid var(--sm-border-subtle)', fontSize: 11, color: 'var(--sm-status-danger)' }}>
+                      <div style={{ paddingTop: 6, borderTop: '1px solid var(--sm-border-subtle)', color: 'var(--sm-status-danger)', fontSize: 11.5 }}>
                         {srv.errorMessage}
                       </div>
                     )}
@@ -1049,52 +1277,56 @@ export const SettingsWindow: React.FC<{
 
       case 'ocr':
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
-              icon={<SmIcon name="ocr" size={15} />}
-              title={t(lang, 'OCR 与翻译', 'OCR & Translate')}
-              subtitle={t(lang, '默认使用离线引擎识别，复杂公式与表格可配置视觉模型增强。', 'Offline OCR by default; optional VLM enhancement for formulas and tables.')}
+              icon={<SfIcon name="text.viewfinder" pt={14} />}
+              title={t(lang, 'OCR 与翻译', 'OCR & Translation')}
+              subtitle={t(lang, '离线 Windows.Media.Ocr / RapidOCR 识字与双栏翻译配置。', 'Offline OCR and dual-pane translation settings.')}
             />
             <SettingsCard>
               <SettingsRow
-                title={t(lang, '离线 OCR 引擎', 'Offline OCR Engine')}
-                subtitle={t(lang, '默认 Windows.Media.Ocr，可选按需下载 RapidOCR / ONNX 增强', 'Windows.Media.Ocr by default; optional on-demand RapidOCR / ONNX')}
-                right={
-                  <select
-                    value={state.ocrEngine}
-                    onChange={(e) => onChange({ ocrEngine: e.target.value as SettingsState['ocrEngine'] })}
-                    style={inputStyle}
-                  >
-                    <option value="windows_media_ocr">Windows.Media.Ocr ({t(lang, '默认', 'Default')})</option>
-                    <option value="onnx_offline">RapidOCR / ONNX ({t(lang, '增强', 'Enhanced')})</option>
-                  </select>
-                }
-              />
-              <SettingsDivider />
-              <SettingsRow
-                title={t(lang, '离线增强 ONNX 模型（可选）', 'Optional Offline ONNX Model')}
-                subtitle={
-                  state.onnxInstalled
-                    ? t(lang, '已就绪 · %LOCALAPPDATA%\\ScreenMind\\models\\ocr', 'Installed · %LOCALAPPDATA%\\ScreenMind\\models\\ocr')
-                    : t(lang, '未下载 · 基础便携版零体积增量', 'Not installed · zero portable binary bloat')
-                }
-                right={
-                  <SecondaryButton onClick={() => onChange({ onnxInstalled: !state.onnxInstalled })}>
-                    {state.onnxInstalled ? t(lang, '删除模型', 'Delete') : t(lang, '按需下载', 'Download')}
-                  </SecondaryButton>
-                }
-              />
-              <SettingsDivider />
-              <SettingsRow
                 title={t(lang, '识别后自动复制', 'Auto-Copy OCR Text')}
-                subtitle={t(lang, '松手识字后自动写入剪贴板', 'Copy recognized text automatically')}
+                subtitle={t(lang, '同步写入系统剪贴板与历史记录', 'Also copies extracted text to clipboard and history')}
                 right={<ThemedSwitch checked={state.autoCopyAfterOcr} onChange={(v) => onChange({ autoCopyAfterOcr: v })} />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '默认合并段落断行', 'Merge Paragraph Line Breaks')}
-                subtitle={t(lang, '自动清理 PDF/网页多余软换行', 'Clean stray line breaks automatically')}
+                subtitle={t(lang, '清理 PDF 与论文截图中的多余换行', 'Removes stray line breaks from PDFs and articles')}
                 right={<ThemedSwitch checked={state.mergeOcrLineBreaks} onChange={(v) => onChange({ mergeOcrLineBreaks: v })} />}
+              />
+              <SettingsDivider />
+              <SettingsRow
+                title={t(lang, 'AI 增强视觉模型（VLM）', 'AI Vision Model (VLM)')}
+                right={
+                  <input
+                    value={state.vlmModel ?? ''}
+                    onChange={(e) => onChange({ vlmModel: e.target.value })}
+                    placeholder={t(lang, '留空则沿用默认对话模型', 'Uses default chat model if blank')}
+                    style={{ ...inputStyle, width: 220, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                  />
+                }
+              />
+              <SettingsDivider />
+              <SettingsRow
+                title={t(lang, '离线 OCR 引擎', 'Offline OCR Engine')}
+                subtitle={t(lang, '默认 Windows.Media.Ocr，可选按需下载 RapidOCR / ONNX 增强', 'Windows.Media.Ocr default; optional RapidOCR / ONNX')}
+                right={
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <select
+                      value={state.ocrEngine}
+                      onChange={(e) => onChange({ ocrEngine: e.target.value as SettingsState['ocrEngine'] })}
+                      className="sm-picker"
+                      style={{ height: 26 }}
+                    >
+                      <option value="windows_media_ocr">Windows.Media.Ocr</option>
+                      <option value="onnx_offline">RapidOCR / ONNX</option>
+                    </select>
+                    <SecondaryButton onClick={() => onChange({ onnxInstalled: !state.onnxInstalled })}>
+                      {state.onnxInstalled ? t(lang, '删除模型', 'Delete') : t(lang, '下载增强', 'Install')}
+                    </SecondaryButton>
+                  </div>
+                }
               />
               <SettingsDivider />
               <SettingsRow
@@ -1103,7 +1335,8 @@ export const SettingsWindow: React.FC<{
                   <select
                     value={state.translateTarget}
                     onChange={(e) => onChange({ translateTarget: e.target.value })}
-                    style={{ ...inputStyle, width: 160 }}
+                    className="sm-picker"
+                    style={{ width: 148, height: 26 }}
                   >
                     <option value="简体中文">简体中文</option>
                     <option value="English">English</option>
@@ -1119,7 +1352,8 @@ export const SettingsWindow: React.FC<{
                   <select
                     value={state.translateStyle}
                     onChange={(e) => onChange({ translateStyle: e.target.value })}
-                    style={{ ...inputStyle, width: 200 }}
+                    className="sm-picker"
+                    style={{ width: 184, height: 26 }}
                   >
                     <option value="技术文档 · 精准直白">{t(lang, '技术文档 · 精准直白', 'Technical · Direct')}</option>
                     <option value="自然流畅 · 地道表达">{t(lang, '自然流畅 · 地道表达', 'Natural · Idiomatic')}</option>
@@ -1133,80 +1367,97 @@ export const SettingsWindow: React.FC<{
 
       case 'search':
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
-              icon={<SmIcon name="search" size={15} />}
-              title={t(lang, '搜索与联网', 'Web Search')}
-              subtitle={t(lang, '所有免 Key、中文垂直、API、自托管与自定义引擎统一在一张列表排序，失败自动回退。', 'Single unified reorderable list for zero-key, vertical, API, self-hosted & custom engines with auto-fallback.')}
+              icon={<SfIcon name="magnifyingglass" pt={14} />}
+              title={t(lang, '搜索与联网', 'Search & Web')}
+              subtitle={t(lang, '统一多引擎联网队列，按顺序自动回退并附带来源引用。', 'Unified fallback search queue with automatic source citations.')}
             />
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '默认开启 AI 联网', 'Enable Web Search by Default')}
-                subtitle={t(lang, '新会话默认启用实时网页检索', 'Enable live web retrieval for new chats')}
+                subtitle={t(lang, '新会话默认启用实时网页检索', 'Enable live web search for new chats by default')}
                 right={<ThemedSwitch checked={defaultWebSearch} onChange={setDefaultWebSearch} />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '附带来源引用角标', 'Include Source Citations')}
-                subtitle={t(lang, '在回答中标注 [1][2] 原始链接', 'Attach [1][2] source links in replies')}
+                subtitle={t(lang, '在回答中标注 [1][2] 原始链接', 'Cite web sources with [1][2] links in answers')}
                 right={<ThemedSwitch checked={state.includeCitations} onChange={(v) => onChange({ includeCitations: v })} />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '中文垂直意图路由', 'Chinese Vertical Intent Routing')}
-                subtitle={t(lang, '中文查询自动切 cn.bing，含知乎/微信/头条时优先对应引擎', 'Route Chinese queries & vertical keywords automatically')}
+                subtitle={t(lang, '中文查询自动切 cn.bing，含知乎/微信/头条时优先对应引擎', 'Auto-use cn.bing & promote Zhihu/WeChat/Toutiao for Chinese queries')}
                 right={<ThemedSwitch checked={state.chineseVerticalRouting} onChange={(v) => onChange({ chineseVerticalRouting: v })} />}
               />
             </SettingsCard>
+
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>{t(lang, '联网搜索引擎', 'Search Engines')}</div>
+              <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)' }}>
+                {t(lang, '上下调整优先级；内置免 Key 引擎零配置可用，API / 自托管引擎按需展开配置。', 'Reorder priority; built-in engines need no key, expand API/self-hosted engines to configure.')}
+              </div>
+            </div>
+
             <SettingsCard>
               {webEngines.map((eng, idx) => (
-                <div
-                  key={eng.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '6px 0',
-                    borderBottom: idx < webEngines.length - 1 ? '1px solid var(--sm-border-subtle)' : 'none',
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="sm-btn-24"
-                    title={t(lang, '上移优先级', 'Move up')}
-                    onClick={() => {
-                      if (idx === 0) return;
-                      setWebEngines((prev) => {
-                        const copy = [...prev];
-                        [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                        return copy;
-                      });
-                    }}
-                    style={{ opacity: 0.55 }}
-                  >
-                    <SmIcon name="grip" size={12} />
-                  </button>
-                  <span style={{ width: 18, fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
-                    {idx + 1}
-                  </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <span>{t(lang, eng.nameZh, eng.nameEn)}</span>
-                      {idx === 0 && <span className="sm-badge sm-badge-soft">{t(lang, '首选', 'Preferred')}</span>}
-                      <span className="sm-badge sm-badge-muted">{t(lang, eng.badgeZh, eng.badgeEn)}</span>
+                <React.Fragment key={eng.id}>
+                  {idx > 0 && <SettingsDivider />}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 0' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <button
+                        type="button"
+                        className="sm-btn-24"
+                        title={t(lang, '上移优先级', 'Move up')}
+                        style={{ color: 'var(--sm-text-tertiary)' }}
+                        onClick={() => {
+                          if (idx === 0) return;
+                          setWebEngines((prev) => {
+                            const copy = [...prev];
+                            [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                            return copy;
+                          });
+                        }}
+                      >
+                        <SfIcon name="line.3.horizontal" pt={10.5} />
+                      </button>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 12.8, fontWeight: 600 }}>{t(lang, eng.nameZh, eng.nameEn)}</span>
+                          {idx === 0 && (
+                            <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.6, fontWeight: 600 }}>
+                              {t(lang, '首选', 'Preferred')}
+                            </span>
+                          )}
+                          <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontSize: 9.6, fontWeight: 500 }}>
+                            {t(lang, eng.badgeZh, eng.badgeEn)}
+                          </span>
+                        </div>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.6, color: 'var(--sm-text-secondary)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {eng.domain}
+                        </div>
+                      </div>
                     </div>
-                    <div style={{ fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>{eng.domain}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <span style={{ width: 20, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)' }}>
+                        <SfIcon name="chevron.right" pt={10} />
+                      </span>
+                      <ThemedSwitch
+                        checked={eng.enabled}
+                        onChange={(v) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, enabled: v } : x)))}
+                      />
+                      <span className="sm-btn-24" style={{ color: 'var(--sm-text-secondary)' }}>
+                        <SfIcon name="ellipsis" pt={12} />
+                      </span>
+                    </div>
                   </div>
-                  <ThemedSwitch
-                    checked={eng.enabled}
-                    onChange={(v) =>
-                      setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, enabled: v } : x)))
-                    }
-                  />
-                </div>
+                </React.Fragment>
               ))}
             </SettingsCard>
-            <SecondaryButton
+
+            <button
+              type="button"
               onClick={() => {
                 setWebEngines((prev) => [
                   ...prev,
@@ -1222,163 +1473,322 @@ export const SettingsWindow: React.FC<{
                 ]);
                 emitToast(t(lang, '已添加自定义搜索引擎槽位', 'Added custom search engine'));
               }}
+              style={{
+                width: '100%',
+                height: 36,
+                borderRadius: 10,
+                background: 'var(--sm-card-surface)',
+                border: '1px dashed var(--sm-border-strong)',
+                color: 'var(--sm-text-primary)',
+                fontSize: 12.2,
+                fontWeight: 500,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                cursor: 'pointer',
+              }}
             >
-              + {t(lang, '添加引擎', 'Add Engine')}
-            </SecondaryButton>
+              <SfIcon name="plus" pt={11.5} /> {t(lang, '添加引擎', 'Add Engine')}
+            </button>
           </div>
         );
 
       case 'voice': {
         const isWhisper = state.voiceEngine === 'openai_whisper';
-        const bars = [4, 7, 11, 14, 17, 12, 9, 15, 18, 13, 8, 6, 10, 14, 9, 6, 4, 3];
-        const activeBars = Math.round(micLevel * bars.length);
+        const litBars = Math.round(micLevel * 18);
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
-              icon={<SmIcon name="mic" size={15} />}
+              icon={<SfIcon name="waveform.and.mic" pt={14} />}
               title={t(lang, '语音输入', 'Voice Input')}
-              subtitle={t(lang, '支持本地实时语音识别与 Whisper 接口，快捷键 Ctrl+Shift+M 随时口述提问。', 'Native real-time dictation or Whisper API via Ctrl+Shift+M.')}
+              subtitle={t(lang, 'AI 对话语音转文字引擎与快捷键 (Ctrl+Shift+M)。', 'Voice dictation engine and shortcut (Ctrl+Shift+M).')}
             />
+
+            {/* Section 1: 2 Engine Cards */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <button
                 type="button"
                 onClick={() => onChange({ voiceEngine: 'windows_speech' })}
                 style={{
-                  padding: 11,
-                  borderRadius: 10,
-                  background: 'var(--sm-card-surface)',
-                  border: !isWhisper ? '1.5px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
                   textAlign: 'left',
+                  padding: 12,
+                  borderRadius: 11,
+                  background: 'var(--sm-card-surface)',
+                  border: !isWhisper ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
                   cursor: 'pointer',
                 }}
               >
-                <strong style={{ fontSize: 12.5, color: 'var(--sm-text-primary)' }}>{t(lang, '原生语音识别', 'Native Speech')}</strong>
-                <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
-                  {t(lang, '推荐 · 实时上屏 · 离线可用', 'Recommended · Live · On-Device')}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.4, fontWeight: 600 }}>
+                    <SfIcon name="waveform" pt={12} /> {t(lang, 'Windows 原生语音识别', 'Windows Native Speech')}
+                  </span>
+                  {!isWhisper && (
+                    <span style={{ color: 'var(--sm-accent)' }}>
+                      <SfIcon name="checkmark.circle.fill" pt={13.5} />
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <span style={{ padding: '1.5px 6px', borderRadius: 999, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 600 }}>
+                    {t(lang, '推荐 · 实时上屏', 'Recommended · Live')}
+                  </span>
+                </div>
+                <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', lineHeight: 1.4 }}>
+                  {t(lang, '免费低延迟，优先端侧离线识别，边说边上屏。', 'Free low-latency on-device recognition with live transcription.')}
                 </div>
               </button>
               <button
                 type="button"
                 onClick={() => onChange({ voiceEngine: 'openai_whisper' })}
                 style={{
-                  padding: 11,
-                  borderRadius: 10,
-                  background: 'var(--sm-card-surface)',
-                  border: isWhisper ? '1.5px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
                   textAlign: 'left',
+                  padding: 12,
+                  borderRadius: 11,
+                  background: 'var(--sm-card-surface)',
+                  border: isWhisper ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 5,
                   cursor: 'pointer',
                 }}
               >
-                <strong style={{ fontSize: 12.5, color: 'var(--sm-text-primary)' }}>{t(lang, 'Whisper 接口', 'Whisper API')}</strong>
-                <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
-                  /audio/transcriptions (16kHz WAV)
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.4, fontWeight: 600 }}>
+                    <SfIcon name="cloud" pt={12} /> {t(lang, 'Whisper 接口', 'Whisper API')}
+                  </span>
+                  {isWhisper && (
+                    <span style={{ color: 'var(--sm-accent)' }}>
+                      <SfIcon name="checkmark.circle.fill" pt={13.5} />
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <span style={{ padding: '1.5px 6px', borderRadius: 999, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 10 }}>
+                    /audio/transcriptions
+                  </span>
+                </div>
+                <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', lineHeight: 1.4 }}>
+                  {t(lang, '兼容 OpenAI / Groq / 本地 whisper.cpp，专业术语更准。', 'Compatible with OpenAI / Groq / local whisper.cpp endpoints.')}
                 </div>
               </button>
             </div>
+
+            {/* Section 2: Recognition Behavior */}
             <SettingsCard>
               <SettingsRow
-                title={t(lang, '语音识别语种', 'Language')}
+                title={t(lang, '语音识别语种', 'Recognition Language')}
                 right={
                   <select
                     value={state.voiceLocale}
                     onChange={(e) => onChange({ voiceLocale: e.target.value })}
-                    style={{ ...inputStyle, width: 150 }}
+                    className="sm-picker"
+                    style={{ width: 174, height: 26 }}
                   >
-                    {['zh-CN', 'en-US', 'ja-JP', 'ko-KR', 'zh-HK', 'zh-TW', 'fr-FR'].map((loc) => (
-                      <option key={loc} value={loc}>{loc}</option>
-                    ))}
+                    <option value="zh-CN">{t(lang, '简体中文（普通话）', 'Chinese (Mandarin)')}</option>
+                    <option value="en-US">English (US)</option>
+                    <option value="ja-JP">日本語</option>
+                    <option value="ko-KR">한국어</option>
+                    <option value="zh-HK">粵語 (HK)</option>
+                    <option value="zh-TW">繁體中文 (TW)</option>
+                  </select>
+                }
+              />
+              {!isWhisper && (
+                <>
+                  <SettingsDivider />
+                  <SettingsRow
+                    title={t(lang, '优先离线识别', 'Prefer On-Device')}
+                    subtitle={t(lang, '优先使用本机离线语音模型，减少网络依赖', 'Prefer local offline speech model when installed')}
+                    right={<ThemedSwitch checked={voicePreferOffline} onChange={setVoicePreferOffline} />}
+                  />
+                </>
+              )}
+              <SettingsDivider />
+              <SettingsRow
+                title={t(lang, '静音自动停止', 'Auto-Stop on Silence')}
+                right={
+                  <select
+                    value={state.voiceSilenceSecs}
+                    onChange={(e) => onChange({ voiceSilenceSecs: Number(e.target.value) })}
+                    className="sm-picker"
+                    style={{ width: 142, height: 26 }}
+                  >
+                    <option value={1.5}>{t(lang, '1.5 秒', '1.5s')}</option>
+                    <option value={2.5}>{t(lang, '2.5 秒（推荐）', '2.5s (Recommended)')}</option>
+                    <option value={4.0}>{t(lang, '4.0 秒', '4.0s')}</option>
                   </select>
                 }
               />
               <SettingsDivider />
               <SettingsRow
-                title={t(lang, '静音自动停止', 'Auto-Stop on Silence')}
-                right={<span style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}>{state.voiceSilenceSecs.toFixed(1)}s</span>}
-              />
-              <SettingsDivider />
-              <SettingsRow
                 title={t(lang, '说完后自动发送', 'Auto-Send After Dictation')}
+                subtitle={t(lang, '语音识别结束后自动提交给 AI 对话', 'Submit prompt automatically once speech ends')}
                 right={<ThemedSwitch checked={state.voiceAutoSend} onChange={(v) => onChange({ voiceAutoSend: v })} />}
               />
             </SettingsCard>
-            <div
-              style={{
-                padding: '10px 15px',
-                borderRadius: 11,
-                background: 'var(--sm-card-surface)',
-                border: '1px solid var(--sm-border-card)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-              }}
-            >
-              <SecondaryButton
-                active={testingMic}
-                onClick={async () => {
-                  if (!testingMic) {
-                    await safeInvoke('start_voice_input', { silenceSecs: state.voiceSilenceSecs });
-                    setTestingMic(true);
-                  } else {
-                    await safeInvoke('stop_voice_and_transcribe');
-                    setTestingMic(false);
-                  }
-                }}
-              >
-                {testingMic ? t(lang, '停止测试', 'Stop Mic') : t(lang, '测试麦克风', 'Test Mic')}
-              </SecondaryButton>
-              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: 18, flex: 1, justifyContent: 'center' }}>
-                {bars.map((h, i) => (
-                  <span
-                    key={i}
-                    style={{
-                      width: 4,
-                      height: h,
-                      borderRadius: 2,
-                      background: i < activeBars ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
-                      transition: 'background 120ms ease',
-                    }}
-                  />
-                ))}
+
+            {/* Section 3: Microphone + Exact 18 Uniform 10px Bars (Bars 14..17 Red Peak!) */}
+            <SettingsCard>
+              <SettingsRow
+                title={t(lang, '麦克风输入设备', 'Microphone Input Device')}
+                right={
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <select className="sm-picker" style={{ maxWidth: 210, height: 26 }} defaultValue="default">
+                      <option value="default">{t(lang, '跟随系统默认麦克风', 'System Default Microphone')}</option>
+                    </select>
+                    <button type="button" className="sm-btn-24" style={{ border: '1px solid var(--sm-border-subtle)' }}>
+                      <SfIcon name="arrow.clockwise" pt={11.5} />
+                    </button>
+                  </div>
+                }
+              />
+              <SettingsDivider />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 0' }}>
+                <button
+                  type="button"
+                  className={`sm-secondary-btn ${testingMic ? 'is-danger' : ''}`}
+                  onClick={async () => {
+                    if (!testingMic) {
+                      await safeInvoke('start_voice_input', { silenceSecs: state.voiceSilenceSecs });
+                      setTestingMic(true);
+                    } else {
+                      await safeInvoke('stop_voice_and_transcribe');
+                      setTestingMic(false);
+                    }
+                  }}
+                >
+                  <SfIcon name={testingMic ? 'stop.circle.fill' : 'mic'} pt={12} />
+                  {testingMic ? t(lang, '停止试麦', 'Stop Test') : t(lang, '测试麦克风', 'Test Mic')}
+                </button>
+                <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 3 }}>
+                  {Array.from({ length: 18 }, (_, i) => {
+                    const lit = testingMic ? i < litBars : i < 15;
+                    const bg = !lit
+                      ? 'var(--sm-meter-off)'
+                      : i >= 14
+                        ? 'var(--sm-status-danger)'
+                        : 'var(--sm-accent)';
+                    return <span key={i} style={{ flex: 1, height: 10, borderRadius: 2, background: bg }} />;
+                  })}
+                </div>
               </div>
-              <span className="sm-badge sm-badge-ok">● {t(lang, '已授权', 'Granted')}</span>
-            </div>
+            </SettingsCard>
+
+            {/* Section 4: Whisper Config Card */}
+            {isWhisper && (
+              <SettingsCard>
+                <SettingsRow
+                  title={t(lang, '复用「大模型」页的 Base URL 与凭据库密钥', 'Reuse AI Provider Base URL & Vault Key')}
+                  right={<ThemedSwitch checked={voiceReuseKey} onChange={setVoiceReuseKey} />}
+                />
+                {!voiceReuseKey && (
+                  <>
+                    <SettingsDivider />
+                    <SettingsRow
+                      title="Whisper Base URL"
+                      right={
+                        <input
+                          value={whisperBaseUrl}
+                          onChange={(e) => setWhisperBaseUrl(e.target.value)}
+                          style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                        />
+                      }
+                    />
+                    <SettingsDivider />
+                    <SettingsRow
+                      title={t(lang, '独立 Whisper API Key', 'Dedicated API Key')}
+                      right={
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <input
+                            type="password"
+                            value={whisperKeyDraft}
+                            onChange={(e) => setWhisperKeyDraft(e.target.value)}
+                            placeholder="sk-••••••••"
+                            style={{ ...inputStyle, width: 140, fontFamily: 'var(--font-mono)' }}
+                          />
+                          <PrimaryButton
+                            onClick={async () => {
+                              if (!whisperKeyDraft.trim()) return;
+                              await safeInvoke('save_secret', { namespace: 'voice', id: 'whisper', value: whisperKeyDraft.trim() });
+                              setWhisperKeyDraft('');
+                              emitToast(t(lang, 'Whisper API Key 已存入凭据管理器', 'Saved Whisper API key'));
+                            }}
+                          >
+                            {t(lang, '保存', 'Save')}
+                          </PrimaryButton>
+                        </div>
+                      }
+                    />
+                  </>
+                )}
+                <SettingsDivider />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 0' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 12.8 }}>{t(lang, '语音转写模型 ID', 'Transcription Model ID')}</span>
+                    <input
+                      value={whisperModelId}
+                      onChange={(e) => setWhisperModelId(e.target.value)}
+                      style={{ ...inputStyle, width: 210, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 5 }}>
+                    {['whisper-1', 'gpt-4o-mini-transcribe', 'whisper-large-v3-turbo'].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setWhisperModelId(m)}
+                        className={`sm-badge ${whisperModelId === m ? 'sm-badge-soft' : 'sm-badge-muted'}`}
+                        style={{ fontFamily: 'var(--font-mono)', fontSize: 10, border: 0, cursor: 'pointer' }}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </SettingsCard>
+            )}
           </div>
         );
       }
 
       case 'capture':
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
-              icon={<SmIcon name="record" size={15} />}
-              title={t(lang, '截图与录制', 'Capture & Record')}
-              subtitle={t(lang, '配置三类默认保存路径、标注与录屏默认参数。', 'Configure default export folders, markup & recording defaults.')}
+              icon={<SfIcon name="record.circle" pt={14} />}
+              title={t(lang, '截图与录制', 'Capture & Recording')}
+              subtitle={t(lang, '导出路径、贴图行为与录屏默认参数。', 'Export folders, pin behavior, and recording defaults.')}
             />
+            <SettingsSectionLabel text={t(lang, '导出与保存路径', 'Export & Folders')} />
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '默认保存方式', 'Default Save Mode')}
+                subtitle={t(lang, '决定点击保存按钮时的默认动作', 'Controls default action when clicking Save')}
                 right={
                   <select
                     value={state.exportSaveMode}
                     onChange={(e) => onChange({ exportSaveMode: e.target.value as SettingsState['exportSaveMode'] })}
-                    style={{ ...inputStyle, width: 170 }}
+                    className="sm-picker"
+                    style={{ maxWidth: 220, height: 26 }}
                   >
-                    <option value="default_directory">{t(lang, '一键存至默认路径', 'Quick Save Folder')}</option>
+                    <option value="default_directory">{t(lang, '一键存至默认路径', 'Quick Save to Folder')}</option>
                     <option value="ask_every_time">{t(lang, '每次另存为…', 'Ask Every Time')}</option>
                   </select>
                 }
               />
-              <SettingsDivider />
               {(
                 [
-                  ['screenshots', t(lang, '截图', 'Screenshots'), '%USERPROFILE%\\Pictures\\ScreenMind'],
-                  ['recordings', t(lang, '录屏与 GIF', 'Recordings'), '%USERPROFILE%\\Videos\\ScreenMind'],
-                  ['ocr', t(lang, 'OCR 与文本', 'OCR & Text'), '%USERPROFILE%\\Documents\\ScreenMind'],
+                  ['screenshots', t(lang, '截图默认保存路径', 'Default Screenshots Folder'), '%USERPROFILE%\\Pictures\\ScreenMind'],
+                  ['recordings', t(lang, '录屏与 GIF 默认保存路径', 'Default Recordings & GIF Folder'), '%USERPROFILE%\\Videos\\ScreenMind'],
+                  ['ocr', t(lang, 'OCR 与文本默认保存路径', 'Default OCR & Text Folder'), '%USERPROFILE%\\Documents\\ScreenMind'],
                 ] as const
-              ).map(([key, label, defPath], idx) => (
+              ).map(([key, label, defPath]) => (
                 <React.Fragment key={key}>
-                  {idx > 0 && <SettingsDivider />}
+                  <SettingsDivider />
                   <SettingsRow
                     title={label}
                     subtitle={folderPaths[key]}
@@ -1388,14 +1798,12 @@ export const SettingsWindow: React.FC<{
                           onClick={async () => {
                             const resolved = await safeInvoke<string>('resolve_export_directory', { category: key });
                             if (resolved) setFolderPaths((p) => ({ ...p, [key]: resolved }));
-                            emitToast(t(lang, `已定位 ${label} 保存目录`, `Located ${label} folder`));
+                            emitToast(t(lang, `已定位 ${label}`, `Located ${label}`));
                           }}
                         >
                           {t(lang, '更改…', 'Change…')}
                         </SecondaryButton>
-                        <SecondaryButton
-                          onClick={() => setFolderPaths((p) => ({ ...p, [key]: defPath }))}
-                        >
+                        <SecondaryButton onClick={() => setFolderPaths((p) => ({ ...p, [key]: defPath }))}>
                           {t(lang, '重置', 'Reset')}
                         </SecondaryButton>
                       </div>
@@ -1404,14 +1812,18 @@ export const SettingsWindow: React.FC<{
                 </React.Fragment>
               ))}
             </SettingsCard>
+
+            <SettingsSectionLabel text={t(lang, '默认参数', 'Defaults')} />
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '完成截图时同时贴图并复制', 'Pin & Copy on Complete')}
+                subtitle={t(lang, '按回车确认截图时同步置顶贴图与复制', 'Pins to desktop and copies on Enter')}
                 right={<ThemedSwitch checked={state.completePinAndCopy} onChange={(v) => onChange({ completePinAndCopy: v })} />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '贴图按 Space 原地标注', 'Press Space on Pin to Annotate')}
+                subtitle={t(lang, '选中贴图后按空格直接开启双层标注工具条', 'Press Space on any pin to edit annotations in place')}
                 right={<ThemedSwitch checked={state.pinSpaceInlineEdit} onChange={(v) => onChange({ pinSpaceInlineEdit: v })} />}
               />
               <SettingsDivider />
@@ -1430,20 +1842,37 @@ export const SettingsWindow: React.FC<{
               />
               <SettingsDivider />
               <SettingsRow
-                title={t(lang, '录屏默认录制系统音频（WASAPI Loopback）', 'Record System Audio')}
+                title={t(lang, '录屏默认录制系统音频', 'Record System Audio')}
+                subtitle={t(lang, '开启 WASAPI Loopback 免虚拟声卡内录', 'Capture system audio via driverless WASAPI loopback')}
                 right={<ThemedSwitch checked={state.captureSystemAudio} onChange={(v) => onChange({ captureSystemAudio: v })} />}
               />
               <SettingsDivider />
               <SettingsRow
-                title={t(lang, '默认录屏帧率', 'Default FPS')}
+                title={t(lang, '默认录屏帧率', 'Default Frame Rate')}
+                right={
+                  <SettingsSegmentedControl
+                    options={[
+                      { value: '60', label: '60 fps' },
+                      { value: '30', label: '30 fps' },
+                    ]}
+                    value={String(state.recordingFps)}
+                    onChange={(v) => onChange({ recordingFps: Number(v) as 30 | 60 })}
+                  />
+                }
+              />
+              <SettingsDivider />
+              <SettingsRow
+                title={t(lang, '默认导出格式', 'Default Export Format')}
                 right={
                   <select
-                    value={state.recordingFps}
-                    onChange={(e) => onChange({ recordingFps: Number(e.target.value) as 30 | 60 })}
-                    style={inputStyle}
+                    value={defaultExportFormat}
+                    onChange={(e) => setDefaultExportFormat(e.target.value)}
+                    className="sm-picker"
+                    style={{ maxWidth: 214, height: 26 }}
                   >
-                    <option value={30}>30 fps</option>
-                    <option value={60}>60 fps</option>
+                    <option value="mp4_h264">{t(lang, 'MP4 · H.264（全平台兼容）', 'MP4 · H.264 (Universal)')}</option>
+                    <option value="mp4_hevc">{t(lang, 'MP4 · HEVC（高压缩）', 'MP4 · HEVC (Compact)')}</option>
+                    <option value="mov">MOV (QuickTime)</option>
                   </select>
                 }
               />
@@ -1453,122 +1882,236 @@ export const SettingsWindow: React.FC<{
 
       case 'clipboard':
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
-              icon={<SmIcon name="clipboard" size={15} />}
-              title={t(lang, '剪贴板', 'Clipboard')}
-              subtitle={t(lang, '控制超级剪贴板默认布局、单击直贴、保留周期与隐私应用黑名单。', 'Configure default layout, single-click paste, retention & privacy blocklist.')}
+              icon={<SfIcon name="clipboard" pt={14} />}
+              title={t(lang, '超级剪贴板', 'Super Clipboard')}
+              subtitle={t(lang, '本地全文检索、后台图片 OCR 与隐私拦截。', 'Local full-text search, image OCR, and privacy filtering.')}
             />
+            <SettingsSectionLabel text={t(lang, '交互与后台 OCR', 'Behavior & Image OCR')} />
             <SettingsCard>
               <SettingsRow
-                title={t(lang, '默认窗口形态 (Ctrl+Shift+V)', 'Default Layout')}
+                title={t(lang, '默认窗口形态 (Ctrl+Shift+V)', 'Default Layout (Ctrl+Shift+V)')}
                 right={
                   <select
                     value={state.clipboardInitialLayout}
                     onChange={(e) => onChange({ clipboardInitialLayout: e.target.value as SettingsState['clipboardInitialLayout'] })}
-                    style={{ ...inputStyle, width: 190 }}
+                    className="sm-picker"
+                    style={{ maxWidth: 214, height: 26 }}
                   >
-                    <option value="slim_list">{t(lang, '480px 单栏紧凑列表', '480px Compact List')}</option>
-                    <option value="split_preview">{t(lang, '1:1 等宽双栏 (960px)', '1:1 Split (960px)')}</option>
+                    <option value="split_preview">{t(lang, '1:1 等宽双栏预览（960px）', '1:1 Split Preview (960px)')}</option>
+                    <option value="slim_list">{t(lang, '单栏紧凑列表（480px）', 'Compact List (480px)')}</option>
                   </select>
                 }
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '单击条目直接粘贴', 'Single-Click to Paste')}
-                subtitle={t(lang, '点击剪贴板条目直接输入至原光标位置（WS_EX_NOACTIVATE）', 'Paste immediately at active cursor without stealing focus')}
+                subtitle={t(lang, '窗口不抢焦点，点击即写入上一个活动输入框', 'Pastes directly into prior active app without stealing focus')}
                 right={<ThemedSwitch checked={state.clipboardSingleClickPaste} onChange={(v) => onChange({ clipboardSingleClickPaste: v })} />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '图片后台自动 OCR 索引', 'Background Image OCR')}
-                subtitle={t(lang, '离线提取截图文字，支持 FTS5 搜图', 'Offline OCR indexing for image search')}
+                subtitle={t(lang, '复制截图后静默提取图内文字，支持直接搜图', 'Indexes text inside copied images for instant search')}
                 right={<ThemedSwitch checked={state.clipboardBgImageOcr} onChange={(v) => onChange({ clipboardBgImageOcr: v })} />}
+              />
+            </SettingsCard>
+
+            <SettingsSectionLabel text={t(lang, '保留与清理（置顶项不受影响）', 'Retention & Cleanup (Pinned Protected)')} />
+            <SettingsCard>
+              <SettingsRow
+                title={t(lang, '非置顶历史保留周期', 'Unpinned Retention Period')}
+                right={
+                  <select
+                    value={state.clipboardRetentionDays}
+                    onChange={(e) => onChange({ clipboardRetentionDays: Number(e.target.value) })}
+                    className="sm-picker"
+                    style={{ width: 110, height: 26 }}
+                  >
+                    <option value={7}>{t(lang, '7 天', '7 Days')}</option>
+                    <option value={30}>{t(lang, '30 天', '30 Days')}</option>
+                    <option value={90}>{t(lang, '90 天', '90 Days')}</option>
+                  </select>
+                }
               />
               <SettingsDivider />
               <SettingsRow
-                title={t(lang, '非置顶保留周期 / 上限', 'Retention / Limit')}
+                title={t(lang, '非置顶最大保留条数', 'Max Unpinned Items')}
                 right={
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <span className="sm-badge sm-badge-muted">
-                      {state.clipboardRetentionDays} {t(lang, '天', 'd')} · {state.clipboardMaxItems} {t(lang, '条', 'items')}
-                    </span>
-                    <SecondaryButton
-                      onClick={async () => {
-                        await safeInvoke('clear_unpinned_clipboard');
-                        emitToast(t(lang, '已清理全部非置顶剪贴板历史', 'Cleared unpinned clipboard history'));
-                      }}
-                    >
-                      {t(lang, '立即清理', 'Clean Up')}
-                    </SecondaryButton>
-                  </div>
+                  <select
+                    value={state.clipboardMaxItems}
+                    onChange={(e) => onChange({ clipboardMaxItems: Number(e.target.value) })}
+                    className="sm-picker"
+                    style={{ width: 110, height: 26 }}
+                  >
+                    <option value={500}>{t(lang, '500 条', '500 Items')}</option>
+                    <option value={1000}>{t(lang, '1000 条', '1000 Items')}</option>
+                    <option value={5000}>{t(lang, '5000 条', '5000 Items')}</option>
+                  </select>
+                }
+              />
+              <SettingsDivider />
+              <SettingsRow
+                title={t(lang, '自动清理过期历史与缓存', 'Auto-Prune Expired History')}
+                subtitle={t(lang, '每 6 小时自动执行，也可立即清理', 'Runs every 6 hours or clean up manually')}
+                right={
+                  <SecondaryButton
+                    onClick={async () => {
+                      await safeInvoke('clear_unpinned_clipboard');
+                      emitToast(t(lang, '已清理全部非置顶剪贴板历史', 'Cleared unpinned clipboard history'));
+                    }}
+                  >
+                    {t(lang, '立即清理', 'Clean Up')}
+                  </SecondaryButton>
                 }
               />
             </SettingsCard>
+
+            <SettingsSectionLabel text={t(lang, '隐私黑名单（以下应用不入库）', 'Privacy Blocklist (Ignored Apps)')} />
             <SettingsCard>
-              <div style={{ padding: '10px 0', display: 'flex', flexDirection: 'column', gap: 7 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 12, fontWeight: 650 }}>
-                    {t(lang, '隐私黑名单（以下应用不入库）', 'Privacy Blocklist (Ignored Apps)')}
-                  </span>
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    <input
-                      value={newBlacklistApp}
-                      onChange={(e) => setNewBlacklistApp(e.target.value)}
-                      placeholder="app.exe"
-                      style={{ ...inputStyle, width: 110, height: 24 }}
-                    />
-                    <SecondaryButton
-                      onClick={() => {
-                        const v = newBlacklistApp.trim();
-                        if (v && !state.ignoredApps.includes(v)) {
-                          onChange({ ignoredApps: [...state.ignoredApps, v] });
-                          setNewBlacklistApp('');
-                        }
+              <div style={{ padding: '6px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                  {t(lang, '携带系统敏感标记的密码与验证码也会自动跳过。', 'Passwords and OTPs marked confidential by OS are skipped automatically.')}
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {state.ignoredApps.map((appName) => (
+                    <div
+                      key={appName}
+                      style={{
+                        padding: '5px 9px',
+                        borderRadius: 7,
+                        background: 'var(--sm-control-fill)',
+                        border: '1px solid var(--sm-border-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
                       }}
                     >
-                      {t(lang, '添加', 'Add')}
-                    </SecondaryButton>
-                  </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        <span style={{ width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-accent-ink)' }}>
+                          <SfIcon name="lock.shield" pt={12.5} />
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 500 }}>{appName.replace(/\.exe$/i, '')}</span>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>{appName}</span>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${appName}`}
+                        onClick={() => onChange({ ignoredApps: state.ignoredApps.filter((a) => a !== appName) })}
+                        style={{ border: 0, background: 'none', color: 'var(--sm-text-tertiary)', display: 'inline-flex', cursor: 'pointer', padding: 0 }}
+                      >
+                        <SfIcon name="xmark.circle.fill" pt={13} />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-                {state.ignoredApps.map((appName) => (
-                  <div key={appName} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.8 }}>
-                    <span>
-                      🔒 <code style={{ fontFamily: 'var(--font-mono)' }}>{appName}</code>
-                    </span>
-                    <button
-                      type="button"
-                      className="sm-btn-24"
-                      aria-label={`Remove ${appName}`}
-                      onClick={() => onChange({ ignoredApps: state.ignoredApps.filter((a) => a !== appName) })}
-                    >
-                      <SmIcon name="x" size={11} />
-                    </button>
-                  </div>
-                ))}
+                <div className="sm-hdiv" style={{ margin: '4px 0' }} />
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    value={newBlacklistApp}
+                    onChange={(e) => setNewBlacklistApp(e.target.value)}
+                    placeholder={t(lang, '手动输入进程名 (如 app.exe)', 'Enter process name (e.g. app.exe)')}
+                    style={{ ...inputStyle, flex: 1, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                  />
+                  <SecondaryButton
+                    onClick={() => {
+                      const v = newBlacklistApp.trim();
+                      if (v && !state.ignoredApps.includes(v)) {
+                        onChange({ ignoredApps: [...state.ignoredApps, v] });
+                        setNewBlacklistApp('');
+                      }
+                    }}
+                  >
+                    {t(lang, '添加', 'Add')}
+                  </SecondaryButton>
+                </div>
+                <div style={{ textAlign: 'right', paddingTop: 2 }}>
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ignoredApps: DEFAULT_PRIVACY_BLOCKLIST })}
+                    style={{ border: 0, background: 'none', fontSize: 11, color: 'var(--sm-accent-ink)', cursor: 'pointer', padding: 0 }}
+                  >
+                    {t(lang, '恢复默认密码管理器黑名单', 'Restore Default Password Managers')}
+                  </button>
+                </div>
               </div>
             </SettingsCard>
           </div>
         );
 
-      case 'hotkeys':
+      case 'hotkeys': {
+        const coreSpecs = HOTKEY_SPECS.slice(0, 5);
+        const utilSpecs = HOTKEY_SPECS.slice(5);
+        const renderGroup = (specs: typeof HOTKEY_SPECS) => (
+          <SettingsCard>
+            {specs.map((spec, idx) => {
+              const conflict = hotkeyConflicts[spec.id];
+              const isRec = recordingHotkeyId === spec.id;
+              return (
+                <React.Fragment key={spec.id}>
+                  {idx > 0 && <SettingsDivider />}
+                  <SettingsRow
+                    title={t(lang, spec.labelZh, spec.labelEn)}
+                    subtitle={conflict ? t(lang, `冲突：${conflict}`, `Conflict: ${conflict}`) : undefined}
+                    right={
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <span className="tabular" style={{ minWidth: 56, padding: '3px 8px', borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 11.5, textAlign: 'center', color: 'var(--sm-text-secondary)' }}>
+                          {spec.macCombo}
+                        </span>
+                        <span style={{ fontSize: 10, color: 'var(--sm-text-tertiary)' }}>→</span>
+                        <button
+                          type="button"
+                          {...ime.compositionProps}
+                          onClick={() => setRecordingHotkeyId(isRec ? null : spec.id)}
+                          onKeyDown={(e) => isRec && handleRecordKeyDown(spec.id, e)}
+                          className="tabular"
+                          style={{
+                            minWidth: 118,
+                            height: 24,
+                            padding: '0 8px',
+                            borderRadius: 6,
+                            fontFamily: 'var(--font-mono)',
+                            fontSize: 10.8,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            border: isRec
+                              ? '1.5px solid var(--sm-accent)'
+                              : conflict
+                                ? '1px solid var(--sm-status-danger)'
+                                : '1px solid var(--sm-border-card)',
+                            background: isRec ? 'var(--sm-accent-soft)' : 'var(--sm-accent-soft)',
+                            color: conflict ? 'var(--sm-status-danger)' : 'var(--sm-accent-ink)',
+                          }}
+                        >
+                          {isRec ? t(lang, '请按键…', 'Press keys…') : hotkeyMap[spec.id] || spec.defaultCombo}
+                        </button>
+                      </div>
+                    }
+                  />
+                </React.Fragment>
+              );
+            })}
+          </SettingsCard>
+        );
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-              <SettingsPaneHeader
-                icon={<SmIcon name="keyboard" size={15} />}
-                title={t(lang, '快捷键', 'Shortcuts')}
-                subtitle={t(lang, '点击右侧胶囊直接录制自定义全局快捷键，自动校验冲突（Esc 取消，⌫ 重置）。', 'Click any shortcut pill to record a custom global hotkey with conflict detection.')}
-              />
-              <SecondaryButton
-                onClick={() => {
-                  setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])));
-                  emitToast(t(lang, '已恢复全部默认快捷键', 'Reset all shortcuts to defaults'));
-                }}
-              >
-                {t(lang, '恢复默认', 'Reset All')}
-              </SecondaryButton>
-            </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <SettingsPaneHeader
+              icon={<SfIcon name="keyboard" pt={14} />}
+              title={t(lang, '快捷键', 'Shortcuts')}
+              subtitle={t(lang, '点击右侧按键自定义全局热键，Esc 取消，⌫ 恢复默认。', 'Click a shortcut to record. Esc cancels, ⌫ resets to default.')}
+              trailing={
+                <SecondaryButton
+                  onClick={() => {
+                    setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])));
+                    emitToast(t(lang, '已恢复全部默认快捷键', 'Reset all shortcuts to defaults'));
+                  }}
+                >
+                  {t(lang, '恢复默认', 'Reset All')}
+                </SecondaryButton>
+              }
+            />
             {conflictEntries.length > 0 && (
               <div
                 style={{
@@ -1583,127 +2126,85 @@ export const SettingsWindow: React.FC<{
                 {t(lang, `检测到 ${conflictEntries.length} 项全局快捷键冲突，请点击改绑。`, `${conflictEntries.length} hotkey conflict(s) detected. Rebind below.`)}
               </div>
             )}
-            <SettingsCard>
-              {HOTKEY_SPECS.map((spec, idx) => {
-                const conflict = hotkeyConflicts[spec.id];
-                const isRec = recordingHotkeyId === spec.id;
-                return (
-                  <React.Fragment key={spec.id}>
-                    {idx > 0 && <SettingsDivider />}
-                    <SettingsRow
-                      title={t(lang, spec.labelZh, spec.labelEn)}
-                      subtitle={conflict ? t(lang, `冲突：${conflict}`, `Conflict: ${conflict}`) : undefined}
-                      right={
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                          <span className="sm-badge sm-badge-muted" style={{ fontFamily: 'var(--font-mono)' }}>
-                            {spec.macCombo}
-                          </span>
-                          <span style={{ fontSize: 10, color: 'var(--sm-text-tertiary)' }}>→</span>
-                          <button
-                            type="button"
-                            {...ime.compositionProps}
-                            onClick={() => setRecordingHotkeyId(isRec ? null : spec.id)}
-                            onKeyDown={(e) => isRec && handleRecordKeyDown(spec.id, e)}
-                            style={{
-                              minWidth: 112,
-                              height: 24,
-                              padding: '0 8px',
-                              borderRadius: 6,
-                              fontFamily: 'var(--font-mono)',
-                              fontSize: 11,
-                              cursor: 'pointer',
-                              border: isRec
-                                ? '1.5px solid var(--sm-accent)'
-                                : conflict
-                                  ? '1px solid var(--sm-status-danger)'
-                                  : '1px solid var(--sm-border-strong)',
-                              background: isRec ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
-                              color: conflict ? 'var(--sm-status-danger)' : 'var(--sm-text-primary)',
-                            }}
-                          >
-                            {isRec ? t(lang, '请按键…', 'Press keys…') : hotkeyMap[spec.id] || spec.defaultCombo}
-                          </button>
-                        </div>
-                      }
-                    />
-                  </React.Fragment>
-                );
-              })}
-            </SettingsCard>
+            <SettingsSectionLabel text={t(lang, '核心工作流', 'Core Workflows')} />
+            {renderGroup(coreSpecs)}
+            <SettingsSectionLabel text={t(lang, '高频快捷辅助', 'Quick Utilities')} />
+            {renderGroup(utilSpecs)}
           </div>
         );
+      }
 
-      case 'about':
+      case 'about': {
+        const cards = [
+          [t(lang, '纯原生低占用', '100% Native & Fast'), t(lang, 'Rust + DXGI / WGC + WebView2，零 Electron 负担', 'Rust + DXGI / WGC, zero Electron bloat')],
+          [t(lang, '凭据库级安全', 'Vault Security'), t(lang, '所有 API Key 与 MCP 凭据仅存 Windows 凭据管理器', 'All API keys & MCP tokens stay in Credential Manager')],
+          [t(lang, '数据留在本机', 'Local-First Privacy'), t(lang, '剪贴板 FTS5 与离线 OCR 全程本地完成', 'Clipboard FTS5 & offline OCR run 100% locally')],
+        ];
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
-            <SettingsPaneHeader
-              icon={<SmIcon name="info" size={15} />}
-              title={t(lang, '关于', 'About')}
-              subtitle={t(lang, 'ScreenMind 版本信息与核心设计理念。', 'ScreenMind version and architecture overview.')}
-            />
-            <SettingsCard>
-              <div style={{ padding: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, textAlign: 'center' }}>
-                <div style={{ width: 58, height: 58, borderRadius: 14, overflow: 'hidden', lineHeight: 0 }}>
-                  <BrandLogo theme={state.theme} style={state.logo} size={58} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="sm-card" style={{ padding: 16, borderRadius: 12, display: 'flex', alignItems: 'center', gap: 15 }}>
+              <span style={{ width: 58, height: 58, flexShrink: 0, lineHeight: 0 }}>
+                <BrandLogo theme={state.theme} style={state.logo} size={58} />
+              </span>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <strong style={{ fontSize: 16, fontWeight: 700 }}>ScreenMind</strong>
+                  <span className="tabular" style={{ padding: '2px 7px', borderRadius: 999, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 500 }}>
+                    v0.1.0
+                  </span>
                 </div>
-                <div>
-                  <strong style={{ fontSize: 16 }}>ScreenMind</strong>{' '}
-                  <span className="sm-badge sm-badge-soft">v0.1.0</span>
-                </div>
-                <div style={{ fontSize: 12.5, color: 'var(--sm-text-secondary)' }}>
+                <div style={{ fontSize: 12.8, fontWeight: 500, color: 'var(--sm-text-primary)', marginTop: 4 }}>
                   {t(lang, '所见即所捕获，所捕获即所问答', 'Capture what you see, ask what you capture')}
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, width: '100%', marginTop: 6, textAlign: 'left' }}>
-                  <div style={{ padding: 9, borderRadius: 9, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)' }}>
-                    <strong style={{ fontSize: 11.5 }}>⚡ {t(lang, '纯原生低占用', '100% Native')}</strong>
-                    <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>{t(lang, '零 Electron 臃肿', 'Zero Electron bloat')}</div>
-                  </div>
-                  <div style={{ padding: 9, borderRadius: 9, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)' }}>
-                    <strong style={{ fontSize: 11.5 }}>🔐 {t(lang, '钥匙串级安全', 'Credential Store')}</strong>
-                    <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>{t(lang, '密钥零明文落盘', 'Zero plaintext keys')}</div>
-                  </div>
-                  <div style={{ padding: 9, borderRadius: 9, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)' }}>
-                    <strong style={{ fontSize: 11.5 }}>🛡️ {t(lang, '数据留在本机', 'Local-First')}</strong>
-                    <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>{t(lang, '离线 OCR 与 SQLite', 'Offline OCR & SQLite')}</div>
-                  </div>
+                <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', marginTop: 4 }}>
+                  {t(lang, 'Windows 10 / 11 原生桌面效率套件 · Rust / Tauri 2 / WGC', 'Native Windows 10/11 Productivity Suite · Rust / Tauri 2 / WGC')}
                 </div>
               </div>
-            </SettingsCard>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+              {cards.map(([title, desc]) => (
+                <div key={title} className="sm-card-10" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--sm-text-primary)' }}>{title}</div>
+                  <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', lineHeight: 1.4 }}>{desc}</div>
+                </div>
+              ))}
+            </div>
           </div>
         );
+      }
 
       case 'permissions':
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
-              <SettingsPaneHeader
-                icon={<SmIcon name="shield" size={15} />}
-                title={t(lang, '系统权限', 'Permissions')}
-                subtitle={t(lang, '检查屏幕捕获、自动粘贴与麦克风等系统权限状态。', 'Check screen capture, automation, and microphone permissions.')}
-              />
-              <SecondaryButton
-                onClick={async () => {
-                  const c = await safeInvoke<WindowsCapabilities>('get_capabilities');
-                  if (c) setCaps(c);
-                  emitToast(t(lang, '已刷新系统能力检测', 'Refreshed capability status'));
-                }}
-              >
-                {t(lang, '刷新', 'Refresh')}
-              </SecondaryButton>
-            </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <SettingsPaneHeader
+              icon={<SfIcon name="checkmark.shield" pt={14} />}
+              title={t(lang, '系统权限', 'Permissions')}
+              subtitle={t(lang, '按需检测捕获、自动粘贴与麦克风能力状态。', 'Inspect screen capture, direct paste, and microphone status.')}
+              trailing={
+                <SecondaryButton
+                  onClick={async () => {
+                    const c = await safeInvoke<WindowsCapabilities>('get_capabilities');
+                    if (c) setCaps(c);
+                    emitToast(t(lang, '已刷新系统能力检测', 'Refreshed capability status'));
+                  }}
+                >
+                  {t(lang, '刷新', 'Refresh')}
+                </SecondaryButton>
+              }
+            />
             <SettingsCard>
               {[
                 {
-                  title: t(lang, '屏幕录制与捕获 (DXGI / WGC)', 'Screen Capture (DXGI / WGC)'),
-                  sub: caps ? `Windows Build ${caps.osBuild} · ${caps.supportsCaptureExclusion ? 'WDA_EXCLUDEFROMCAPTURE' : 'Win10 1903 Fallback'}` : t(lang, '用于截图、滚动拼接与录屏', 'For capture, scroll & recording'),
+                  title: t(lang, '屏幕录制与捕获 (DXGI / WGC)', 'Screen Recording (DXGI / WGC)'),
+                  sub: caps ? `Windows Build ${caps.osBuild} · ${caps.supportsCaptureExclusion ? 'WDA_EXCLUDEFROMCAPTURE' : 'Win10 1903 Fallback'}` : t(lang, '截图、录屏、内录音频与抓窗口问 AI', 'Screenshots, recording, system audio & active window AI'),
                 },
                 {
-                  title: t(lang, '剪贴板监听与自动粘贴', 'Clipboard & Auto-Paste'),
-                  sub: t(lang, 'WS_EX_NOACTIVATE 不抢焦点直贴（管理员窗口优雅降级）', 'Non-activating click-to-paste with UIPI fallback'),
+                  title: t(lang, '自动粘贴与非激活浮窗', 'Direct Paste & Non-Activating Panel'),
+                  sub: t(lang, '剪贴板单击直贴到前一个应用（提权窗口优雅降级）', 'Single-click direct paste into prior app (UIPI fallback)'),
                 },
                 {
                   title: t(lang, '麦克风与系统内录 (WASAPI)', 'Microphone & System Audio'),
-                  sub: t(lang, '用于录屏人声、免虚拟声卡内录与 AI 语音输入', 'For voiceover, driverless loopback & voice dictation'),
+                  sub: t(lang, 'AI 语音输入与录屏免虚拟声卡内录解说', 'AI voice dictation & driverless loopback narration'),
                 },
                 {
                   title: t(lang, '离线 OCR 与凭据管理器', 'Offline OCR & Credential Store'),
@@ -1715,31 +2216,30 @@ export const SettingsWindow: React.FC<{
                   <SettingsRow
                     title={item.title}
                     subtitle={item.sub}
-                    right={<span className="sm-badge sm-badge-ok">● {t(lang, '已就绪', 'Granted')}</span>}
+                    right={<span style={{ fontSize: 12, fontWeight: 600, color: 'var(--sm-status-success)', whiteSpace: 'nowrap' }}>● {t(lang, '已授权', 'Granted')}</span>}
                   />
                 </React.Fragment>
               ))}
             </SettingsCard>
-            <div
-              style={{
-                padding: '10px 15px',
-                borderRadius: 11,
-                background: 'var(--sm-card-surface)',
-                border: '1px solid var(--sm-border-card)',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                fontSize: 11.5,
-                gap: 10,
-              }}
-            >
-              <span style={{ color: 'var(--sm-text-secondary)' }}>
-                {t(lang, 'Windows 提示：仅需麦克风权限，截屏/热键/剪贴板免弹窗直接可用。', 'Windows note: Screen capture, hotkeys & clipboard work without macOS TCC prompts.')}
-              </span>
-              <SecondaryButton onClick={() => emitToast(t(lang, '当前所有能力已实时生效', 'All capabilities active'))}>
-                {t(lang, '重启生效', 'Relaunch')}
-              </SecondaryButton>
-            </div>
+            <SettingsCard>
+              <div style={{ padding: '6px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{t(lang, '更新后能力或热键未生效？', 'Capabilities or Hotkeys Stuck?')}</div>
+                <div style={{ fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
+                  {t(lang, 'Windows 截屏与全局热键免弹窗即开即用；若遇管理员窗口无法直贴，剪贴板会自动回退为安全复制模式。', 'Screen capture and hotkeys work out-of-the-box on Windows; elevated target apps gracefully fall back to copy-only mode.')}
+                </div>
+                <div style={{ padding: '5px 8px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>
+                  ScreenMind-Portable\ScreenMind.exe
+                </div>
+                <div style={{ display: 'flex', gap: 8, paddingTop: 2 }}>
+                  <SecondaryButton onClick={() => emitToast(t(lang, '已在当前目录运行便携版', 'Running portable build'))}>
+                    {t(lang, '在资源管理器中显示', 'Reveal in Explorer')}
+                  </SecondaryButton>
+                  <PrimaryButton onClick={() => emitToast(t(lang, '当前所有能力已实时生效', 'All capabilities active'))}>
+                    {t(lang, '重启生效', 'Relaunch')}
+                  </PrimaryButton>
+                </div>
+              </div>
+            </SettingsCard>
           </div>
         );
 
@@ -1774,7 +2274,7 @@ export const SettingsWindow: React.FC<{
       >
         {SETTINGS_TABS.map((tab) => {
           const active = tab.id === activeTab;
-          const iconName = TAB_ICONS[tab.id] || 'info';
+          const sfName = TAB_SF_ICONS[tab.id] || 'info.circle';
           return (
             <React.Fragment key={tab.id}>
               {tab.groupZh && (
@@ -1796,7 +2296,7 @@ export const SettingsWindow: React.FC<{
                 onClick={() => setActiveTab(tab.id)}
               >
                 <span className="sm-sidebar-icon" style={{ display: 'inline-flex', width: 16, justifyContent: 'center', flexShrink: 0 }}>
-                  <SmIcon name={iconName} size={13.5} />
+                  <SfIcon name={sfName} pt={12.5} />
                 </span>
                 <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {t(lang, tab.labelZh, tab.labelEn)}
@@ -1806,7 +2306,7 @@ export const SettingsWindow: React.FC<{
           );
         })}
       </aside>
-      <main style={{ flex: 1, padding: '18px 22px', overflowY: 'auto', minWidth: 0 }}>
+      <main style={{ flex: 1, padding: '18px 22px', overflowY: 'auto', minWidth: 0, background: 'var(--sm-pane-bg)' }}>
         <div style={{ maxWidth: 540 }}>{renderContent()}</div>
       </main>
     </div>

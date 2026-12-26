@@ -1,17 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { PrimaryButton } from '../shared/components';
-import { SmIcon } from '../shared/Icons';
+import { SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 /**
- * Exact 1:1 port of `screenmind-ui-blueprint.html` Section 08 Stage 2 Active HUD (`42px` H, `r=8px`,
- * `WDA_EXCLUDEFROMCAPTURE`): pulsing dot, timer, live MB estimate, 5-bar audio meter, pause, live draw, stop.
+ * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 08 Stage 2 Active HUD:
+ * `height: 40px`, `pad 6×10`, `gap 8px`, accent pulsing dot, tabular mono timer & MB estimate,
+ * 5-step ascending green audio meter (`5..15px`), `28×28 r=6` tiles (`pause.fill`, `mic.fill`,
+ * `pencil.tip.crop.circle.fill`, `arrow.counterclockwise`), and `8×8 r=2` solid stop square CTA.
  */
 export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [paused, setPaused] = useState(false);
+  const [micOn, setMicOn] = useState(true);
   const [drawing, setDrawing] = useState(false);
   const [secs, setSecs] = useState(0);
 
@@ -24,6 +26,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
   const mm = String(Math.floor(secs / 60)).padStart(2, '0');
   const ss = String(secs % 60).padStart(2, '0');
   const estMb = (secs * 0.28).toFixed(1);
+  const meterHeights = [5, 7.5, 10, 12.5, 15];
 
   return (
     <div
@@ -37,51 +40,43 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
       style={{
         width: '100%',
         height: '100%',
-        minHeight: 42,
-        borderRadius: 8,
-        padding: '0 10px',
-        gap: 7,
+        minHeight: 40,
+        padding: '6px 10px',
+        gap: 8,
         justifyContent: 'space-between',
         cursor: 'move',
       }}
     >
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-        <span
-          style={{
-            width: 8,
-            height: 8,
-            borderRadius: '50%',
-            background: paused ? 'var(--sm-status-warning)' : '#ef4444',
-          }}
-        />
-        <strong style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: paused ? 'var(--sm-status-warning)' : 'var(--sm-accent)', flexShrink: 0 }} />
+        <strong className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, fontWeight: 600 }}>
           {mm}:{ss}
         </strong>
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)', minWidth: 48 }}>
+        <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)', minWidth: 52 }}>
           {estMb} MB
         </span>
-        {/* 5-bar live audio meter */}
-        <span style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 15 }}>
-          {[6, 11, 15, 9, 5].map((h, i) => (
+        {/* Exact 5-step ascending staircase green audio meter */}
+        <span style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 16, padding: '0 2px' }}>
+          {meterHeights.map((h, i) => (
             <i
               key={i}
               style={{
                 width: 2.5,
-                height: paused ? 3 : h,
-                borderRadius: 2,
-                background: i === 2 ? 'var(--sm-accent)' : 'var(--sm-status-success)',
+                height: h,
+                borderRadius: 1,
+                background: !paused && micOn && i < 4 ? 'var(--sm-status-success)' : 'var(--sm-meter-off)',
               }}
             />
           ))}
         </span>
       </div>
 
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
         <span className="sm-vdiv-18" />
         <button
           type="button"
-          className="sm-tile-28"
           aria-label={paused ? t(lang, '继续', 'Resume') : t(lang, '暂停', 'Pause')}
+          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
           onClick={async () => {
             if (paused) {
               await safeInvoke('resume_screen_recording');
@@ -92,32 +87,55 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
             }
           }}
         >
-          <SmIcon name={paused ? 'play' : 'pause'} size={12} />
+          <SfIcon name={paused ? 'play.fill' : 'pause.fill'} pt={12} />
         </button>
         <button
           type="button"
-          className={`sm-tile-28 ${drawing ? 'is-active' : ''}`}
-          title={t(lang, '录制中实时圈注', 'Live Draw')}
+          aria-label="Mic"
+          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: micOn ? 'var(--sm-text-primary)' : 'var(--sm-text-tertiary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+          onClick={() => setMicOn((v) => !v)}
+        >
+          <SfIcon name={micOn ? 'mic.fill' : 'mic.slash'} pt={12.5} />
+        </button>
+        <button
+          type="button"
+          title={t(lang, '录制中实时圈注', 'Temporary Brush')}
+          style={{
+            width: 28,
+            height: 28,
+            borderRadius: 6,
+            border: 0,
+            background: drawing ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+            color: drawing ? 'var(--sm-accent-fg)' : 'var(--sm-text-primary)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
           onClick={() => setDrawing((v) => !v)}
         >
-          <SmIcon name="pen" size={12} />
+          <SfIcon name="pencil.tip.crop.circle.fill" pt={12.5} />
         </button>
         <button
           type="button"
-          className="sm-tile-28"
-          title={t(lang, '取消并丢弃', 'Discard')}
-          onClick={() => safeInvoke('close_recorder_hud')}
+          title={t(lang, '重录', 'Restart')}
+          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+          onClick={() => setSecs(0)}
         >
-          <SmIcon name="trash" size={12} />
+          <SfIcon name="arrow.counterclockwise" pt={12} />
         </button>
-        <PrimaryButton
+        <button
+          type="button"
+          className="sm-primary-btn"
+          style={{ height: 28, padding: '0 11px', borderRadius: 6, fontSize: 11.8, gap: 5 }}
           onClick={async () => {
             await safeInvoke('stop_and_export_recording', { format: 'mp4' });
             await safeInvoke('close_recorder_hud');
           }}
         >
+          <span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--sm-accent-fg)', display: 'inline-block' }} />
           {t(lang, '停止并导出', 'Stop & Edit')}
-        </PrimaryButton>
+        </button>
       </div>
     </div>
   );

@@ -159,6 +159,7 @@ export const BrandLogo: React.FC<{
   );
 
   if (higDock) {
+    // Exact 824 / 1024 = 80.47% centered HIG Dock squircle with alpha 0.24 drop shadow
     return (
       <svg
         width={size}
@@ -169,8 +170,8 @@ export const BrandLogo: React.FC<{
         aria-label="ScreenMind Taskbar Logo"
       >
         <g
-          transform="translate(8 7.5)"
-          style={{ filter: 'drop-shadow(0 2px 3px rgba(0, 0, 0, 0.28))' }}
+          transform="translate(7.81 7.81) scale(1.0059)"
+          style={{ filter: 'drop-shadow(0 1.4px 2.4px rgba(0, 0, 0, 0.24))' }}
         >
           {inner}
         </g>

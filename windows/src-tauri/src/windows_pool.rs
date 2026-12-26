@@ -18,7 +18,7 @@ use screenmind_core::layout::{tray_popover_position, ScreenRect};
 use screenmind_ocr::windows_ocr::recognize_png_bytes;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,8 +70,23 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
+/// Compensates Edge WebView2's automatic Windows `TextScaleFactor` zoom so all fixed-geometry
+/// utility panels and toolbars preserve 1:1 macOS DIP layout parity across any accessibility text scale.
+pub fn normalize_webview_zoom(win: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        let text_scale = win32_window::windows_text_scale_factor();
+        if text_scale > 1.01 {
+            let _ = win.set_zoom(1.0 / text_scale);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = win;
+}
+
 #[cfg(windows)]
 fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState) {
+    normalize_webview_zoom(win);
     if let Ok(hwnd) = win.hwnd() {
         let s = state.settings.lock().unwrap();
         win32_window::apply_window_backdrop(
@@ -205,8 +220,19 @@ fn open_or_position_tray_popover(
     anchor_y: i32,
     toggle_if_visible: bool,
 ) -> Result<(), String> {
-    const POP_W_LOGICAL: f64 = 364.0;
-    const POP_H_LOGICAL: f64 = 464.0;
+    const POP_W_LOGICAL: f64 = 340.0;
+    let (is_recording, has_click_through) = app
+        .try_state::<AppState>()
+        .map(|s| {
+            (
+                s.recording.lock().unwrap().is_some(),
+                !s.click_through_pins.lock().unwrap().is_empty(),
+            )
+        })
+        .unwrap_or((false, false));
+    let pop_h_logical: f64 = 384.0
+        + if is_recording { 54.0 } else { 0.0 }
+        + if has_click_through { 40.0 } else { 0.0 };
     let (_, area) = cursor_and_primary_work_area();
     let monitor_scale = app
         .primary_monitor()
@@ -217,9 +243,10 @@ fn open_or_position_tray_popover(
         .clamp(1.0, 4.0);
 
     let position_window = |win: &tauri::WebviewWindow| {
+        let _ = win.set_size(LogicalSize::new(POP_W_LOGICAL, pop_h_logical));
         let scale = win.scale_factor().unwrap_or(monitor_scale).clamp(1.0, 4.0);
         let fallback_w = (POP_W_LOGICAL * scale).round() as i32;
-        let fallback_h = (POP_H_LOGICAL * scale).round() as i32;
+        let fallback_h = (pop_h_logical * scale).round() as i32;
         let (phys_w, phys_h) = win
             .outer_size()
             .map(|s| ((s.width as i32).max(fallback_w), (s.height as i32).max(fallback_h)))
@@ -254,7 +281,7 @@ fn open_or_position_tray_popover(
         WebviewUrl::App("index.html#surface=tray-popover".into()),
     )
     .title("ScreenMind")
-    .inner_size(POP_W_LOGICAL, POP_H_LOGICAL)
+    .inner_size(POP_W_LOGICAL, pop_h_logical)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -401,6 +428,7 @@ pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionRe
         .map_err(|e| e.to_string())?
     };
 
+    normalize_webview_zoom(&win);
     let _ = win.set_position(PhysicalPosition::new(ox, oy));
     let _ = win.set_size(PhysicalSize::new(w, h));
     let _ = win.show();
@@ -416,6 +444,7 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
             let _ = win.hide();
             return Ok(());
         }
+        normalize_webview_zoom(&win);
         #[cfg(windows)]
         if let Ok(hwnd) = win.hwnd() {
             win32_window::set_no_activate(hwnd.0 as isize, true);
@@ -429,8 +458,8 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
         WebviewUrl::App("index.html#surface=clipboard-panel".into()),
     )
     .title("ScreenMind 超级剪贴板")
-    .inner_size(920.0, 600.0)
-    .min_inner_size(480.0, 420.0)
+    .inner_size(960.0, 600.0)
+    .min_inner_size(480.0, 460.0)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -478,7 +507,7 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
             WebviewUrl::App("index.html#surface=active-window-ai".into()),
         )
         .title("ScreenMind Active Window AI")
-        .inner_size(440.0, 420.0)
+        .inner_size(440.0, 370.0)
         .min_inner_size(400.0, 340.0)
         .decorations(false)
         .transparent(true)
@@ -523,6 +552,7 @@ pub fn create_pin_window(
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
+    normalize_webview_zoom(&win);
     if let (Some(px), Some(py)) = (x, y) {
         let _ = win.set_position(PhysicalPosition::new(px, py));
     }

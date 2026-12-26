@@ -55,7 +55,7 @@ const DEFAULT_SETTINGS: SettingsState = {
   clipboardSortOrder: 'added_time',
   clipboardRetentionDays: 30,
   clipboardMaxItems: 1000,
-  ignoredApps: ['1Password.exe', 'Bitwarden.exe', 'KeePassXC.exe'],
+  ignoredApps: ['1Password.exe', '1Password7.exe', 'Bitwarden.exe', 'KeePassXC.exe', 'LastPass.exe'],
   captureSystemAudio: true,
   recordingFps: 60,
   exportSaveMode: 'default_directory',

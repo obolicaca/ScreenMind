@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { SmIcon } from '../shared/Icons';
+import { CustomIcon, SfIcon } from '../shared/Icons';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
 import { emitToast } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
@@ -9,9 +9,10 @@ import type { AppLanguageId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
 /**
- * Exact 1:1 port of `screenmind-ui-blueprint.html` Section 04:
- * 440×370..560 Active Window Floating AI Card with 40px titlebar, 78×48 capture thumbnail,
- * offline OCR char counter, 4 quick prompt pills, IME-safe composer, and lossless expansion to Split View.
+ * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 04:
+ * 440×370..560 Active Window Floating AI Card with 40px titlebar, accentInk `macwindow`,
+ * `展开至双栏问答` + `arrow.up.right`, 72×44 capture thumbnail, single-row horizontal 4 quick prompt cards,
+ * and disabled copy button in empty state.
  */
 export const ActiveWindowAI: React.FC<{
   lang: AppLanguageId;
@@ -82,7 +83,7 @@ export const ActiveWindowAI: React.FC<{
         width: '100%',
         maxWidth: 440,
         height: '100%',
-        borderRadius: 12,
+        borderRadius: 8,
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -102,17 +103,21 @@ export const ActiveWindowAI: React.FC<{
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 8,
-          background: 'var(--sm-chrome-tint)',
+          background: 'var(--sm-titlebar-bg)',
           borderBottom: '1px solid var(--sm-border-subtle)',
           flexShrink: 0,
           cursor: 'move',
         }}
       >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          <SmIcon name="window" size={13} />
-          <span>{windowTitle}</span>
-        </span>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+          <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex', flexShrink: 0 }}>
+            <SfIcon name="macwindow" pt={11.5} />
+          </span>
+          <strong style={{ fontSize: 12.4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {windowTitle}
+          </strong>
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
           <button
             type="button"
             onClick={() => {
@@ -127,18 +132,21 @@ export const ActiveWindowAI: React.FC<{
               onExpandToSplit();
             }}
             style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 3,
               padding: '4px 8px',
-              borderRadius: 6.5,
-              border: 0,
+              borderRadius: 7,
               background: 'var(--sm-control-fill)',
-              color: 'var(--sm-text-primary)',
+              border: '1px solid var(--sm-border-card)',
               fontSize: 11.2,
               fontWeight: 500,
+              color: 'var(--sm-text-primary)',
               whiteSpace: 'nowrap',
               cursor: 'pointer',
             }}
           >
-            {t(lang, '展开至双栏问答', 'Split View')} ↗
+            {t(lang, '展开至双栏问答', 'Expand to Split')} <SfIcon name="arrow.up.right" pt={9.5} />
           </button>
           <button
             type="button"
@@ -146,27 +154,28 @@ export const ActiveWindowAI: React.FC<{
             aria-label={t(lang, '关闭', 'Close')}
             onClick={() => isTauriRuntime() && getCurrentWindow().hide().catch(() => {})}
           >
-            <SmIcon name="x" size={12} />
+            <SfIcon name="xmark" pt={11.5} />
           </button>
         </div>
       </div>
 
-      {/* Captured Context Header (78×48 Thumbnail + 4 Quick Prompt Pills) */}
-      <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {/* Captured Context Header (72×44 Thumbnail + Single-Row Horizontal 4 Quick Prompt Cards) */}
+      <div style={{ padding: '9px 12px', borderBottom: '1px solid var(--sm-border-subtle)', background: 'var(--sm-pane-bg)', display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div
+            className="tabular"
             style={{
-              width: 78,
-              height: 48,
+              width: 72,
+              height: 44,
               borderRadius: 6,
-              background: 'var(--sm-code-block)',
+              background: 'var(--sm-control-fill)',
               border: '1px solid var(--sm-border-card)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               overflow: 'hidden',
               fontFamily: 'var(--font-mono)',
-              fontSize: 9.5,
+              fontSize: 9,
               color: 'var(--sm-text-secondary)',
               flexShrink: 0,
             }}
@@ -178,10 +187,10 @@ export const ActiveWindowAI: React.FC<{
             )}
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 12, fontWeight: 600 }}>
-              {t(lang, '已静默捕获当前活动窗口', 'Captured active window silently')}
+            <div className="tabular" style={{ fontSize: 11.2, fontWeight: 500 }}>
+              {t(lang, '已静默捕获当前活动窗口', 'Captured active window')}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+            <div className="tabular" style={{ fontSize: 10.5, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
               {status ||
                 t(
                   lang,
@@ -191,44 +200,47 @@ export const ActiveWindowAI: React.FC<{
             </div>
           </div>
         </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+        {/* Single-row horizontal quick prompt cards */}
+        <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 1 }}>
           {SLASH_COMMANDS.map((c) => (
             <button
               key={c.cmd}
               type="button"
-              className="sm-badge sm-badge-muted"
-              style={{ cursor: 'pointer' }}
               onClick={() => handleCaptureAndAsk(c.body)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '5px 8px',
+                borderRadius: 7,
+                background: 'var(--sm-card-surface)',
+                border: '1px solid var(--sm-border-card)',
+                fontSize: 11.2,
+                fontWeight: 500,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
             >
-              {t(lang, c.labelZh, c.labelEn)}
+              <SfIcon name={c.sfIcon} pt={10.5} />
+              <span>{t(lang, c.labelZh, c.labelEn)}</span>
             </button>
           ))}
         </div>
       </div>
 
       {/* Conversation Body */}
-      <div style={{ flex: 1, padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ fontSize: 12.2, color: reply ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-          {reply ||
-            t(
-              lang,
-              `点击上方快捷指令或在下方直接提问关于「${windowTitle}」的任何问题。`,
-              `Pick a quick prompt above or ask anything about "${windowTitle}" below.`,
-            )}
-        </div>
+      <div style={{ flex: 1, padding: '20px 12px 12px', overflowY: 'auto', fontSize: 12, lineHeight: 1.58, color: reply ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)', whiteSpace: 'pre-wrap' }}>
+        {reply ||
+          t(
+            lang,
+            `点击上方快捷指令或在下方直接提问关于「${windowTitle}」的任何问题。`,
+            `Click a quick prompt above or ask anything about "${windowTitle}" below.`,
+          )}
       </div>
 
-      {/* Bottom Composer */}
-      <div
-        style={{
-          padding: '10px 12px',
-          borderTop: '1px solid var(--sm-border-subtle)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 7,
-          background: 'var(--sm-bg-pane-alt)',
-        }}
-      >
+      {/* Bottom Composer (disabled copy in empty state) */}
+      <div style={{ borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-titlebar-bg)', display: 'flex', flexDirection: 'column', gap: 5 }}>
         <textarea
           value={prompt}
           {...ime.compositionProps}
@@ -241,44 +253,53 @@ export const ActiveWindowAI: React.FC<{
             }
           }}
           rows={2}
-          placeholder={t(lang, '针对当前窗口提问…（↵ 发送，⇧↵ 换行）', 'Ask about this window… (↵ send, ⇧↵ newline)')}
+          placeholder={t(lang, '针对当前窗口提问…（↵ 发送，⇧↵ 换行）', 'Ask about this window… (↵ Send, ⇧↵ Newline)')}
           style={{
             resize: 'none',
             border: 0,
             background: 'transparent',
             color: 'var(--sm-text-primary)',
-            fontSize: 12.2,
+            fontSize: 12.6,
+            minHeight: 24,
+            padding: '7px 10px 0',
             outline: 'none',
           }}
         />
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, padding: '0 10px 8px' }}>
           <button
             type="button"
             className="sm-btn-26"
-            style={{ background: 'var(--sm-control-fill)' }}
+            disabled={!reply}
+            title={t(lang, '复制最新回复', 'Copy Latest Reply')}
+            style={{ opacity: reply ? 1 : 0.36 }}
             onClick={() => {
-              navigator.clipboard?.writeText(reply || ocrText);
-              emitToast(t(lang, '已复制内容', 'Copied'));
+              if (!reply) return;
+              navigator.clipboard?.writeText(reply);
+              emitToast(t(lang, '已复制回复', 'Copied reply'));
             }}
           >
-            <SmIcon name="copy" size={12} />
+            <CustomIcon name="copy_squares" size={12.5} />
           </button>
           <button
             type="button"
             className="sm-btn-26"
-            style={{ background: 'var(--sm-control-fill)' }}
+            title={t(lang, '语音输入', 'Voice')}
             onClick={() => safeInvoke('start_voice_input', { silenceSecs: 2.5 })}
           >
-            <SmIcon name="mic" size={12} />
+            <SfIcon name="mic" pt={13} />
           </button>
           <button
             type="button"
             aria-label={t(lang, '提问', 'Ask')}
             className="sm-btn-26"
-            style={{ background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)' }}
+            style={{
+              background: prompt.trim() ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+              color: prompt.trim() ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+              opacity: prompt.trim() ? 1 : 0.65,
+            }}
             onClick={() => handleCaptureAndAsk()}
           >
-            <SmIcon name="up" size={12} />
+            <SfIcon name="arrow.up" pt={12.2} />
           </button>
         </div>
       </div>

@@ -17,10 +17,10 @@ export const HOTKEY_SPECS: HotkeySpec[] = [
   { id: 'ocrArea', labelZh: '截图 OCR 与双栏翻译 / 问答', labelEn: 'OCR & Split AI / Translate', macCombo: '⇧⌘O', defaultCombo: 'Ctrl+Shift+O' },
   { id: 'recordScreen', labelZh: '区域 / 全屏屏幕录制', labelEn: 'Screen Recording', macCombo: '⇧⌘R', defaultCombo: 'Ctrl+Shift+R' },
   { id: 'clipboardHistory', labelZh: '唤出超级剪贴板', labelEn: 'Open Super Clipboard', macCombo: '⇧⌘V', defaultCombo: 'Ctrl+Shift+V' },
-  { id: 'askActiveWindow', labelZh: '抓取当前活动窗口并问 AI', labelEn: 'Ask AI Active Window', macCombo: '⌥⌘A', defaultCombo: 'Alt+Ctrl+A' },
-  { id: 'togglePins', labelZh: '显示 / 隐藏全部桌面贴图', labelEn: 'Toggle All Desktop Pins', macCombo: '⌥⌘P', defaultCombo: 'Alt+Ctrl+P' },
+  { id: 'askActiveWindow', labelZh: '抓取当前活动窗口并问 AI', labelEn: 'Ask AI Active Window', macCombo: '⌥⌘A', defaultCombo: 'Ctrl+Alt+A' },
+  { id: 'togglePins', labelZh: '显示 / 隐藏全部桌面贴图', labelEn: 'Toggle All Desktop Pins', macCombo: '⌥⌘P', defaultCombo: 'Ctrl+Alt+P' },
   { id: 'repeatLastCapture', labelZh: '重复上次截图区域', labelEn: 'Repeat Last Capture', macCombo: '⌃⇧⌘A', defaultCombo: 'Ctrl+Alt+Shift+A' },
-  { id: 'colorPicker', labelZh: '屏幕取色器', labelEn: 'Screen Color Picker', macCombo: '⌃⌘C', defaultCombo: 'Ctrl+Alt+C' },
+  { id: 'colorPicker', labelZh: '屏幕取色器', labelEn: 'Screen Color Picker', macCombo: '⌃⌘C', defaultCombo: 'Ctrl+Shift+C' },
 ];
 
 export interface SettingsTabSpec {
@@ -85,13 +85,13 @@ export const UNIFIED_WEB_ENGINES: UnifiedWebEngine[] = [
   { id: 'mcp_search', nameZh: 'MCP 搜索工具', nameEn: 'MCP Search', domain: 'mcp://enabled-servers', badgeZh: 'MCP', badgeEn: 'MCP', enabled: false },
 ];
 
-export const PLAYBACK_RATES = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0] as const;
+export const PLAYBACK_RATES = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0] as const;
 
 export const SLASH_COMMANDS = [
-  { cmd: '/sum', labelZh: '总结要点', labelEn: 'Summarize', body: '请基于提供的原文与画面内容，提炼核心要点与关键结论，使用清晰的条列结构输出。' },
-  { cmd: '/fix', labelZh: '诊断报错', labelEn: 'Diagnose Error', body: '请分析当前报错信息或异常现象的根本原因，按优先级给出排查步骤与可直接执行的修复方案。' },
-  { cmd: '/code', labelZh: '解释代码', labelEn: 'Explain Code', body: '请逐段解释这段代码的核心逻辑、关键数据结构、潜在边界问题与可优化建议。' },
-  { cmd: '/table', labelZh: '提取表格', labelEn: 'Extract Table', body: '请将内容中的结构化字段、指标或对比信息准确提取为规范的 Markdown 表格。' },
+  { cmd: '/summarize', sfIcon: 'list.bullet.rectangle', labelZh: '总结要点', labelEn: 'Summarize', body: '请基于提供的原文与画面内容，提炼核心要点与关键结论，使用清晰的条列结构输出。' },
+  { cmd: '/explain-code', sfIcon: 'chevron.left.forwardslash.chevron.right', labelZh: '解释代码', labelEn: 'Explain Code', body: '请逐段解释这段代码的核心逻辑、关键数据结构、潜在边界问题与可优化建议。' },
+  { cmd: '/diagnose-error', sfIcon: 'stethoscope', labelZh: '诊断报错', labelEn: 'Diagnose Error', body: '请分析当前报错信息或异常现象的根本原因，按优先级给出排查步骤与可直接执行的修复方案。' },
+  { cmd: '/extract-table', sfIcon: 'tablecells', labelZh: '提取表格', labelEn: 'Extract Table', body: '请将内容中的结构化字段、指标或对比信息准确提取为规范的 Markdown 表格。' },
 ] as const;
 
 export function formatMarkdownTableToTsv(markdown: string): string {

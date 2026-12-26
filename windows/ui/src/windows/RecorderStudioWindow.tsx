@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { PrimaryButton, SecondaryButton, SettingsSegmentedControl, ThemedSwitch } from '../shared/components';
-import { SmIcon } from '../shared/Icons';
+import { ThemedSwitch } from '../shared/components';
+import { CustomIcon, SfIcon } from '../shared/Icons';
 import { PLAYBACK_RATES, t } from '../shared/i18n';
-import { emitToast } from '../shared/Primitives';
+import { CompactPopover, emitToast } from '../shared/Primitives';
 import { safeInvoke } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
@@ -13,23 +13,27 @@ interface TimelineSegment {
   excluded: boolean;
 }
 
-const ASPECT_PRESETS = ['全屏', '自由框选', '16:9', '9:16', '4:3', '3:4', '1:1', '21:9'] as const;
+const ASPECT_PRESETS = ['自由选区', '16:9', '4:3', '1:1', '9:16', '21:9', '全屏'] as const;
 
 const BACKDROP_STYLES: Record<'none' | 'soft_gray' | 'obsidian' | 'warm_apricot', string> = {
   none: 'transparent',
-  soft_gray: 'linear-gradient(135deg, #cbd5e1, #94a3b8)',
-  obsidian: 'linear-gradient(135deg, #1e293b, #334155)',
-  warm_apricot: 'linear-gradient(135deg, #fed7aa, #fdba74)',
+  soft_gray: 'linear-gradient(135deg, #F3F4F6, #E5E7EB)',
+  obsidian: 'linear-gradient(135deg, #27272A, #111827)',
+  warm_apricot: 'linear-gradient(135deg, #FFF4EB, #FDE0CC)',
 };
 
 /**
- * Exact 1:1 port of `screenmind-ui-blueprint.html` Section 08:
- * 3-Stage Screen Recording Workbench (Setup 8 presets + 3-2-1 countdown + 1120×680 1:1 multi-segment
- * trim & hardware-accelerated MP4/HEVC/MOV/GIF export studio).
+ * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 08:
+ * - Stage 1 Setup: solid `0.75px` Rule-of-Thirds + 8×(`9×9 r=2.5`) handles + shadowless dual-row bar (`7×7` solid start dot) + dark `112×112 r=22` countdown
+ * - Stage 3 `1120×680` Studio:
+ *   - Titlebar `316×30` (`photo.on.rectangle` / `video`) equal-width center switch
+ *   - Left 50%: Player + Scrubber + Playback Strip (compact `0.5x..2x` + 9-speed `3×3` popover + 4 actions) + Multi-Segment Timeline with playhead (`8×6` cap + `2×44` bar) and `4.5×42` accentInk handles
+ *   - 5px `.sm-split-divider`
+ *   - Right 50%: `40px` Quick Toolbar (`.sm-toolbar-40`) + Encoding Card + Beautification Card (`28×22` gradient swatches) + Pinned Export Card (`16.5pt` bold estimate, `copy_squares` Copy + `arrow.down.to.line` 36px Export CTA) + `268px` Delete Confirm Popover.
  */
 export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
-  const [stage, setStage] = useState<'setup' | 'studio_video' | 'studio_gif'>('studio_video');
-  const [aspectPreset, setAspectPreset] = useState<string>('16:9');
+  const [stage, setStage] = useState<'setup' | 'studio_gif' | 'studio_video'>('studio_video');
+  const [aspectPreset, setAspectPreset] = useState<string>('自由选区');
   const [sysAudio, setSysAudio] = useState(true);
   const [micAudio, setMicAudio] = useState(false);
   const [clickRipple, setClickRipple] = useState(true);
@@ -39,28 +43,37 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
   const [fps, setFps] = useState<30 | 60>(60);
 
   // Stage 3 Studio state
+  const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState<number>(1.0);
+  const [speedPopoverOpen, setSpeedPopoverOpen] = useState(false);
+  const [deletePopoverOpen, setDeletePopoverOpen] = useState(false);
+  const [beautifyPreview, setBeautifyPreview] = useState(true);
+  const [loopPreview, setLoopPreview] = useState(true);
+  const [mutePreview, setMutePreview] = useState(false);
+
   const [format, setFormat] = useState<'mp4_h264' | 'mp4_hevc' | 'mov' | 'gif'>('mp4_h264');
+  const [quality, setQuality] = useState<'original' | 'standard' | 'compact'>('standard');
   const [gifFps, setGifFps] = useState<10 | 15 | 24 | 30>(15);
+  const [gifScale, setGifScale] = useState<100 | 75 | 50>(75);
+  const [gifPalette, setGifPalette] = useState<256 | 128 | 64>(256);
+  const [gifLoopForever, setGifLoopForever] = useState(true);
   const [dedupGif, setDedupGif] = useState(true);
   const [includeAudio, setIncludeAudio] = useState(true);
-  const [backdrop, setBackdrop] = useState<'none' | 'soft_gray' | 'obsidian' | 'warm_apricot'>('obsidian');
-  const [paddingPx, setPaddingPx] = useState(24);
+  const [backdrop, setBackdrop] = useState<'none' | 'soft_gray' | 'obsidian' | 'warm_apricot'>('none');
+  const [paddingPx, setPaddingPx] = useState(0);
+
   const [segments, setSegments] = useState<TimelineSegment[]>([
-    { id: 'seg-1', startSec: 0, endSec: 11, excluded: false },
-    { id: 'seg-2', startSec: 11, endSec: 16, excluded: true },
-    { id: 'seg-3', startSec: 16, endSec: 27, excluded: false },
+    { id: 'seg-1', startSec: 0, endSec: 12.3, excluded: false },
   ]);
   const [selectedSegId, setSelectedSegId] = useState('seg-1');
 
   const [exportStatus, setExportStatus] = useState('');
   const [exporting, setExporting] = useState(false);
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
-  const [estimatedBytes, setEstimatedBytes] = useState<number>(8_600_000);
+  const [estimatedBytes, setEstimatedBytes] = useState<number>(10_400_000);
 
-  const keptDuration = segments
-    .filter((s) => !s.excluded)
-    .reduce((acc, s) => acc + Math.max(0.1, s.endSec - s.startSec), 0) / rate;
+  const keptDuration =
+    segments.filter((s) => !s.excluded).reduce((acc, s) => acc + Math.max(0.1, s.endSec - s.startSec), 0) / rate;
 
   useEffect(() => {
     const isGif = stage === 'studio_gif' || format === 'gif';
@@ -72,7 +85,7 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
       isGif,
     }).then((bytes) => {
       if (typeof bytes === 'number' && bytes > 0) setEstimatedBytes(bytes);
-      else setEstimatedBytes(Math.round(keptDuration * (isGif ? 185_000 : 390_000)));
+      else setEstimatedBytes(Math.round(keptDuration * (isGif ? 845_000 : 1_150_000)));
     });
   }, [keptDuration, stage, format, gifFps, fps]);
 
@@ -96,43 +109,6 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
     }
   };
 
-  const handleTogglePause = async () => {
-    if (recState === 'recording') {
-      await safeInvoke('pause_screen_recording');
-      setRecState('paused');
-      setExportStatus(t(lang, '已暂停录制', 'Recording paused'));
-    } else if (recState === 'paused') {
-      await safeInvoke('resume_screen_recording');
-      setRecState('recording');
-      setExportStatus(t(lang, '继续录制中…', 'Recording resumed…'));
-    }
-  };
-
-  const handleStopAndExport = async () => {
-    setExporting(true);
-    setExportStatus(t(lang, '正在停止并导出…', 'Stopping & exporting…'));
-    try {
-      const isGif = stage === 'studio_gif' || format === 'gif';
-      const path = await safeInvoke<string>('stop_and_export_recording', {
-        format: isGif ? 'gif' : 'mp4',
-        rate,
-        backdrop,
-      });
-      setRecState('idle');
-      if (path) {
-        setExportStatus(t(lang, `已导出：${path}`, `Exported: ${path}`));
-        emitToast(t(lang, '录屏成品已导出并自动入库剪贴板', 'Exported & added to Super Clipboard'));
-      } else {
-        setExportStatus(t(lang, '预览模式：已停止录制', 'Preview mode: recording stopped'));
-      }
-    } catch (e) {
-      setRecState('idle');
-      setExportStatus(String(e));
-    } finally {
-      setExporting(false);
-    }
-  };
-
   const handleExport = async () => {
     setExporting(true);
     setExportStatus(t(lang, '正在硬件编码导出…', 'Exporting…'));
@@ -144,9 +120,9 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
       });
       if (path) {
         setExportStatus(t(lang, `已导出：${path}`, `Exported: ${path}`));
-        emitToast(t(lang, '导出成功', 'Export succeeded'));
+        emitToast(t(lang, '导出成功并已入库剪贴板', 'Exported & added to Clipboard'));
       } else {
-        setExportStatus(t(lang, '预览模式（导出需在 Windows 客户端运行）', 'Preview mode (export requires Windows runtime)'));
+        setExportStatus(t(lang, '预览模式（导出需在 Windows 客户端运行）', 'Preview mode (requires Windows runtime)'));
       }
     } catch (e) {
       setExportStatus(String(e));
@@ -160,7 +136,7 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
       const idx = prev.findIndex((s) => s.id === selectedSegId);
       if (idx < 0) return prev;
       const seg = prev[idx];
-      if (seg.endSec - seg.startSec < 2) return prev;
+      if (seg.endSec - seg.startSec < 1.5) return prev;
       const mid = Number(((seg.startSec + seg.endSec) / 2).toFixed(1));
       const next = [...prev];
       next.splice(
@@ -181,353 +157,529 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
 
   const isGIF = stage === 'studio_gif' || format === 'gif';
   const estMb = (estimatedBytes / 1_000_000).toFixed(1);
+  const circledNums = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧'];
+  const keptSummary = segments
+    .map((s, i) => (!s.excluded ? circledNums[i] || `#${i + 1}` : null))
+    .filter(Boolean)
+    .join('+');
 
   return (
     <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 44px Titlebar */}
+      {/* 44px Titlebar with exact 316×30 (photo.on.rectangle / video) Center Switch */}
       <div
         style={{
           height: 44,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 14px',
+          padding: '0 12px',
           borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-chrome-tint)',
+          background: 'var(--sm-titlebar-bg)',
+          position: 'relative',
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ fontSize: 13 }}>{t(lang, '录屏回放与导出', 'Recording Studio')}</strong>
-          <span className="sm-badge sm-badge-muted" style={{ fontFamily: 'var(--font-mono)' }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+          <strong style={{ fontSize: 13.2, fontWeight: 600 }}>{t(lang, '录屏回放与导出', 'Recording Studio')}</strong>
+          <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
             1920×1080 · {fps}fps
           </span>
         </div>
 
-        <SettingsSegmentedControl
-          options={[
-            { value: 'setup', label: t(lang, '录前选区', 'Setup') },
-            { value: 'studio_gif', label: t(lang, '转为 GIF 动图', 'Export GIF') },
-            { value: 'studio_video', label: t(lang, '导出视频 (MP4 / MOV)', 'Video (MP4 / MOV)') },
-          ]}
-          value={stage}
-          onChange={(v) => {
-            setStage(v);
-            if (v === 'studio_gif') setFormat('gif');
-            else if (v === 'studio_video' && format === 'gif') setFormat('mp4_h264');
+        {/* Exact 316×30 (ZH) / 296×30 (EN) Equal-Width Segmented Switch */}
+        <div
+          style={{
+            position: 'absolute',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: lang === 'zh-Hans' ? 316 : 296,
+            height: 30,
+            padding: 2,
+            borderRadius: 8,
+            background: 'var(--sm-control-fill)',
+            border: '1px solid var(--sm-border-card)',
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
           }}
-        />
+        >
+          <button
+            type="button"
+            onClick={() => { setStage('studio_gif'); setFormat('gif'); }}
+            style={{
+              borderRadius: 6,
+              border: isGIF && stage !== 'setup' ? '0.8px solid var(--sm-border-card)' : 0,
+              fontSize: 11.8,
+              fontWeight: isGIF && stage !== 'setup' ? 600 : 500,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              background: isGIF && stage !== 'setup' ? 'var(--sm-control-active)' : 'transparent',
+              color: isGIF && stage !== 'setup' ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)',
+              cursor: 'pointer',
+            }}
+          >
+            <SfIcon name="photo.on.rectangle" pt={11} /> {t(lang, '转为 GIF 动图', 'Export GIF')}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setStage('studio_video'); if (format === 'gif') setFormat('mp4_h264'); }}
+            style={{
+              borderRadius: 6,
+              border: !isGIF && stage !== 'setup' ? '0.8px solid var(--sm-border-card)' : 0,
+              fontSize: 11.8,
+              fontWeight: !isGIF && stage !== 'setup' ? 600 : 500,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              background: !isGIF && stage !== 'setup' ? 'var(--sm-control-active)' : 'transparent',
+              color: !isGIF && stage !== 'setup' ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)',
+              cursor: 'pointer',
+            }}
+          >
+            <SfIcon name="video" pt={11} /> {t(lang, '导出视频 (MP4 / MOV)', 'Video (MP4 / MOV)')}
+          </button>
+        </div>
 
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          {recState === 'idle' ? (
-            <PrimaryButton onClick={handleStartRecording}>
-              ● {t(lang, '开始录制', 'Start Rec')}
-            </PrimaryButton>
-          ) : (
-            <>
-              <SecondaryButton onClick={handleTogglePause}>
-                {recState === 'paused' ? t(lang, '继续', 'Resume') : t(lang, '暂停', 'Pause')}
-              </SecondaryButton>
-              <PrimaryButton onClick={handleStopAndExport} disabled={exporting}>
-                {t(lang, '停止并导出', 'Stop & Export')}
-              </PrimaryButton>
-            </>
-          )}
-          <button type="button" className="sm-tile-28" onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
-            <SmIcon name="gear" size={13} />
+          <button
+            type="button"
+            className="sm-secondary-btn"
+            style={{ height: 26, fontSize: 11.2 }}
+            onClick={() => setStage(stage === 'setup' ? 'studio_video' : 'setup')}
+          >
+            {stage === 'setup' ? t(lang, '剪辑工作台', 'Studio') : t(lang, '新建录制', 'New Rec')}
+          </button>
+          <button type="button" className="sm-tile-28-r7" onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
+            <SfIcon name="gearshape" pt={13} />
+          </button>
+          <button type="button" className="sm-tile-28-r7" onClick={() => emitToast(t(lang, '窗口置顶状态已切换', 'Toggled pin'))}>
+            <SfIcon name="pin" pt={12.5} />
           </button>
         </div>
       </div>
 
-      {/* Stage 1: Setup Overlay + 8 Aspect Presets + 112×112 Countdown */}
+      {/* Stage 1: Setup Overlay + Rule-of-Thirds + 9×9 Handles + Shadowless Dual-Row Bar + 112×112 Dark Countdown */}
       {stage === 'setup' ? (
-        <div style={{ flex: 1, padding: 20, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14 }}>
+        <div style={{ flex: 1, padding: 20, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, background: 'rgba(0,0,0,0.28)' }}>
+          <div style={{ padding: '7px 14px', borderRadius: 999, background: 'var(--sm-tooltip-bg)', border: '0.8px solid rgba(255,255,255,0.16)', color: 'var(--sm-tooltip-fg)', fontSize: 12, fontWeight: 500 }}>
+            {t(lang, '拖动调整录制区域 · 点击「开始录制」进入 3 秒倒计时 · Esc 取消', 'Drag to resize region · Click Start Recording for 3s countdown · Esc cancels')}
+          </div>
+
           {countdownVal !== null ? (
-            <div
-              className="sm-win"
-              style={{ width: 112, height: 112, borderRadius: 22, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
-            >
-              <div style={{ fontSize: 48, fontWeight: 800, lineHeight: 1 }}>{countdownVal}</div>
-              <div style={{ fontSize: 10, color: 'var(--sm-text-secondary)', marginTop: 4 }}>Esc {t(lang, '取消', 'Cancel')}</div>
-            </div>
-          ) : (
+            /* Exact 112×112 r=22 Dark Countdown */
             <div
               style={{
-                width: 480,
-                maxWidth: '100%',
-                height: 190,
-                border: '2px solid var(--sm-selection)',
-                display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
-                gridTemplateRows: 'repeat(3, 1fr)',
-                borderRadius: 4,
+                width: 112,
+                height: 112,
+                borderRadius: 22,
+                background: 'var(--sm-tooltip-bg)',
+                border: '1.25px solid rgba(255,255,255,0.22)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 2,
+                color: 'var(--sm-tooltip-fg)',
               }}
             >
-              {Array.from({ length: 9 }, (_, i) => (
-                <div key={i} style={{ border: '0.5px dashed var(--sm-border-strong)' }} />
+              <strong className="tabular" style={{ fontSize: 52, fontWeight: 700, lineHeight: 1 }}>{countdownVal}</strong>
+              <span style={{ fontSize: 10.5, fontWeight: 500, opacity: 0.8 }}>{t(lang, 'Esc 取消', 'Esc to Cancel')}</span>
+            </div>
+          ) : (
+            /* Rule-of-Thirds 0.75px solid + 8×(9×9 r=2.5) Handles */
+            <div style={{ position: 'relative', width: 540, maxWidth: '100%', height: 196, border: '2px solid var(--sm-selection)', background: 'rgba(255,255,255,0.05)' }}>
+              <div className="tabular" style={{ position: 'absolute', top: -28, left: 0, height: 22, padding: '0 8px', borderRadius: 6, background: 'var(--sm-tooltip-bg)', border: '0.8px solid rgba(255,255,255,0.16)', color: 'var(--sm-tooltip-fg)', fontFamily: 'var(--font-mono)', fontSize: 11, display: 'inline-flex', alignItems: 'center' }}>
+                1920 × 1080 px
+              </div>
+              <div style={{ position: 'absolute', inset: 0, display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gridTemplateRows: '1fr 1fr 1fr', pointerEvents: 'none' }}>
+                {Array.from({ length: 9 }, (_, i) => (
+                  <div key={i} style={{ border: '0.75px solid rgba(255,255,255,0.22)' }} />
+                ))}
+              </div>
+              {[
+                [0, 0], [50, 0], [100, 0],
+                [0, 50], [100, 50],
+                [0, 100], [50, 100], [100, 100],
+              ].map(([px, py], i) => (
+                <span key={i} style={{ position: 'absolute', left: `${px}%`, top: `${py}%`, width: 9, height: 9, marginLeft: -4.5, marginTop: -4.5, borderRadius: 2.5, background: '#fff', border: '1.5px solid var(--sm-selection)' }} />
               ))}
             </div>
           )}
 
-          {/* Setup Bar 480..660px × >=76px r=9px */}
-          <div className="sm-win" style={{ width: 640, maxWidth: '100%', padding: '10px 12px', borderRadius: 9, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+          {/* Shadowless Setup Bar (hasShadow = false, 1px hdiv, 7×7 solid dot Start CTA) */}
+          <div className="sm-floating-panel" style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
               {ASPECT_PRESETS.map((p) => (
                 <button
                   key={p}
                   type="button"
                   onClick={() => setAspectPreset(p)}
-                  className={`sm-badge ${aspectPreset === p ? 'sm-badge-soft' : 'sm-badge-muted'}`}
-                  style={{ height: 24, cursor: 'pointer', border: 0 }}
+                  style={{
+                    height: 24,
+                    padding: '0 8px',
+                    borderRadius: 6,
+                    border: 0,
+                    background: aspectPreset === p ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+                    color: aspectPreset === p ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+                    fontSize: 11.2,
+                    fontWeight: aspectPreset === p ? 600 : 400,
+                    cursor: 'pointer',
+                  }}
                 >
                   {p}
                 </button>
               ))}
-              <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
-                1920 × 1080 px
+              <span className="tabular" style={{ height: 24, padding: '0 7px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)', display: 'inline-flex', alignItems: 'center', marginLeft: 4 }}>
+                1920 × 1080
               </span>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-              <button type="button" className={`sm-btn-26 ${sysAudio ? 'is-active' : ''}`} title="WASAPI Loopback" onClick={() => setSysAudio((v) => !v)}>
-                <SmIcon name="speaker" size={13} />
+            <div className="sm-hdiv" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button type="button" onClick={() => setSysAudio((v) => !v)} style={{ width: 28, height: 26, borderRadius: 6, border: 0, background: sysAudio ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)', color: sysAudio ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                <SfIcon name="speaker.wave.2.fill" pt={12.5} />
               </button>
-              <button type="button" className={`sm-btn-26 ${micAudio ? 'is-active' : ''}`} title="Mic" onClick={() => setMicAudio((v) => !v)}>
-                <SmIcon name="mic" size={13} />
+              <button type="button" onClick={() => setMicAudio((v) => !v)} style={{ width: 28, height: 26, borderRadius: 6, border: 0, background: micAudio ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)', color: micAudio ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                <SfIcon name={micAudio ? 'mic.fill' : 'mic.slash'} pt={12.5} />
               </button>
-              <span className="sm-vdiv" />
-              <button type="button" className={`sm-btn-26 ${clickRipple ? 'is-active' : ''}`} title="Click Ripple" onClick={() => setClickRipple((v) => !v)}>
-                ◎
+              <span className="sm-vdiv-16" />
+              <button type="button" onClick={() => setClickRipple((v) => !v)} style={{ width: 28, height: 26, borderRadius: 6, border: 0, background: clickRipple ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)', color: clickRipple ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                <SfIcon name="cursorarrow.click.2" pt={12.5} />
               </button>
-              <button type="button" className={`sm-btn-26 ${keystrokeHud ? 'is-active' : ''}`} title="Keystroke HUD" onClick={() => setKeystrokeHud((v) => !v)}>
-                <SmIcon name="keyboard" size={13} />
+              <button type="button" onClick={() => setKeystrokeHud((v) => !v)} style={{ width: 28, height: 26, borderRadius: 6, border: 0, background: keystrokeHud ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)', color: keystrokeHud ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                <SfIcon name="keyboard.fill" pt={12.5} />
               </button>
-              <button type="button" className={`sm-btn-26 ${countdownOn ? 'is-active' : ''}`} title="3s Countdown" onClick={() => setCountdownOn((v) => !v)}>
-                3s
+              <button type="button" onClick={() => setCountdownOn((v) => !v)} style={{ width: 28, height: 26, borderRadius: 6, border: 0, background: countdownOn ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)', color: countdownOn ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                <SfIcon name="timer" pt={12.5} />
               </button>
-              <button type="button" className="sm-badge sm-badge-muted" style={{ cursor: 'pointer' }} onClick={() => setFps(fps === 60 ? 30 : 60)}>
+              <button type="button" className="tabular" onClick={() => setFps(fps === 60 ? 30 : 60)} style={{ height: 26, padding: '0 8px', borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}>
                 {fps} fps
               </button>
-              <div style={{ flex: 1 }} />
-              <SecondaryButton onClick={() => setStage('studio_video')}>{t(lang, '进入剪辑台', 'Open Studio')}</SecondaryButton>
-              <PrimaryButton
+              <span className="sm-vdiv-16" />
+              <button type="button" onClick={() => setStage('studio_video')} style={{ height: 28, padding: '0 10px', borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontSize: 11.8, fontWeight: 500, cursor: 'pointer' }}>
+                {t(lang, '取消', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                className="sm-primary-btn"
+                style={{ height: 28, padding: '0 12px', borderRadius: 6, fontSize: 12, gap: 5 }}
                 onClick={() => {
                   if (countdownOn) {
                     setCountdownVal(3);
                     setTimeout(() => setCountdownVal(2), 600);
                     setTimeout(() => setCountdownVal(1), 1200);
-                    setTimeout(() => {
-                      setCountdownVal(null);
-                      handleStartRecording();
-                    }, 1800);
+                    setTimeout(() => { setCountdownVal(null); handleStartRecording(); }, 1800);
                   } else {
                     handleStartRecording();
                   }
                 }}
               >
-                ● {t(lang, '开始录制', 'Start Recording')}
-              </PrimaryButton>
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--sm-accent-fg)', display: 'inline-block' }} />
+                {t(lang, '开始录制', 'Start Recording')}
+              </button>
             </div>
           </div>
         </div>
       ) : (
         /* Stage 3: 1120×680 1:1 Multi-Segment Trim & Export Studio */
-        <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', minHeight: 0 }}>
-          {/* Left 50%: Player + 9 Speeds + 46px Multi-Segment Timeline */}
-          <section style={{ padding: 12, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
-            <div
-              style={{
-                flex: 1,
-                minHeight: 180,
-                borderRadius: 10,
-                padding: backdrop === 'none' ? 0 : Math.min(36, paddingPx),
-                background: BACKDROP_STYLES[backdrop],
-                border: '1px solid var(--sm-border-card)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                transition: 'padding 140ms ease',
-              }}
-            >
-              <div
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  minHeight: 140,
-                  borderRadius: backdrop === 'none' ? 10 : 8,
-                  background: 'rgba(15, 23, 42, 0.86)',
-                  border: '1px solid rgba(255,255,255,0.14)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#e2e8f0',
-                  fontSize: 12,
-                }}
-              >
-                ▶ {t(lang, '1:1 回放预览区 · WGC + WASAPI Loopback', '1:1 Playback Preview · WGC + WASAPI Loopback')} ({paddingPx}px pad)
+        <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+          {/* Left 50%: Player + Scrubber + Playback Strip + Playhead Multi-Segment Timeline */}
+          <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--sm-pane-bg)' }}>
+            <div className="sm-card-10" style={{ flex: 1, padding: '14px 14px 8px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8, minHeight: 180 }}>
+              <div style={{ flex: 1, borderRadius: 6, padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(36, paddingPx), background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'padding 140ms ease' }}>
+                <div style={{ width: '100%', height: '100%', borderRadius: 5, background: 'linear-gradient(135deg,#1e293b,#334155)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e2e8f0', fontSize: 12.5 }}>
+                  {recState === 'recording' ? t(lang, '录制进行中…', 'Recording live…') : 'Video Canvas Preview (1920 × 1080)'}
+                </div>
+              </div>
+              {/* Scrubber */}
+              <div style={{ height: 18, display: 'flex', alignItems: 'center' }}>
+                <div style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-control-fill)', position: 'relative' }}>
+                  <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '18%', borderRadius: 99, background: 'var(--sm-accent)' }} />
+                  <span style={{ position: 'absolute', left: 'calc(18% - 5px)', top: -3.5, width: 10, height: 10, borderRadius: '50%', background: '#fff', border: '1.6px solid var(--sm-accent)' }} />
+                </div>
               </div>
             </div>
 
-            {/* Playback Strip + 9 Speeds */}
-            <div
-              style={{
-                padding: '6px 10px',
-                borderRadius: 10,
-                background: 'var(--sm-card-surface)',
-                border: '1px solid var(--sm-border-card)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5,
-                flexWrap: 'wrap',
-              }}
-            >
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, marginRight: 4 }}>
-                {keptDuration.toFixed(1)}s
-              </span>
-              {PLAYBACK_RATES.map((r) => (
-                <SecondaryButton key={r} active={rate === r} onClick={() => setRate(r)}>
-                  {r}×
-                </SecondaryButton>
-              ))}
+            {/* Playback Control Strip + Compact 9-Speed Popover + 4 Actions */}
+            <div className="sm-card-10" style={{ padding: '7px 9px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, position: 'relative' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => setPlaying((p) => !p)}
+                  style={{ width: 26, height: 26, borderRadius: 7, border: 0, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                >
+                  <SfIcon name={playing ? 'pause.fill' : 'play.fill'} pt={11} />
+                </button>
+                <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11.4 }}>
+                  00:00.0 <span style={{ color: 'var(--sm-text-secondary)' }}>/ 00:{keptDuration.toFixed(1).padStart(4, '0')}</span>
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ position: 'relative', display: 'inline-flex' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 2, borderRadius: 7, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.6 }}>
+                    {[0.5, 1, 1.5, 2].map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setRate(r)}
+                        style={{
+                          height: 22,
+                          padding: '0 5.5px',
+                          borderRadius: 5,
+                          border: 0,
+                          background: rate === r ? 'var(--sm-accent)' : 'transparent',
+                          color: rate === r ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+                          fontWeight: rate === r ? 600 : 400,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {r}x
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      aria-label="All 9 Speeds"
+                      onClick={() => setSpeedPopoverOpen((o) => !o)}
+                      style={{ width: 18, height: 22, borderRadius: 5, border: 0, background: 'transparent', color: 'var(--sm-text-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                    >
+                      <SfIcon name="chevron.down" pt={8.5} />
+                    </button>
+                  </div>
+                  <CompactPopover open={speedPopoverOpen} onClose={() => setSpeedPopoverOpen(false)} width={196} placement="top" align="right">
+                    <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--sm-text-secondary)', marginBottom: 6 }}>{t(lang, '播放 / 导出倍速（9 档）', 'Playback / Export Speed (9)')}</div>
+                    <div className="tabular" style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 4, fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+                      {PLAYBACK_RATES.map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => { setRate(spd); setSpeedPopoverOpen(false); }}
+                          style={{
+                            height: 24,
+                            borderRadius: 6,
+                            border: 0,
+                            background: rate === spd ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+                            color: rate === spd ? 'var(--sm-accent-fg)' : 'var(--sm-text-primary)',
+                            fontWeight: rate === spd ? 600 : 500,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+                  </CompactPopover>
+                </span>
+
+                <div style={{ display: 'inline-flex', gap: 4 }}>
+                  <button type="button" className={`sm-btn-26 ${beautifyPreview ? 'is-active' : ''}`} title="Beautify Preview" onClick={() => setBeautifyPreview((v) => !v)}><SfIcon name="photo.artframe" pt={12.2} /></button>
+                  <button type="button" className={`sm-btn-26 ${loopPreview ? 'is-active' : ''}`} title="Loop" onClick={() => setLoopPreview((v) => !v)}><SfIcon name="repeat" pt={12.2} /></button>
+                  <button type="button" className={`sm-btn-26 ${!mutePreview ? 'is-active' : ''}`} title="Audio" onClick={() => setMutePreview((v) => !v)}><SfIcon name="speaker.wave.2" pt={12.2} /></button>
+                  <button type="button" className="sm-btn-26" title="Cinema Preview"><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
+                </div>
+              </div>
             </div>
 
-            {/* 46px Multi-Segment Timeline */}
-            <div
-              style={{
-                padding: '9px 10px',
-                borderRadius: 10,
-                background: 'var(--sm-card-surface)',
-                border: '1px solid var(--sm-border-card)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 7,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11 }}>
-                <span>
-                  {t(
-                    lang,
-                    `拼接：保留 ${segments.filter((s) => !s.excluded).length} 段 · ${keptDuration.toFixed(1)}s`,
-                    `Stitch: ${segments.filter((s) => !s.excluded).length} kept · ${keptDuration.toFixed(1)}s`,
-                  )}
+            {/* Multi-Segment Timeline (r=8, 46px track, playhead 8×6 + 2×44, 4.5×42 handles) */}
+            <div className="sm-card" style={{ padding: '10px 12px', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.2 }}>
+                <span className="tabular" style={{ fontWeight: 600 }}>
+                  {t(lang, `拼接：${keptSummary || '—'} · 00:${keptDuration.toFixed(1).padStart(4, '0')}`, `Stitch: ${keptSummary || '—'} · 00:${keptDuration.toFixed(1).padStart(4, '0')}`)}
                 </span>
-                <div style={{ display: 'flex', gap: 5 }}>
-                  <button type="button" className="sm-badge sm-badge-muted" style={{ cursor: 'pointer' }} onClick={splitSelectedSegment}>
-                    <SmIcon name="scissors" size={10} /> {t(lang, '分割 (S)', 'Split (S)')}
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" onClick={splitSelectedSegment} style={{ height: 22, padding: '0 7px', borderRadius: 5, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                    <SfIcon name="scissors" pt={10.5} /> {t(lang, '分割', 'Split')} <span className="sm-kbd" style={{ fontSize: 9.5 }}>S</span>
                   </button>
-                  <button type="button" className="sm-badge sm-badge-err" style={{ cursor: 'pointer', border: 0 }} onClick={toggleExcludeSelected}>
-                    {t(lang, '剔除/恢复段 (⌫)', 'Exclude / Keep')}
+                  <button type="button" onClick={toggleExcludeSelected} style={{ height: 22, padding: '0 7px', borderRadius: 5, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                    <SfIcon name="eye.slash" pt={10.5} /> {t(lang, '剔除段', 'Exclude')} <span className="sm-kbd" style={{ fontSize: 9.5 }}>⌫</span>
                   </button>
                 </div>
               </div>
-              <div style={{ height: 46, display: 'flex', gap: 4, alignItems: 'stretch' }}>
+              <div style={{ height: 46, borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', padding: 3, position: 'relative', display: 'flex', gap: 4, alignItems: 'center' }}>
                 {segments.map((seg, i) => (
                   <button
                     key={seg.id}
                     type="button"
                     onClick={() => setSelectedSegId(seg.id)}
+                    onDoubleClick={() => setSegments((prev) => prev.map((s) => (s.id === seg.id ? { ...s, excluded: !s.excluded } : s)))}
                     style={{
                       flex: Math.max(1, seg.endSec - seg.startSec),
-                      borderRadius: 7,
-                      cursor: 'pointer',
-                      background: seg.excluded
-                        ? 'color-mix(in srgb, var(--sm-status-danger) 12%, transparent)'
-                        : 'var(--sm-accent-soft)',
-                      border: seg.excluded
-                        ? '1px dashed var(--sm-status-danger)'
-                        : selectedSegId === seg.id
-                          ? '1.8px solid var(--sm-accent)'
-                          : '1px solid var(--sm-border-card)',
-                      color: seg.excluded ? 'var(--sm-status-danger)' : 'var(--sm-accent-ink)',
-                      textDecoration: seg.excluded ? 'line-through' : 'none',
-                      fontSize: 10.8,
-                      fontWeight: 650,
+                      height: 40,
+                      borderRadius: 5,
+                      background: seg.excluded ? 'color-mix(in srgb,var(--sm-status-danger) 12%,transparent)' : 'var(--sm-accent-soft)',
+                      border: seg.excluded ? '1px dashed var(--sm-status-danger)' : selectedSegId === seg.id ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
                       display: 'flex',
+                      flexDirection: 'column',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      position: 'relative',
+                      cursor: 'pointer',
                     }}
                   >
-                    {seg.excluded ? `✕ ${t(lang, '已剔除', 'Cut')}` : `#${i + 1} ${seg.startSec}–${seg.endSec}s`}
+                    {!seg.excluded && selectedSegId === seg.id && (
+                      <>
+                        <span style={{ position: 'absolute', left: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
+                        <span style={{ position: 'absolute', right: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
+                      </>
+                    )}
+                    <span style={{ fontSize: 11.5, fontWeight: 600, color: seg.excluded ? 'var(--sm-status-danger)' : 'var(--sm-text-primary)' }}>{circledNums[i] || `#${i + 1}`}</span>
+                    <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--sm-text-secondary)' }}>
+                      {(seg.endSec - seg.startSec).toFixed(1)}s
+                    </span>
                   </button>
                 ))}
+                {/* Playhead Indicator */}
+                <span style={{ position: 'absolute', left: '18%', top: -2, display: 'flex', flexDirection: 'column', alignItems: 'center', pointerEvents: 'none' }}>
+                  <i style={{ width: 8, height: 6, borderRadius: 2, background: 'var(--sm-accent-ink)', display: 'block' }} />
+                  <i style={{ width: 2, height: 44, background: 'var(--sm-accent-ink)', display: 'block' }} />
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.2, color: 'var(--sm-text-secondary)' }}>
+                <span>{t(lang, '点击轨道定位播放头 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复', 'Click to scrub · S split · Double-click or ⌫ exclude/restore')}</span>
+                <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>{t(lang, '原始 00:12.3', 'Orig 00:12.3')}</span>
               </div>
             </div>
           </section>
 
-          {/* Right 50%: Quick Toolbar + Encoding Card + Beautify + Pinned Export */}
-          <section style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto' }}>
-            <div className="sm-toolbar">
-              <button type="button" className="sm-btn-24" onClick={splitSelectedSegment} title={t(lang, '分割', 'Split')}>
-                <SmIcon name="scissors" size={12} />
+          <div className="sm-split-divider" />
+
+          {/* Right 50%: 40px Quick Toolbar + Encoding + Beautify + Pinned Export Card */}
+          <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', background: 'var(--sm-pane-bg)' }}>
+            {/* Exact 40px Quick Toolbar */}
+            <div className="sm-toolbar-40" style={{ position: 'relative' }}>
+              <button type="button" className="sm-btn-24" title="Undo" onClick={() => setSegments([{ id: 'seg-1', startSec: 0, endSec: 12.3, excluded: false }])}>
+                <SfIcon name="arrow.uturn.backward" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" onClick={() => emitToast(t(lang, '已截取当前视频帧', 'Captured current frame'))} title={t(lang, '截帧', 'Frame')}>
-                <SmIcon name="photo" size={12} />
+              <button type="button" className="sm-btn-24" title="Capture Frame" onClick={() => emitToast(t(lang, '已截取当前视频帧', 'Captured current frame'))}>
+                <SfIcon name="camera" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} onClick={toggleExcludeSelected}>
-                <SmIcon name="trash" size={12} />
+              <button type="button" className="sm-btn-24" title="Pin Frame" onClick={() => emitToast(t(lang, '已将当前帧置顶贴图', 'Pinned current frame'))}>
+                <SfIcon name="pin" pt={12.2} />
               </button>
+              <span className="sm-vdiv" style={{ margin: '0 2px' }} />
+              <button type="button" className="sm-btn-24" title="OCR Frame" onClick={() => emitToast(t(lang, '已对当前帧执行 OCR', 'Running OCR on frame'))}>
+                <SfIcon name="text.viewfinder" pt={12.2} />
+              </button>
+              <button type="button" className="sm-btn-24" title="Split" onClick={splitSelectedSegment}>
+                <SfIcon name="scissors" pt={12.2} />
+              </button>
+              <button type="button" className="sm-btn-24" title="Reveal Folder" onClick={() => emitToast(t(lang, '保存目录：%USERPROFILE%\\Videos\\ScreenMind', 'Folder: Videos\\ScreenMind'))}>
+                <SfIcon name="folder" pt={12.2} />
+              </button>
+              <span style={{ position: 'relative', display: 'inline-flex' }}>
+                <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} title="Discard" onClick={() => setDeletePopoverOpen((o) => !o)}>
+                  <SfIcon name="trash" pt={12.2} />
+                </button>
+                <CompactPopover open={deletePopoverOpen} onClose={() => setDeletePopoverOpen(false)} width={268} align="left" style={{ padding: 12 }}>
+                  <strong style={{ fontSize: 12 }}>{t(lang, '放弃当前录制？', 'Discard Recording?')}</strong>
+                  <p style={{ margin: '5px 0 10px', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                    {t(lang, '将删除临时录制缓存并关闭回放工作台，已导出的文件不受影响。', 'Deletes temp recording buffer and closes Studio. Exported files remain safe.')}
+                  </p>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button type="button" className="sm-secondary-btn" onClick={() => setDeletePopoverOpen(false)}>{t(lang, '取消', 'Cancel')}</button>
+                    <button type="button" className="sm-secondary-btn is-danger" onClick={() => { setDeletePopoverOpen(false); setStage('setup'); }}>{t(lang, '确认放弃', 'Discard')}</button>
+                  </div>
+                </CompactPopover>
+              </span>
               <div style={{ flex: 1 }} />
-              <span style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>{exportStatus}</span>
+              <button type="button" title="Ask AI on Frame" onClick={() => emitToast(t(lang, '已送入 AI 问答', 'Sent frame to AI'))} style={{ width: 28, height: 28, borderRadius: 7, border: 0, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+                <SfIcon name="sparkles" pt={12.5} />
+              </button>
             </div>
 
-            {/* Encoding Card */}
-            <div style={{ padding: '10px 12px', borderRadius: 11, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 11.8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <strong>{isGIF ? t(lang, 'GIF 参数', 'GIF Settings') : t(lang, '视频参数', 'Video Settings')}</strong>
-                <span style={{ fontSize: 10.5, color: 'var(--sm-text-tertiary)' }}>
-                  {isGIF ? 'Static-Frame Dedup GIF' : 'Media Foundation HW'}
+            {/* Encoding Card (r=10, clean segmented tracks) */}
+            <div className="sm-card-10" style={{ padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 12.8, fontWeight: 600 }}>{isGIF ? t(lang, 'GIF 参数', 'GIF Settings') : t(lang, '视频参数', 'Video Settings')}</strong>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                  {isGIF ? t(lang, '静止帧去重编码', 'Static-Frame Dedup') : t(lang, 'Media Foundation 硬编', 'Media Foundation HW')}
                 </span>
-              </div>
-
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {(['mp4_h264', 'mp4_hevc', 'mov', 'gif'] as const).map((f) => (
-                  <SecondaryButton
-                    key={f}
-                    active={format === f}
-                    onClick={() => {
-                      setFormat(f);
-                      setStage(f === 'gif' ? 'studio_gif' : 'studio_video');
-                    }}
-                  >
-                    {f.toUpperCase().replace('_', ' ')}
-                  </SecondaryButton>
-                ))}
               </div>
 
               {isGIF ? (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{t(lang, '输出帧率', 'GIF FPS')}</span>
-                    <div style={{ display: 'flex', gap: 4 }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '输出帧率', 'Frame Rate')}</span>
+                    <div className="sm-seg-clean">
                       {([10, 15, 24, 30] as const).map((g) => (
-                        <button
-                          key={g}
-                          type="button"
-                          className={`sm-badge ${gifFps === g ? 'sm-badge-soft' : 'sm-badge-muted'}`}
-                          style={{ cursor: 'pointer', border: 0 }}
-                          onClick={() => setGifFps(g)}
-                        >
-                          {g}
+                        <button key={g} type="button" className={`sm-seg-clean-btn ${gifFps === g ? 'is-active' : ''}`} onClick={() => setGifFps(g)}>{g} fps</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '画面尺寸缩放', 'Scale')}</span>
+                    <div className="sm-seg-clean">
+                      {([100, 75, 50] as const).map((sc) => (
+                        <button key={sc} type="button" className={`sm-seg-clean-btn ${gifScale === sc ? 'is-active' : ''}`} onClick={() => setGifScale(sc)}>{sc}%</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '色彩压缩', 'Palette')}</span>
+                    <div className="sm-seg-clean">
+                      {([256, 128, 64] as const).map((p) => (
+                        <button key={p} type="button" className={`sm-seg-clean-btn ${gifPalette === p ? 'is-active' : ''}`} onClick={() => setGifPalette(p)}>{t(lang, `${p}色`, String(p))}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '循环方式', 'Loop')}</span>
+                    <div className="sm-seg-clean">
+                      <button type="button" className={`sm-seg-clean-btn ${gifLoopForever ? 'is-active' : ''}`} onClick={() => setGifLoopForever(true)}>{t(lang, '无限循环', 'Loop Forever')}</button>
+                      <button type="button" className={`sm-seg-clean-btn ${!gifLoopForever ? 'is-active' : ''}`} onClick={() => setGifLoopForever(false)}>{t(lang, '仅播放一次', 'Play Once')}</button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '去重静止帧以缩小体积', 'Deduplicate Static Frames')}</span>
+                    <ThemedSwitch checked={dedupGif} onChange={setDedupGif} />
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '容器与编码', 'Format')}</span>
+                    <div className="sm-seg-clean">
+                      {(['mp4_h264', 'mp4_hevc', 'mov'] as const).map((f) => (
+                        <button key={f} type="button" className={`sm-seg-clean-btn ${format === f ? 'is-active' : ''}`} onClick={() => setFormat(f)}>
+                          {f === 'mp4_h264' ? 'MP4 (H.264)' : f === 'mp4_hevc' ? 'MP4 (HEVC)' : 'MOV'}
                         </button>
                       ))}
                     </div>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{t(lang, '去重静止帧以缩小体积', 'Deduplicate Static Frames')}</span>
-                    <ThemedSwitch checked={dedupGif} onChange={setDedupGif} />
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '画质档位', 'Quality')}</span>
+                    <div className="sm-seg-clean">
+                      {(['original', 'standard', 'compact'] as const).map((q) => (
+                        <button key={q} type="button" className={`sm-seg-clean-btn ${quality === q ? 'is-active' : ''}`} onClick={() => setQuality(q)}>
+                          {q === 'original' ? t(lang, '原画', 'Original') : q === 'standard' ? t(lang, '标准', 'Standard') : t(lang, '轻量', 'Compact')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '输出帧率', 'Frame Rate')}</span>
+                    <div className="sm-seg-clean">
+                      <button type="button" className={`sm-seg-clean-btn ${fps === 60 ? 'is-active' : ''}`} onClick={() => setFps(60)}>60 fps</button>
+                      <button type="button" className={`sm-seg-clean-btn ${fps === 30 ? 'is-active' : ''}`} onClick={() => setFps(30)}>30 fps</button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '保留录制音轨（系统音 / 麦克风）', 'Include Audio Track (System / Mic)')}</span>
+                    <ThemedSwitch checked={includeAudio} onChange={setIncludeAudio} />
                   </div>
                 </>
-              ) : (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span>{t(lang, '保留录制音轨（系统音 / 麦克风）', 'Include Audio Track')}</span>
-                  <ThemedSwitch checked={includeAudio} onChange={setIncludeAudio} />
-                </div>
               )}
             </div>
 
-            {/* Beautification Card (4 Backdrops + 0-48px Padding) */}
-            <div style={{ padding: '10px 12px', borderRadius: 11, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 11.8 }}>
+            {/* Beautification Card (28×22 gradient swatches + neutral diagonal slash on none) */}
+            <div className="sm-card-10" style={{ padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>{t(lang, '背景底框 (4 档)', 'Backdrop (4 presets)')}</span>
+                <strong style={{ fontSize: 12.8, fontWeight: 600 }}>{t(lang, '画面美化与特效叠加', 'Beautification & Effects')}</strong>
+                <span style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>{t(lang, '实时预览', 'Live Preview')}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '背景底框', 'Backdrop')}</span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {(['none', 'soft_gray', 'obsidian', 'warm_apricot'] as const).map((b) => (
                     <button
@@ -536,82 +688,100 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
                       aria-label={b}
                       onClick={() => setBackdrop(b)}
                       style={{
-                        width: 28,
-                        height: 20,
-                        borderRadius: 5,
-                        background: b === 'none' ? 'transparent' : BACKDROP_STYLES[b],
-                        border: b === 'none' ? '1px dashed var(--sm-border-strong)' : '1px solid var(--sm-border-card)',
-                        outline: backdrop === b ? '2px solid var(--sm-accent)' : 'none',
+                        padding: 2,
+                        borderRadius: 7.5,
+                        border: backdrop === b ? '1.6px solid var(--sm-accent)' : '1.6px solid transparent',
+                        background: 'transparent',
+                        display: 'inline-flex',
                         cursor: 'pointer',
                       }}
-                    />
+                    >
+                      <span
+                        style={{
+                          width: 28,
+                          height: 22,
+                          borderRadius: 5.5,
+                          background: b === 'none' ? '#fff' : BACKDROP_STYLES[b],
+                          border: '0.8px solid var(--sm-border-card)',
+                          position: 'relative',
+                          overflow: 'hidden',
+                          display: 'block',
+                        }}
+                      >
+                        {b === 'none' && (
+                          <i style={{ position: 'absolute', inset: 0, background: 'linear-gradient(-35deg,transparent 48%,rgba(0,0,0,0.16) 49%,rgba(0,0,0,0.16) 51%,transparent 52%)' }} />
+                        )}
+                      </span>
+                    </button>
                   ))}
                 </div>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-                <span>{t(lang, '画框留白边距 (0–48px)', 'Frame Padding')}</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={48}
-                  value={paddingPx}
-                  onChange={(e) => setPaddingPx(Number(e.target.value))}
-                  style={{ flex: 1, maxWidth: 140 }}
-                />
-                <span style={{ fontFamily: 'var(--font-mono)', minWidth: 38, textAlign: 'right' }}>{paddingPx} px</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '画框留白边距', 'Frame Padding')}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input type="range" min={0} max={48} value={paddingPx} onChange={(e) => setPaddingPx(Number(e.target.value))} style={{ width: 112 }} />
+                  <span className="tabular" style={{ width: 34, textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--sm-text-secondary)' }}>
+                    {paddingPx}px
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '鼠标点击波纹 / 快捷键气泡', 'Click Ripple / Keystroke HUD')}</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <span style={{ height: 24, padding: '0 10px', borderRadius: 6, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', border: '1px solid color-mix(in srgb,var(--sm-accent) 32%,transparent)', fontSize: 11.2, fontWeight: 500, display: 'inline-flex', alignItems: 'center' }}>
+                    {t(lang, '波纹 已录', 'Ripple Captured')}
+                  </span>
+                  <span style={{ height: 24, padding: '0 10px', borderRadius: 6, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', border: '1px solid color-mix(in srgb,var(--sm-accent) 32%,transparent)', fontSize: 11.2, fontWeight: 500, display: 'inline-flex', alignItems: 'center' }}>
+                    {t(lang, '按键 已录', 'Keys Captured')}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* Pinned Export Card (36px CTA) */}
-            <div style={{ marginTop: 'auto', padding: '10px 12px', borderRadius: 11, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
-                <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '实时预估输出体积', 'Estimated Size')}</span>
-                <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--sm-accent-ink)' }}>
-                  {estMb} MB ({isGIF ? 'GIF' : format.toUpperCase().replace('_', ' ')})
-                </strong>
+            {/* Pinned Export Card (16.5pt bold size + copy_squares + arrow.down.to.line 36px CTA) */}
+            <div className="sm-card-10" style={{ marginTop: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+              <div style={{ padding: '10px 12px', borderRadius: 8, background: 'var(--sm-control-fill)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.8, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>{t(lang, '实时预估输出体积', 'Estimated Output Size')}</span>
+                  <strong className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 16.5, fontWeight: 700, color: 'var(--sm-status-warning)' }}>
+                    {estMb} MB
+                  </strong>
+                </div>
+                <div className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                  {isGIF
+                    ? `GIF · ${Math.round(1920 * (gifScale / 100))}×${Math.round(1080 * (gifScale / 100))} · ${gifFps}fps · ${gifPalette}${t(lang, '色', ' colors')} · ${keptDuration.toFixed(1)}s`
+                    : `${format === 'mov' ? 'MOV' : 'MP4'} · 1920×1080 · ${fps}fps · ${includeAudio ? t(lang, '含音轨', 'With Audio') : t(lang, '静音', 'Muted')} · ${keptDuration.toFixed(1)}s`}
+                </div>
+                {exportStatus && (
+                  <div className="tabular" style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 500, color: 'var(--sm-status-success)' }}>
+                    <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: 'var(--sm-status-success)', flexShrink: 0 }} />
+                    <span>{exportStatus}</span>
+                  </div>
+                )}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 <button
                   type="button"
-                  onClick={() => emitToast(t(lang, '已复制录屏成品路径至剪贴板', 'Copied clip path to clipboard'))}
-                  style={{
-                    height: 36,
-                    borderRadius: 7,
-                    border: '1px solid var(--sm-border-strong)',
-                    background: 'var(--sm-control-fill)',
-                    color: 'var(--sm-text-primary)',
-                    fontSize: 12,
-                    fontWeight: 500,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 5,
-                    cursor: 'pointer',
-                  }}
+                  className="sm-secondary-btn"
+                  style={{ height: 36, fontSize: 12 }}
+                  onClick={() => emitToast(t(lang, '已复制录屏成品至剪贴板', 'Copied recording to clipboard'))}
                 >
-                  <SmIcon name="copy" size={13} /> {t(lang, '复制', 'Copy')}
+                  <CustomIcon name="copy_squares" size={13.5} /> {isGIF ? t(lang, '复制 GIF', 'Copy GIF') : t(lang, '复制 MP4 (H.264)', 'Copy MP4 (H.264)')}
                 </button>
                 <button
                   type="button"
+                  className="sm-primary-btn"
                   disabled={exporting}
+                  style={{ height: 36, fontSize: 12.2, opacity: exporting ? 0.6 : 1 }}
                   onClick={handleExport}
-                  style={{
-                    height: 36,
-                    borderRadius: 7,
-                    border: 0,
-                    background: 'var(--sm-accent)',
-                    color: 'var(--sm-accent-fg)',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 5,
-                    cursor: exporting ? 'not-allowed' : 'pointer',
-                    opacity: exporting ? 0.6 : 1,
-                  }}
                 >
-                  <SmIcon name="save" size={13} /> {isGIF ? t(lang, '导出 GIF 文件', 'Export GIF') : t(lang, '导出 MP4 文件', 'Export MP4')}
+                  <SfIcon name="arrow.down.to.line" pt={11.5} /> {isGIF ? t(lang, '导出 GIF 文件', 'Export GIF') : t(lang, '导出 MP4 (H.264) 文件', 'Export MP4 (H.264)')}
+                </button>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
+                <span>{t(lang, '保存路径：%USERPROFILE%\\Videos\\ScreenMind\\', 'Path: Videos\\ScreenMind\\')}</span>
+                <button type="button" onClick={handleExport} style={{ border: 0, background: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: 10.8 }}>
+                  {t(lang, '另存到其他位置…', 'Save As…')}
                 </button>
               </div>
             </div>

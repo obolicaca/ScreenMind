@@ -1,16 +1,35 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { BrandLogo, ICON_SPECS, MenuBarGlyph } from '../shared/BrandLogo';
-import { SmIcon } from '../shared/Icons';
+import {
+  CUSTOM_SVGS,
+  CustomIcon,
+  SF_METRICS,
+  SfIcon,
+  SmIcon,
+  computeSfOpticalSize,
+} from '../shared/Icons';
 import { ContextMenu, DarkTooltip, ToastHUD, UnifiedExportPopover } from '../shared/Primitives';
 import { isImeComposingEvent } from '../shared/useImeGuard';
 import { TrayPopover } from '../windows/TrayPopover';
 
-describe('Phase 1 blueprint primitives & design system', () => {
-  it('enforces uniform 1.45px stroke width on SmIcon', () => {
-    const { container } = render(<SmIcon name="copy" size={15} />);
-    const svg = container.querySelector('svg');
-    expect(svg?.getAttribute('stroke-width')).toBe('1.45');
+describe('Stage 1 blueprint primitives, 174 SF icons & design system', () => {
+  it('bundles all 174 authentic macOS SF Symbol 3x metrics and computes optical dimensions', () => {
+    expect(Object.keys(SF_METRICS).length).toBe(174);
+    expect(Object.keys(CUSTOM_SVGS).length).toBe(11);
+    const sz = computeSfOpticalSize('aqi.medium', 13);
+    expect(sz.w).toBeCloseTo((19 * 13) / 14.5, 2);
+    expect(sz.h).toBeCloseTo((18 * 13) / 14.5, 2);
+    const { container } = render(<SfIcon name="square.on.circle" pt={13} />);
+    const el = container.querySelector('.sf-ico');
+    expect(el?.getAttribute('data-sf')).toBe('square.on.circle');
+  });
+
+  it('renders authentic 1.45px SwiftUI custom SVGs via CustomIcon and SmIcon', () => {
+    const { container } = render(<CustomIcon name="copy_squares" size={14.5} />);
+    expect(container.querySelector('svg')?.getAttribute('stroke-width')).toBe('1.45');
+    const { container: c2 } = render(<SmIcon name="save" size={14.5} />);
+    expect(c2.querySelector('.c-ico')?.getAttribute('data-custom')).toBe('save_tray');
   });
 
   it('keeps liquid_crystal strictly borderless and renders MenuBarGlyph + HIG dock mode', () => {
@@ -66,7 +85,7 @@ describe('Phase 1 blueprint primitives & design system', () => {
     expect(isImeComposingEvent({ nativeEvent: { isComposing: false } as KeyboardEvent, keyCode: 13 })).toBe(false);
   });
 
-  it('renders TrayPopover live recording banner, click-through bar, and Windows shortcuts', () => {
+  it('renders TrayPopover live recording banner, click-through bar, and exact Windows shortcuts', () => {
     const onExit = vi.fn();
     render(
       <TrayPopover
@@ -87,6 +106,7 @@ describe('Phase 1 blueprint primitives & design system', () => {
       />,
     );
     expect(screen.getByText('Ctrl+Shift+A')).toBeTruthy();
+    expect(screen.getByText('Ctrl+Alt+A')).toBeTruthy();
     expect(screen.getByText('00:42')).toBeTruthy();
     expect(screen.getByText('VS Code · parser.rs')).toBeTruthy();
     fireEvent.click(screen.getByText('退出穿透'));
