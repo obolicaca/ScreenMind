@@ -166,17 +166,97 @@ fn cursor_and_primary_work_area() -> ((i32, i32), ScreenRect) {
 }
 
 pub fn hide_tray_popover(app: &AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst);
+    }
     if let Some(win) = app.get_webview_window("tray-popover") {
         let _ = win.hide();
     }
 }
 
-pub fn show_tray_popover_near_corner(app: &AppHandle) -> Result<(), String> {
-    let (_, area) = cursor_and_primary_work_area();
-    // Initial launch anchors cleanly near the bottom-right Windows tray zone (matching macOS launch popover).
-    let anchor_x = area.x + area.width - 170;
-    let anchor_y = area.y + area.height;
-    open_or_position_tray_popover(app, anchor_x, anchor_y, false)
+/// Pre-warms the hidden `tray-popover` WebView2 at startup without displaying it,
+/// so the Control Center never sits stuck in the bottom-right corner on launch and
+/// opens instantaneously on the user's first tray icon click.
+pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window("tray-popover").is_some() {
+        return Ok(());
+    }
+    const POP_W_LOGICAL: f64 = 340.0;
+    const POP_H_LOGICAL: f64 = 356.0;
+    let win = WebviewWindowBuilder::new(
+        app,
+        "tray-popover",
+        WebviewUrl::App("index.html#surface=tray-popover".into()),
+    )
+    .title("ScreenMind")
+    .inner_size(POP_W_LOGICAL, POP_H_LOGICAL)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .visible(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    if let Some(state) = app.try_state::<AppState>() {
+        apply_theme_backdrop(&win, &state);
+    }
+    Ok(())
+}
+
+/// Spawns a lightweight outside-click & focus watchdog scoped strictly to a single
+/// `tray-popover` show generation. Exits automatically the instant the popover hides.
+#[cfg(windows)]
+fn spawn_tray_outside_click_watcher(app: AppHandle, hwnd_raw: isize, gen_id: u64) {
+    std::thread::spawn(move || {
+        // Wait for the opening click release + brief settle window.
+        let started = std::time::Instant::now();
+        while win32_window::is_mouse_button_down() && started.elapsed() < std::time::Duration::from_millis(300) {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(90));
+
+        // Capture foreground baseline after settle: never falsely hide just because
+        // Windows foreground-lock or Shell_TrayWnd delayed initial activation.
+        let initial_fg = win32_window::foreground_hwnd();
+        let mut had_foreground = initial_fg == hwnd_raw;
+
+        loop {
+            let Some(state) = app.try_state::<AppState>() else {
+                break;
+            };
+            if state.tray_popover_show_gen.load(Ordering::SeqCst) != gen_id {
+                break;
+            }
+            let Some(win) = app.get_webview_window("tray-popover") else {
+                break;
+            };
+            if !win.is_visible().unwrap_or(false) {
+                break;
+            }
+
+            let fg = win32_window::foreground_hwnd();
+            if fg == hwnd_raw {
+                had_foreground = true;
+            }
+
+            let clicked_outside = win32_window::is_mouse_button_down()
+                && !win32_window::is_cursor_inside_hwnd(hwnd_raw);
+            let lost_foreground = started.elapsed() > std::time::Duration::from_millis(260)
+                && fg != 0
+                && fg != hwnd_raw
+                && (had_foreground || (initial_fg != 0 && fg != initial_fg));
+
+            if clicked_outside || lost_foreground {
+                *state.tray_popover_last_blur.lock().unwrap() = Some(std::time::Instant::now());
+                state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst);
+                let _ = win.hide();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    });
 }
 
 /// Called on `MouseButtonState::Down` on the tray icon.
@@ -190,7 +270,7 @@ pub fn note_tray_click_down(app: &AppHandle) {
     let recently_blurred = app
         .try_state::<AppState>()
         .and_then(|s| *s.tray_popover_last_blur.lock().unwrap())
-        .map(|t| t.elapsed() < std::time::Duration::from_millis(250))
+        .map(|t| t.elapsed() < std::time::Duration::from_millis(320))
         .unwrap_or(false);
     if is_vis || recently_blurred {
         if let Some(state) = app.try_state::<AppState>() {
@@ -340,6 +420,15 @@ fn open_or_position_tray_popover(
         if let Some(state) = app.try_state::<AppState>() {
             *state.tray_popover_last_show.lock().unwrap() = Some(std::time::Instant::now());
             *state.tray_popover_last_blur.lock().unwrap() = None;
+            let gen_id = state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = win.show();
+            #[cfg(windows)]
+            if let Ok(hwnd) = win.hwnd() {
+                win32_window::force_foreground_window(hwnd.0 as isize);
+                spawn_tray_outside_click_watcher(app.clone(), hwnd.0 as isize, gen_id);
+            }
+            let _ = win.set_focus();
+            return Ok(());
         }
         let _ = win.show();
         let _ = win.set_focus();
@@ -369,6 +458,15 @@ fn open_or_position_tray_popover(
     if let Some(state) = app.try_state::<AppState>() {
         *state.tray_popover_last_show.lock().unwrap() = Some(std::time::Instant::now());
         *state.tray_popover_last_blur.lock().unwrap() = None;
+        let gen_id = state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let _ = win.show();
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win32_window::force_foreground_window(hwnd.0 as isize);
+            spawn_tray_outside_click_watcher(app.clone(), hwnd.0 as isize, gen_id);
+        }
+        let _ = win.set_focus();
+        return Ok(());
     }
     let _ = win.show();
     let _ = win.set_focus();

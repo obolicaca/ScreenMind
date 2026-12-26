@@ -262,16 +262,70 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(onCloseLb).toHaveBeenCalledTimes(1);
     uLb();
 
-    // OCRAISplitWindow QuickPromptsManager + Live Markdown + CompactUsageHUD + Inline Embedded Settings
+    // OCRAISplitWindow QuickPromptsManager + Live Markdown + CompactUsageHUD + All Blueprint-1 Popovers + Zero native <select>
     const { unmount: uSplitAi } = render(<OCRAISplitWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+    expect(document.querySelectorAll('select').length).toBe(0);
     fireEvent.click(screen.getByTitle('排版视图'));
     expect(screen.getByTestId('ocr-markdown-rendered')).toBeTruthy();
+
+    // Model Selector Popover (Provider ThemedSelect + grouped provider headers)
+    fireEvent.click(screen.getByText('claude-sonnet-4'));
+    expect(screen.getByText('ANTHROPIC')).toBeTruthy();
+    expect(screen.getByText('OPENAI')).toBeTruthy();
+    const providerCombo = screen.getByRole('combobox', { name: '筛选服务商' });
+    fireEvent.click(providerCombo);
+    fireEvent.click(screen.getByRole('option', { name: 'Anthropic Claude' }));
+    expect(screen.getByText('ANTHROPIC')).toBeTruthy();
+    expect(document.querySelectorAll('select').length).toBe(0);
+
+    // Web Search Popover
+    fireEvent.click(screen.getByTitle('联网搜索'));
+    expect(screen.getByText('启用 AI 联网融合检索')).toBeTruthy();
+
+    // MCP Mount Popover (checkboxes, protocol pill vs auth CTA)
+    fireEvent.click(screen.getByTitle('MCP Tools'));
+    expect(screen.getByText('挂载 MCP 工具服务器')).toBeTruthy();
+    expect(screen.getByText('身份验证')).toBeTruthy();
+
+    // Session Persona 5 cases + reset + subtitles
+    fireEvent.click(screen.getByTitle('会话角色'));
+    expect(screen.getByText('恢复默认')).toBeTruthy();
+    expect(screen.getByText('默认助手')).toBeTruthy();
+    expect(screen.getByText('精炼总结')).toBeTruthy();
+    expect(screen.getByText('翻译润色')).toBeTruthy();
+
+    // QuickPromptsManager Popover
     fireEvent.click(screen.getByTitle('管理快捷指令'));
     expect(screen.getByText('新增快捷指令')).toBeTruthy();
+    expect(screen.getByText('添加指令')).toBeTruthy();
+
+    // History Popover with search input
+    fireEvent.click(screen.getByTitle('历史对话'));
+    expect(screen.getByPlaceholderText('搜索历史标题或模型…')).toBeTruthy();
+
+    // Selection Search Popover (exact blueprint header)
     fireEvent.click(screen.getByTitle('划词检索'));
-    expect(screen.getByText('7 引擎划词检索')).toBeTruthy();
+    expect(screen.getByText(/搜索：「/)).toBeTruthy();
     uSplitAi();
+
+    // SettingsWindow zero native <select> + Search row overflow popover
+    const { unmount: uSet } = render(<App />);
+    fireEvent.click(screen.getByText('大模型'));
+    expect(document.querySelectorAll('select').length).toBe(0);
+    fireEvent.click(screen.getByText('搜索与联网'));
+    expect(document.querySelectorAll('select').length).toBe(0);
+    const moreBtns = screen.getAllByLabelText(/更多操作/);
+    fireEvent.click(moreBtns[0]);
+    expect(screen.getByText('设为首选')).toBeTruthy();
+    expect(screen.getByText('测试搜索')).toBeTruthy();
+    uSet();
+
+    // SelectionOverlayWindow zero native <select> in Text tool
+    const { unmount: uCap } = render(<SelectionOverlayWindow lang="zh-Hans" />);
+    fireEvent.click(screen.getByLabelText('文字'));
+    expect(document.querySelectorAll('select').length).toBe(0);
+    uCap();
 
     // SuperClipboard 已置顶 pill + WindowBrandBadge
     const { unmount: uClip } = render(<SuperClipboardWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);

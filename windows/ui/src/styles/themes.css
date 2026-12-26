@@ -980,16 +980,30 @@ textarea::placeholder {
 }
 
 .sm-picker {
-  height: 24px;
+  height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: 6.5px;
   background: var(--sm-btn-sec-bg);
   border: 1px solid var(--sm-border-card);
   color: var(--sm-text-primary);
-  font-size: 11.4px;
+  font-size: 11.6px;
   font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  white-space: nowrap;
   outline: none;
   cursor: pointer;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+.sm-picker:hover {
+  background: var(--sm-card-hover);
+  border-color: var(--sm-border-strong);
+}
+.sm-picker[aria-expanded="true"] {
+  border-color: var(--sm-accent);
+  box-shadow: 0 0 0 2px var(--sm-accent-soft);
 }
 
 .sm-seg-clean {
@@ -1051,17 +1065,26 @@ textarea::placeholder {
   transform: translateX(16px);
 }
 
-/* 10px Compact Popover */
+/* 10px Compact Popover (Blueprint-1 exact: frosted glass, 10px radius, zero clipping via Portal) */
 .sm-popover {
   border-radius: 10px;
   background: var(--sm-popover-surface);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
   border: 1px solid var(--sm-popover-border);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.26), var(--sm-rim);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28), var(--sm-rim);
   color: var(--sm-text-primary);
   padding: 8px;
   text-shadow: none;
+  font-family: var(--font-sans);
+}
+.sm-popover.is-dark-override {
+  background: #1B1B1D;
+  border-color: rgba(255, 255, 255, 0.14);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  color: #FFFFFF;
 }
 .sm-pop-row {
   width: 100%;
@@ -1077,10 +1100,21 @@ textarea::placeholder {
   color: var(--sm-text-primary);
   text-align: left;
   cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
 }
-.sm-pop-row:hover { background: color-mix(in srgb, var(--sm-accent) 18%, transparent); }
+.sm-pop-row:hover { background: color-mix(in srgb, var(--sm-accent) 16%, transparent); }
 .sm-pop-row.is-active { background: var(--sm-accent-soft); color: var(--sm-accent-ink); }
 .sm-pop-row.is-danger { color: var(--sm-status-danger); }
+.sm-pop-row.is-danger:hover { background: color-mix(in srgb, var(--sm-status-danger) 16%, transparent); }
+
+.sm-select-group-label {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--sm-text-tertiary);
+  padding: 4px 7px 2px;
+}
 
 /* FloatingDarkTooltip (hasShadow = false in Swift) */
 .sm-tooltip {

@@ -14,9 +14,11 @@ import {
 import { SfIcon } from '../shared/Icons';
 import { HOTKEY_SPECS, SETTINGS_TABS, UNIFIED_WEB_ENGINES, t, type UnifiedWebEngine } from '../shared/i18n';
 import {
+  CompactPopover,
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
+  ThemedSelect,
   WindowCaptionControls,
 } from '../shared/Primitives';
 import { safeInvoke, safeListen, type WindowsCapabilities } from '../shared/tauriBridge';
@@ -312,6 +314,7 @@ export const SettingsWindow: React.FC<{
   const [engineApiKeys, setEngineApiKeys] = useState<Record<string, string>>({});
   const [engineDomScripts, setEngineDomScripts] = useState<Record<string, string>>({});
   const [searchAddOpen, setSearchAddOpen] = useState(false);
+  const [engineMenuId, setEngineMenuId] = useState<string | null>(null);
   const [newEngineName, setNewEngineName] = useState('');
   const [newEngineUrl, setNewEngineUrl] = useState('');
   const [newEngineHint, setNewEngineHint] = useState('');
@@ -582,19 +585,21 @@ export const SettingsWindow: React.FC<{
                 title={t(lang, '默认服务商', 'Default Provider')}
                 subtitle={t(lang, '各服务商独立保存地址、模型与密钥', 'Each provider saves its own URL, model, and key')}
                 right={
-                  <select
+                  <ThemedSelect
+                    ariaLabel={t(lang, '默认服务商', 'Default Provider')}
                     value={state.aiProvider}
-                    onChange={(e) => onChange({ aiProvider: e.target.value })}
-                    className="sm-picker"
-                    style={{ width: 196, height: 26 }}
-                  >
-                    <option value="openAICompatible">{t(lang, 'OpenAI 兼容（自定义端点）', 'OpenAI Compatible')}</option>
-                    <option value="openAI">OpenAI</option>
-                    <option value="claude">Anthropic Claude</option>
-                    <option value="gemini">Google Gemini</option>
-                    <option value="ollama">Ollama (Local)</option>
-                    <option value="lmStudio">LM Studio (Local)</option>
-                  </select>
+                    onChange={(v) => onChange({ aiProvider: v })}
+                    width={196}
+                    align="right"
+                    options={[
+                      { value: 'openAICompatible', label: t(lang, 'OpenAI 兼容（自定义端点）', 'OpenAI Compatible') },
+                      { value: 'openAI', label: 'OpenAI' },
+                      { value: 'claude', label: 'Anthropic Claude' },
+                      { value: 'gemini', label: 'Google Gemini' },
+                      { value: 'ollama', label: 'Ollama (Local)' },
+                      { value: 'lmStudio', label: 'LM Studio (Local)' },
+                    ]}
+                  />
                 }
               />
               <SettingsDivider />
@@ -1330,15 +1335,17 @@ export const SettingsWindow: React.FC<{
                 subtitle={t(lang, '默认 Windows.Media.Ocr，可选按需下载 RapidOCR / ONNX 增强', 'Windows.Media.Ocr default; optional RapidOCR / ONNX')}
                 right={
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <select
+                    <ThemedSelect
+                      ariaLabel={t(lang, '离线 OCR 引擎', 'Offline OCR Engine')}
                       value={state.ocrEngine}
-                      onChange={(e) => onChange({ ocrEngine: e.target.value as SettingsState['ocrEngine'] })}
-                      className="sm-picker"
-                      style={{ height: 26 }}
-                    >
-                      <option value="windows_media_ocr">Windows.Media.Ocr</option>
-                      <option value="onnx_offline">RapidOCR / ONNX</option>
-                    </select>
+                      onChange={(v) => onChange({ ocrEngine: v as SettingsState['ocrEngine'] })}
+                      width={168}
+                      align="right"
+                      options={[
+                        { value: 'windows_media_ocr', label: 'Windows.Media.Ocr' },
+                        { value: 'onnx_offline', label: 'RapidOCR / ONNX' },
+                      ]}
+                    />
                     <SecondaryButton onClick={() => onChange({ onnxInstalled: !state.onnxInstalled })}>
                       {state.onnxInstalled ? t(lang, '删除模型', 'Delete') : t(lang, '下载增强', 'Install')}
                     </SecondaryButton>
@@ -1349,33 +1356,37 @@ export const SettingsWindow: React.FC<{
               <SettingsRow
                 title={t(lang, '默认翻译目标语言', 'Default Target Language')}
                 right={
-                  <select
+                  <ThemedSelect
+                    ariaLabel={t(lang, '默认翻译目标语言', 'Default Target Language')}
                     value={state.translateTarget}
-                    onChange={(e) => onChange({ translateTarget: e.target.value })}
-                    className="sm-picker"
-                    style={{ width: 148, height: 26 }}
-                  >
-                    <option value="简体中文">简体中文</option>
-                    <option value="English">English</option>
-                    <option value="日本語">日本語</option>
-                    <option value="한국어">한국어</option>
-                  </select>
+                    onChange={(v) => onChange({ translateTarget: v })}
+                    width={148}
+                    align="right"
+                    options={[
+                      { value: '简体中文', label: '简体中文' },
+                      { value: 'English', label: 'English' },
+                      { value: '日本語', label: '日本語' },
+                      { value: '한국어', label: '한국어' },
+                    ]}
+                  />
                 }
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '默认翻译风格', 'Default Translation Style')}
                 right={
-                  <select
+                  <ThemedSelect
+                    ariaLabel={t(lang, '默认翻译风格', 'Default Translation Style')}
                     value={state.translateStyle}
-                    onChange={(e) => onChange({ translateStyle: e.target.value })}
-                    className="sm-picker"
-                    style={{ width: 184, height: 26 }}
-                  >
-                    <option value="技术文档 · 精准直白">{t(lang, '技术文档 · 精准直白', 'Technical · Direct')}</option>
-                    <option value="自然流畅 · 地道表达">{t(lang, '自然流畅 · 地道表达', 'Natural · Idiomatic')}</option>
-                    <option value="学术论文 · 严谨正式">{t(lang, '学术论文 · 严谨正式', 'Academic · Formal')}</option>
-                  </select>
+                    onChange={(v) => onChange({ translateStyle: v })}
+                    width={184}
+                    align="right"
+                    options={[
+                      { value: '技术文档 · 精准直白', label: t(lang, '技术文档 · 精准直白', 'Technical · Direct') },
+                      { value: '自然流畅 · 地道表达', label: t(lang, '自然流畅 · 地道表达', 'Natural · Idiomatic') },
+                      { value: '学术论文 · 严谨正式', label: t(lang, '学术论文 · 严谨正式', 'Academic · Formal') },
+                    ]}
+                  />
                 }
               />
             </SettingsCard>
@@ -1688,19 +1699,102 @@ export const SettingsWindow: React.FC<{
                           checked={eng.enabled}
                           onChange={(v) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, enabled: v } : x)))}
                         />
-                        <button
-                          type="button"
-                          className="sm-btn-24"
-                          style={{ color: 'var(--sm-text-secondary)' }}
-                          title={t(lang, '移到最前', 'Promote to #1')}
-                          onClick={() => {
-                            if (idx === 0) return;
-                            setWebEngines((prev) => [prev[idx], ...prev.filter((_, i) => i !== idx)]);
-                            emitToast(t(lang, `已将 ${eng.nameZh} 设为首选`, `Promoted ${eng.nameEn} to #1`));
-                          }}
-                        >
-                          <SfIcon name="ellipsis" pt={12} />
-                        </button>
+                        <span style={{ position: 'relative', display: 'inline-flex' }}>
+                          <button
+                            type="button"
+                            className={`sm-btn-24 ${engineMenuId === eng.id ? 'is-active' : ''}`}
+                            style={{ color: 'var(--sm-text-secondary)' }}
+                            title={t(lang, '更多操作', 'More actions')}
+                            aria-label={t(lang, '更多操作', 'More actions')}
+                            onClick={() => setEngineMenuId(engineMenuId === eng.id ? null : eng.id)}
+                          >
+                            <SfIcon name="ellipsis" pt={12} />
+                          </button>
+                          <CompactPopover
+                            open={engineMenuId === eng.id}
+                            onClose={() => setEngineMenuId(null)}
+                            width={172}
+                            align="right"
+                            style={{ padding: 5 }}
+                          >
+                            <button
+                              type="button"
+                              className="sm-pop-row"
+                              onClick={() => {
+                                setWebEngines((prev) => [prev[idx], ...prev.filter((_, i) => i !== idx)]);
+                                setEngineMenuId(null);
+                                emitToast(t(lang, `已将 ${eng.nameZh} 设为首选`, `Promoted ${eng.nameEn} to #1`));
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <SfIcon name="arrow.up.to.line" pt={11} /> {t(lang, '设为首选', 'Set Preferred')}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="sm-pop-row"
+                              disabled={idx === 0}
+                              style={{ opacity: idx === 0 ? 0.4 : 1 }}
+                              onClick={() => {
+                                if (idx === 0) return;
+                                setWebEngines((prev) => {
+                                  const copy = [...prev];
+                                  [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                  return copy;
+                                });
+                                setEngineMenuId(null);
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <SfIcon name="arrow.up" pt={11} /> {t(lang, '上移一位', 'Move Up')}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="sm-pop-row"
+                              disabled={idx === webEngines.length - 1}
+                              style={{ opacity: idx === webEngines.length - 1 ? 0.4 : 1 }}
+                              onClick={() => {
+                                if (idx === webEngines.length - 1) return;
+                                setWebEngines((prev) => {
+                                  const copy = [...prev];
+                                  [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+                                  return copy;
+                                });
+                                setEngineMenuId(null);
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <SfIcon name="arrow.down" pt={11} /> {t(lang, '下移一位', 'Move Down')}
+                              </span>
+                            </button>
+                            <div className="sm-menu-sep" />
+                            <button
+                              type="button"
+                              className="sm-pop-row"
+                              onClick={() => {
+                                setExpandedEngineId(isExp ? null : eng.id);
+                                setEngineMenuId(null);
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <SfIcon name="slider.horizontal.3" pt={11} /> {t(lang, '展开配置', 'Configure')}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              className="sm-pop-row"
+                              onClick={() => {
+                                setEngineMenuId(null);
+                                emitToast(t(lang, `正在测试 ${eng.nameZh} 搜索…`, `Testing ${eng.nameEn} search…`));
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                <SfIcon name="magnifyingglass" pt={11} /> {t(lang, '测试搜索', 'Test Search')}
+                              </span>
+                            </button>
+                          </CompactPopover>
+                        </span>
                       </div>
                     </div>
                     {isExp && renderExpandedConfig(eng)}
@@ -1888,20 +1982,23 @@ export const SettingsWindow: React.FC<{
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '语音识别语种', 'Recognition Language')}
+                subtitle={t(lang, '影响原生语音识别模型及 Whisper 语言提示', 'Sets native speech locale and Whisper language hint')}
                 right={
-                  <select
+                  <ThemedSelect
+                    ariaLabel={t(lang, '语音识别语种', 'Recognition Language')}
                     value={state.voiceLocale}
-                    onChange={(e) => onChange({ voiceLocale: e.target.value })}
-                    className="sm-picker"
-                    style={{ width: 174, height: 26 }}
-                  >
-                    <option value="zh-CN">{t(lang, '简体中文（普通话）', 'Chinese (Mandarin)')}</option>
-                    <option value="en-US">English (US)</option>
-                    <option value="ja-JP">日本語</option>
-                    <option value="ko-KR">한국어</option>
-                    <option value="zh-HK">粵語 (HK)</option>
-                    <option value="zh-TW">繁體中文 (TW)</option>
-                  </select>
+                    onChange={(v) => onChange({ voiceLocale: v })}
+                    width={174}
+                    align="right"
+                    options={[
+                      { value: 'zh-CN', label: t(lang, '简体中文（普通话）', 'Chinese (Mandarin)') },
+                      { value: 'en-US', label: 'English (US)' },
+                      { value: 'ja-JP', label: '日本語' },
+                      { value: 'ko-KR', label: '한국어' },
+                      { value: 'zh-HK', label: '粵語 (HK)' },
+                      { value: 'zh-TW', label: '繁體中文 (TW)' },
+                    ]}
+                  />
                 }
               />
               {!isWhisper && (
@@ -1917,17 +2014,20 @@ export const SettingsWindow: React.FC<{
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '静音自动停止', 'Auto-Stop on Silence')}
+                subtitle={t(lang, '持续静音超过设定时长自动结束录音', 'Stops recording after continuous silence')}
                 right={
-                  <select
-                    value={state.voiceSilenceSecs}
-                    onChange={(e) => onChange({ voiceSilenceSecs: Number(e.target.value) })}
-                    className="sm-picker"
-                    style={{ width: 142, height: 26 }}
-                  >
-                    <option value={1.5}>{t(lang, '1.5 秒', '1.5s')}</option>
-                    <option value={2.5}>{t(lang, '2.5 秒（推荐）', '2.5s (Recommended)')}</option>
-                    <option value={4.0}>{t(lang, '4.0 秒', '4.0s')}</option>
-                  </select>
+                  <ThemedSelect
+                    ariaLabel={t(lang, '静音自动停止', 'Auto-Stop on Silence')}
+                    value={String(state.voiceSilenceSecs)}
+                    onChange={(v) => onChange({ voiceSilenceSecs: Number(v) })}
+                    width={142}
+                    align="right"
+                    options={[
+                      { value: '1.5', label: t(lang, '1.5 秒', '1.5s') },
+                      { value: '2.5', label: t(lang, '2.5 秒（推荐）', '2.5s (Recommended)') },
+                      { value: '4', label: t(lang, '4.0 秒', '4.0s') },
+                    ]}
+                  />
                 }
               />
               <SettingsDivider />
@@ -1942,11 +2042,17 @@ export const SettingsWindow: React.FC<{
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '麦克风输入设备', 'Microphone Input Device')}
+                subtitle={t(lang, '可固定使用外接 USB 麦、蓝牙耳机或跟随系统默认输入', 'Choose a specific microphone or follow Windows default')}
                 right={
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <select className="sm-picker" style={{ maxWidth: 210, height: 26 }} defaultValue="default">
-                      <option value="default">{t(lang, '跟随系统默认麦克风', 'System Default Microphone')}</option>
-                    </select>
+                    <ThemedSelect
+                      ariaLabel={t(lang, '麦克风输入设备', 'Microphone Input Device')}
+                      value="default"
+                      onChange={() => {}}
+                      width={196}
+                      align="right"
+                      options={[{ value: 'default', label: t(lang, '跟随系统默认麦克风', 'System Default Microphone') }]}
+                    />
                     <button type="button" className="sm-btn-24" style={{ border: '1px solid var(--sm-border-subtle)' }}>
                       <SfIcon name="arrow.clockwise" pt={11.5} />
                     </button>
@@ -2115,15 +2221,17 @@ export const SettingsWindow: React.FC<{
                 title={t(lang, '默认保存方式', 'Default Save Mode')}
                 subtitle={t(lang, '决定点击保存按钮时的默认动作', 'Controls default action when clicking Save')}
                 right={
-                  <select
+                  <ThemedSelect
+                    ariaLabel={t(lang, '默认保存方式', 'Default Save Mode')}
                     value={state.exportSaveMode}
-                    onChange={(e) => onChange({ exportSaveMode: e.target.value as SettingsState['exportSaveMode'] })}
-                    className="sm-picker"
-                    style={{ maxWidth: 220, height: 26 }}
-                  >
-                    <option value="default_directory">{t(lang, '一键存至默认路径', 'Quick Save to Folder')}</option>
-                    <option value="ask_every_time">{t(lang, '每次另存为…', 'Ask Every Time')}</option>
-                  </select>
+                    onChange={(v) => onChange({ exportSaveMode: v as SettingsState['exportSaveMode'] })}
+                    width={220}
+                    align="right"
+                    options={[
+                      { value: 'default_directory', label: t(lang, '一键存至默认路径', 'Quick Save to Folder') },
+                      { value: 'ask_every_time', label: t(lang, '每次另存为…', 'Ask Every Time') },
+                    ]}
+                  />
                 }
               />
               {(
@@ -2209,17 +2317,20 @@ export const SettingsWindow: React.FC<{
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '默认导出格式', 'Default Export Format')}
+                subtitle={t(lang, '剪辑工作台默认编码封装', 'Initial codec in Recording Studio')}
                 right={
-                  <select
+                  <ThemedSelect
+                    ariaLabel={t(lang, '默认导出格式', 'Default Export Format')}
                     value={defaultExportFormat}
-                    onChange={(e) => setDefaultExportFormat(e.target.value)}
-                    className="sm-picker"
-                    style={{ maxWidth: 214, height: 26 }}
-                  >
-                    <option value="mp4_h264">{t(lang, 'MP4 · H.264（全平台兼容）', 'MP4 · H.264 (Universal)')}</option>
-                    <option value="mp4_hevc">{t(lang, 'MP4 · HEVC（高压缩）', 'MP4 · HEVC (Compact)')}</option>
-                    <option value="mov">MOV (QuickTime)</option>
-                  </select>
+                    onChange={setDefaultExportFormat}
+                    width={214}
+                    align="right"
+                    options={[
+                      { value: 'mp4_h264', label: t(lang, 'MP4 · H.264（全平台兼容）', 'MP4 · H.264 (Universal)') },
+                      { value: 'mp4_hevc', label: t(lang, 'MP4 · HEVC（高压缩）', 'MP4 · HEVC (Compact)') },
+                      { value: 'mov', label: 'MOV (QuickTime)' },
+                    ]}
+                  />
                 }
               />
             </SettingsCard>
@@ -2240,15 +2351,17 @@ export const SettingsWindow: React.FC<{
                 title={t(lang, '默认窗口形态 (Ctrl+Shift+V)', 'Default Layout (Ctrl+Shift+V)')}
                 subtitle={t(lang, '折叠列表或双栏详情预览', 'Compact list or split preview')}
                 right={
-                  <select
+                  <ThemedSelect
+                    ariaLabel={t(lang, '默认窗口形态', 'Default Layout')}
                     value={state.clipboardInitialLayout}
-                    onChange={(e) => onChange({ clipboardInitialLayout: e.target.value as SettingsState['clipboardInitialLayout'] })}
-                    className="sm-picker"
-                    style={{ maxWidth: 214, height: 26 }}
-                  >
-                    <option value="slim_list">{t(lang, '极简单栏列表（480px）', 'Compact List (480px)')}</option>
-                    <option value="split_preview">{t(lang, '1:1 等宽双栏预览（960px）', '1:1 Split Preview (960px)')}</option>
-                  </select>
+                    onChange={(v) => onChange({ clipboardInitialLayout: v as SettingsState['clipboardInitialLayout'] })}
+                    width={214}
+                    align="right"
+                    options={[
+                      { value: 'slim_list', label: t(lang, '极简单栏列表（480px）', 'Compact List (480px)') },
+                      { value: 'split_preview', label: t(lang, '1:1 等宽双栏预览（960px）', '1:1 Split Preview (960px)') },
+                    ]}
+                  />
                 }
               />
               <SettingsDivider />
@@ -2270,32 +2383,36 @@ export const SettingsWindow: React.FC<{
               <SettingsRow
                 title={t(lang, '非置顶历史保留周期', 'Unpinned Retention Period')}
                 right={
-                  <select
-                    value={state.clipboardRetentionDays}
-                    onChange={(e) => onChange({ clipboardRetentionDays: Number(e.target.value) })}
-                    className="sm-picker"
-                    style={{ width: 110, height: 26 }}
-                  >
-                    <option value={7}>{t(lang, '7 天', '7 Days')}</option>
-                    <option value={30}>{t(lang, '30 天', '30 Days')}</option>
-                    <option value={90}>{t(lang, '90 天', '90 Days')}</option>
-                  </select>
+                  <ThemedSelect
+                    ariaLabel={t(lang, '非置顶历史保留周期', 'Unpinned Retention Period')}
+                    value={String(state.clipboardRetentionDays)}
+                    onChange={(v) => onChange({ clipboardRetentionDays: Number(v) })}
+                    width={110}
+                    align="right"
+                    options={[
+                      { value: '7', label: t(lang, '7 天', '7 Days') },
+                      { value: '30', label: t(lang, '30 天', '30 Days') },
+                      { value: '90', label: t(lang, '90 天', '90 Days') },
+                    ]}
+                  />
                 }
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '非置顶最大保留条数', 'Max Unpinned Items')}
                 right={
-                  <select
-                    value={state.clipboardMaxItems}
-                    onChange={(e) => onChange({ clipboardMaxItems: Number(e.target.value) })}
-                    className="sm-picker"
-                    style={{ width: 110, height: 26 }}
-                  >
-                    <option value={500}>{t(lang, '500 条', '500 Items')}</option>
-                    <option value={1000}>{t(lang, '1000 条', '1000 Items')}</option>
-                    <option value={5000}>{t(lang, '5000 条', '5000 Items')}</option>
-                  </select>
+                  <ThemedSelect
+                    ariaLabel={t(lang, '非置顶最大保留条数', 'Max Unpinned Items')}
+                    value={String(state.clipboardMaxItems)}
+                    onChange={(v) => onChange({ clipboardMaxItems: Number(v) })}
+                    width={110}
+                    align="right"
+                    options={[
+                      { value: '500', label: t(lang, '500 条', '500 Items') },
+                      { value: '1000', label: t(lang, '1000 条', '1000 Items') },
+                      { value: '5000', label: t(lang, '5000 条', '5000 Items') },
+                    ]}
+                  />
                 }
               />
               <SettingsDivider />

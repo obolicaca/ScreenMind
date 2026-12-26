@@ -68,7 +68,16 @@ export const PinWindow: React.FC<{
 
   const imgUrl = imagePath && isTauriRuntime() ? convertFileSrc(imagePath) : null;
 
-  // Full 18-Item 5-Group Pin Context Menu matching Blueprint-1 `PinContextMenuBuilder` verbatim
+  // Full 18-Item 5-Group Pin Context Menu with real cascading frosted submenus (Blueprint-1 verbatim)
+  const runPinOcrAi = async (prompt: string | null) => {
+    const ocr = imagePath
+      ? await safeInvoke<{ text: string }>('run_ocr_on_file', { path: imagePath })
+      : null;
+    await safeInvoke('expand_active_ai_to_split', {
+      payload: { imagePath: imagePath || null, ocrText: ocr?.text || '', prompt, messages: [] },
+    });
+  };
+
   const contextItems: ContextMenuEntry[] = [
     // Group 1: Copy / Save / Save As / OCR-AI
     {
@@ -91,15 +100,12 @@ export const PinWindow: React.FC<{
     },
     {
       id: 'ocr-ai',
-      label: t(lang, 'OCR / 问 AI ▸', 'OCR / Ask AI ▸'),
-      onSelect: async () => {
-        const ocr = imagePath
-          ? await safeInvoke<{ text: string }>('run_ocr_on_file', { path: imagePath })
-          : null;
-        await safeInvoke('expand_active_ai_to_split', {
-          payload: { imagePath: imagePath || null, ocrText: ocr?.text || '', prompt: null, messages: [] },
-        });
-      },
+      label: t(lang, 'OCR / 问 AI', 'OCR / Ask AI'),
+      children: [
+        { id: 'pin-ocr', label: t(lang, '识别文字 (OCR)', 'Extract Text (OCR)'), onSelect: () => runPinOcrAi(null) },
+        { id: 'pin-translate', label: t(lang, '翻译图中文字', 'Translate Image'), onSelect: () => runPinOcrAi(t(lang, '请翻译这张截图中的内容', 'Translate this capture')) },
+        { id: 'pin-ai', label: t(lang, '送入多模态 AI 问答', 'Ask Multimodal AI'), onSelect: () => runPinOcrAi(t(lang, '请结合截图内容回答问题', 'Analyze this capture')) },
+      ],
     },
     { type: 'sep' },
     // Group 2: Annotate / Shadow / Always on Top / Click-Through
@@ -130,27 +136,38 @@ export const PinWindow: React.FC<{
       onSelect: () => toggleClickThrough(),
     },
     { type: 'sep' },
-    // Group 3: Zoom / Opacity / Transform
+    // Group 3: Cascading Zoom / Opacity / Transform
     {
-      id: 'zoom-reset',
-      label: t(lang, `缩放 (${Math.round(zoom * 100)}%) ▸`, `Zoom (${Math.round(zoom * 100)}%) ▸`),
-      onSelect: () => setZoom((z) => (Math.abs(z - 1.0) < 0.05 ? 1.5 : 1.0)),
+      id: 'zoom-menu',
+      label: t(lang, `缩放 (${Math.round(zoom * 100)}%)`, `Zoom (${Math.round(zoom * 100)}%)`),
+      children: [0.5, 0.75, 1.0, 1.25, 1.5, 2.0].map((z) => ({
+        id: `zoom-${z}`,
+        label: `${Math.round(z * 100)}%`,
+        checked: Math.abs(zoom - z) < 0.04,
+        onSelect: () => setZoom(z),
+      })),
     },
     {
-      id: 'opacity-toggle',
-      label: t(lang, `不透明度 (${Math.round(opacity * 100)}%) ▸`, `Opacity (${Math.round(opacity * 100)}%) ▸`),
-      onSelect: () => setOpacity((o) => (o > 0.7 ? 0.55 : 1.0)),
+      id: 'opacity-menu',
+      label: t(lang, `不透明度 (${Math.round(opacity * 100)}%)`, `Opacity (${Math.round(opacity * 100)}%)`),
+      children: [1.0, 0.85, 0.7, 0.5, 0.35].map((op) => ({
+        id: `op-${op}`,
+        label: `${Math.round(op * 100)}%`,
+        checked: Math.abs(opacity - op) < 0.04,
+        onSelect: () => setOpacity(op),
+      })),
     },
     {
       id: 'transform',
-      label: t(lang, `变换 (旋转 ${rotation}° / 翻转 / 灰度) ▸`, `Transform (${rotation}° / Flip / Gray) ▸`),
-      onSelect: () => {
-        if (rotation < 270) setRotation((r) => (r + 90) % 360);
-        else {
-          setRotation(0);
-          setFlipH((f) => !f);
-        }
-      },
+      label: t(lang, '变换', 'Transform'),
+      children: [
+        { id: 'rot-cw', label: t(lang, '顺时针旋转 90°', 'Rotate 90° CW'), onSelect: () => setRotation((r) => (r + 90) % 360) },
+        { id: 'rot-ccw', label: t(lang, '逆时针旋转 90°', 'Rotate 90° CCW'), onSelect: () => setRotation((r) => (r + 270) % 360) },
+        { id: 'flip-h', label: t(lang, '水平翻转', 'Flip Horizontal'), checked: flipH, onSelect: () => setFlipH((f) => !f) },
+        { id: 'gray', label: t(lang, '灰度模式', 'Grayscale'), checked: grayscale, onSelect: () => setGrayscale((g) => !g) },
+        { type: 'sep' },
+        { id: 'reset-xf', label: t(lang, '重置变换', 'Reset Transform'), onSelect: () => { setRotation(0); setFlipH(false); setGrayscale(false); setZoom(1.0); } },
+      ],
     },
     { type: 'sep' },
     // Group 4: New from Clipboard / Replace / Group / Reveal in Explorer
@@ -167,9 +184,11 @@ export const PinWindow: React.FC<{
     },
     {
       id: 'group',
-      label: t(lang, '分组 (默认分组 · 迷你模式) ▸', 'Group (Default · Mini Mode) ▸'),
-      checked: miniMode,
-      onSelect: () => setMiniMode((m) => !m),
+      label: t(lang, '分组', 'Group'),
+      children: [
+        { id: 'grp-default', label: t(lang, '默认分组', 'Default Group'), checked: !miniMode, onSelect: () => setMiniMode(false) },
+        { id: 'grp-mini', label: t(lang, '迷你圆标模式', 'Mini Thumbnail Mode'), shortcut: 'Shift+双击', checked: miniMode, onSelect: () => setMiniMode((m) => !m) },
+      ],
     },
     {
       id: 'reveal-explorer',
@@ -192,8 +211,11 @@ export const PinWindow: React.FC<{
     },
     {
       id: 'dims-info',
-      label: t(lang, `尺寸与缩放 (${Math.round(zoom * 100)}%) ▸`, `Dimensions (${Math.round(zoom * 100)}%) ▸`),
-      onSelect: () => setGrayscale((g) => !g),
+      label: t(lang, `尺寸与缩放 (${Math.round(zoom * 100)}%)`, `Dimensions (${Math.round(zoom * 100)}%)`),
+      children: [
+        { id: 'copy-dims', label: t(lang, '复制缩放比例', 'Copy Zoom Ratio'), onSelect: () => emitToast(`${Math.round(zoom * 100)}%`) },
+        { id: 'reset-100', label: t(lang, '还原 100% 原始尺寸', 'Reset to 100%'), onSelect: () => setZoom(1.0) },
+      ],
     },
   ];
 

@@ -90,6 +90,7 @@ pub struct AppState {
     pub tray_popover_last_show: Mutex<Option<std::time::Instant>>,
     pub tray_popover_last_blur: Mutex<Option<std::time::Instant>>,
     pub tray_popover_closing_on_click: AtomicBool,
+    pub tray_popover_show_gen: std::sync::atomic::AtomicU64,
     pub tray: Mutex<Option<TrayIcon>>,
     #[cfg(windows)]
     pub _job: Option<win32_window::ChildProcessJob>,
@@ -1256,6 +1257,7 @@ pub fn run() {
                 tray_popover_last_show: Mutex::new(None),
                 tray_popover_last_blur: Mutex::new(None),
                 tray_popover_closing_on_click: AtomicBool::new(false),
+                tray_popover_show_gen: std::sync::atomic::AtomicU64::new(0),
                 tray: Mutex::new(Some(tray)),
                 #[cfg(windows)]
                 _job: win32_window::ChildProcessJob::new().ok(),
@@ -1280,8 +1282,9 @@ pub fn run() {
                     );
                 }
             }
-            // Mirror macOS ScreenMindApp.swift: launch straight into the 312px Control Center popover.
-            let _ = windows_pool::show_tray_popover_near_corner(app.handle());
+            // Pre-warm the tray Control Center hidden so the app starts cleanly in the system tray
+            // and opens only when the user clicks the tray icon (and hides immediately on outside click).
+            let _ = windows_pool::prewarm_tray_popover_hidden(app.handle());
             Ok(())
         })
         .on_page_load(|webview, payload| {

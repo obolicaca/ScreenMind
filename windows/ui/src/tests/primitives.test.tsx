@@ -9,7 +9,7 @@ import {
   SmIcon,
   computeSfOpticalSize,
 } from '../shared/Icons';
-import { ContextMenu, DarkTooltip, ToastHUD, UnifiedExportPopover } from '../shared/Primitives';
+import { ContextMenu, DarkTooltip, ThemedSelect, ToastHUD, UnifiedExportPopover } from '../shared/Primitives';
 import { isImeComposingEvent } from '../shared/useImeGuard';
 import { TrayPopover } from '../windows/TrayPopover';
 
@@ -63,7 +63,8 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('renders ToastHUD, DarkTooltip, and ContextMenu cleanly', () => {
+  it('renders ToastHUD, DarkTooltip, and Portal ContextMenu with cascading submenu cleanly', () => {
+    const onSub = vi.fn();
     render(
       <>
         <ToastHUD message="已保存至默认截图目录" />
@@ -75,12 +76,48 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
           x={20}
           y={20}
           onClose={() => {}}
-          items={[{ id: 'copy', label: '复制', shortcut: 'Ctrl+C', onSelect: () => {} }]}
+          items={[
+            { id: 'copy', label: '复制', shortcut: 'Ctrl+C', onSelect: () => {} },
+            {
+              id: 'zoom',
+              label: '缩放',
+              children: [{ id: 'z-150', label: '150%', onSelect: onSub }],
+            },
+          ]}
         />
       </>,
     );
     expect(screen.getByText('已保存至默认截图目录')).toBeTruthy();
-    expect(screen.getByRole('menuitem')).toBeTruthy();
+    expect(screen.getAllByRole('menuitem').length).toBe(2);
+    fireEvent.mouseEnter(screen.getByText('缩放'));
+    expect(screen.getByText('150%')).toBeTruthy();
+    fireEvent.click(screen.getByText('150%'));
+    expect(onSub).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders Blueprint-1 frosted Portal ThemedSelect with group headers, keyboard nav, and zero native <select>', () => {
+    const onChange = vi.fn();
+    render(
+      <ThemedSelect
+        ariaLabel="模型服务商"
+        value="openai"
+        onChange={onChange}
+        options={[
+          { value: 'openai', label: 'OpenAI', group: '云端服务商' },
+          { value: 'claude', label: 'Anthropic Claude', group: '云端服务商' },
+          { value: 'ollama', label: 'Ollama 本地模型', group: '本地推理' },
+        ]}
+      />,
+    );
+    expect(document.querySelectorAll('select').length).toBe(0);
+    const trigger = screen.getByRole('combobox', { name: '模型服务商' });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    expect(screen.getByText('云端服务商')).toBeTruthy();
+    expect(screen.getByText('本地推理')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('claude');
   });
 
   it('blocks IME composition events (isComposing or keyCode 229)', () => {

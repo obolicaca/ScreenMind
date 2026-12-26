@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SfIcon, SmIcon, type SmIconName } from './Icons';
 import { t } from './i18n';
@@ -116,7 +117,7 @@ export const DarkTooltip: React.FC<{
 };
 
 /* ==========================================================================
-   CompactPopover (10px outer radius, 6px anchor gap, 10px edge clamp)
+   CompactPopover (10px outer radius, Portal-rendered, viewport auto-clamp & flip)
    ========================================================================== */
 
 export const CompactPopover: React.FC<{
@@ -125,47 +126,372 @@ export const CompactPopover: React.FC<{
   width?: number;
   align?: 'left' | 'right';
   placement?: 'bottom' | 'top';
+  darkOverride?: boolean;
   children: React.ReactNode;
   style?: React.CSSProperties;
-}> = ({ open, onClose, width, align = 'right', placement = 'bottom', children, style }) => {
-  const ref = useRef<HTMLDivElement>(null);
+}> = ({ open, onClose, width, align = 'right', placement = 'bottom', darkOverride = false, children, style }) => {
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number; ready: boolean }>({
+    left: 10,
+    top: 10,
+    ready: false,
+  });
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setCoords((c) => (c.ready ? { ...c, ready: false } : c));
+      return;
+    }
+    const compute = () => {
+      const anchorEl = anchorRef.current?.parentElement;
+      const popEl = popRef.current;
+      if (!anchorEl || typeof window === 'undefined') return;
+      const ar = anchorEl.getBoundingClientRect();
+      const vw = window.innerWidth || 1080;
+      const vh = window.innerHeight || 700;
+      const pw = popEl?.offsetWidth || width || 240;
+      const ph = popEl?.offsetHeight || 180;
+      const margin = 10;
+      const gap = 6;
+
+      let left = align === 'right' ? ar.right - pw : ar.left;
+      left = Math.max(margin, Math.min(vw - pw - margin, left));
+
+      let top = placement === 'top' ? ar.top - ph - gap : ar.bottom + gap;
+      if (placement === 'bottom' && top + ph > vh - margin && ar.top - ph - gap >= margin) {
+        top = ar.top - ph - gap;
+      } else if (placement === 'top' && top < margin && ar.bottom + ph + gap <= vh - margin) {
+        top = ar.bottom + gap;
+      }
+      top = Math.max(margin, Math.min(vh - ph - margin, top));
+
+      setCoords({ left: Math.round(left), top: Math.round(top), ready: true });
+    };
+    compute();
+    window.addEventListener('resize', compute);
+    window.addEventListener('scroll', compute, true);
+    return () => {
+      window.removeEventListener('resize', compute);
+      window.removeEventListener('scroll', compute, true);
+    };
+  }, [open, align, placement, width]);
 
   useEffect(() => {
     if (!open || !onClose) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (popRef.current?.contains(target)) return;
+      if (anchorRef.current?.parentElement?.contains(target)) return;
+      if (target instanceof Element && target.closest('[data-sm-select-menu="true"]')) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (typeof document !== 'undefined' && document.querySelector('[data-sm-select-menu="true"]')) {
+          return;
+        }
+        e.stopPropagation();
         onClose();
       }
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('mousedown', onDown);
+    window.addEventListener('mousedown', onDown, true);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('keydown', onKey);
     };
   }, [open, onClose]);
 
-  if (!open) return null;
-
-  return (
+  const portalContent = open ? (
     <div
-      ref={ref}
-      className="sm-popover"
+      ref={popRef}
+      data-sm-popover="true"
+      className={`sm-popover ${darkOverride ? 'is-dark-override' : ''}`}
       style={{
-        position: 'absolute',
-        zIndex: 300,
+        position: 'fixed',
+        zIndex: 9600,
+        left: coords.left,
+        top: coords.top,
         width,
         maxWidth: 'calc(100vw - 20px)',
-        ...(placement === 'top' ? { bottom: 'calc(100% + 6px)' } : { top: 'calc(100% + 6px)' }),
-        ...(align === 'right' ? { right: 0 } : { left: 0 }),
+        maxHeight: 'calc(100vh - 20px)',
+        overflowY: 'auto',
+        visibility: coords.ready || typeof window === 'undefined' ? 'visible' : 'hidden',
         ...style,
       }}
     >
       {children}
     </div>
+  ) : null;
+
+  return (
+    <>
+      <span ref={anchorRef} style={{ display: 'none' }} aria-hidden="true" />
+      {portalContent && (typeof document !== 'undefined' ? createPortal(portalContent, document.body) : portalContent)}
+    </>
+  );
+};
+
+/* ==========================================================================
+   ThemedSelect — Blueprint-1 Frosted Rounded Dropdown (Replaces ALL native <select>)
+   ========================================================================== */
+
+export interface ThemedSelectOption {
+  value: string;
+  label: string;
+  group?: string;
+  subtitle?: string;
+  badge?: string;
+  mono?: boolean;
+  fontFamily?: string;
+}
+
+export const ThemedSelect: React.FC<{
+  value: string;
+  options: ThemedSelectOption[];
+  onChange: (value: string) => void;
+  ariaLabel?: string;
+  leadingSfIcon?: string;
+  width?: number | string;
+  maxWidth?: number | string;
+  height?: number;
+  menuWidth?: number;
+  align?: 'left' | 'right';
+  placement?: 'bottom' | 'top';
+  triggerStyle?: React.CSSProperties;
+}> = ({
+  value,
+  options,
+  onChange,
+  ariaLabel,
+  leadingSfIcon,
+  width,
+  maxWidth,
+  height = 26,
+  menuWidth,
+  align = 'left',
+  placement = 'bottom',
+  triggerStyle,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number; minW: number; ready: boolean }>({
+    left: 10,
+    top: 10,
+    minW: 120,
+    ready: false,
+  });
+
+  const selected = options.find((o) => o.value === value) ?? options[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const idx = Math.max(0, options.findIndex((o) => o.value === value));
+    setHighlightIdx(idx);
+  }, [open, options, value]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setCoords((c) => (c.ready ? { ...c, ready: false } : c));
+      return;
+    }
+    const compute = () => {
+      const tr = triggerRef.current?.getBoundingClientRect();
+      if (!tr || typeof window === 'undefined') return;
+      const vw = window.innerWidth || 1080;
+      const vh = window.innerHeight || 700;
+      const minW = Math.max(menuWidth || 0, Math.round(tr.width), 120);
+      const pw = Math.max(menuRef.current?.offsetWidth || 0, minW);
+      const ph = menuRef.current?.offsetHeight || Math.min(280, options.length * 30 + 18);
+      const margin = 10;
+      const gap = 5;
+
+      let left = align === 'right' ? tr.right - pw : tr.left;
+      left = Math.max(margin, Math.min(vw - pw - margin, left));
+
+      let top = placement === 'top' ? tr.top - ph - gap : tr.bottom + gap;
+      if (placement === 'bottom' && top + ph > vh - margin && tr.top - ph - gap >= margin) {
+        top = tr.top - ph - gap;
+      } else if (placement === 'top' && top < margin && tr.bottom + ph + gap <= vh - margin) {
+        top = tr.bottom + gap;
+      }
+      top = Math.max(margin, Math.min(vh - ph - margin, top));
+
+      setCoords({ left: Math.round(left), top: Math.round(top), minW, ready: true });
+    };
+    compute();
+    window.addEventListener('resize', compute);
+    window.addEventListener('scroll', compute, true);
+    return () => {
+      window.removeEventListener('resize', compute);
+      window.removeEventListener('scroll', compute, true);
+    };
+  }, [open, align, placement, menuWidth, options.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setHighlightIdx((i) => (i + 1) % Math.max(1, options.length));
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setHighlightIdx((i) => (i - 1 + Math.max(1, options.length)) % Math.max(1, options.length));
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const opt = options[highlightIdx];
+        if (opt) {
+          onChange(opt.value);
+          setOpen(false);
+        }
+      }
+    };
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, options, highlightIdx, onChange]);
+
+  const menuEl = open ? (
+    <div
+      ref={menuRef}
+      role="listbox"
+      data-testid="themed-select-menu"
+      data-sm-select-menu="true"
+      className="sm-popover"
+      style={{
+        position: 'fixed',
+        zIndex: 9700,
+        left: coords.left,
+        top: coords.top,
+        minWidth: coords.minW,
+        width: menuWidth,
+        maxWidth: 'calc(100vw - 20px)',
+        maxHeight: 268,
+        overflowY: 'auto',
+        padding: 5,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1.5,
+        visibility: coords.ready || typeof window === 'undefined' ? 'visible' : 'hidden',
+      }}
+    >
+      {options.map((opt, idx) => {
+        const isSelected = opt.value === value;
+        const isHighlighted = idx === highlightIdx;
+        const prevGroup = idx > 0 ? options[idx - 1].group : undefined;
+        const showGroupHeader = Boolean(opt.group && opt.group !== prevGroup);
+        return (
+          <React.Fragment key={opt.value}>
+            {showGroupHeader && (
+              <>
+                {idx > 0 && <div className="sm-menu-sep" />}
+                <div className="sm-select-group-label">{opt.group}</div>
+              </>
+            )}
+            <button
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              className={`sm-pop-row ${isSelected ? 'is-active' : ''}`}
+              onMouseEnter={() => setHighlightIdx(idx)}
+              onClick={() => {
+                onChange(opt.value);
+                setOpen(false);
+              }}
+              style={{
+                padding: '5px 8px',
+                fontWeight: isSelected ? 600 : 400,
+                fontFamily: opt.fontFamily || (opt.mono ? 'var(--font-mono)' : undefined),
+                background: !isSelected && isHighlighted ? 'color-mix(in srgb, var(--sm-accent) 14%, transparent)' : undefined,
+              }}
+            >
+              <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {opt.label}
+                </span>
+                {opt.subtitle && (
+                  <span style={{ fontSize: 10, color: 'var(--sm-text-secondary)', fontWeight: 400 }}>
+                    {opt.subtitle}
+                  </span>
+                )}
+              </div>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                {opt.badge && (
+                  <span className="sm-badge sm-badge-muted" style={{ fontSize: 9.5, padding: '1px 5px' }}>
+                    {opt.badge}
+                  </span>
+                )}
+                {isSelected && (
+                  <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex' }}>
+                    <SfIcon name="checkmark" pt={10.5} />
+                  </span>
+                )}
+              </span>
+            </button>
+          </React.Fragment>
+        );
+      })}
+    </div>
+  ) : null;
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className="sm-picker"
+        onClick={() => setOpen((o) => !o)}
+        style={{
+          width,
+          maxWidth,
+          height,
+          ...triggerStyle,
+        }}
+      >
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minWidth: 0, overflow: 'hidden' }}>
+          {leadingSfIcon && (
+            <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex', flexShrink: 0 }}>
+              <SfIcon name={leadingSfIcon} pt={11} />
+            </span>
+          )}
+          <span
+            style={{
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+              fontFamily: selected?.fontFamily || (selected?.mono ? 'var(--font-mono)' : undefined),
+            }}
+          >
+            {selected?.label ?? value}
+          </span>
+        </span>
+        <span style={{ color: 'var(--sm-text-tertiary)', display: 'inline-flex', flexShrink: 0 }}>
+          <SfIcon name="chevron.up.chevron.down" pt={9} />
+        </span>
+      </button>
+      {menuEl && (typeof document !== 'undefined' ? createPortal(menuEl, document.body) : menuEl)}
+    </>
   );
 };
 
@@ -315,7 +641,7 @@ export const UnifiedExportPopover: React.FC<{
 };
 
 /* ==========================================================================
-   ContextMenu (224px, r=10px, 24px rows, dividers & shortcuts)
+   ContextMenu (236px, r=10px, Portal-rendered, cascading submenus, exact edge clamp)
    ========================================================================== */
 
 export type ContextMenuEntry =
@@ -328,7 +654,8 @@ export type ContextMenuEntry =
       danger?: boolean;
       checked?: boolean;
       disabled?: boolean;
-      onSelect: () => void;
+      children?: ContextMenuEntry[];
+      onSelect?: () => void;
     };
 
 export const ContextMenu: React.FC<{
@@ -338,44 +665,88 @@ export const ContextMenu: React.FC<{
   items: ContextMenuEntry[];
   onClose: () => void;
   width?: number;
-}> = ({ open, x, y, items, onClose, width = 224 }) => {
+}> = ({ open, x, y, items, onClose, width = 236 }) => {
   const ref = useRef<HTMLDivElement>(null);
+  const subRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>({ left: x, top: y });
+  const [openSub, setOpenSub] = useState<{ id: string; items: ContextMenuEntry[]; top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!open) setOpenSub(null);
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const vw = window.innerWidth || 1080;
+    const vh = window.innerHeight || 700;
+    const mw = ref.current?.offsetWidth || width;
+    const mh = ref.current?.offsetHeight || Math.min(420, items.length * 25 + 16);
+    const left = Math.max(10, Math.min(x, vw - mw - 10));
+    const top = Math.max(10, Math.min(y, vh - mh - 10));
+    setPos({ left, top });
+  }, [open, x, y, width, items.length]);
 
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (ref.current?.contains(target) || subRef.current?.contains(target)) return;
+      onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
     };
-    window.addEventListener('mousedown', onDown);
+    window.addEventListener('mousedown', onDown, true);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('keydown', onKey);
     };
   }, [open, onClose]);
 
   if (!open) return null;
 
-  const clampedX = typeof window !== 'undefined' ? Math.min(x, window.innerWidth - width - 10) : x;
-  const clampedY = typeof window !== 'undefined' ? Math.min(y, window.innerHeight - 280) : y;
+  const triggerSubmenu = (item: Extract<ContextMenuEntry, { id: string }>, rowEl: HTMLButtonElement) => {
+    if (!item.children || item.children.length === 0) {
+      setOpenSub(null);
+      return;
+    }
+    const rr = rowEl.getBoundingClientRect();
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1080;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
+    const subW = 196;
+    const subH = Math.min(320, item.children.length * 25 + 14);
+    const left = rr.right + subW + 10 <= vw ? rr.right + 4 : Math.max(10, rr.left - subW - 4);
+    const top = Math.max(10, Math.min(rr.top - 4, vh - subH - 10));
+    setOpenSub({ id: item.id, items: item.children, left, top });
+  };
 
-  return (
+  const renderMenuNode = (
+    nodeRef: React.RefObject<HTMLDivElement | null>,
+    entries: ContextMenuEntry[],
+    left: number,
+    top: number,
+    w: number,
+    zIndex: number,
+    allowSub: boolean,
+  ) => (
     <div
-      ref={ref}
+      ref={nodeRef}
       role="menu"
       className="sm-menu"
       style={{
         position: 'fixed',
-        left: Math.max(10, clampedX),
-        top: Math.max(10, clampedY),
-        width,
-        zIndex: 900,
+        left,
+        top,
+        width: w,
+        zIndex,
       }}
     >
-      {items.map((item, idx) =>
+      {entries.map((item, idx) =>
         item.type === 'sep' ? (
           <div key={`sep-${idx}`} className="sm-menu-sep" />
         ) : (
@@ -385,9 +756,22 @@ export const ContextMenu: React.FC<{
             role="menuitem"
             disabled={item.disabled}
             className={`sm-menu-item ${item.danger ? 'is-danger' : ''}`}
-            style={{ opacity: item.disabled ? 0.45 : 1 }}
-            onClick={() => {
-              item.onSelect();
+            style={{
+              opacity: item.disabled ? 0.45 : 1,
+              background: allowSub && openSub?.id === item.id ? 'var(--sm-accent)' : undefined,
+              color: allowSub && openSub?.id === item.id ? 'var(--sm-accent-fg)' : undefined,
+            }}
+            onMouseEnter={(e) => {
+              if (!allowSub) return;
+              if (item.children?.length) triggerSubmenu(item, e.currentTarget);
+              else setOpenSub(null);
+            }}
+            onClick={(e) => {
+              if (allowSub && item.children?.length) {
+                triggerSubmenu(item, e.currentTarget);
+                return;
+              }
+              item.onSelect?.();
               onClose();
             }}
           >
@@ -399,12 +783,25 @@ export const ContextMenu: React.FC<{
               )}
               <span>{item.label}</span>
             </span>
-            {item.shortcut && <span className="sm-kbd">{item.shortcut}</span>}
+            {item.children?.length ? (
+              <SfIcon name="chevron.right" pt={9.5} />
+            ) : (
+              item.shortcut && <span className="sm-kbd">{item.shortcut}</span>
+            )}
           </button>
         ),
       )}
     </div>
   );
+
+  const content = (
+    <>
+      {renderMenuNode(ref, items, pos.left, pos.top, width, 9800, true)}
+      {openSub && renderMenuNode(subRef, openSub.items, openSub.left, openSub.top, 196, 9810, false)}
+    </>
+  );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 };
 
 /* ==========================================================================

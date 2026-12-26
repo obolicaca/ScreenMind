@@ -85,6 +85,18 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('lang', settings.lang);
   }, [settings.theme, settings.lang]);
 
+  // Suppress default WebView2 browser context menu everywhere except editable text inputs
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
+
   useEffect(() => {
     safeInvoke<{
       theme?: SettingsState['theme'];

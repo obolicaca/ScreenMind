@@ -344,6 +344,85 @@ pub fn acquire_single_instance_mutex() -> Option<isize> {
     Some(1)
 }
 
+/// Forces a transient popup window (such as the tray control center) into the foreground
+/// reliably even when invoked from a Windows taskbar / notification-area click.
+#[cfg(windows)]
+pub fn force_foreground_window(hwnd_raw: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+        SetForegroundWindow, ASFW_ANY,
+    };
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let fg = GetForegroundWindow();
+        let cur_tid = GetCurrentThreadId();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(fg_tid, cur_tid, false);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn force_foreground_window(_hwnd_raw: isize) {}
+
+/// Returns true if the current cursor screen coordinate lies within the window's bounding rectangle.
+#[cfg(windows)]
+pub fn is_cursor_inside_hwnd(hwnd_raw: isize) -> bool {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+    unsafe {
+        let mut pt = POINT::default();
+        let mut rect = RECT::default();
+        if GetCursorPos(&mut pt).is_ok() && GetWindowRect(HWND(hwnd_raw as *mut _), &mut rect).is_ok() {
+            return pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
+        }
+        false
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_cursor_inside_hwnd(_hwnd_raw: isize) -> bool {
+    false
+}
+
+/// Returns true if either primary or secondary mouse button is currently pressed.
+#[cfg(windows)]
+pub fn is_mouse_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    unsafe {
+        (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RBUTTON.0 as i32) as u16 & 0x8000) != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_mouse_button_down() -> bool {
+    false
+}
+
+/// Returns the current Win32 foreground HWND (or 0 if none).
+#[cfg(windows)]
+pub fn foreground_hwnd() -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe { GetForegroundWindow().0 as isize }
+}
+
+#[cfg(not(windows))]
+pub fn foreground_hwnd() -> isize {
+    0
+}
+
 #[cfg(windows)]
 impl Drop for ChildProcessJob {
     fn drop(&mut self) {

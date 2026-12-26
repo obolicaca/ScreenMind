@@ -210,8 +210,17 @@ export const SuperClipboardWindow: React.FC<{
     { id: 'plain', label: t(lang, '复制纯文本', 'Copy Plain Text'), onSelect: () => handlePasteItem(item, true) },
     { id: 'paste', label: t(lang, '直接粘贴', 'Direct Paste'), shortcut: '↵', onSelect: () => handlePasteItem(item) },
     { type: 'sep' },
-    { id: 'download', label: t(lang, '下载到本地', 'Save to Folder'), onSelect: () => emitToast(t(lang, '已保存到默认目录', 'Saved to default folder')) },
-    { id: 'save-as', label: t(lang, '另存为…', 'Save As…'), shortcut: '▸', onSelect: () => setExportOpen(true) },
+    { id: 'download', label: t(lang, '下载到本地', 'Download'), onSelect: () => emitToast(t(lang, '已保存到默认目录', 'Saved to default folder')) },
+    {
+      id: 'save-as',
+      label: t(lang, '另存为…', 'Save As…'),
+      children: [
+        { id: 'save-png', label: t(lang, '无损原图', 'Original PNG'), shortcut: '.png', onSelect: () => emitToast(t(lang, '已另存为 .png', 'Saved as .png')) },
+        { id: 'save-jpg', label: t(lang, '压缩图', 'Compressed JPG'), shortcut: '.jpg', onSelect: () => emitToast(t(lang, '已另存为 .jpg', 'Saved as .jpg')) },
+        { id: 'save-md', label: 'OCR Markdown', shortcut: '.md', onSelect: () => emitToast(t(lang, '已另存为 .md', 'Saved as .md')) },
+        { id: 'save-txt', label: t(lang, 'OCR 纯文本', 'OCR Text'), shortcut: '.txt', onSelect: () => emitToast(t(lang, '已另存为 .txt', 'Saved as .txt')) },
+      ],
+    },
     { type: 'sep' },
     { id: 'pin', label: item.isPinned ? t(lang, '取消置顶', 'Unpin') : t(lang, '置顶 / 取消置顶', 'Pin / Unpin'), onSelect: () => handleTogglePin(item) },
     {

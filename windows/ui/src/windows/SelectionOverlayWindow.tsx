@@ -3,7 +3,7 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
-import { CompactPopover, DarkTooltip, emitToast, UnifiedExportPopover } from '../shared/Primitives';
+import { CompactPopover, DarkTooltip, emitToast, ThemedSelect, UnifiedExportPopover } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
@@ -866,45 +866,52 @@ export const SelectionOverlayWindow: React.FC<{
     }
     if (tool === 'text') {
       const FONT_SIZES_12 = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 64];
+      const nearestSize = FONT_SIZES_12.includes(fontSize)
+        ? fontSize
+        : FONT_SIZES_12.reduce((a, b) => (Math.abs(b - fontSize) < Math.abs(a - fontSize) ? b : a));
       return (
         <>
-          <select
+          <ThemedSelect
+            ariaLabel={t(lang, '标注字体', 'Annotation Font')}
             value={fontFamily}
-            onChange={(e) => setFontFamily(e.target.value)}
-            className="sm-picker"
-            style={{ width: lang === 'zh-Hans' ? 92 : 104, height: 24, fontSize: 11 }}
-          >
-            <optgroup label={t(lang, '系统', 'System')}>
-              <option value={ANNOTATION_TEXT_FONTS_10[0]}>{ANNOTATION_TEXT_FONTS_10[0]}</option>
-            </optgroup>
-            <optgroup label={t(lang, '中文字体', 'CJK Fonts')}>
-              {ANNOTATION_TEXT_FONTS_10.slice(1, 7).map((f) => (
-                <option key={f} value={f}>{f}</option>
-              ))}
-            </optgroup>
-            <optgroup label={t(lang, '西文 / 等宽', 'Latin / Mono')}>
-              {ANNOTATION_TEXT_FONTS_10.slice(7).map((f) => (
-                <option key={f} value={f}>{f}</option>
-              ))}
-            </optgroup>
-          </select>
+            onChange={setFontFamily}
+            width={lang === 'zh-Hans' ? 102 : 112}
+            height={24}
+            menuWidth={184}
+            placement="top"
+            options={[
+              { value: ANNOTATION_TEXT_FONTS_10[0], label: ANNOTATION_TEXT_FONTS_10[0], group: t(lang, '系统', 'System') },
+              ...ANNOTATION_TEXT_FONTS_10.slice(1, 7).map((f) => ({
+                value: f,
+                label: f,
+                group: t(lang, '中文字体', 'CJK Fonts'),
+                fontFamily: f,
+              })),
+              ...ANNOTATION_TEXT_FONTS_10.slice(7).map((f) => ({
+                value: f,
+                label: f,
+                group: t(lang, '西文 / 等宽', 'Latin / Mono'),
+                fontFamily: f,
+              })),
+            ]}
+          />
           <span className="sm-vdiv-16" />
-          <span style={{ display: 'inline-flex', alignItems: 'center', height: 24, borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', overflow: 'hidden' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', height: 24, borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)' }}>
             <button type="button" onClick={() => setFontSize((s) => Math.max(12, s - 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
               <SfIcon name="minus" pt={9.5} />
             </button>
             <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-            <select
-              aria-label={t(lang, '字号', 'Font Size')}
-              value={FONT_SIZES_12.includes(fontSize) ? fontSize : FONT_SIZES_12.reduce((a, b) => (Math.abs(b - fontSize) < Math.abs(a - fontSize) ? b : a))}
-              onChange={(e) => setFontSize(Number(e.target.value))}
-              className="tabular"
-              style={{ width: 40, height: 24, border: 0, background: 'transparent', fontSize: 11, fontWeight: 500, textAlign: 'center', outline: 'none', cursor: 'pointer' }}
-            >
-              {FONT_SIZES_12.map((sz) => (
-                <option key={sz} value={sz}>{sz}</option>
-              ))}
-            </select>
+            <ThemedSelect
+              ariaLabel={t(lang, '字号', 'Font Size')}
+              value={String(nearestSize)}
+              onChange={(v) => setFontSize(Number(v))}
+              width={48}
+              height={22}
+              menuWidth={96}
+              placement="top"
+              triggerStyle={{ border: 0, background: 'transparent', padding: '0 4px', fontSize: 11 }}
+              options={FONT_SIZES_12.map((sz) => ({ value: String(sz), label: `${sz}pt`, mono: true }))}
+            />
             <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
             <button type="button" onClick={() => setFontSize((s) => Math.min(64, s + 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
               <SfIcon name="plus" pt={9.5} />
