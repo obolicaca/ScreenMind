@@ -65,9 +65,18 @@ ScreenMind/
 │
 ├── scripts/                         # 可长期复用的工程脚本
 │   ├── bundle-app.sh                # 编译并组装/ad-hoc 签名 build/ScreenMind.app
-│   ├── run.sh                       # 编译、打包并启动 ScreenMind.app
+│   ├── run.sh                       # 编译、打包并直接启动 ScreenMind.app
 │   ├── test.sh                      # 兼容纯 CLT 与 Xcode 环境的 Swift Testing 自动化测试入口
 │   └── package-dmg.sh               # 基于原生 hdiutil 的压缩 UDZO DMG 镜像打包与 SHA-256 校验脚本
+│
+├── website/                         # 官方对客产品展示网站（纯静态多页 HTML/CSS/JS，零构建依赖，直出 GitHub Pages）
+│   ├── .nojekyll                    # 禁用 GitHub Pages Jekyll 处理，原样托管静态资源
+│   ├── index.html                   # 产品首页（真机截图展示、核心卖点、方案对比与下载入口）
+│   ├── docs.html                    # 完整产品文档中心（11 章使用说明、目录搜索、实拍图与页内 TOC）
+│   ├── changelog.html               # 独立版本更新日志页（按新增/优化/修复筛选）
+│   ├── assets/screenshots/          # ScreenMind macOS 客户端真实高清截图素材
+│   ├── styles/                      # 6 套主题精确 Token（tokens.css）与全站多页排版样式（site.css）
+│   └── scripts/                     # 共享壳层/主题/灯箱（site-core.js）及首页/文档/更新日志脚本
 │
 ├── docs/                            # 正式项目文档
 │   ├── README.md                    # 文档总索引与导航
@@ -96,7 +105,8 @@ ScreenMind/
 │   └── archive/                     # （规划中，按需创建）已过时但需留档的历史文档
 │
 ├── .scratch/                        # （规划中，按需创建）本地 Markdown Issue Tracker（见 docs/agents/issue-tracker.md）
-├── .github/workflows/               # （规划中，开源后按需创建）CI/CD 工作流
+├── .github/workflows/               # GitHub Actions CI/CD 工作流
+│   └── pages.yml                    # 监听 main 分支 website/ 变更自动部署至 GitHub Pages
 │
 ├── .tmp/                            # 本地临时工作目录（Git 忽略，严禁提交）
 │   ├── debug/                       # 临时调试代码、一次性脚本
@@ -124,6 +134,8 @@ ScreenMind/
 | `Resources/` | `.app` 打包所需静态资源 | `Info.plist`、`.entitlements`、应用图标、菜单栏图标 | 源码文件、调试截图、构建产物 | 是 | `Resources/Info.plist` |
 | `Tests/` | 长期回归验证测试 | 单元测试、集成测试、`Fixtures/` 静态测试样例 | 一次性探索脚本、敏感真实数据 | 是 | `Tests/AIEngineTests/SSEParserTests.swift` |
 | `scripts/` | 可复用工程脚本 | 编译打包、运行启动、发布 DMG、维护检查脚本 | 一次性临时脚本、手写笔记 | 是 | `scripts/bundle-app.sh` |
+| `website/` | 官方产品展示静态网站 | 纯静态 HTML/CSS/原生 JS、`.nojekyll` 与官网静态资源（相对路径 `./`，直出 GitHub Pages） | Node/npm 打包产物、Swift 源码、临时调试截图 | 是 | `website/index.html` |
+| `.github/workflows/` | CI/CD 自动化工作流 | GitHub Actions YAML（如 GitHub Pages 自动发布） | 密钥、临时脚本 | 是 | `.github/workflows/pages.yml` |
 | `docs/` | 正式项目文档 | 架构文档、规范、路线图、任务清单、功能设计、ADR、指南 | 临时分析报告、草稿截图、代码备份 | 是 | `docs/features/clipboard-fts5.md` |
 | `docs/agents/` | AI 工程 Skill 配置 | `issue-tracker.md`、`triage-labels.md`、`domain.md` | 普通业务文档、临时记录 | 是 | `docs/agents/issue-tracker.md` |
 | `.scratch/` | 本地 Issue Tracker | 按特性组织的 spec 与 issue 票据（`.scratch/<feature>/`） | 临时调试产物、大型二进制文件 | 视团队约定（当前不忽略，便于追踪） | `.scratch/m1-screenshot/spec.md` |
@@ -234,7 +246,7 @@ flowchart TD
 
 - **必须纳入 Git 管理**：
   - `Package.swift`（以及未来若引入外部依赖时的 `Package.resolved`）
-  - `Sources/`、`Resources/`、`Tests/`、`scripts/`、`docs/`
+  - `Sources/`、`Resources/`、`Tests/`、`scripts/`、`website/`、`.github/workflows/`、`docs/`
   - 根目录正式文档与配置（`README.md`、`AGENTS.md`、`CHANGELOG.md`、`.gitignore`、`.editorconfig`）
 - **必须被 `.gitignore` 忽略（严禁提交）**：
   - 临时工作区：`.tmp/`
