@@ -205,8 +205,8 @@ fn open_or_position_tray_popover(
     anchor_y: i32,
     toggle_if_visible: bool,
 ) -> Result<(), String> {
-    const POP_W_LOGICAL: f64 = 340.0;
-    const POP_H_LOGICAL: f64 = 456.0;
+    const POP_W_LOGICAL: f64 = 364.0;
+    const POP_H_LOGICAL: f64 = 464.0;
     let (_, area) = cursor_and_primary_work_area();
     let monitor_scale = app
         .primary_monitor()

@@ -88,7 +88,7 @@ export const TrayPopover: React.FC<{
       style={{
         width: '100%',
         height: '100%',
-        padding: 10,
+        padding: '10px 11px',
         borderRadius: 12,
         display: 'flex',
         flexDirection: 'column',
@@ -206,7 +206,7 @@ export const TrayPopover: React.FC<{
       )}
 
       {/* 2. 2×2 Core Workflow Tiles (minmax(0,1fr) prevents right-edge clipping) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 7 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 7, flexShrink: 0 }}>
         {tiles.map((tile) => (
           <button
             key={tile.id}
@@ -214,12 +214,12 @@ export const TrayPopover: React.FC<{
             className="sm-popover-tile"
             onClick={() => onOpenWindow(tile.id)}
             style={{
-              padding: '8px 9px',
+              padding: '7px 9px',
               borderRadius: 10,
               textAlign: 'left',
               display: 'flex',
               flexDirection: 'column',
-              gap: 5,
+              gap: 4,
               minWidth: 0,
               overflow: 'hidden',
             }}
@@ -241,26 +241,26 @@ export const TrayPopover: React.FC<{
               </span>
               <span
                 style={{
-                  fontSize: 9,
+                  fontSize: 9.2,
                   fontFamily: 'var(--font-mono)',
                   color: 'var(--sm-text-tertiary)',
                   whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
+                  flexShrink: 0,
                 }}
               >
                 {tile.key}
               </span>
             </div>
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                 {tile.title}
               </div>
               <div
                 style={{
-                  fontSize: 10,
+                  fontSize: 9.8,
                   color: 'var(--sm-text-secondary)',
-                  marginTop: 1.5,
+                  marginTop: 2,
+                  lineHeight: 1.2,
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
@@ -279,20 +279,21 @@ export const TrayPopover: React.FC<{
         className="sm-popover-tile"
         onClick={() => onOpenWindow('active-ai')}
         style={{
-          padding: '9px 11px',
+          padding: '7px 10px',
           borderRadius: 10,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 8,
+          flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <span
             className="sm-tile-icon"
             style={{
-              width: 26,
-              height: 26,
+              width: 24,
+              height: 24,
               borderRadius: 7,
               display: 'inline-flex',
               alignItems: 'center',
@@ -300,17 +301,18 @@ export const TrayPopover: React.FC<{
               flexShrink: 0,
             }}
           >
-            <SmIcon name="window" size={14} />
+            <SmIcon name="window" size={13.5} />
           </span>
           <div style={{ textAlign: 'left', minWidth: 0 }}>
-            <div style={{ fontSize: 12.2, fontWeight: 600, lineHeight: 1.25 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.2 }}>
               {t(lang, '抓当前窗口问 AI', 'Ask AI on Window')}
             </div>
             <div
               style={{
-                fontSize: 10.5,
+                fontSize: 10,
                 color: 'var(--sm-text-secondary)',
-                marginTop: 1,
+                marginTop: 1.5,
+                lineHeight: 1.2,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -320,13 +322,13 @@ export const TrayPopover: React.FC<{
             </div>
           </div>
         </div>
-        <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>
+        <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>
           Alt+Ctrl+A
         </span>
       </button>
 
       {/* 4. Three Utility Pills (gap=6px) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, flexShrink: 0 }}>
         {(
           [
             { id: 'pins', icon: 'pin' as SmIconName, label: t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`), active: pinCount > 0 },
@@ -341,14 +343,15 @@ export const TrayPopover: React.FC<{
             data-active={p.active ? 'true' : 'false'}
             onClick={() => onOpenWindow(p.id)}
             style={{
-              padding: '7px 4px',
+              padding: '6px 4px',
               borderRadius: 9,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
-              gap: 3,
-              fontSize: 10.8,
+              gap: 2.5,
+              fontSize: 10.5,
               fontWeight: p.active ? 600 : 500,
+              lineHeight: 1.2,
             }}
           >
             <SmIcon name={p.icon} size={13} />
@@ -390,18 +393,19 @@ export const TrayPopover: React.FC<{
         </div>
       )}
 
-      <div className="sm-hdiv" />
+      <div className="sm-hdiv" style={{ marginTop: 'auto', flexShrink: 0 }} />
 
-      {/* 5. Minimal Footer */}
+      {/* 5. Minimal Footer (always anchored and visible at bottom) */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 2px',
+          padding: '2px 2px 0',
           fontSize: 11.8,
           fontWeight: 500,
           color: 'var(--sm-text-secondary)',
+          flexShrink: 0,
         }}
       >
         <button
