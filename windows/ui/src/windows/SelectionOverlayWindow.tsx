@@ -128,7 +128,7 @@ export const SelectionOverlayWindow: React.FC<{
   const [loupePixels, setLoupePixels] = useState<string[]>([]);
 
   // Blueprint Section 08 Stage 1 Recording Setup & Stage 2A 3s Countdown state
-  type RecPreset = 'free' | '16:9' | '4:3' | '1:1' | 'full';
+  type RecPreset = 'full' | 'free' | '16:9' | '9:16' | '4:3' | '3:4' | '1:1' | '21:9';
   type RecDragMode =
     | { kind: 'move'; ox: number; oy: number; init: Rect }
     | { kind: 'resize'; handle: 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se'; ox: number; oy: number; init: Rect }
@@ -170,10 +170,13 @@ export const SelectionOverlayWindow: React.FC<{
       }
       return;
     }
-    const ratios: Record<'16:9' | '4:3' | '1:1', number> = {
+    const ratios: Record<'16:9' | '9:16' | '4:3' | '3:4' | '1:1' | '21:9', number> = {
       '16:9': 16 / 9,
+      '9:16': 9 / 16,
       '4:3': 4 / 3,
+      '3:4': 3 / 4,
       '1:1': 1,
+      '21:9': 21 / 9,
     };
     const ratio = ratios[preset];
     const maxW = Math.round(vw * 0.64);
@@ -572,44 +575,49 @@ export const SelectionOverlayWindow: React.FC<{
     );
   };
 
-  // Exact 58×22 Slender Opacity Slider (ZERO inline % text; present on Shape, Line, Pen, Highlight & Text)
-  const renderOpacitySlider = (pct: number, onChangePct: (next: number) => void) => (
-    <span
-      title={`${t(lang, '不透明度', 'Opacity')} ${pct}%`}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-    >
-      <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }}>
-        <SfIcon name="circle.lefthalf.filled" pt={10.5} />
-      </span>
-      <span style={{ width: 58, height: 22, display: 'inline-flex', alignItems: 'center', position: 'relative' }}>
-        <span style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-control-fill)', overflow: 'hidden', display: 'block' }}>
-          <i style={{ display: 'block', width: `${pct}%`, height: '100%', background: 'var(--sm-accent)' }} />
+  // Exact 58×22 Slender Opacity Slider (min 20%, thumbX clamped 0..48px zero right overhang)
+  const renderOpacitySlider = (pct: number, onChangePct: (next: number) => void) => {
+    const clamped = Math.max(20, Math.min(100, pct));
+    const ratio = (clamped - 20) / 80;
+    const thumbX = Math.round(ratio * 48);
+    return (
+      <span
+        title={`${t(lang, '不透明度', 'Opacity')} ${clamped}%`}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+      >
+        <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }}>
+          <SfIcon name="circle.lefthalf.filled" pt={10.5} />
         </span>
-        <i
-          style={{
-            position: 'absolute',
-            left: `calc(${pct}% - 5px)`,
-            width: 10,
-            height: 10,
-            borderRadius: '50%',
-            background: '#fff',
-            border: '1.5px solid var(--sm-accent)',
-            boxShadow: '0 1px 2px rgba(0,0,0,0.28)',
-            pointerEvents: 'none',
-          }}
-        />
-        <input
-          type="range"
-          min={15}
-          max={100}
-          value={pct}
-          aria-label="Opacity"
-          onChange={(e) => onChangePct(Number(e.target.value))}
-          style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
-        />
+        <span style={{ width: 58, height: 22, display: 'inline-flex', alignItems: 'center', position: 'relative' }}>
+          <span style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-control-fill)', overflow: 'hidden', display: 'block' }}>
+            <i style={{ display: 'block', width: `${Math.round(ratio * 100)}%`, height: '100%', background: 'var(--sm-accent)' }} />
+          </span>
+          <i
+            style={{
+              position: 'absolute',
+              left: thumbX,
+              width: 10,
+              height: 10,
+              borderRadius: '50%',
+              background: '#fff',
+              border: '1.5px solid var(--sm-accent)',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.28)',
+              pointerEvents: 'none',
+            }}
+          />
+          <input
+            type="range"
+            min={20}
+            max={100}
+            value={clamped}
+            aria-label="Opacity"
+            onChange={(e) => onChangePct(Number(e.target.value))}
+            style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
+          />
+        </span>
       </span>
-    </span>
-  );
+    );
+  };
 
   const renderSwatches = () => (
     <div style={{ position: 'relative', display: 'inline-flex', gap: 5, alignItems: 'center' }}>
@@ -857,6 +865,7 @@ export const SelectionOverlayWindow: React.FC<{
       );
     }
     if (tool === 'text') {
+      const FONT_SIZES_12 = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 64];
       return (
         <>
           <select
@@ -865,21 +874,39 @@ export const SelectionOverlayWindow: React.FC<{
             className="sm-picker"
             style={{ width: lang === 'zh-Hans' ? 92 : 104, height: 24, fontSize: 11 }}
           >
-            {ANNOTATION_TEXT_FONTS_10.map((f) => (
-              <option key={f} value={f}>{f}</option>
-            ))}
+            <optgroup label={t(lang, '系统', 'System')}>
+              <option value={ANNOTATION_TEXT_FONTS_10[0]}>{ANNOTATION_TEXT_FONTS_10[0]}</option>
+            </optgroup>
+            <optgroup label={t(lang, '中文字体', 'CJK Fonts')}>
+              {ANNOTATION_TEXT_FONTS_10.slice(1, 7).map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </optgroup>
+            <optgroup label={t(lang, '西文 / 等宽', 'Latin / Mono')}>
+              {ANNOTATION_TEXT_FONTS_10.slice(7).map((f) => (
+                <option key={f} value={f}>{f}</option>
+              ))}
+            </optgroup>
           </select>
           <span className="sm-vdiv-16" />
           <span style={{ display: 'inline-flex', alignItems: 'center', height: 24, borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', overflow: 'hidden' }}>
-            <button type="button" onClick={() => setFontSize((s) => Math.max(10, s - 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+            <button type="button" onClick={() => setFontSize((s) => Math.max(12, s - 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
               <SfIcon name="minus" pt={9.5} />
             </button>
             <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-            <span className="tabular" style={{ width: 34, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 500 }}>
-              {fontSize}
-            </span>
+            <select
+              aria-label={t(lang, '字号', 'Font Size')}
+              value={FONT_SIZES_12.includes(fontSize) ? fontSize : FONT_SIZES_12.reduce((a, b) => (Math.abs(b - fontSize) < Math.abs(a - fontSize) ? b : a))}
+              onChange={(e) => setFontSize(Number(e.target.value))}
+              className="tabular"
+              style={{ width: 40, height: 24, border: 0, background: 'transparent', fontSize: 11, fontWeight: 500, textAlign: 'center', outline: 'none', cursor: 'pointer' }}
+            >
+              {FONT_SIZES_12.map((sz) => (
+                <option key={sz} value={sz}>{sz}</option>
+              ))}
+            </select>
             <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-            <button type="button" onClick={() => setFontSize((s) => Math.min(72, s + 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+            <button type="button" onClick={() => setFontSize((s) => Math.min(64, s + 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
               <SfIcon name="plus" pt={9.5} />
             </button>
           </span>
@@ -953,11 +980,14 @@ export const SelectionOverlayWindow: React.FC<{
     ];
 
     const presetButtons: { id: RecPreset; label: string }[] = [
-      { id: 'free', label: t(lang, '自由选区', 'Free') },
-      { id: '16:9', label: '16:9' },
-      { id: '4:3', label: '4:3' },
-      { id: '1:1', label: '1:1' },
       { id: 'full', label: t(lang, '全屏', 'Full Screen') },
+      { id: 'free', label: t(lang, '自由框选', 'Free') },
+      { id: '16:9', label: '16:9' },
+      { id: '9:16', label: '9:16' },
+      { id: '4:3', label: '4:3' },
+      { id: '3:4', label: '3:4' },
+      { id: '1:1', label: '1:1' },
+      { id: '21:9', label: '21:9' },
     ];
 
     return (
@@ -1697,7 +1727,7 @@ export const SelectionOverlayWindow: React.FC<{
         </div>
       )}
 
-      {/* Exact 168×170px 11×11 Pixel Magnifier Loupe */}
+      {/* Exact 168×170px True-Square 11×11 Pixel Magnifier Loupe (160×160 clipped in 92px) */}
       <div
         data-sm-toolbar
         style={{
@@ -1714,22 +1744,35 @@ export const SelectionOverlayWindow: React.FC<{
           <div
             style={{
               height: 92,
-              display: 'grid',
-              gridTemplateColumns: 'repeat(11, 1fr)',
-              gridTemplateRows: 'repeat(11, 1fr)',
+              overflow: 'hidden',
+              position: 'relative',
               borderBottom: '1px solid var(--sm-border-subtle)',
             }}
           >
-            {pixels121.map((px, i) => (
-              <span
-                key={i}
-                style={{
-                  background: px,
-                  boxShadow: i === 60 ? 'inset 0 0 0 2px #fff, 0 0 0 1.5px #1C1C1F' : undefined,
-                  zIndex: i === 60 ? 2 : undefined,
-                }}
-              />
-            ))}
+            <div
+              style={{
+                width: 160,
+                height: 160,
+                position: 'absolute',
+                top: -34,
+                left: 0,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(11, 1fr)',
+                gridTemplateRows: 'repeat(11, 1fr)',
+              }}
+            >
+              {pixels121.map((px, i) => (
+                <span
+                  key={i}
+                  style={{
+                    background: px,
+                    outline: '0.5px solid rgba(0, 0, 0, 0.08)',
+                    boxShadow: i === 60 ? 'inset 0 0 0 2.6px #fff, 0 0 0 1.5px #1C1C1F' : undefined,
+                    zIndex: i === 60 ? 2 : undefined,
+                  }}
+                />
+              ))}
+            </div>
           </div>
           <div className="tabular" style={{ flex: 1, padding: '6px 10px 4px', fontFamily: 'var(--font-mono)', fontSize: 10.2, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 3 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>

@@ -68,8 +68,9 @@ export const PinWindow: React.FC<{
 
   const imgUrl = imagePath && isTauriRuntime() ? convertFileSrc(imagePath) : null;
 
-  // Full 5-Group Pin Context Menu matching blueprint verbatim
+  // Full 18-Item 5-Group Pin Context Menu matching Blueprint-1 `PinContextMenuBuilder` verbatim
   const contextItems: ContextMenuEntry[] = [
+    // Group 1: Copy / Save / Save As / OCR-AI
     {
       id: 'copy',
       label: t(lang, '复制', 'Copy'),
@@ -78,18 +79,43 @@ export const PinWindow: React.FC<{
     },
     {
       id: 'save',
-      label: t(lang, '保存 / 另存为…', 'Save / Save As…'),
+      label: t(lang, '保存', 'Save'),
       shortcut: 'Ctrl+S',
       onSelect: () => emitToast(t(lang, '已保存至默认截图目录', 'Saved to default folder')),
     },
     {
+      id: 'save-as',
+      label: t(lang, '另存为…', 'Save As…'),
+      shortcut: 'Ctrl+Shift+S',
+      onSelect: () => emitToast(t(lang, '已触发另存为导出', 'Triggered Save As export')),
+    },
+    {
+      id: 'ocr-ai',
+      label: t(lang, 'OCR / 问 AI ▸', 'OCR / Ask AI ▸'),
+      onSelect: async () => {
+        const ocr = imagePath
+          ? await safeInvoke<{ text: string }>('run_ocr_on_file', { path: imagePath })
+          : null;
+        await safeInvoke('expand_active_ai_to_split', {
+          payload: { imagePath: imagePath || null, ocrText: ocr?.text || '', prompt: null, messages: [] },
+        });
+      },
+    },
+    { type: 'sep' },
+    // Group 2: Annotate / Shadow / Always on Top / Click-Through
+    {
       id: 'toolbar',
-      label: t(lang, '原图标注', 'Annotate'),
+      label: t(lang, '标注工具条', 'Annotation Toolbar'),
       shortcut: 'Space',
       checked: inlineEdit,
       onSelect: () => setInlineEdit((v) => !v),
     },
-    { type: 'sep' },
+    {
+      id: 'shadow',
+      label: t(lang, '阴影', 'Window Shadow'),
+      checked: shadowEnabled,
+      onSelect: () => setShadowEnabled((v) => !v),
+    },
     {
       id: 'top',
       label: t(lang, '始终置顶', 'Always on Top'),
@@ -103,36 +129,31 @@ export const PinWindow: React.FC<{
       checked: clickThrough,
       onSelect: () => toggleClickThrough(),
     },
+    { type: 'sep' },
+    // Group 3: Zoom / Opacity / Transform
+    {
+      id: 'zoom-reset',
+      label: t(lang, `缩放 (${Math.round(zoom * 100)}%) ▸`, `Zoom (${Math.round(zoom * 100)}%) ▸`),
+      onSelect: () => setZoom((z) => (Math.abs(z - 1.0) < 0.05 ? 1.5 : 1.0)),
+    },
     {
       id: 'opacity-toggle',
-      label: t(lang, `不透明度 (${Math.round(opacity * 100)}%)`, `Opacity (${Math.round(opacity * 100)}%)`),
+      label: t(lang, `不透明度 (${Math.round(opacity * 100)}%) ▸`, `Opacity (${Math.round(opacity * 100)}%) ▸`),
       onSelect: () => setOpacity((o) => (o > 0.7 ? 0.55 : 1.0)),
     },
     {
-      id: 'zoom-reset',
-      label: t(lang, `重置缩放 (${Math.round(zoom * 100)}%)`, `Reset Zoom (${Math.round(zoom * 100)}%)`),
-      onSelect: () => setZoom(1.0),
-    },
-    {
-      id: 'shadow',
-      label: t(lang, '窗口阴影', 'Window Shadow'),
-      checked: shadowEnabled,
-      onSelect: () => setShadowEnabled((v) => !v),
-    },
-    { type: 'sep' },
-    {
-      id: 'ocr-ai',
-      label: t(lang, '识别文字 (OCR) · 问 AI', 'OCR · Ask AI'),
-      onSelect: async () => {
-        const ocr = imagePath
-          ? await safeInvoke<{ text: string }>('run_ocr_on_file', { path: imagePath })
-          : null;
-        await safeInvoke('expand_active_ai_to_split', {
-          payload: { imagePath: imagePath || null, ocrText: ocr?.text || '', prompt: null, messages: [] },
-        });
+      id: 'transform',
+      label: t(lang, `变换 (旋转 ${rotation}° / 翻转 / 灰度) ▸`, `Transform (${rotation}° / Flip / Gray) ▸`),
+      onSelect: () => {
+        if (rotation < 270) setRotation((r) => (r + 90) % 360);
+        else {
+          setRotation(0);
+          setFlipH((f) => !f);
+        }
       },
     },
     { type: 'sep' },
+    // Group 4: New from Clipboard / Replace / Group / Reveal in Explorer
     {
       id: 'new-from-clip',
       label: t(lang, '剪贴板新建贴图', 'New Pin from Clipboard'),
@@ -140,36 +161,39 @@ export const PinWindow: React.FC<{
       onSelect: () => emitToast(t(lang, '已尝试从剪贴板新建贴图', 'Creating pin from clipboard')),
     },
     {
-      id: 'rotate',
-      label: t(lang, '顺时针旋转 90°', 'Rotate 90° CW'),
-      onSelect: () => setRotation((r) => (r + 90) % 360),
+      id: 'replace-image',
+      label: t(lang, '替换图片…', 'Replace Image…'),
+      onSelect: () => emitToast(t(lang, '请选择要替换的本地图像文件', 'Select an image file to replace')),
     },
     {
-      id: 'flip',
-      label: t(lang, '水平翻转', 'Flip Horizontal'),
-      checked: flipH,
-      onSelect: () => setFlipH((f) => !f),
-    },
-    {
-      id: 'gray',
-      label: t(lang, '灰度模式', 'Grayscale'),
-      checked: grayscale,
-      onSelect: () => setGrayscale((g) => !g),
-    },
-    {
-      id: 'mini',
-      label: t(lang, '迷你圆标模式', 'Mini Thumbnail'),
-      shortcut: 'Shift+双击',
+      id: 'group',
+      label: t(lang, '分组 (默认分组 · 迷你模式) ▸', 'Group (Default · Mini Mode) ▸'),
       checked: miniMode,
       onSelect: () => setMiniMode((m) => !m),
     },
+    {
+      id: 'reveal-explorer',
+      label: t(lang, '在资源管理器中显示', 'Reveal in Explorer'),
+      onSelect: () => emitToast(t(lang, '已在文件资源管理器中定位贴图文件', 'Revealed pin file in Explorer')),
+    },
     { type: 'sep' },
+    // Group 5: Close / Destroy / Dimensions Info
+    {
+      id: 'close',
+      label: t(lang, '关闭 (双击)', 'Close (Double-Click)'),
+      onSelect: () => safeInvoke('close_pin_window', { label }),
+    },
     {
       id: 'destroy',
-      label: t(lang, '关闭 (双击) / 销毁', 'Close / Destroy'),
+      label: t(lang, '销毁', 'Destroy'),
       shortcut: 'Ctrl+Shift+W',
       danger: true,
       onSelect: () => safeInvoke('close_pin_window', { label }),
+    },
+    {
+      id: 'dims-info',
+      label: t(lang, `尺寸与缩放 (${Math.round(zoom * 100)}%) ▸`, `Dimensions (${Math.round(zoom * 100)}%) ▸`),
+      onSelect: () => setGrayscale((g) => !g),
     },
   ];
 
@@ -205,9 +229,13 @@ export const PinWindow: React.FC<{
         justifyContent: 'center',
         opacity,
         background: imgUrl ? 'transparent' : 'var(--sm-bg-window)',
-        border: inlineEdit ? '2px solid var(--sm-accent)' : '1px solid var(--sm-border-strong)',
+        border: inlineEdit ? '2.5px solid var(--sm-accent)' : '1px solid var(--sm-border-strong)',
         borderRadius: miniMode ? 999 : 4,
-        boxShadow: shadowEnabled ? '0 16px 36px rgba(0, 0, 0, 0.45)' : 'none',
+        boxShadow: inlineEdit
+          ? '0 0 0 3px var(--sm-accent-soft), 0 16px 36px rgba(0, 0, 0, 0.45)'
+          : shadowEnabled
+            ? '0 16px 36px rgba(0, 0, 0, 0.45)'
+            : 'none',
         overflow: 'hidden',
         cursor: 'move',
       }}

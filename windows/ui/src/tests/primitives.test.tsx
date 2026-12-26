@@ -13,9 +13,13 @@ import { ContextMenu, DarkTooltip, ToastHUD, UnifiedExportPopover } from '../sha
 import { isImeComposingEvent } from '../shared/useImeGuard';
 import { TrayPopover } from '../windows/TrayPopover';
 
-describe('Stage 1 blueprint primitives, 174 SF icons & design system', () => {
-  it('bundles all 174 authentic macOS SF Symbol 3x metrics and computes optical dimensions', () => {
-    expect(Object.keys(SF_METRICS).length).toBe(174);
+describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
+  it('bundles all 178 authentic macOS SF Symbol 3x metrics (incl. bolt/bookmark/link/arrow.up.to.line) and computes optical dimensions', () => {
+    expect(Object.keys(SF_METRICS).length).toBe(178);
+    expect(SF_METRICS['arrow.up.to.line']).toBeTruthy();
+    expect(SF_METRICS['bolt']).toBeTruthy();
+    expect(SF_METRICS['bookmark']).toBeTruthy();
+    expect(SF_METRICS['link']).toBeTruthy();
     expect(Object.keys(CUSTOM_SVGS).length).toBe(11);
     const sz = computeSfOpticalSize('aqi.medium', 13);
     expect(sz.w).toBeCloseTo((19 * 13) / 14.5, 2);

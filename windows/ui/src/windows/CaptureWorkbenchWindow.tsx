@@ -82,9 +82,13 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [redoStack, setRedoStack] = useState<AnnotationStroke[][]>([]);
   const [exportOpen, setExportOpen] = useState(false);
 
-  // Split inspector state (280px right pane)
-  const [splitDir, setSplitDir] = useState<'horizontal' | 'vertical'>('horizontal');
+  // Split inspector state (280px right pane — supports vertical / horizontal / grid & exact px/%)
+  const [splitDir, setSplitDir] = useState<'vertical' | 'horizontal' | 'grid'>('vertical');
   const [splitMode, setSplitMode] = useState<'smart' | 'equal' | 'exact'>('smart');
+  const [exactUnit, setExactUnit] = useState<'px' | 'percent'>('px');
+  const [exactStep, setExactStep] = useState(1080);
+  const [gridRows, setGridRows] = useState(2);
+  const [gridCols, setGridCols] = useState(2);
   const [overlapPx, setOverlapPx] = useState(0);
   const [splitPieces, setSplitPieces] = useState<number>(3);
   const [splitCuts, setSplitCuts] = useState<number[]>([333, 666]);
@@ -341,7 +345,7 @@ export const CaptureWorkbenchWindow: React.FC<{
               {t(lang, '透明鼠标穿透选区（直接滚轮 / 触控板滚动下方窗口）', 'Click-Through Region (Scroll target window directly)')}
             </div>
 
-            {/* Live Capturing HUD (38px, 14×24 grip) */}
+            {/* Live Capturing HUD (38px, 14×24 grip, exact Group 3 order: Reset, Split, Edit) */}
             {!scrollCompleted ? (
               <div className="sm-floating-bar">
                 <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75, cursor: 'grab' }}>
@@ -361,11 +365,14 @@ export const CaptureWorkbenchWindow: React.FC<{
                   <SfIcon name="arrow.left.and.right" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title="Reset" onClick={() => emitToast(t(lang, '已重置滚动拼接缓存', 'Reset scroll buffer'))}>
+                <button type="button" className="sm-tile-28" title={t(lang, '重置', 'Reset')} onClick={() => emitToast(t(lang, '已重置滚动拼接缓存', 'Reset scroll buffer'))}>
                   <SfIcon name="arrow.counterclockwise" pt={12.5} />
                 </button>
-                <button type="button" className={`sm-tile-28 ${previewOpen ? 'is-soft-active' : ''}`} title="Toggle Preview" onClick={() => setPreviewOpen((v) => !v)}>
-                  <SfIcon name="sidebar.right" pt={12.5} />
+                <button type="button" className="sm-tile-28" title={t(lang, '完成并分割', 'Finish & Split')} onClick={() => setStage('studio_split')}>
+                  <SfIcon name="rectangle.split.2x1" pt={12.5} />
+                </button>
+                <button type="button" className="sm-tile-28" title={t(lang, '完成并编辑', 'Finish & Edit')} onClick={() => setStage('studio_edit')}>
+                  <SfIcon name="slider.horizontal.below.rectangle" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
                 <button type="button" className="sm-tile-28" title="Cancel" onClick={() => setStage('studio_edit')}>
@@ -376,19 +383,26 @@ export const CaptureWorkbenchWindow: React.FC<{
                 </button>
               </div>
             ) : (
-              /* Completed HUD: 22×22 thumbnail + bordered dim pill + arrow.down.to.line Save + copy_squares CTA */
+              /* Completed HUD: exact Blueprint-1 right order (thumb pill | Split | Pin/OCR/AI | Save, Copy CTA, Close) */
               <div className="sm-floating-bar">
                 <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75 }}>
                   <SfIcon name="line.3.horizontal" pt={9.5} />
                 </span>
-                <span className="tabular" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px 2px 3px', borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 10.8 }}>
+                <button
+                  type="button"
+                  onClick={() => setStage('studio_edit')}
+                  className="tabular"
+                  style={{ height: 28, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px 2px 3px', borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'inherit', cursor: 'pointer' }}
+                >
                   <span style={{ width: 22, height: 22, borderRadius: 4, background: 'linear-gradient(180deg,#38bdf8,#1e293b)', display: 'inline-block' }} />
                   {totalW} × {totalH}
-                </span>
-                <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title="Edit / Split Studio" onClick={() => setStage('studio_edit')}>
-                  <SfIcon name="slider.horizontal.3" pt={12.5} />
+                  <SfIcon name="arrow.up.left.and.arrow.down.right" pt={9.5} />
                 </button>
+                <span className="sm-vdiv-18" />
+                <button type="button" className="sm-tile-28" title={t(lang, '长图分割', 'Split Long Image')} onClick={() => setStage('studio_split')}>
+                  <SfIcon name="rectangle.split.2x1" pt={12.5} />
+                </button>
+                <span className="sm-vdiv-18" />
                 <button type="button" className="sm-tile-28" title="Pin" onClick={() => emitToast(t(lang, '已置顶为桌面贴图', 'Pinned long image'))}>
                   <SfIcon name="pin" pt={12.5} />
                 </button>
@@ -399,14 +413,14 @@ export const CaptureWorkbenchWindow: React.FC<{
                   <SfIcon name="sparkles" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title="Resume" onClick={() => setScrollCompleted(false)}>
-                  <SfIcon name="xmark" pt={12.5} />
-                </button>
                 <button type="button" className="sm-tile-28" title="Save" onClick={() => emitToast(t(lang, '已保存滚动长图', 'Saved stitched long image'))}>
                   <SfIcon name="arrow.down.to.line" pt={12.5} />
                 </button>
                 <button type="button" className="sm-tile-30-cta" title="Copy" onClick={() => emitToast(t(lang, '已复制滚动长图', 'Copied stitched long image'))}>
                   <CustomIcon name="copy_squares" size={14} />
+                </button>
+                <button type="button" className="sm-tile-28" title="Close" onClick={() => setScrollCompleted(false)}>
+                  <SfIcon name="xmark" pt={12.5} />
                 </button>
               </div>
             )}
@@ -416,9 +430,14 @@ export const CaptureWorkbenchWindow: React.FC<{
           {previewOpen && (
             <div className="sm-floating-panel" style={{ width: 178, flexShrink: 0 }}>
               <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: scrollCompleted ? 'var(--sm-status-success)' : 'var(--sm-accent)', flexShrink: 0 }} />
-                  <span style={{ fontSize: 11, fontWeight: 600 }}>{t(lang, '滚动截图预览', 'Scroll Preview')}</span>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: scrollCompleted ? 'var(--sm-status-success)' : 'var(--sm-accent)', flexShrink: 0 }} />
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>{t(lang, '滚动截图预览', 'Scroll Preview')}</span>
+                  </div>
+                  <button type="button" onClick={() => setPreviewOpen(false)} style={{ border: 0, background: 'none', color: 'var(--sm-text-tertiary)', cursor: 'pointer', padding: 0, display: 'inline-flex' }}>
+                    <SfIcon name="xmark" pt={9.5} />
+                  </button>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>
@@ -533,7 +552,7 @@ export const CaptureWorkbenchWindow: React.FC<{
               </div>
             </div>
 
-            {/* BOTTOM Floating 36px Transform & Zoom Capsule */}
+            {/* BOTTOM Floating 36px Transform & Zoom Capsule (exact 6 icon buttons + clickable 适配/100%) */}
             <div className="sm-floating-bar" style={{ height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
               <button type="button" className={`sm-btn-26 ${cropMode ? 'is-active' : ''}`} title="Crop" onClick={() => setCropMode((v) => !v)}>
                 <SfIcon name="crop" pt={12} />
@@ -551,14 +570,17 @@ export const CaptureWorkbenchWindow: React.FC<{
               <button type="button" className="sm-btn-26" title="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
                 <SfIcon name="minus.magnifyingglass" pt={12} />
               </button>
-              <span className="tabular" style={{ minWidth: 42, textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500 }}>
+              <button
+                type="button"
+                title={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
+                onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}
+                className="tabular"
+                style={{ minWidth: 44, height: 24, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+              >
                 {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
-              </span>
+              </button>
               <button type="button" className="sm-btn-26" title="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
                 <SfIcon name="plus.magnifyingglass" pt={12} />
-              </button>
-              <button type="button" className="sm-btn-26" title="100% Actual Size" onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}>
-                <SfIcon name="1.magnifyingglass" pt={12} />
               </button>
             </div>
           </div>
@@ -640,43 +662,89 @@ export const CaptureWorkbenchWindow: React.FC<{
         </div>
       )}
 
-      {/* Stage 3: 920×620 Split Studio (28px Top/Left Rulers + 4-Btn Capsule + 280px Inspector + 30px CTAs) */}
-      {stage === 'studio_split' && (
+      {/* Stage 3: 920×620 Split Studio (Tick-Marked 28px Top/Left Rulers + 3 Directions incl. Grid + Exact px/% + 50px Text-Only Footer) */}
+      {stage === 'studio_split' && (() => {
+        const effectiveTiles = splitDir === 'grid' ? gridRows * gridCols : splitPieces;
+        return (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', background: 'var(--sm-bg-pane-alt)' }}>
-              {/* 28px Top Pixel Ruler */}
-              <div className="tabular" style={{ height: 28, paddingLeft: 28, borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--sm-text-tertiary)' }}>
-                <span>0</span><span>{Math.round(totalW * 0.25)}</span><span>{Math.round(totalW * 0.5)}</span><span>{Math.round(totalW * 0.75)}</span><span>{totalW}</span>
+              {/* Tick-Marked 28px Top Pixel Ruler */}
+              <div className="tabular" style={{ height: 28, paddingLeft: 28, borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--sm-text-tertiary)', position: 'relative' }}>
+                {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+                  <span key={f} style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                    <span>{Math.round(totalW * f)}</span>
+                    <i style={{ width: 1, height: 6, background: 'var(--sm-border-strong)' }} />
+                  </span>
+                ))}
               </div>
               <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
-                {/* 28px Left Pixel Ruler */}
-                <div className="tabular" style={{ width: 28, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-around', paddingRight: 3, fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--sm-text-tertiary)' }}>
-                  <span>0</span><span>{Math.round(totalH / 3)}</span><span>{Math.round((totalH * 2) / 3)}</span><span>{totalH}</span>
+                {/* Tick-Marked 28px Left Pixel Ruler */}
+                <div className="tabular" style={{ width: 28, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--sm-text-tertiary)' }}>
+                  {[0, 1 / 3, 2 / 3, 1].map((f, i) => (
+                    <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                      <span>{Math.round(totalH * f)}</span>
+                      <i style={{ width: 5, height: 1, background: 'var(--sm-border-strong)' }} />
+                    </span>
+                  ))}
                 </div>
                 <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflowY: 'auto' }}>
-                  <div style={{ width: 260, height: 340, borderRadius: 6, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', overflow: 'hidden', display: 'flex', flexDirection: splitDir === 'horizontal' ? 'column' : 'row' }}>
-                    {Array.from({ length: Math.max(1, splitPieces) }, (_, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          flex: 1,
-                          position: 'relative',
-                          borderBottom: splitDir === 'horizontal' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
-                          borderRight: splitDir === 'vertical' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
-                          display: 'flex',
-                          alignItems: 'flex-start',
-                          padding: 7,
-                        }}
-                      >
-                        <span className="tabular" style={{ width: 22, height: 22, borderRadius: 5, background: 'rgba(0,0,0,0.62)', color: '#fff', fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                          {idx + 1}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                  {splitDir === 'grid' ? (
+                    <div
+                      data-testid="split-grid-preview"
+                      style={{
+                        width: 260,
+                        height: 340,
+                        borderRadius: 6,
+                        background: 'var(--sm-card-surface)',
+                        border: '1px solid var(--sm-border-card)',
+                        overflow: 'hidden',
+                        display: 'grid',
+                        gridTemplateRows: `repeat(${gridRows}, 1fr)`,
+                        gridTemplateColumns: `repeat(${gridCols}, 1fr)`,
+                      }}
+                    >
+                      {Array.from({ length: gridRows * gridCols }, (_, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            borderRight: (idx + 1) % gridCols !== 0 ? '1.5px dashed var(--sm-accent)' : 'none',
+                            borderBottom: idx < (gridRows - 1) * gridCols ? '1.5px dashed var(--sm-accent)' : 'none',
+                            padding: 7,
+                          }}
+                        >
+                          <span className="tabular" style={{ width: 22, height: 22, borderRadius: 5, background: 'rgba(0,0,0,0.62)', color: '#fff', fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {idx + 1}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ width: 260, height: 340, borderRadius: 6, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', overflow: 'hidden', display: 'flex', flexDirection: splitDir === 'vertical' ? 'column' : 'row' }}>
+                      {Array.from({ length: Math.max(1, splitPieces) }, (_, idx) => (
+                        <div
+                          key={idx}
+                          style={{
+                            flex: 1,
+                            position: 'relative',
+                            borderBottom: splitDir === 'vertical' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
+                            borderRight: splitDir === 'horizontal' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            padding: 7,
+                          }}
+                        >
+                          <span className="tabular" style={{ width: 22, height: 22, borderRadius: 5, background: 'rgba(0,0,0,0.62)', color: '#fff', fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {idx + 1}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="tabular" style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)', marginTop: 8 }}>
-                    {t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines y = [${splitCuts.join(', ')}]`)}
+                    {splitDir === 'grid'
+                      ? t(lang, `网格切割：${gridRows} 行 × ${gridCols} 列`, `Grid Split: ${gridRows} × ${gridCols}`)
+                      : t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines y = [${splitCuts.join(', ')}]`)}
                   </div>
                 </div>
                 {/* 4-Button Floating Bottom Split Capsule */}
@@ -684,38 +752,110 @@ export const CaptureWorkbenchWindow: React.FC<{
                   <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.max(1, p - 1))}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
                   <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.min(32, p + 1))}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
                   <button type="button" className="sm-btn-26" onClick={() => setZoom('fit')}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
-                  <button type="button" className="sm-btn-26" onClick={() => { setSplitPieces(3); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
+                  <button type="button" className="sm-btn-26" onClick={() => { setSplitPieces(3); setGridRows(2); setGridCols(2); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
                 </div>
               </div>
             </div>
 
-            {/* 280px Split Inspector (pad 18, gap 16) */}
-            <div style={{ width: 280, borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 16, flexShrink: 0 }}>
+            {/* 280px Split Inspector (3 Directions incl. Grid + 3 Modes incl. Exact px/%) */}
+            <div style={{ width: 280, borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
               <div>
                 <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割方向', 'Split Direction')}</div>
                 <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'horizontal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6 }} onClick={() => setSplitDir('horizontal')}>
-                    {t(lang, '水平分割', 'Horizontal')}
+                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'vertical' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('vertical')}>
+                    {t(lang, '垂直', 'Vertical')}
                   </button>
-                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'vertical' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6 }} onClick={() => setSplitDir('vertical')}>
-                    {t(lang, '垂直分割', 'Vertical')}
+                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'horizontal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('horizontal')}>
+                    {t(lang, '水平', 'Horizontal')}
                   </button>
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割模式', 'Split Mode')}</div>
-                <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                  <button type="button" className={`sm-seg-clean-btn ${splitMode === 'smart' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('smart')}>
-                    {t(lang, '智能分割', 'Smart')}
-                  </button>
-                  <button type="button" className={`sm-seg-clean-btn ${splitMode === 'equal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('equal')}>
-                    {t(lang, '均等分割', 'Equal')}
-                  </button>
-                  <button type="button" className={`sm-seg-clean-btn ${splitMode === 'exact' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('exact')}>
-                    {t(lang, '精确分割', 'Fixed')}
+                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'grid' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('grid')}>
+                    {t(lang, '网格', 'Grid')}
                   </button>
                 </div>
               </div>
+
+              {splitDir === 'grid' ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '行数', 'Rows')}</div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      aria-label="grid-rows"
+                      value={gridRows}
+                      onChange={(e) => setGridRows(Math.max(1, Math.min(8, Number(e.target.value) || 1)))}
+                      className="sm-input tabular"
+                      style={{ width: '100%', height: 30, fontFamily: 'var(--font-mono)' }}
+                    />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '列数', 'Columns')}</div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={8}
+                      aria-label="grid-cols"
+                      value={gridCols}
+                      onChange={(e) => setGridCols(Math.max(1, Math.min(8, Number(e.target.value) || 1)))}
+                      className="sm-input tabular"
+                      style={{ width: '100%', height: 30, fontFamily: 'var(--font-mono)' }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割模式', 'Split Mode')}</div>
+                    <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
+                      <button type="button" className={`sm-seg-clean-btn ${splitMode === 'smart' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('smart')}>
+                        {t(lang, '智能分割', 'Smart')}
+                      </button>
+                      <button type="button" className={`sm-seg-clean-btn ${splitMode === 'equal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('equal')}>
+                        {t(lang, '均等分割', 'Equal')}
+                      </button>
+                      <button type="button" className={`sm-seg-clean-btn ${splitMode === 'exact' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('exact')}>
+                        {t(lang, '精确分割', 'Exact')}
+                      </button>
+                    </div>
+                  </div>
+                  {splitMode === 'exact' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
+                        <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'px' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('px')}>
+                          {t(lang, '像素 (px)', 'Pixels (px)')}
+                        </button>
+                        <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'percent' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('percent')}>
+                          {t(lang, '百分比 (%)', 'Percent (%)')}
+                        </button>
+                      </div>
+                      <input
+                        type="number"
+                        min={exactUnit === 'px' ? 100 : 5}
+                        max={exactUnit === 'px' ? 10000 : 100}
+                        value={exactStep}
+                        onChange={(e) => setExactStep(Number(e.target.value) || 100)}
+                        className="sm-input tabular"
+                        style={{ width: '100%', height: 30, fontFamily: 'var(--font-mono)' }}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={32}
+                      aria-label="split-pieces"
+                      value={splitPieces}
+                      onChange={(e) => setSplitPieces(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
+                      className="sm-input tabular"
+                      style={{ width: '100%', height: 32, fontFamily: 'var(--font-mono)' }}
+                    />
+                  </div>
+                </>
+              )}
+
               <div>
                 <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '重叠边距（像素）', 'Overlap (px)')}</div>
                 <input
@@ -728,44 +868,32 @@ export const CaptureWorkbenchWindow: React.FC<{
                   style={{ width: '100%', height: 32, fontFamily: 'var(--font-mono)' }}
                 />
               </div>
-              <div>
-                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
-                <input
-                  type="number"
-                  min={1}
-                  max={32}
-                  aria-label="split-pieces"
-                  value={splitPieces}
-                  onChange={(e) => setSplitPieces(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
-                  className="sm-input tabular"
-                  style={{ width: '100%', height: 32, fontFamily: 'var(--font-mono)' }}
-                />
-              </div>
               <div style={{ marginTop: 'auto', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
                 {t(lang, '提示：可直接拖动左侧画布中的虚线微调每处分割位置。', 'Tip: Drag dashed cut lines on the canvas to fine-tune splits.')}
               </div>
             </div>
           </div>
 
-          {/* 48px Footer Bar with 30px Height Buttons */}
-          <div style={{ height: 48, padding: '0 16px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          {/* 50px Pure Text-Only Footer Bar (Blueprint-1 exact: zero phantom icons) */}
+          <div style={{ height: 50, padding: '0 16px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--sm-text-secondary)' }}>
-              {totalW} × {totalH} {t(lang, `像素 · 共 ${splitPieces} 张图像`, `px · ${splitPieces} tiles`)}
+              {totalW} × {totalH} {t(lang, `像素 · 共 ${effectiveTiles} 张图像`, `px · ${effectiveTiles} tiles`)}
             </span>
             <div style={{ display: 'flex', gap: 10 }}>
               <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => setStage('studio_edit')}>
                 {t(lang, '取消', 'Cancel')}
               </button>
-              <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已拼接导出 ${splitPieces} 页 PDF`, `Exported ${splitPieces}-page PDF`))}>
-                <SfIcon name="doc.text" pt={12} /> {t(lang, '拼接为 PDF', 'Export PDF')}
+              <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已拼接导出 ${effectiveTiles} 页 PDF`, `Exported ${effectiveTiles}-page PDF`))}>
+                {t(lang, '拼接为 PDF', 'Export PDF')}
               </button>
-              <button type="button" className="sm-primary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已批量保存 ${splitPieces} 张切片`, `Saved ${splitPieces} split images`))}>
-                <SfIcon name="square.and.arrow.down" pt={12} /> {t(lang, '全部保存', 'Save All')}
+              <button type="button" className="sm-primary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已批量保存 ${effectiveTiles} 张切片`, `Saved ${effectiveTiles} split images`))}>
+                {t(lang, '全部保存', 'Save All')}
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

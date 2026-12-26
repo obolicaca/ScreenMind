@@ -59,9 +59,13 @@ export const BUILTIN_WEB_ENGINES = [
 
 export interface UnifiedWebEngine {
   id: string;
+  kind: 'web' | 'api' | 'searxng' | 'mcp';
   nameZh: string;
   nameEn: string;
   domain: string;
+  url?: string;
+  hintZh?: string;
+  hintEn?: string;
   badgeZh: string;
   badgeEn: string;
   enabled: boolean;
@@ -69,20 +73,20 @@ export interface UnifiedWebEngine {
 }
 
 export const UNIFIED_WEB_ENGINES: UnifiedWebEngine[] = [
-  { id: 'bing', nameZh: 'Bing', nameEn: 'Bing', domain: 'bing.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true, preferred: true },
-  { id: 'google', nameZh: 'Google', nameEn: 'Google', domain: 'google.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'baidu', nameZh: '百度', nameEn: 'Baidu', domain: 'baidu.com · 中文查询', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'duckduckgo', nameZh: 'DuckDuckGo', nameEn: 'DuckDuckGo', domain: 'html.duckduckgo.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'brave', nameZh: 'Brave', nameEn: 'Brave', domain: 'search.brave.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'so360', nameZh: '360 搜索', nameEn: '360 Search', domain: 'so.com · 中文补充回退', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'wechat', nameZh: '搜狗微信', nameEn: 'WeChat (Sogou)', domain: 'weixin.sogou.com · 公众号', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'zhihu', nameZh: '知乎', nameEn: 'Zhihu', domain: 'zhihu.com · 问答与专栏', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'toutiao', nameZh: '今日头条', nameEn: 'Toutiao', domain: 'so.toutiao.com · 资讯', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
-  { id: 'tavily', nameZh: 'Tavily AI Search', nameEn: 'Tavily AI Search', domain: 'api.tavily.com', badgeZh: 'API', badgeEn: 'API', enabled: false },
-  { id: 'perplexity', nameZh: 'Perplexity Sonar', nameEn: 'Perplexity Sonar', domain: 'api.perplexity.ai', badgeZh: 'API', badgeEn: 'API', enabled: false },
-  { id: 'brave_api', nameZh: 'Brave Search API', nameEn: 'Brave Search API', domain: 'api.search.brave.com', badgeZh: 'API', badgeEn: 'API', enabled: false },
-  { id: 'searxng', nameZh: 'SearXNG', nameEn: 'SearXNG', domain: 'http://127.0.0.1:8080', badgeZh: '自托管', badgeEn: 'Self-Hosted', enabled: false },
-  { id: 'mcp_search', nameZh: 'MCP 搜索工具', nameEn: 'MCP Search', domain: 'mcp://enabled-servers', badgeZh: 'MCP', badgeEn: 'MCP', enabled: false },
+  { id: 'bing', kind: 'web', nameZh: 'Bing', nameEn: 'Bing', domain: 'bing.com', url: 'https://www.bing.com/search?q={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true, preferred: true },
+  { id: 'google', kind: 'web', nameZh: 'Google', nameEn: 'Google', domain: 'google.com', url: 'https://www.google.com/search?q={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'baidu', kind: 'web', nameZh: '百度', nameEn: 'Baidu', domain: 'baidu.com', hintZh: '中文查询', hintEn: 'Chinese queries', url: 'https://www.baidu.com/s?wd={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'duckduckgo', kind: 'web', nameZh: 'DuckDuckGo', nameEn: 'DuckDuckGo', domain: 'html.duckduckgo.com', url: 'https://html.duckduckgo.com/html/?q={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'brave', kind: 'web', nameZh: 'Brave', nameEn: 'Brave', domain: 'search.brave.com', url: 'https://search.brave.com/search?q={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'so360', kind: 'web', nameZh: '360 搜索', nameEn: '360 Search', domain: 'so.com', hintZh: '中文补充回退', hintEn: 'ZH fallback', url: 'https://www.so.com/s?q={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'wechat', kind: 'web', nameZh: '搜狗微信', nameEn: 'WeChat (Sogou)', domain: 'weixin.sogou.com', hintZh: '微信公众号文章', hintEn: 'WeChat articles', url: 'https://weixin.sogou.com/weixin?type=2&query={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'zhihu', kind: 'web', nameZh: '知乎', nameEn: 'Zhihu', domain: 'zhihu.com', hintZh: '知乎问答与专栏', hintEn: 'Zhihu Q&A', url: 'https://www.zhihu.com/search?q={query}&type=content', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'toutiao', kind: 'web', nameZh: '今日头条', nameEn: 'Toutiao', domain: 'so.toutiao.com', hintZh: '今日头条资讯', hintEn: 'News', url: 'https://so.toutiao.com/search?keyword={query}', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'tavily', kind: 'api', nameZh: 'Tavily AI Search', nameEn: 'Tavily AI Search', domain: 'api.tavily.com', hintZh: 'AI 摘要与高质量网页检索（需 API Key）', hintEn: 'AI web search with summary (API Key)', badgeZh: 'API', badgeEn: 'API', enabled: false },
+  { id: 'perplexity', kind: 'api', nameZh: 'Perplexity Sonar', nameEn: 'Perplexity Sonar', domain: 'api.perplexity.ai', hintZh: '深度综述检索（需 API Key）', hintEn: 'Deep synthesis search (API Key)', badgeZh: 'API', badgeEn: 'API', enabled: false },
+  { id: 'brave_api', kind: 'api', nameZh: 'Brave Search API', nameEn: 'Brave Search API', domain: 'api.search.brave.com', hintZh: '官方 API 检索（需 API Key）', hintEn: 'Official API search (API Key)', badgeZh: 'API', badgeEn: 'API', enabled: false },
+  { id: 'searxng', kind: 'searxng', nameZh: 'SearXNG', nameEn: 'SearXNG', domain: 'http://127.0.0.1:8080', hintZh: '本地或自建元搜索引擎', hintEn: 'Self-hosted meta search', badgeZh: '自托管', badgeEn: 'Self-Hosted', enabled: false },
+  { id: 'mcp_search', kind: 'mcp', nameZh: 'MCP 搜索工具', nameEn: 'MCP Search Tool', domain: 'mcp://enabled-servers', hintZh: '复用已挂载的 MCP 搜索服务', hintEn: 'Reuse mounted MCP search servers', badgeZh: 'MCP', badgeEn: 'MCP', enabled: false },
 ];
 
 export const PLAYBACK_RATES = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0] as const;

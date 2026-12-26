@@ -256,7 +256,16 @@ export const App: React.FC = () => {
       return <CaptureWorkbenchWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
     }
     if (surface === 'ocr-split') {
-      return <OCRAISplitWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
+      return (
+        <OCRAISplitWindow
+          lang={lang}
+          theme={brandTheme}
+          logo={settings.logo}
+          settingsState={settings}
+          onChangeSettings={patchSettings}
+          hotkeyConflicts={hotkeyConflicts}
+        />
+      );
     }
     if (surface === 'recorder-studio') {
       return <RecorderStudioWindow lang={lang} theme={brandTheme} logo={settings.logo} />;

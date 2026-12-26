@@ -2,18 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
+import { emitToast } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 /**
  * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 08 Stage 2 Active HUD:
- * `height: 40px`, `pad 6×10`, `gap 8px`, accent pulsing dot, tabular mono timer & MB estimate,
- * 5-step ascending green audio meter (`5..15px`), `28×28 r=6` tiles (`pause.fill`, `mic.fill`,
- * `pencil.tip.crop.circle.fill`, `arrow.counterclockwise`), and `8×8 r=2` solid stop square CTA.
+ * `height: 42px`, `pad 0 10px`, `gap 8px`, accent pulsing dot, tabular mono timer & MB estimate,
+ * 5-step ascending green audio meter (`5..15px`), exact 4 action tiles (`pause.fill`/`play.fill`,
+ * `pencil.tip.crop.circle.fill` Live Brush, `eraser.fill` Clear Live Strokes, `arrow.counterclockwise` Restart),
+ * and `8×8 r=2` solid stop square CTA (`停止并导出`).
  */
 export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [paused, setPaused] = useState(false);
-  const [micOn, setMicOn] = useState(true);
   const [drawing, setDrawing] = useState(false);
   const [secs, setSecs] = useState(0);
 
@@ -40,8 +41,8 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
       style={{
         width: '100%',
         height: '100%',
-        minHeight: 40,
-        padding: '6px 10px',
+        minHeight: 42,
+        padding: '0 10px',
         gap: 8,
         borderRadius: 8,
         justifyContent: 'space-between',
@@ -65,7 +66,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
                 width: 2.5,
                 height: h,
                 borderRadius: 1,
-                background: !paused && micOn && i < 4 ? 'var(--sm-status-success)' : 'var(--sm-meter-off)',
+                background: !paused && i < 4 ? 'var(--sm-status-success)' : 'var(--sm-meter-off)',
               }}
             />
           ))}
@@ -92,15 +93,8 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         </button>
         <button
           type="button"
-          aria-label="Mic"
-          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: micOn ? 'var(--sm-text-primary)' : 'var(--sm-text-tertiary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-          onClick={() => setMicOn((v) => !v)}
-        >
-          <SfIcon name={micOn ? 'mic.fill' : 'mic.slash'} pt={12.5} />
-        </button>
-        <button
-          type="button"
-          title={t(lang, '录制中实时圈注', 'Temporary Brush')}
+          aria-label={t(lang, '录制中实时圈注', 'Live Brush')}
+          title={t(lang, '录制中实时圈注', 'Live Brush')}
           style={{
             width: 28,
             height: 28,
@@ -116,6 +110,18 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
           onClick={() => setDrawing((v) => !v)}
         >
           <SfIcon name="pencil.tip.crop.circle.fill" pt={12.5} />
+        </button>
+        <button
+          type="button"
+          aria-label={t(lang, '清除实时圈注', 'Clear Live Strokes')}
+          title={t(lang, '清除实时圈注', 'Clear Live Strokes')}
+          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+          onClick={() => {
+            setDrawing(false);
+            emitToast(t(lang, '已清除录制画面上的临时圈注', 'Cleared live screen strokes'));
+          }}
+        >
+          <SfIcon name="eraser.fill" pt={12} />
         </button>
         <button
           type="button"

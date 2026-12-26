@@ -150,7 +150,8 @@ export const PrimaryButton: React.FC<{
   children: React.ReactNode;
   onClick?: () => void;
   disabled?: boolean;
-}> = ({ children, onClick, disabled }) => (
+  style?: React.CSSProperties;
+}> = ({ children, onClick, disabled, style }) => (
   <button
     type="button"
     disabled={disabled}
@@ -170,6 +171,7 @@ export const PrimaryButton: React.FC<{
       alignItems: 'center',
       gap: 4,
       whiteSpace: 'nowrap',
+      ...style,
     }}
   >
     {children}
@@ -181,7 +183,8 @@ export const SecondaryButton: React.FC<{
   onClick?: () => void;
   active?: boolean;
   disabled?: boolean;
-}> = ({ children, onClick, active, disabled }) => (
+  style?: React.CSSProperties;
+}> = ({ children, onClick, active, disabled, style }) => (
   <button
     type="button"
     disabled={disabled}
@@ -201,6 +204,7 @@ export const SecondaryButton: React.FC<{
       alignItems: 'center',
       gap: 4,
       whiteSpace: 'nowrap',
+      ...style,
     }}
   >
     {children}

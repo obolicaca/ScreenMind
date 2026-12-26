@@ -277,7 +277,11 @@ export const SettingsWindow: React.FC<{
   state: SettingsState;
   onChange: (patch: Partial<SettingsState>) => void;
   hotkeyConflicts?: Record<string, string>;
-}> = ({ initialTab = 'appearance', state, onChange, hotkeyConflicts = {} }) => {
+  embedded?: boolean;
+  onBack?: () => void;
+  pinned?: boolean;
+  onTogglePin?: () => void;
+}> = ({ initialTab = 'appearance', state, onChange, hotkeyConflicts = {}, embedded = false, onBack, pinned = false, onTogglePin }) => {
   const [activeTab, setActiveTab] = useState(initialTab);
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
@@ -301,9 +305,17 @@ export const SettingsWindow: React.FC<{
   const [newMcpUrlOrCmd, setNewMcpUrlOrCmd] = useState('');
   const [newMcpArgs, setNewMcpArgs] = useState('');
 
-  // Unified 14-engine Web Search list
+  // Unified 14-engine Web Search list + inline config drawer & add card
   const [webEngines, setWebEngines] = useState<UnifiedWebEngine[]>(UNIFIED_WEB_ENGINES);
   const [defaultWebSearch, setDefaultWebSearch] = useState(false);
+  const [expandedEngineId, setExpandedEngineId] = useState<string | null>(null);
+  const [engineApiKeys, setEngineApiKeys] = useState<Record<string, string>>({});
+  const [engineDomScripts, setEngineDomScripts] = useState<Record<string, string>>({});
+  const [searchAddOpen, setSearchAddOpen] = useState(false);
+  const [newEngineName, setNewEngineName] = useState('');
+  const [newEngineUrl, setNewEngineUrl] = useState('');
+  const [newEngineHint, setNewEngineHint] = useState('');
+  const [showWhisperKey, setShowWhisperKey] = useState(false);
 
   // Voice mic test 18-bar red-peak meter + Whisper config
   const [testingMic, setTestingMic] = useState(false);
@@ -1370,24 +1382,226 @@ export const SettingsWindow: React.FC<{
           </div>
         );
 
-      case 'search':
+      case 'search': {
+        const renderExpandedConfig = (eng: UnifiedWebEngine) => {
+          if (eng.kind === 'api') {
+            return (
+              <div
+                style={{
+                  margin: '4px 0 8px 36px',
+                  padding: 10,
+                  borderRadius: 8,
+                  background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
+                  border: '1px solid var(--sm-border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>API Key</span>
+                  <input
+                    type="password"
+                    value={engineApiKeys[eng.id] ?? ''}
+                    onChange={(e) => setEngineApiKeys((p) => ({ ...p, [eng.id]: e.target.value }))}
+                    placeholder={t(lang, '输入 API Key（加密存至凭据管理器）', 'Enter API Key (stored in Credential Manager)')}
+                    style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                  />
+                  <PrimaryButton
+                    style={{ height: 26, padding: '0 9px', fontSize: 11.2 }}
+                    onClick={async () => {
+                      const val = (engineApiKeys[eng.id] ?? '').trim();
+                      if (!val) return;
+                      await safeInvoke('save_secret', { namespace: 'search', id: eng.id, value: val });
+                      setEngineApiKeys((p) => ({ ...p, [eng.id]: '' }));
+                      emitToast(t(lang, `${eng.nameZh} API Key 已加密保存`, `Saved ${eng.nameEn} API key`));
+                    }}
+                  >
+                    {t(lang, '保存', 'Save')}
+                  </PrimaryButton>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '适用场景', 'When')}</span>
+                  <input
+                    value={t(lang, eng.hintZh ?? '', eng.hintEn ?? '')}
+                    onChange={(e) =>
+                      setWebEngines((prev) =>
+                        prev.map((x) => (x.id === eng.id ? { ...x, hintZh: e.target.value, hintEn: e.target.value } : x)),
+                      )
+                    }
+                    style={{ ...inputStyle, flex: 1, height: 26, fontSize: 11.2 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <SecondaryButton
+                    style={{ height: 24, fontSize: 11 }}
+                    onClick={() => emitToast(t(lang, `正在测试 ${eng.nameZh} 搜索…`, `Testing ${eng.nameEn} search…`))}
+                  >
+                    {t(lang, '测试搜索', 'Test Search')}
+                  </SecondaryButton>
+                  <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setExpandedEngineId(null)}>
+                    {t(lang, '收起', 'Done')}
+                  </SecondaryButton>
+                </div>
+              </div>
+            );
+          }
+          if (eng.kind === 'searxng') {
+            return (
+              <div
+                style={{
+                  margin: '4px 0 8px 36px',
+                  padding: 10,
+                  borderRadius: 8,
+                  background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
+                  border: '1px solid var(--sm-border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '实例地址', 'Base URL')}</span>
+                  <input
+                    value={eng.domain}
+                    onChange={(e) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, domain: e.target.value } : x)))}
+                    style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <SecondaryButton
+                    style={{ height: 24, fontSize: 11 }}
+                    onClick={() => emitToast(t(lang, '正在测试 SearXNG 实例…', 'Testing SearXNG instance…'))}
+                  >
+                    {t(lang, '测试搜索', 'Test Search')}
+                  </SecondaryButton>
+                  <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setExpandedEngineId(null)}>
+                    {t(lang, '收起', 'Done')}
+                  </SecondaryButton>
+                </div>
+              </div>
+            );
+          }
+          if (eng.kind === 'mcp') {
+            return (
+              <div
+                style={{
+                  margin: '4px 0 8px 36px',
+                  padding: 10,
+                  borderRadius: 8,
+                  background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
+                  border: '1px solid var(--sm-border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
+                  {t(
+                    lang,
+                    '开启后，将自动调用当前在「偏好设置 → MCP 扩展」中已启用的搜索类 MCP 工具。',
+                    'Automatically invokes enabled search MCP tools from Preferences → MCP Extensions.',
+                  )}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setActiveTab('mcp')}>
+                    {t(lang, '管理 MCP 工具', 'Manage MCP Tools')}
+                  </SecondaryButton>
+                  <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setExpandedEngineId(null)}>
+                    {t(lang, '收起', 'Done')}
+                  </SecondaryButton>
+                </div>
+              </div>
+            );
+          }
+          return (
+            <div
+              style={{
+                margin: '4px 0 8px 36px',
+                padding: 10,
+                borderRadius: 8,
+                background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
+                border: '1px solid var(--sm-border-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '名称', 'Name')}</span>
+                <input
+                  value={t(lang, eng.nameZh, eng.nameEn)}
+                  onChange={(e) =>
+                    setWebEngines((prev) =>
+                      prev.map((x) => (x.id === eng.id ? { ...x, nameZh: e.target.value, nameEn: e.target.value } : x)),
+                    )
+                  }
+                  style={{ ...inputStyle, flex: 1, height: 26, fontSize: 11.2 }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, 'URL 模板', 'URL')}</span>
+                <input
+                  value={eng.url ?? `https://${eng.domain}/search?q={query}`}
+                  onChange={(e) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, url: e.target.value } : x)))}
+                  style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 10.8 }}
+                />
+              </div>
+              <div>
+                <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', marginBottom: 4 }}>
+                  {t(lang, 'DOM 抽取脚本（留空使用默认内置脚本）', 'DOM Extraction Script (leave blank for built-in)')}
+                </div>
+                <textarea
+                  value={engineDomScripts[eng.id] ?? ''}
+                  onChange={(e) => setEngineDomScripts((p) => ({ ...p, [eng.id]: e.target.value }))}
+                  placeholder="function extract({ document, query }) { return { status: 'ok', results: [] }; }"
+                  style={{
+                    width: '100%',
+                    height: 64,
+                    padding: '7px 8px',
+                    borderRadius: 6,
+                    background: 'var(--sm-card-surface)',
+                    border: '1px solid var(--sm-border-card)',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 10.4,
+                    color: 'var(--sm-text-primary)',
+                    resize: 'vertical',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <SecondaryButton
+                  style={{ height: 24, fontSize: 11 }}
+                  onClick={() => emitToast(t(lang, `正在测试 ${eng.nameZh} 搜索…`, `Testing ${eng.nameEn} search…`))}
+                >
+                  {t(lang, '测试搜索', 'Test Search')}
+                </SecondaryButton>
+                <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setExpandedEngineId(null)}>
+                  {t(lang, '收起', 'Done')}
+                </SecondaryButton>
+              </div>
+            </div>
+          );
+        };
+
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <SettingsPaneHeader
               icon={<SfIcon name="magnifyingglass" pt={14} />}
               title={t(lang, '搜索与联网', 'Search & Web')}
-              subtitle={t(lang, '统一多引擎联网队列，按顺序自动回退并附带来源引用。', 'Unified fallback search queue with automatic source citations.')}
+              subtitle={t(lang, '统一管理所有 AI 联网与划词搜索引擎，支持拖拽排优与自动回退。', 'Manage all AI web search and selection engines in one unified fallback list.')}
             />
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '默认开启 AI 联网', 'Enable Web Search by Default')}
-                subtitle={t(lang, '新会话默认启用实时网页检索', 'Enable live web search for new chats by default')}
+                subtitle={t(lang, '新会话默认启用实时网页检索', 'Auto-enable live web search in new AI chats')}
                 right={<ThemedSwitch checked={defaultWebSearch} onChange={setDefaultWebSearch} />}
               />
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '附带来源引用角标', 'Include Source Citations')}
-                subtitle={t(lang, '在回答中标注 [1][2] 原始链接', 'Cite web sources with [1][2] links in answers')}
+                subtitle={t(lang, '在回答中标注 [1][2] 原始链接', 'Append [1][2] source links to answers')}
                 right={<ThemedSwitch checked={state.includeCitations} onChange={(v) => onChange({ includeCitations: v })} />}
               />
               <SettingsDivider />
@@ -1400,104 +1614,192 @@ export const SettingsWindow: React.FC<{
 
             <div>
               <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>{t(lang, '联网搜索引擎', 'Search Engines')}</div>
-              <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)' }}>
-                {t(lang, '上下调整优先级；内置免 Key 引擎零配置可用，API / 自托管引擎按需展开配置。', 'Reorder priority; built-in engines need no key, expand API/self-hosted engines to configure.')}
+              <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', lineHeight: 1.4 }}>
+                {t(
+                  lang,
+                  '设置搜索引擎的尝试顺序，第一个启用的引擎为首选。免 Key、API、自托管与自定义引擎统一排序；被拦截、无结果或失败时自动回退至下一个。',
+                  'Set priority order for all engines (no-key, API, self-hosted, MCP, custom). The first enabled engine is preferred and falls back automatically.',
+                )}
               </div>
             </div>
 
             <SettingsCard>
-              {webEngines.map((eng, idx) => (
-                <React.Fragment key={eng.id}>
-                  {idx > 0 && <SettingsDivider />}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 0' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <button
-                        type="button"
-                        className="sm-btn-24"
-                        title={t(lang, '上移优先级', 'Move up')}
-                        style={{ color: 'var(--sm-text-tertiary)' }}
-                        onClick={() => {
-                          if (idx === 0) return;
-                          setWebEngines((prev) => {
-                            const copy = [...prev];
-                            [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                            return copy;
-                          });
-                        }}
-                      >
-                        <SfIcon name="line.3.horizontal" pt={10.5} />
-                      </button>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 12.8, fontWeight: 600 }}>{t(lang, eng.nameZh, eng.nameEn)}</span>
-                          {idx === 0 && (
-                            <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.6, fontWeight: 600 }}>
-                              {t(lang, '首选', 'Preferred')}
+              {webEngines.map((eng, idx) => {
+                const isExp = expandedEngineId === eng.id;
+                const firstEnabledIdx = webEngines.findIndex((x) => x.enabled);
+                const isPref = eng.enabled && idx === firstEnabledIdx;
+                const hint = t(lang, eng.hintZh ?? '', eng.hintEn ?? '');
+                return (
+                  <React.Fragment key={eng.id}>
+                    {idx > 0 && <SettingsDivider />}
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '5px 0' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+                        <button
+                          type="button"
+                          className="sm-btn-24"
+                          title={t(lang, '上移优先级', 'Move up')}
+                          style={{ color: 'var(--sm-text-tertiary)' }}
+                          onClick={() => {
+                            if (idx === 0) return;
+                            setWebEngines((prev) => {
+                              const copy = [...prev];
+                              [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                              return copy;
+                            });
+                          }}
+                        >
+                          <SfIcon name="line.3.horizontal" pt={10.5} />
+                        </button>
+                        <span className="tabular" style={{ width: 16, textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
+                          {idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedEngineId(isExp ? null : eng.id)}
+                          style={{ border: 0, background: 'none', color: 'inherit', padding: 0, textAlign: 'left', minWidth: 0, flex: 1, cursor: 'pointer' }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 12.8, fontWeight: 600 }}>{t(lang, eng.nameZh, eng.nameEn)}</span>
+                            {isPref && (
+                              <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.6, fontWeight: 600 }}>
+                                {t(lang, '首选', 'Preferred')}
+                              </span>
+                            )}
+                            <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', border: '0.8px solid var(--sm-border-subtle)', color: 'var(--sm-text-secondary)', fontSize: 9.6, fontWeight: 500 }}>
+                              {t(lang, eng.badgeZh, eng.badgeEn)}
                             </span>
-                          )}
-                          <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontSize: 9.6, fontWeight: 500 }}>
-                            {t(lang, eng.badgeZh, eng.badgeEn)}
-                          </span>
-                        </div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.6, color: 'var(--sm-text-secondary)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {eng.domain}
-                        </div>
+                          </div>
+                          <div style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)', marginTop: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <span style={{ fontFamily: 'var(--font-mono)' }}>{eng.domain}</span>
+                            {hint && <span> · {hint}</span>}
+                          </div>
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedEngineId(isExp ? null : eng.id)}
+                          aria-label={`Expand ${eng.id}`}
+                          style={{ border: 0, background: 'none', width: 20, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', cursor: 'pointer', padding: 0 }}
+                        >
+                          <SfIcon name={isExp ? 'chevron.down' : 'chevron.right'} pt={10} />
+                        </button>
+                        <ThemedSwitch
+                          checked={eng.enabled}
+                          onChange={(v) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, enabled: v } : x)))}
+                        />
+                        <button
+                          type="button"
+                          className="sm-btn-24"
+                          style={{ color: 'var(--sm-text-secondary)' }}
+                          title={t(lang, '移到最前', 'Promote to #1')}
+                          onClick={() => {
+                            if (idx === 0) return;
+                            setWebEngines((prev) => [prev[idx], ...prev.filter((_, i) => i !== idx)]);
+                            emitToast(t(lang, `已将 ${eng.nameZh} 设为首选`, `Promoted ${eng.nameEn} to #1`));
+                          }}
+                        >
+                          <SfIcon name="ellipsis" pt={12} />
+                        </button>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                      <span style={{ width: 20, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)' }}>
-                        <SfIcon name="chevron.right" pt={10} />
-                      </span>
-                      <ThemedSwitch
-                        checked={eng.enabled}
-                        onChange={(v) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, enabled: v } : x)))}
-                      />
-                      <span className="sm-btn-24" style={{ color: 'var(--sm-text-secondary)' }}>
-                        <SfIcon name="ellipsis" pt={12} />
-                      </span>
-                    </div>
-                  </div>
-                </React.Fragment>
-              ))}
+                    {isExp && renderExpandedConfig(eng)}
+                  </React.Fragment>
+                );
+              })}
             </SettingsCard>
 
-            <button
-              type="button"
-              onClick={() => {
-                setWebEngines((prev) => [
-                  ...prev,
-                  {
-                    id: `custom-${Date.now()}`,
-                    nameZh: '自定义引擎',
-                    nameEn: 'Custom Engine',
-                    domain: 'https://search.example.com?q={query}',
-                    badgeZh: '自定义',
-                    badgeEn: 'Custom',
-                    enabled: true,
-                  },
-                ]);
-                emitToast(t(lang, '已添加自定义搜索引擎槽位', 'Added custom search engine'));
-              }}
-              style={{
-                width: '100%',
-                height: 36,
-                borderRadius: 10,
-                background: 'var(--sm-card-surface)',
-                border: '1px dashed var(--sm-border-strong)',
-                color: 'var(--sm-text-primary)',
-                fontSize: 12.2,
-                fontWeight: 500,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-                cursor: 'pointer',
-              }}
-            >
-              <SfIcon name="plus" pt={11.5} /> {t(lang, '添加引擎', 'Add Engine')}
-            </button>
+            {searchAddOpen ? (
+              <div className="sm-card" style={{ padding: '12px 15px', display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <div>
+                  <div style={{ fontSize: 12.8, fontWeight: 600 }}>{t(lang, '添加自定义搜索引擎', 'Add Custom Search Engine')}</div>
+                  <div style={{ fontSize: 11, color: 'var(--sm-text-secondary)', marginTop: 1 }}>
+                    {t(lang, '同时可用于 AI 联网与划词搜索', 'Works for both AI web search and selection search')}
+                  </div>
+                </div>
+                <input
+                  value={newEngineName}
+                  onChange={(e) => setNewEngineName(e.target.value)}
+                  placeholder={t(lang, '名称（例如：MDN Docs）', 'Name (e.g. MDN Docs)')}
+                  style={{ ...inputStyle, width: '100%' }}
+                />
+                <input
+                  value={newEngineUrl}
+                  onChange={(e) => setNewEngineUrl(e.target.value)}
+                  placeholder="https://developer.mozilla.org/search?q={query}"
+                  style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)', fontSize: 11 }}
+                />
+                <input
+                  value={newEngineHint}
+                  onChange={(e) => setNewEngineHint(e.target.value)}
+                  placeholder={t(lang, '适用场景提示（可选）', 'When to use hint (optional)')}
+                  style={{ ...inputStyle, width: '100%' }}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, paddingTop: 4, borderTop: '1px solid var(--sm-border-subtle)' }}>
+                  <SecondaryButton onClick={() => setSearchAddOpen(false)}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
+                  <PrimaryButton
+                    onClick={() => {
+                      const name = newEngineName.trim() || t(lang, '自定义引擎', 'Custom Engine');
+                      const url = newEngineUrl.trim() || 'https://search.example.com?q={query}';
+                      let domain = url;
+                      try {
+                        domain = new URL(url.replace('{query}', 'test')).host;
+                      } catch {
+                        // keep raw
+                      }
+                      setWebEngines((prev) => [
+                        ...prev,
+                        {
+                          id: `custom-${Date.now()}`,
+                          kind: 'web',
+                          nameZh: name,
+                          nameEn: name,
+                          domain,
+                          url,
+                          hintZh: newEngineHint.trim() || undefined,
+                          hintEn: newEngineHint.trim() || undefined,
+                          badgeZh: '自定义',
+                          badgeEn: 'Custom',
+                          enabled: true,
+                        },
+                      ]);
+                      setNewEngineName('');
+                      setNewEngineUrl('');
+                      setNewEngineHint('');
+                      setSearchAddOpen(false);
+                      emitToast(t(lang, `已添加搜索引擎「${name}」`, `Added engine "${name}"`));
+                    }}
+                  >
+                    {t(lang, '保存引擎', 'Save Engine')}
+                  </PrimaryButton>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSearchAddOpen(true)}
+                style={{
+                  width: '100%',
+                  height: 36,
+                  borderRadius: 10,
+                  background: 'var(--sm-card-surface)',
+                  border: '1px solid var(--sm-border-card)',
+                  color: 'var(--sm-text-primary)',
+                  fontSize: 12.2,
+                  fontWeight: 500,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name="plus" pt={11.5} /> {t(lang, '添加引擎', 'Add Engine')}
+              </button>
+            )}
           </div>
         );
+      }
 
       case 'voice': {
         const isWhisper = state.voiceEngine === 'openai_whisper';
@@ -1706,15 +2008,37 @@ export const SettingsWindow: React.FC<{
                     <SettingsDivider />
                     <SettingsRow
                       title={t(lang, '独立 Whisper API Key', 'Dedicated API Key')}
+                      subtitle={t(lang, '加密存储于 Windows 凭据管理器（本地端点可留空）', 'Stored exclusively in Windows Credential Manager')}
                       right={
-                        <div style={{ display: 'flex', gap: 4 }}>
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                           <input
-                            type="password"
+                            type={showWhisperKey ? 'text' : 'password'}
                             value={whisperKeyDraft}
                             onChange={(e) => setWhisperKeyDraft(e.target.value)}
                             placeholder="sk-••••••••"
-                            style={{ ...inputStyle, width: 140, fontFamily: 'var(--font-mono)' }}
+                            style={{ ...inputStyle, width: 112, fontFamily: 'var(--font-mono)' }}
                           />
+                          <button
+                            type="button"
+                            className="sm-secondary-btn"
+                            style={{ width: 26, padding: 0 }}
+                            onClick={() => setShowWhisperKey((v) => !v)}
+                          >
+                            <SfIcon name={showWhisperKey ? 'eye.slash' : 'eye'} pt={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="sm-btn-26"
+                            style={{ color: 'var(--sm-status-danger)' }}
+                            title={t(lang, '删除密钥', 'Delete Key')}
+                            onClick={async () => {
+                              await safeInvoke('delete_secret', { namespace: 'voice', id: 'whisper' });
+                              setWhisperKeyDraft('');
+                              emitToast(t(lang, '已清除 Whisper 密钥', 'Deleted Whisper API key'));
+                            }}
+                          >
+                            <SfIcon name="trash" pt={11.5} />
+                          </button>
                           <PrimaryButton
                             onClick={async () => {
                               if (!whisperKeyDraft.trim()) return;
@@ -1733,25 +2057,42 @@ export const SettingsWindow: React.FC<{
                 <SettingsDivider />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 0' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 12.8 }}>{t(lang, '语音转写模型 ID', 'Transcription Model ID')}</span>
+                    <div>
+                      <div style={{ fontSize: 12.8 }}>{t(lang, '语音转写模型 ID', 'Transcription Model ID')}</div>
+                      <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>
+                        {t(lang, '常用：whisper-1 / gpt-4o-mini-transcribe / whisper-large-v3-turbo', 'Common: whisper-1, gpt-4o-mini-transcribe, whisper-large-v3-turbo')}
+                      </div>
+                    </div>
                     <input
                       value={whisperModelId}
                       onChange={(e) => setWhisperModelId(e.target.value)}
-                      style={{ ...inputStyle, width: 210, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                      style={{ ...inputStyle, width: 196, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                     />
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 5 }}>
-                    {['whisper-1', 'gpt-4o-mini-transcribe', 'whisper-large-v3-turbo'].map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setWhisperModelId(m)}
-                        className={`sm-badge ${whisperModelId === m ? 'sm-badge-soft' : 'sm-badge-muted'}`}
-                        style={{ fontFamily: 'var(--font-mono)', fontSize: 10, border: 0, cursor: 'pointer' }}
-                      >
-                        {m}
-                      </button>
-                    ))}
+                  <div style={{ display: 'flex', justifyContent: 'flex-start', gap: 5, flexWrap: 'wrap' }}>
+                    {['whisper-1', 'gpt-4o-mini-transcribe', 'whisper-large-v3-turbo'].map((m) => {
+                      const active = whisperModelId === m;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setWhisperModelId(m)}
+                          style={{
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: active ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+                            color: active ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+                            fontFamily: 'var(--font-mono)',
+                            fontSize: 10,
+                            fontWeight: active ? 600 : 500,
+                            border: 0,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {m}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </SettingsCard>
@@ -1897,6 +2238,7 @@ export const SettingsWindow: React.FC<{
             <SettingsCard>
               <SettingsRow
                 title={t(lang, '默认窗口形态 (Ctrl+Shift+V)', 'Default Layout (Ctrl+Shift+V)')}
+                subtitle={t(lang, '折叠列表或双栏详情预览', 'Compact list or split preview')}
                 right={
                   <select
                     value={state.clipboardInitialLayout}
@@ -1904,8 +2246,8 @@ export const SettingsWindow: React.FC<{
                     className="sm-picker"
                     style={{ maxWidth: 214, height: 26 }}
                   >
+                    <option value="slim_list">{t(lang, '极简单栏列表（480px）', 'Compact List (480px)')}</option>
                     <option value="split_preview">{t(lang, '1:1 等宽双栏预览（960px）', '1:1 Split Preview (960px)')}</option>
-                    <option value="slim_list">{t(lang, '单栏紧凑列表（480px）', 'Compact List (480px)')}</option>
                   </select>
                 }
               />
@@ -1984,7 +2326,7 @@ export const SettingsWindow: React.FC<{
                     <div
                       key={appName}
                       style={{
-                        padding: '5px 9px',
+                        padding: '6px 9px',
                         borderRadius: 7,
                         background: 'var(--sm-control-fill)',
                         border: '1px solid var(--sm-border-subtle)',
@@ -1994,18 +2336,20 @@ export const SettingsWindow: React.FC<{
                         gap: 8,
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                        <span style={{ width: 18, height: 18, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-accent-ink)' }}>
-                          <SfIcon name="lock.shield" pt={12.5} />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span style={{ width: 20, height: 20, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-status-success)', flexShrink: 0 }}>
+                          <SfIcon name="lock.shield" pt={13} />
                         </span>
-                        <span style={{ fontSize: 12, fontWeight: 500 }}>{appName.replace(/\.exe$/i, '')}</span>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>{appName}</span>
+                        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                          <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--sm-text-primary)' }}>{appName.replace(/\.exe$/i, '')}</span>
+                          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis' }}>{appName}</span>
+                        </div>
                       </div>
                       <button
                         type="button"
                         aria-label={`Remove ${appName}`}
                         onClick={() => onChange({ ignoredApps: state.ignoredApps.filter((a) => a !== appName) })}
-                        style={{ border: 0, background: 'none', color: 'var(--sm-text-tertiary)', display: 'inline-flex', cursor: 'pointer', padding: 0 }}
+                        style={{ border: 0, background: 'none', color: 'var(--sm-text-tertiary)', display: 'inline-flex', cursor: 'pointer', padding: 0, flexShrink: 0 }}
                       >
                         <SfIcon name="xmark.circle.fill" pt={13} />
                       </button>
@@ -2049,11 +2393,14 @@ export const SettingsWindow: React.FC<{
       case 'hotkeys': {
         const coreSpecs = HOTKEY_SPECS.slice(0, 5);
         const utilSpecs = HOTKEY_SPECS.slice(5);
+        const anyModified = HOTKEY_SPECS.some((h) => (hotkeyMap[h.id] || h.defaultCombo) !== h.defaultCombo);
         const renderGroup = (specs: typeof HOTKEY_SPECS) => (
           <SettingsCard>
             {specs.map((spec, idx) => {
               const conflict = hotkeyConflicts[spec.id];
               const isRec = recordingHotkeyId === spec.id;
+              const currentCombo = hotkeyMap[spec.id] || spec.defaultCombo;
+              const isMod = currentCombo !== spec.defaultCombo;
               return (
                 <React.Fragment key={spec.id}>
                   {idx > 0 && <SettingsDivider />}
@@ -2086,12 +2433,22 @@ export const SettingsWindow: React.FC<{
                               : conflict
                                 ? '1px solid var(--sm-status-danger)'
                                 : '1px solid var(--sm-border-card)',
-                            background: isRec ? 'var(--sm-accent-soft)' : 'var(--sm-accent-soft)',
+                            background: 'var(--sm-accent-soft)',
                             color: conflict ? 'var(--sm-status-danger)' : 'var(--sm-accent-ink)',
                           }}
                         >
-                          {isRec ? t(lang, '请按键…', 'Press keys…') : hotkeyMap[spec.id] || spec.defaultCombo}
+                          {isRec ? t(lang, '按下快捷键…', 'Press keys…') : currentCombo}
                         </button>
+                        {isMod && (
+                          <button
+                            type="button"
+                            className="sm-btn-24"
+                            title={t(lang, '恢复默认', 'Reset')}
+                            onClick={() => setHotkeyMap((prev) => ({ ...prev, [spec.id]: spec.defaultCombo }))}
+                          >
+                            <SfIcon name="arrow.counterclockwise" pt={11} />
+                          </button>
+                        )}
                       </div>
                     }
                   />
@@ -2107,14 +2464,16 @@ export const SettingsWindow: React.FC<{
               title={t(lang, '快捷键', 'Shortcuts')}
               subtitle={t(lang, '点击右侧按键自定义全局热键，Esc 取消，⌫ 恢复默认。', 'Click a shortcut to record. Esc cancels, ⌫ resets to default.')}
               trailing={
-                <SecondaryButton
-                  onClick={() => {
-                    setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])));
-                    emitToast(t(lang, '已恢复全部默认快捷键', 'Reset all shortcuts to defaults'));
-                  }}
-                >
-                  {t(lang, '恢复默认', 'Reset All')}
-                </SecondaryButton>
+                anyModified ? (
+                  <SecondaryButton
+                    onClick={() => {
+                      setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])));
+                      emitToast(t(lang, '已恢复全部默认快捷键', 'Reset all shortcuts to defaults'));
+                    }}
+                  >
+                    {t(lang, '恢复默认', 'Reset All')}
+                  </SecondaryButton>
+                ) : undefined
               }
             />
             {conflictEntries.length > 0 && (
@@ -2265,35 +2624,102 @@ export const SettingsWindow: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* Unified 34px Single-Row Theme-Adapted Titlebar */}
-      <div
-        data-tauri-drag-region
-        onMouseDown={handleTitlebarMouseDown}
-        onDoubleClick={handleTitlebarDoubleClick}
-        style={{
-          height: 34,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 8px 0 12px',
-          borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-titlebar-bg)',
-          position: 'relative',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-          <WindowBrandBadge
-            theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
-            logo={state.logo}
-            size={18}
-          />
-          <span style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
-            {t(lang, 'ScreenMind 偏好设置', 'ScreenMind Preferences')}
-          </span>
+      {/* Unified Single-Row Theme-Adapted Titlebar (Standalone 34px vs Inline Embedded 44px) */}
+      {embedded ? (
+        <div
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          onDoubleClick={handleTitlebarDoubleClick}
+          style={{
+            height: 44,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0 10px 0 12px',
+            borderBottom: '1px solid var(--sm-border-subtle)',
+            background: 'var(--sm-titlebar-bg)',
+            position: 'relative',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <WindowBrandBadge
+              theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
+              logo={state.logo}
+              size={18}
+            />
+            <button
+              type="button"
+              onClick={onBack}
+              style={{
+                padding: '4px 9px',
+                borderRadius: 7,
+                background: 'var(--sm-control-fill)',
+                border: '1px solid var(--sm-border-subtle)',
+                color: 'var(--sm-text-primary)',
+                fontSize: 12,
+                fontWeight: 500,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+              }}
+            >
+              <SfIcon name="chevron.left" pt={11} /> {t(lang, '返回识别结果', 'Back to OCR')}
+            </button>
+            <strong style={{ fontSize: 13, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+              {t(lang, '偏好设置', 'Settings')}
+            </strong>
+          </div>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <button type="button" className="sm-tile-28-r7 is-soft-active" onClick={onBack} title={t(lang, '返回识别结果', 'Back to OCR')}>
+              <SfIcon name="gearshape" pt={13} />
+            </button>
+            {onTogglePin && (
+              <button
+                type="button"
+                className={`sm-tile-28-r7 ${pinned ? 'is-soft-active' : ''}`}
+                onClick={onTogglePin}
+                title={t(lang, '窗口置顶', 'Always on Top')}
+              >
+                <SfIcon name={pinned ? 'pin.fill' : 'pin'} pt={12.5} />
+              </button>
+            )}
+            <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
+            <WindowCaptionControls lang={lang} />
+          </div>
         </div>
-        <WindowCaptionControls lang={lang} />
-      </div>
+      ) : (
+        <div
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          onDoubleClick={handleTitlebarDoubleClick}
+          style={{
+            height: 34,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0 8px 0 12px',
+            borderBottom: '1px solid var(--sm-border-subtle)',
+            background: 'var(--sm-titlebar-bg)',
+            position: 'relative',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <WindowBrandBadge
+              theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
+              logo={state.logo}
+              size={18}
+            />
+            <span style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+              {t(lang, 'ScreenMind 偏好设置', 'ScreenMind Preferences')}
+            </span>
+          </div>
+          <WindowCaptionControls lang={lang} />
+        </div>
+      )}
 
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
       {/* 192px Grouped Sidebar matching blueprint & macOS `SettingsWindowView.swift` */}

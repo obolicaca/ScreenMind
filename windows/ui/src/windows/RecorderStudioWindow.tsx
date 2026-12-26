@@ -22,7 +22,7 @@ interface TimelineSegment {
   excluded: boolean;
 }
 
-const ASPECT_PRESETS = ['自由选区', '16:9', '4:3', '1:1', '9:16', '21:9', '全屏'] as const;
+const ASPECT_PRESETS = ['全屏', '自由框选', '16:9', '9:16', '4:3', '3:4', '1:1', '21:9'] as const;
 
 const BACKDROP_STYLES: Record<'none' | 'soft_gray' | 'obsidian' | 'warm_apricot', string> = {
   none: 'transparent',
@@ -57,7 +57,7 @@ export const RecorderStudioWindow: React.FC<{
   const [windowPinned, setWindowPinned] = useState(false);
   const [clipMeta, setClipMeta] = useState<RecordingClipMeta | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [aspectPreset, setAspectPreset] = useState<string>('自由选区');
+  const [aspectPreset, setAspectPreset] = useState<string>('自由框选');
   const [sysAudio, setSysAudio] = useState(true);
   const [micAudio, setMicAudio] = useState(false);
   const [clickRipple, setClickRipple] = useState(true);
@@ -68,6 +68,8 @@ export const RecorderStudioWindow: React.FC<{
 
   // Stage 3 Studio state
   const [playing, setPlaying] = useState(false);
+  const [playheadPct, setPlayheadPct] = useState(18);
+  const [cinemaOpen, setCinemaOpen] = useState(false);
   const [rate, setRate] = useState<number>(1.0);
   const [speedPopoverOpen, setSpeedPopoverOpen] = useState(false);
   const [deletePopoverOpen, setDeletePopoverOpen] = useState(false);
@@ -131,6 +133,20 @@ export const RecorderStudioWindow: React.FC<{
       v.pause();
     }
   }, [playing, rate, loopPreview, mutePreview]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      if (e.key === 'Escape' && cinemaOpen) {
+        setCinemaOpen(false);
+      } else if (e.key.toLowerCase() === 'f' && stage !== 'setup') {
+        e.preventDefault();
+        setCinemaOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [cinemaOpen, stage]);
 
   useEffect(() => {
     const isGif = stage === 'studio_gif' || format === 'gif';
@@ -486,12 +502,27 @@ export const RecorderStudioWindow: React.FC<{
                   </div>
                 )}
               </div>
-              {/* Scrubber */}
-              <div style={{ height: 18, display: 'flex', alignItems: 'center' }}>
-                <div style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-control-fill)', position: 'relative' }}>
-                  <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: '18%', borderRadius: 99, background: 'var(--sm-accent)' }} />
-                  <span style={{ position: 'absolute', left: 'calc(18% - 5px)', top: -3.5, width: 10, height: 10, borderRadius: '50%', background: '#fff', border: '1.6px solid var(--sm-accent)' }} />
+              {/* Interactive Scrubber */}
+              <div style={{ height: 18, display: 'flex', alignItems: 'center', position: 'relative' }}>
+                <div style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-scrubber-track, var(--sm-control-fill))', position: 'relative' }}>
+                  <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${playheadPct}%`, borderRadius: 99, background: 'var(--sm-accent)' }} />
+                  <span style={{ position: 'absolute', left: `calc(${playheadPct}% - 5px)`, top: -3.5, width: 10, height: 10, borderRadius: '50%', background: '#fff', border: '1.6px solid var(--sm-accent)', pointerEvents: 'none' }} />
                 </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={playheadPct}
+                  aria-label="Scrub timeline"
+                  onChange={(e) => {
+                    const pct = Number(e.target.value);
+                    setPlayheadPct(pct);
+                    if (videoRef.current && videoRef.current.duration) {
+                      videoRef.current.currentTime = (pct / 100) * videoRef.current.duration;
+                    }
+                  }}
+                  style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
+                />
               </div>
             </div>
 
@@ -570,7 +601,7 @@ export const RecorderStudioWindow: React.FC<{
                   <button type="button" className={`sm-btn-26 ${beautifyPreview ? 'is-active' : ''}`} title="Beautify Preview" onClick={() => setBeautifyPreview((v) => !v)}><SfIcon name="photo.artframe" pt={12.2} /></button>
                   <button type="button" className={`sm-btn-26 ${loopPreview ? 'is-active' : ''}`} title="Loop" onClick={() => setLoopPreview((v) => !v)}><SfIcon name="repeat" pt={12.2} /></button>
                   <button type="button" className={`sm-btn-26 ${!mutePreview ? 'is-active' : ''}`} title="Audio" onClick={() => setMutePreview((v) => !v)}><SfIcon name="speaker.wave.2" pt={12.2} /></button>
-                  <button type="button" className="sm-btn-26" title="Cinema Preview"><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
+                  <button type="button" className={`sm-btn-26 ${cinemaOpen ? 'is-active' : ''}`} aria-label={t(lang, '影院全屏预览', 'Cinema Preview')} title={t(lang, '影院全屏预览 (F)', 'Cinema Preview (F)')} onClick={() => setCinemaOpen(true)}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
                 </div>
               </div>
             </div>
@@ -592,39 +623,46 @@ export const RecorderStudioWindow: React.FC<{
               </div>
               <div style={{ height: 46, borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', padding: 3, position: 'relative', display: 'flex', gap: 4, alignItems: 'center' }}>
                 {segments.map((seg, i) => (
-                  <button
-                    key={seg.id}
-                    type="button"
-                    onClick={() => setSelectedSegId(seg.id)}
-                    onDoubleClick={() => setSegments((prev) => prev.map((s) => (s.id === seg.id ? { ...s, excluded: !s.excluded } : s)))}
-                    style={{
-                      flex: Math.max(1, seg.endSec - seg.startSec),
-                      height: 40,
-                      borderRadius: 5,
-                      background: seg.excluded ? 'color-mix(in srgb,var(--sm-status-danger) 12%,transparent)' : 'var(--sm-accent-soft)',
-                      border: seg.excluded ? '1px dashed var(--sm-status-danger)' : selectedSegId === seg.id ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      position: 'relative',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {!seg.excluded && selectedSegId === seg.id && (
-                      <>
-                        <span style={{ position: 'absolute', left: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
-                        <span style={{ position: 'absolute', right: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
-                      </>
+                  <React.Fragment key={seg.id}>
+                    {i > 0 && (
+                      <span
+                        title={t(lang, '段间切分拉手', 'Segment Boundary Handle')}
+                        style={{ width: 3, height: 36, borderRadius: 2, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize' }}
+                      />
                     )}
-                    <span style={{ fontSize: 11.5, fontWeight: 600, color: seg.excluded ? 'var(--sm-status-danger)' : 'var(--sm-text-primary)' }}>{circledNums[i] || `#${i + 1}`}</span>
-                    <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--sm-text-secondary)' }}>
-                      {(seg.endSec - seg.startSec).toFixed(1)}s
-                    </span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSegId(seg.id)}
+                      onDoubleClick={() => setSegments((prev) => prev.map((s) => (s.id === seg.id ? { ...s, excluded: !s.excluded } : s)))}
+                      style={{
+                        flex: Math.max(1, seg.endSec - seg.startSec),
+                        height: 40,
+                        borderRadius: 5,
+                        background: seg.excluded ? 'color-mix(in srgb,var(--sm-status-danger) 12%,transparent)' : 'var(--sm-accent-soft)',
+                        border: seg.excluded ? '1px dashed var(--sm-status-danger)' : selectedSegId === seg.id ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        position: 'relative',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {!seg.excluded && selectedSegId === seg.id && (
+                        <>
+                          <span style={{ position: 'absolute', left: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
+                          <span style={{ position: 'absolute', right: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
+                        </>
+                      )}
+                      <span style={{ fontSize: 11.5, fontWeight: 600, color: seg.excluded ? 'var(--sm-status-danger)' : 'var(--sm-text-primary)' }}>{circledNums[i] || `#${i + 1}`}</span>
+                      <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--sm-text-secondary)' }}>
+                        {(seg.endSec - seg.startSec).toFixed(1)}s
+                      </span>
+                    </button>
+                  </React.Fragment>
                 ))}
                 {/* Playhead Indicator */}
-                <span style={{ position: 'absolute', left: '18%', top: -2, display: 'flex', flexDirection: 'column', alignItems: 'center', pointerEvents: 'none' }}>
+                <span style={{ position: 'absolute', left: `${playheadPct}%`, top: -2, display: 'flex', flexDirection: 'column', alignItems: 'center', pointerEvents: 'none' }}>
                   <i style={{ width: 8, height: 6, borderRadius: 2, background: 'var(--sm-accent-ink)', display: 'block' }} />
                   <i style={{ width: 2, height: 44, background: 'var(--sm-accent-ink)', display: 'block' }} />
                 </span>
@@ -668,7 +706,14 @@ export const RecorderStudioWindow: React.FC<{
                   <SfIcon name="trash" pt={12.2} />
                 </button>
                 <CompactPopover open={deletePopoverOpen} onClose={() => setDeletePopoverOpen(false)} width={268} align="left" style={{ padding: 12 }}>
-                  <strong style={{ fontSize: 12 }}>{t(lang, '放弃当前录制？', 'Discard Recording?')}</strong>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--sm-status-danger)" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 2.5h5l3 3V13.5H4V2.5z" />
+                      <path d="M9 2.5v3h3" />
+                      <path d="M6.2 9.5h3.6" />
+                    </svg>
+                    <strong style={{ fontSize: 12 }}>{t(lang, '放弃当前录制？', 'Discard Recording?')}</strong>
+                  </div>
                   <p style={{ margin: '5px 0 10px', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
                     {t(lang, '将删除临时录制缓存并关闭回放工作台，已导出的文件不受影响。', 'Deletes temp recording buffer and closes Studio. Exported files remain safe.')}
                   </p>
@@ -882,6 +927,124 @@ export const RecorderStudioWindow: React.FC<{
               </div>
             </div>
           </section>
+        </div>
+      )}
+
+      {/* #0B0B0E @ 96% RecordingFullscreenCinemaOverlay (Blueprint-1 exact with apple_monochrome white slider guard) */}
+      {cinemaOpen && (
+        <div
+          data-testid="recording-cinema-overlay"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 9980,
+            background: 'rgba(11, 11, 14, 0.96)',
+            color: '#F5F5F7',
+            display: 'flex',
+            flexDirection: 'column',
+            padding: 18,
+            gap: 14,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <WindowBrandBadge theme={theme} logo={logo} size={18} />
+              <strong style={{ fontSize: 13 }}>{t(lang, '影院全屏预览', 'Fullscreen Cinema Preview')}</strong>
+              <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#94A3B8' }}>
+                {clipMeta ? `${clipMeta.width}×${clipMeta.height}` : '1920×1080'} · {rate}x
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCinemaOpen(false)}
+              style={{
+                height: 28,
+                padding: '0 10px',
+                borderRadius: 7,
+                border: '1px solid rgba(255,255,255,0.18)',
+                background: 'rgba(255,255,255,0.10)',
+                color: '#F5F5F7',
+                fontSize: 11.5,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                cursor: 'pointer',
+              }}
+            >
+              <SfIcon name="xmark" pt={11} /> {t(lang, '退出全屏 (Esc / F)', 'Exit (Esc / F)')}
+            </button>
+          </div>
+
+          <div
+            style={{
+              flex: 1,
+              minHeight: 0,
+              borderRadius: 12,
+              padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(40, paddingPx),
+              background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              overflow: 'hidden',
+            }}
+          >
+            {clipMeta?.path && isTauriRuntime() ? (
+              <video
+                src={convertFileSrc(clipMeta.path)}
+                autoPlay={playing}
+                loop={loopPreview}
+                muted={mutePreview}
+                controls
+                style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8 }}
+              />
+            ) : (
+              <div style={{ width: '82%', height: '82%', borderRadius: 10, background: 'linear-gradient(135deg,#1e293b,#0f172a)', border: '1px solid rgba(255,255,255,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#CBD5E1' }}>
+                {t(lang, '影院全屏回放画布', 'Fullscreen Cinema Playback Canvas')}
+              </div>
+            )}
+          </div>
+
+          <div
+            style={{
+              padding: '10px 14px',
+              borderRadius: 10,
+              background: 'rgba(255,255,255,0.08)',
+              border: '1px solid rgba(255,255,255,0.14)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12,
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setPlaying((p) => !p)}
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 8,
+                border: 0,
+                background: theme === 'apple_monochrome' ? '#FFFFFF' : 'var(--sm-accent)',
+                color: theme === 'apple_monochrome' ? '#1D1D1F' : 'var(--sm-accent-fg)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <SfIcon name={playing ? 'pause.fill' : 'play.fill'} pt={12} />
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={playheadPct}
+              onChange={(e) => setPlayheadPct(Number(e.target.value))}
+              style={{ flex: 1, accentColor: theme === 'apple_monochrome' ? '#FFFFFF' : 'var(--sm-accent)' }}
+            />
+            <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+              00:{((keptDuration * playheadPct) / 100).toFixed(1).padStart(4, '0')} / 00:{keptDuration.toFixed(1).padStart(4, '0')}
+            </span>
+          </div>
         </div>
       )}
     </div>

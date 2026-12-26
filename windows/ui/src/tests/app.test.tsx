@@ -11,6 +11,7 @@ import {
   formatMarkdownTableToTsv,
 } from '../shared/i18n';
 import { ALL_LOGOS, ALL_THEMES } from '../shared/types';
+import { ImagePreviewLightbox } from '../shared/ImagePreviewLightbox';
 import { ActiveWindowAI } from '../windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from '../windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from '../windows/OCRAISplitWindow';
@@ -202,31 +203,83 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(await screen.findByLabelText('继续')).toBeTruthy();
   });
 
-  it('Stage 7: renders Blueprint Section 08 Stage 1 Recording Setup + Countdown & theme-synced BrandLogo on all windows', async () => {
+  it('Stage 7: renders Blueprint-1 deltas (8 aspect presets, Cinema overlay, eraser.fill HUD, Grid/Exact Split, QuickPrompts, Lightbox, Search inline config)', async () => {
     const { unmount: u0 } = render(<SelectionOverlayWindow lang="zh-Hans" initialMode="record" />);
     expect(screen.getByTestId('recorder-stage1-overlay')).toBeTruthy();
     expect(screen.getByTestId('recorder-stage1-setup-bar')).toBeTruthy();
-    expect(screen.getByText('自由选区')).toBeTruthy();
-    expect(screen.getByText('16:9')).toBeTruthy();
-    expect(screen.getByText('全屏')).toBeTruthy();
+    for (const preset of ['全屏', '自由框选', '16:9', '9:16', '4:3', '3:4', '1:1', '21:9']) {
+      expect(screen.getByText(preset)).toBeTruthy();
+    }
     expect(screen.getByText('60 fps')).toBeTruthy();
     fireEvent.click(screen.getByText('开始录制'));
     expect(await screen.findByTestId('recorder-countdown')).toBeTruthy();
     expect(screen.getByText('Esc 取消')).toBeTruthy();
     u0();
 
-    const { unmount: u1 } = render(<SuperClipboardWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
+    // RecorderHudWindow eraser.fill + RecorderStudioWindow Cinema Overlay
+    const { unmount: uHud } = render(<RecorderHudWindow lang="zh-Hans" />);
+    expect(screen.getByLabelText('清除实时圈注')).toBeTruthy();
+    uHud();
+
+    const { unmount: uRec } = render(<RecorderStudioWindow lang="zh-Hans" theme="apple_monochrome" logo="capture_flame" />);
+    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('apple_monochrome');
+    fireEvent.click(screen.getByLabelText('影院全屏预览'));
+    expect(screen.getByTestId('recording-cinema-overlay')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('recording-cinema-overlay')).toBeNull();
+    uRec();
+
+    // LongImageStudio Grid + Exact px/% Split + Text-only Footer
+    const { unmount: uSplit } = render(<CaptureWorkbenchWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
-    u1();
-    const { unmount: u2 } = render(<OCRAISplitWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
+    fireEvent.click(screen.getByText('图像分割'));
+    fireEvent.click(screen.getByText('精确分割'));
+    expect(screen.getByText('像素 (px)')).toBeTruthy();
+    expect(screen.getByText('百分比 (%)')).toBeTruthy();
+    fireEvent.click(screen.getByText('网格'));
+    expect(screen.getByTestId('split-grid-preview')).toBeTruthy();
+    expect(screen.getByLabelText('grid-rows')).toBeTruthy();
+    expect(screen.getByLabelText('grid-cols')).toBeTruthy();
+    uSplit();
+
+    // ImagePreviewLightbox zoom + close
+    const onCloseLb = vi.fn();
+    const { unmount: uLb } = render(
+      <ImagePreviewLightbox
+        open
+        src="data:image/png;base64,iVBORw0KGgo="
+        title="Test Lightbox"
+        lang="zh-Hans"
+        theme="mist_frosted"
+        logo="s_flow_flame"
+        onClose={onCloseLb}
+      />,
+    );
+    expect(screen.getByTestId('image-preview-lightbox')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('放大'));
+    expect(screen.getByText('125%')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCloseLb).toHaveBeenCalledTimes(1);
+    uLb();
+
+    // OCRAISplitWindow QuickPromptsManager + Live Markdown + CompactUsageHUD + Inline Embedded Settings
+    const { unmount: uSplitAi } = render(<OCRAISplitWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
-    u2();
-    const { unmount: u3 } = render(<RecorderStudioWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
+    fireEvent.click(screen.getByTitle('排版视图'));
+    expect(screen.getByTestId('ocr-markdown-rendered')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('管理快捷指令'));
+    expect(screen.getByText('新增快捷指令')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('划词检索'));
+    expect(screen.getByText('7 引擎划词检索')).toBeTruthy();
+    uSplitAi();
+
+    // SuperClipboard 已置顶 pill + WindowBrandBadge
+    const { unmount: uClip } = render(<SuperClipboardWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
-    u3();
-    const { unmount: u4 } = render(<CaptureWorkbenchWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
-    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
-    u4();
+    expect(screen.getByText('已置顶')).toBeTruthy();
+    uClip();
+
+    // ActiveWindowAI BrandBadge
     render(<ActiveWindowAI lang="zh-Hans" theme="sakura_mist" logo="capture_flame" onExpandToSplit={() => {}} />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
   });
