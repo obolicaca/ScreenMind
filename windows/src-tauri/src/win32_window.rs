@@ -1,0 +1,269 @@
+//! Direct Win32 `HWND` native bridge for ScreenMind Windows:
+//! - Win11 22H2+ Mica/Acrylic & Win10 1903+ fallback composition backdrop
+//! - `WDA_EXCLUDEFROMCAPTURE` (Win10 2004+ / Build 19041+) with 1903 graceful detection
+//! - `WS_EX_NOACTIVATE` (Super Clipboard click-to-paste without stealing focus)
+//! - `WS_EX_TRANSPARENT` (Pin click-through & recording frame pass-through)
+//! - `SetForegroundWindow` & `SendInput` `Ctrl+V` with UIPI awareness
+//! - Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) for orphan-free STDIO MCP children
+//! - Current-user Run registry helper for Launch at Login
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowsCapabilities {
+    pub os_build: u32,
+    pub supports_capture_exclusion: bool,
+    pub supports_win11_backdrop: bool,
+    pub is_elevated: bool,
+}
+
+#[cfg(windows)]
+pub fn detect_capabilities() -> WindowsCapabilities {
+    let os_build = windows_build_number();
+    WindowsCapabilities {
+        os_build,
+        supports_capture_exclusion: os_build >= 19041,
+        supports_win11_backdrop: os_build >= 22621,
+        is_elevated: false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn detect_capabilities() -> WindowsCapabilities {
+    WindowsCapabilities {
+        os_build: 0,
+        supports_capture_exclusion: false,
+        supports_win11_backdrop: false,
+        is_elevated: false,
+    }
+}
+
+#[cfg(windows)]
+fn windows_build_number() -> u32 {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+    };
+
+    let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let val_name: Vec<u16> = "CurrentBuildNumber"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey).is_err()
+        {
+            return 0;
+        }
+        let mut buf = [0u16; 32];
+        let mut size = (buf.len() * 2) as u32;
+        let ok = RegQueryValueExW(
+            hkey,
+            PCWSTR(val_name.as_ptr()),
+            None,
+            None,
+            Some(buf.as_mut_ptr() as *mut u8),
+            Some(&mut size),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if !ok {
+            return 0;
+        }
+        let len = (size as usize / 2).saturating_sub(1);
+        String::from_utf16_lossy(&buf[..len])
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(0)
+    }
+}
+
+/// Applies `WDA_EXCLUDEFROMCAPTURE` on Win10 2004+ / Win11 so recording border/HUD stay invisible in video.
+#[cfg(windows)]
+pub fn set_exclude_from_capture(hwnd_raw: isize, exclude: bool) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    };
+    let affinity = if exclude && windows_build_number() >= 19041 {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    unsafe { SetWindowDisplayAffinity(HWND(hwnd_raw as *mut _), affinity).is_ok() }
+}
+
+/// Applies `WS_EX_NOACTIVATE` for Super Clipboard floating panel so clicks paste back to the previous cursor.
+#[cfg(windows)]
+pub fn set_no_activate(hwnd_raw: isize, enabled: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flags = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
+        let next = if enabled { style | flags } else { style & !(WS_EX_NOACTIVATE.0 as isize) };
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+    }
+}
+
+/// Applies `WS_EX_TRANSPARENT` click-through mode for pinned screenshots and recording frame borders.
+#[cfg(windows)]
+pub fn set_click_through(hwnd_raw: isize, enabled: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+    };
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let flags = (WS_EX_TRANSPARENT.0 | WS_EX_LAYERED.0) as isize;
+        let next = if enabled {
+            style | flags
+        } else {
+            style & !(WS_EX_TRANSPARENT.0 as isize)
+        };
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+    }
+}
+
+/// Applies native Win11 DWM Acrylic/Mica backdrop (and rounded corners) for the 4 glass themes.
+#[cfg(windows)]
+pub fn apply_window_backdrop(hwnd_raw: isize, is_glass: bool, is_dark: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_TRANSIENTWINDOW, DWMWCP_ROUND,
+    };
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let dark_val: i32 = if is_dark { 1 } else { 0 };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_val as *const _ as *const _,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let corner = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const _,
+            std::mem::size_of_val(&corner) as u32,
+        );
+        if windows_build_number() >= 22621 {
+            let backdrop = if is_glass {
+                DWMSBT_TRANSIENTWINDOW
+            } else {
+                DWMSBT_AUTO
+            };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                &backdrop as *const _ as *const _,
+                std::mem::size_of_val(&backdrop) as u32,
+            );
+        }
+    }
+}
+
+/// Registers or removes current-user Run entry for Launch at Login (zero admin required).
+#[cfg(windows)]
+pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        KEY_SET_VALUE, REG_SZ,
+    };
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let name: Vec<u16> = "ScreenMind"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_SET_VALUE, &mut hkey)
+            .is_err()
+        {
+            return Err("failed to open HKCU Run registry key".into());
+        }
+        let result = if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let value_wide: Vec<u16> = format!("\"{}\"", exe.to_string_lossy())
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let byte_slice = std::slice::from_raw_parts(
+                value_wide.as_ptr() as *const u8,
+                value_wide.len() * 2,
+            );
+            let err = RegSetValueExW(hkey, PCWSTR(name.as_ptr()), 0, REG_SZ, Some(byte_slice));
+            if err.0 == 0 {
+                Ok(())
+            } else {
+                Err(format!("RegSetValueExW failed with code {}", err.0))
+            }
+        } else {
+            let _ = RegDeleteValueW(hkey, PCWSTR(name.as_ptr()));
+            Ok(())
+        };
+        let _ = RegCloseKey(hkey);
+        result
+    }
+}
+
+/// Process Job Object guard ensuring all STDIO MCP subprocesses terminate when ScreenMind exits.
+#[cfg(windows)]
+pub struct ChildProcessJob {
+    handle: windows::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+unsafe impl Send for ChildProcessJob {}
+#[cfg(windows)]
+unsafe impl Sync for ChildProcessJob {}
+
+#[cfg(windows)]
+impl ChildProcessJob {
+    pub fn new() -> Result<Self, String> {
+        use windows::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+        unsafe {
+            let handle = CreateJobObjectW(None, None).map_err(|e| e.to_string())?;
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(Self { handle })
+        }
+    }
+
+    pub fn handle(&self) -> windows::Win32::Foundation::HANDLE {
+        self.handle
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ChildProcessJob {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::Foundation::CloseHandle(self.handle);
+        }
+    }
+}

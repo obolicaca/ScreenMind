@@ -1,0 +1,278 @@
+//! Real Win32 `RegisterHotKey` service running on a dedicated message-loop thread.
+//! Supports live re-registration, internal duplicate detection, OS conflict reporting
+//! (`ERROR_HOTKEY_ALREADY_REGISTERED`), and Tauri event dispatch.
+
+use screenmind_core::{detect_internal_conflicts, HotkeyAction, HotkeyConflict, HotkeyStatus, KeyCombo};
+use std::collections::HashMap;
+use std::sync::{mpsc, Arc, Mutex};
+use tauri::{AppHandle, Emitter};
+
+pub fn key_name_to_vk(key: &str) -> Option<u32> {
+    let upper = key.trim().to_ascii_uppercase();
+    if upper.len() == 1 {
+        let b = upper.as_bytes()[0];
+        if b.is_ascii_uppercase() || b.is_ascii_digit() {
+            return Some(b as u32);
+        }
+    }
+    if let Some(num) = upper.strip_prefix('F') {
+        if let Ok(n) = num.parse::<u32>() {
+            if (1..=12).contains(&n) {
+                return Some(0x70 + (n - 1));
+            }
+        }
+    }
+    match upper.as_str() {
+        "SPACE" => Some(0x20),
+        "COMMA" | "," => Some(0xBC),
+        "PERIOD" | "." => Some(0xBE),
+        "SLASH" | "/" => Some(0xBF),
+        _ => None,
+    }
+}
+
+pub fn combo_modifiers(combo: &KeyCombo) -> u32 {
+    let mut mods = 0x4000u32; // MOD_NOREPEAT
+    if combo.alt {
+        mods |= 0x0001; // MOD_ALT
+    }
+    if combo.ctrl {
+        mods |= 0x0002; // MOD_CONTROL
+    }
+    if combo.shift {
+        mods |= 0x0004; // MOD_SHIFT
+    }
+    if combo.win {
+        mods |= 0x0008; // MOD_WIN
+    }
+    mods
+}
+
+pub struct HotkeyService {
+    conflicts: Arc<Mutex<Vec<HotkeyConflict>>>,
+    #[cfg(windows)]
+    tx: mpsc::Sender<HotkeyCmd>,
+    #[cfg(windows)]
+    thread_id: Arc<Mutex<u32>>,
+}
+
+#[cfg(windows)]
+enum HotkeyCmd {
+    RegisterAll {
+        bindings: HashMap<HotkeyAction, KeyCombo>,
+        reply: mpsc::Sender<Vec<HotkeyConflict>>,
+    },
+    Shutdown,
+}
+
+impl HotkeyService {
+    pub fn start(app: AppHandle, initial_bindings: HashMap<HotkeyAction, KeyCombo>) -> Self {
+        let conflicts = Arc::new(Mutex::new(Vec::new()));
+        #[cfg(windows)]
+        {
+            let (tx, rx) = mpsc::channel::<HotkeyCmd>();
+            let thread_id = Arc::new(Mutex::new(0u32));
+            let conflicts_clone = Arc::clone(&conflicts);
+            let tid_clone = Arc::clone(&thread_id);
+            std::thread::spawn(move || {
+                run_hotkey_loop(app, rx, conflicts_clone, tid_clone);
+            });
+            let svc = Self {
+                conflicts,
+                tx,
+                thread_id,
+            };
+            let _ = svc.reregister_all(initial_bindings);
+            svc
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (app, initial_bindings);
+            Self { conflicts }
+        }
+    }
+
+    pub fn current_conflicts(&self) -> Vec<HotkeyConflict> {
+        self.conflicts.lock().unwrap().clone()
+    }
+
+    pub fn reregister_all(&self, bindings: HashMap<HotkeyAction, KeyCombo>) -> Vec<HotkeyConflict> {
+        #[cfg(windows)]
+        {
+            let (rtx, rrx) = mpsc::channel();
+            if self.tx.send(HotkeyCmd::RegisterAll { bindings, reply: rtx }).is_ok() {
+                let tid = *self.thread_id.lock().unwrap();
+                if tid != 0 {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                            tid,
+                            windows::Win32::UI::WindowsAndMessaging::WM_APP + 1,
+                            windows::Win32::Foundation::WPARAM(0),
+                            windows::Win32::Foundation::LPARAM(0),
+                        );
+                    }
+                }
+                if let Ok(res) = rrx.recv_timeout(std::time::Duration::from_secs(2)) {
+                    return res;
+                }
+            }
+            self.current_conflicts()
+        }
+        #[cfg(not(windows))]
+        {
+            detect_internal_conflicts(&bindings)
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for HotkeyService {
+    fn drop(&mut self) {
+        let _ = self.tx.send(HotkeyCmd::Shutdown);
+        let tid = *self.thread_id.lock().unwrap();
+        if tid != 0 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                    tid,
+                    windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn run_hotkey_loop(
+    app: AppHandle,
+    rx: mpsc::Receiver<HotkeyCmd>,
+    shared_conflicts: Arc<Mutex<Vec<HotkeyConflict>>>,
+    thread_id: Arc<Mutex<u32>>,
+) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, PeekMessageW, MSG, PM_NOREMOVE, WM_APP, WM_HOTKEY,
+    };
+
+    unsafe {
+        // Force message queue creation before exposing thread ID.
+        let mut init_msg = MSG::default();
+        let _ = PeekMessageW(&mut init_msg, HWND::default(), 0, 0, PM_NOREMOVE);
+        *thread_id.lock().unwrap() = GetCurrentThreadId();
+    }
+
+    let mut registered_ids: Vec<i32> = Vec::new();
+    let mut id_to_action: HashMap<i32, HotkeyAction> = HashMap::new();
+
+    let process_cmds = |registered: &mut Vec<i32>, map: &mut HashMap<i32, HotkeyAction>| -> bool {
+        while let Ok(cmd) = rx.try_recv() {
+            match cmd {
+                HotkeyCmd::Shutdown => return false,
+                HotkeyCmd::RegisterAll { bindings, reply } => {
+                    for id in registered.drain(..) {
+                        unsafe {
+                            let _ = UnregisterHotKey(HWND::default(), id);
+                        }
+                    }
+                    map.clear();
+
+                    let mut conflicts = detect_internal_conflicts(&bindings);
+                    let blocked: std::collections::HashSet<HotkeyAction> =
+                        conflicts.iter().map(|c| c.action).collect();
+
+                    for (idx, action) in HotkeyAction::ALL.iter().enumerate() {
+                        if blocked.contains(action) {
+                            continue;
+                        }
+                        let combo = bindings
+                            .get(action)
+                            .cloned()
+                            .unwrap_or_else(|| action.default_combo());
+                        let Some(vk) = key_name_to_vk(&combo.key) else {
+                            conflicts.push(HotkeyConflict {
+                                action: *action,
+                                combo: combo.display(),
+                                status: HotkeyStatus::InvalidCombo,
+                                conflicts_with: None,
+                            });
+                            continue;
+                        };
+                        let id = (idx as i32) + 1;
+                        let mods = HOT_KEY_MODIFIERS(combo_modifiers(&combo));
+                        let ok = unsafe { RegisterHotKey(HWND::default(), id, mods, vk).is_ok() };
+                        if ok {
+                            registered.push(id);
+                            map.insert(id, *action);
+                        } else {
+                            conflicts.push(HotkeyConflict {
+                                action: *action,
+                                combo: combo.display(),
+                                status: HotkeyStatus::SystemConflict,
+                                conflicts_with: None,
+                            });
+                        }
+                    }
+
+                    *shared_conflicts.lock().unwrap() = conflicts.clone();
+                    let _ = app.emit("screenmind://hotkey-conflicts", &conflicts);
+                    let _ = reply.send(conflicts);
+                }
+            }
+        }
+        true
+    };
+
+    if !process_cmds(&mut registered_ids, &mut id_to_action) {
+        return;
+    }
+
+    let mut msg = MSG::default();
+    loop {
+        let ret = unsafe { GetMessageW(&mut msg, HWND::default(), 0, 0) };
+        if ret.0 <= 0 {
+            break;
+        }
+        if msg.message == WM_HOTKEY {
+            let id = msg.wParam.0 as i32;
+            if let Some(action) = id_to_action.get(&id) {
+                let _ = app.emit("screenmind://hotkey-triggered", action.id());
+            }
+        } else if msg.message == WM_APP + 1 {
+            if !process_cmds(&mut registered_ids, &mut id_to_action) {
+                break;
+            }
+        }
+    }
+
+    for id in registered_ids.drain(..) {
+        unsafe {
+            let _ = UnregisterHotKey(HWND::default(), id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_letters_digits_and_function_keys_to_vk() {
+        assert_eq!(key_name_to_vk("a"), Some(b'A' as u32));
+        assert_eq!(key_name_to_vk("F1"), Some(0x70));
+        assert_eq!(key_name_to_vk("F12"), Some(0x7B));
+        assert_eq!(key_name_to_vk("Space"), Some(0x20));
+        assert_eq!(key_name_to_vk("UNKNOWN_KEY"), None);
+    }
+
+    #[test]
+    fn assembles_win32_modifier_flags_with_norepeat() {
+        let combo = KeyCombo::new(true, true, false, false, "A");
+        let mods = combo_modifiers(&combo);
+        assert_eq!(mods, 0x4000 | 0x0002 | 0x0004);
+    }
+}

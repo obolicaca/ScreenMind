@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/screenmind-core",
+    "crates/screenmind-storage",
+    "crates/screenmind-capture",
+    "crates/screenmind-ocr",
+    "crates/screenmind-clipboard",
+    "crates/screenmind-ai",
+    "crates/screenmind-recorder",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["obolicaca <1936627702@qq.com>"]
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+sha2 = "0.10"
+tokio = { version = "1.42", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util"] }
+rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
+screenmind-core = { path = "crates/screenmind-core" }
+screenmind-storage = { path = "crates/screenmind-storage" }
+screenmind-capture = { path = "crates/screenmind-capture" }
+screenmind-ocr = { path = "crates/screenmind-ocr" }
+screenmind-clipboard = { path = "crates/screenmind-clipboard" }
+screenmind-ai = { path = "crates/screenmind-ai" }
+screenmind-recorder = { path = "crates/screenmind-recorder" }
