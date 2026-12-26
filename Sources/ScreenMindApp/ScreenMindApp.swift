@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         terminateOlderDuplicateInstances()
         let currentTheme = coordinator.settingsStore.settings.theme
         ThemeWindowStyler.applyGlobalAppearance(for: currentTheme)
-        NSApp.setActivationPolicy(.accessory)
+        NSApp.setActivationPolicy(.regular)
         configurePopover()
         observeThemeForPopover()
         setupStatusBarItem()
@@ -35,10 +35,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             self?.popover.performClose(nil)
         }
         coordinator.start()
+        coordinator.applyAppIconForCurrentTheme()
 
-        // Immediately surface the menu bar Control Center popover on launch so double-clicking
-        // `ScreenMind.app` in Finder gives instant, unmistakable visual feedback (even for LSUIElement apps).
+        // Ensure Dock tile paints the active theme icon immediately after launch and surface Control Center.
+        DispatchQueue.main.async { [weak self] in
+            self?.coordinator.applyAppIconForCurrentTheme()
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            self?.coordinator.applyAppIconForCurrentTheme()
             self?.presentMainEntryUI(showStartupToast: true)
         }
     }

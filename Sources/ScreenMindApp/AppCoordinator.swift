@@ -372,10 +372,6 @@ final class AppCoordinator: ObservableObject {
 
     func registerWindowClosed(_ window: NSWindow) {
         minimizedDockWindows.removeAll { $0.window == nil || $0.window === window }
-        let hasRemainingMinimized = minimizedDockWindows.contains { $0.window?.isMiniaturized == true }
-        if !hasRemainingMinimized && NSApp.activationPolicy() == .regular {
-            NSApp.setActivationPolicy(.accessory)
-        }
     }
 
     func restoreMinimizedOrOpenMainWindow() -> Bool {

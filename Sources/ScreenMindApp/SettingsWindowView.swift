@@ -225,7 +225,7 @@ struct SettingsWindowView: View {
                 SettingsCardDivider(palette: palette)
                 SettingsToggleRow(
                     title: L10n.text("开机自启并常驻菜单栏", "Launch at Login", language: lang),
-                    subtitle: L10n.text("后台轻量运行，不占程序坞", "Runs quietly in the menu bar without a Dock icon", language: lang),
+                    subtitle: L10n.text("开机自动启动，常驻菜单栏与程序坞", "Launches automatically in menu bar and Dock", language: lang),
                     palette: palette,
                     isOn: Binding(
                         get: { settingsStore.settings.launchAtLogin },
