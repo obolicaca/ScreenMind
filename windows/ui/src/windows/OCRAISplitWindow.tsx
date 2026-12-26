@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { formatMarkdownTableToTsv, SLASH_COMMANDS, t } from '../shared/i18n';
 import {
@@ -15,7 +16,7 @@ import {
   type ContextMenuEntry,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
-import type { AppLanguageId } from '../shared/types';
+import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
 interface ChatMessage {
@@ -52,7 +53,11 @@ const OCR_FONT_CYCLE = [13.5, 15.0, 17.0] as const;
  * - Clean Composer (zero stale chips, `/summarize` `/explain-code` `/diagnose-error` `/extract-table`, clipboard ref & voice)
  * - Full secondary popovers (Model, Web Search, MCP Mount, Persona 5 presets, History, Clipboard Ref, Usage HUD).
  */
-export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
+export const OCRAISplitWindow: React.FC<{
+  lang: AppLanguageId;
+  theme?: AppThemeId;
+  logo?: AppLogoStyleId;
+}> = ({ lang, theme = 'mist_frosted', logo = 's_flow_flame' }) => {
   const [rightMode, setRightMode] = useState<'chat' | 'translate'>('chat');
   const [rightOpen, setRightOpen] = useState(true);
   const [windowPinned, setWindowPinned] = useState(false);
@@ -357,9 +362,12 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
           flexShrink: 0,
         }}
       >
-        <strong style={{ fontSize: 13.2, fontWeight: 600 }}>
-          {t(lang, '识别结果', 'OCR Result')}
-        </strong>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <WindowBrandBadge theme={theme} logo={logo} size={18} />
+          <strong style={{ fontSize: 13.2, fontWeight: 600 }}>
+            {t(lang, '识别结果', 'OCR Result')}
+          </strong>
+        </div>
 
         {rightOpen && (
           <div

@@ -193,6 +193,32 @@ export const BrandLogo: React.FC<{
   );
 };
 
+/** Compact theme-synced window titlebar brand icon badge shared across all ScreenMind windows. */
+export const WindowBrandBadge: React.FC<{
+  theme: AppThemeId;
+  logo: AppLogoStyleId;
+  size?: number;
+}> = ({ theme, logo, size = 18 }) => (
+  <span
+    data-testid="window-brand-logo"
+    data-theme-logo={theme}
+    data-logo-style={logo}
+    style={{
+      width: size,
+      height: size,
+      borderRadius: Math.max(4, Math.round(size * 0.25 * 2) / 2),
+      overflow: 'hidden',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      lineHeight: 0,
+      flexShrink: 0,
+    }}
+  >
+    <BrandLogo theme={theme} style={logo} size={size} />
+  </span>
+);
+
 /** 24x24 monochrome cutout template glyph for tray / menu bar preview pills (`renderMenuBarTemplateSVG`). */
 export const MenuBarGlyph: React.FC<{
   style: AppLogoStyleId;

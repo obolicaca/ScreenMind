@@ -103,14 +103,94 @@ function hexToRgbString(hex: string): string {
  * - 198px exact 18-color curated palette + 16×16 rainbow wheel with 6×6 white center dot
  * - 168×170 11×11 pixel magnifier loupe + inline rich-text editor + unified scroll-wheel routing.
  */
-export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
-  const [payload, setPayload] = useState<SelectionPayload | null>(null);
+export const SelectionOverlayWindow: React.FC<{
+  lang: AppLanguageId;
+  initialMode?: 'capture' | 'ocr' | 'record' | 'colorPicker';
+}> = ({ lang, initialMode }) => {
+  const [payload, setPayload] = useState<SelectionPayload | null>(
+    initialMode
+      ? {
+          path: '',
+          originX: 0,
+          originY: 0,
+          width: typeof window !== 'undefined' ? window.innerWidth : 1920,
+          height: typeof window !== 'undefined' ? window.innerHeight : 1080,
+          windows: [],
+          mode: initialMode,
+        }
+      : null,
+  );
   const [sel, setSel] = useState<Rect | null>(null);
   const [dragging, setDragging] = useState<{ sx: number; sy: number } | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number }>({ x: 320, y: 240 });
   const [hexMode, setHexMode] = useState(true);
   const [pickedColor, setPickedColor] = useState('#0A84FF');
   const [loupePixels, setLoupePixels] = useState<string[]>([]);
+
+  // Blueprint Section 08 Stage 1 Recording Setup & Stage 2A 3s Countdown state
+  type RecPreset = 'free' | '16:9' | '4:3' | '1:1' | 'full';
+  type RecDragMode =
+    | { kind: 'move'; ox: number; oy: number; init: Rect }
+    | { kind: 'resize'; handle: 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se'; ox: number; oy: number; init: Rect }
+    | { kind: 'draw'; sx: number; sy: number };
+  const [recPreset, setRecPreset] = useState<RecPreset>('free');
+  const [recSysAudio, setRecSysAudio] = useState(true);
+  const [recMicAudio, setRecMicAudio] = useState(false);
+  const [recClickRipple, setRecClickRipple] = useState(true);
+  const [recKeystroke, setRecKeystroke] = useState(true);
+  const [recCountdownOn, setRecCountdownOn] = useState(true);
+  const [recFps, setRecFps] = useState<30 | 60>(60);
+  const [recCountdownVal, setRecCountdownVal] = useState<number | null>(null);
+  const [recDrag, setRecDrag] = useState<RecDragMode | null>(null);
+
+  const buildDefaultRecordRect = (): Rect => {
+    const vw = typeof window !== 'undefined' && window.innerWidth > 200 ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && window.innerHeight > 200 ? window.innerHeight : 720;
+    const w = Math.min(Math.round(vw * 0.56), Math.round((vh * 0.52 * 16) / 9));
+    const h = Math.round((w * 9) / 16);
+    return {
+      x: Math.round((vw - w) / 2),
+      y: Math.max(64, Math.round((vh - h) / 2 - 24)),
+      w: Math.max(240, w),
+      h: Math.max(140, h),
+    };
+  };
+
+  const applyRecordPreset = (preset: RecPreset) => {
+    setRecPreset(preset);
+    const vw = typeof window !== 'undefined' && window.innerWidth > 200 ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && window.innerHeight > 200 ? window.innerHeight : 720;
+    if (preset === 'full') {
+      setSel({ x: 0, y: 0, w: vw, h: vh });
+      return;
+    }
+    if (preset === 'free') {
+      if (!sel || sel.w < 40 || sel.h < 40 || (sel.w >= vw - 4 && sel.h >= vh - 4)) {
+        setSel(buildDefaultRecordRect());
+      }
+      return;
+    }
+    const ratios: Record<'16:9' | '4:3' | '1:1', number> = {
+      '16:9': 16 / 9,
+      '4:3': 4 / 3,
+      '1:1': 1,
+    };
+    const ratio = ratios[preset];
+    const maxW = Math.round(vw * 0.64);
+    const maxH = Math.round(vh * 0.58);
+    let w = maxW;
+    let h = Math.round(w / ratio);
+    if (h > maxH) {
+      h = maxH;
+      w = Math.round(h * ratio);
+    }
+    setSel({
+      x: Math.round((vw - w) / 2),
+      y: Math.max(64, Math.round((vh - h) / 2 - 24)),
+      w: Math.max(160, w),
+      h: Math.max(120, h),
+    });
+  };
 
   // Dual-layer annotation state
   const [tool, setTool] = useState<ToolId>('shape');
@@ -145,16 +225,23 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
   const ime = useImeGuard();
 
   useEffect(() => {
+    if (initialMode === 'record') {
+      setSel(buildDefaultRecordRect());
+    }
     safeInvoke<SelectionPayload>('get_last_selection_payload').then((initial) => {
       if (initial) {
         setPayload(initial);
-        setSel(null);
+        setRecCountdownVal(null);
+        setRecPreset('free');
+        setSel(initial.mode === 'record' ? buildDefaultRecordRect() : null);
       }
     });
     let unlisten: (() => void) | undefined;
     safeListen<SelectionPayload>('screenmind://selection-ready', (data) => {
       setPayload(data);
-      setSel(null);
+      setRecCountdownVal(null);
+      setRecPreset('free');
+      setSel(data.mode === 'record' ? buildDefaultRecordRect() : null);
       setAnnotations([]);
       setUndoStack([]);
       setRedoStack([]);
@@ -168,10 +255,60 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
   }, []);
 
   const hideOverlay = async () => {
+    setRecCountdownVal(null);
     if (isTauriRuntime()) {
       await getCurrentWindow().hide();
     }
   };
+
+  const launchActiveRecording = async (targetRect: Rect | null) => {
+    const scale = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
+    const vw = typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720;
+    const isFull = targetRect && targetRect.x <= 2 && targetRect.y <= 2 && targetRect.w >= vw - 4 && targetRect.h >= vh - 4;
+    const physRect =
+      targetRect && !isFull
+        ? {
+            x: Math.round((payload?.originX ?? 0) + targetRect.x * scale),
+            y: Math.round((payload?.originY ?? 0) + targetRect.y * scale),
+            w: Math.max(64, Math.round(targetRect.w * scale)),
+            h: Math.max(64, Math.round(targetRect.h * scale)),
+          }
+        : { x: 0, y: 0, w: 0, h: 0 };
+    await hideOverlay();
+    // Wait for Windows DWM to drop the hidden overlay frame before grabbing Frame 0.
+    await new Promise((resolve) => window.setTimeout(resolve, 140));
+    await safeInvoke('start_screen_recording', {
+      x: physRect.x,
+      y: physRect.y,
+      width: physRect.w,
+      height: physRect.h,
+      fps: recFps,
+    });
+    await safeInvoke('open_recorder_hud');
+  };
+
+  const beginRecordingFlow = () => {
+    const activeRect = sel || buildDefaultRecordRect();
+    if (!recCountdownOn) {
+      void launchActiveRecording(activeRect);
+      return;
+    }
+    setRecCountdownVal(3);
+  };
+
+  useEffect(() => {
+    if (recCountdownVal === null) return;
+    if (recCountdownVal <= 0) {
+      setRecCountdownVal(null);
+      void launchActiveRecording(sel || buildDefaultRecordRect());
+      return;
+    }
+    const id = window.setTimeout(() => {
+      setRecCountdownVal((v) => (v === null ? null : v - 1));
+    }, 900);
+    return () => window.clearTimeout(id);
+  }, [recCountdownVal]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -308,6 +445,8 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
         }
       : { x: 0, y: 0, w: 0, h: 0 };
     await hideOverlay();
+    // Wait for Windows DWM to drop the hidden overlay frame before grabbing Frame 0.
+    await new Promise((resolve) => window.setTimeout(resolve, 140));
     await safeInvoke('start_screen_recording', {
       x: rect.x,
       y: rect.y,
@@ -783,6 +922,481 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
       </>
     );
   };
+
+  // Blueprint Section 08: Dedicated Stage 1 Recording Setup Overlay + Stage 2A 112×112 Dark Countdown
+  if (payload?.mode === 'record') {
+    const r = sel || buildDefaultRecordRect();
+    const vw = typeof window !== 'undefined' && window.innerWidth > 200 ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && window.innerHeight > 200 ? window.innerHeight : 720;
+    const physW = Math.max(64, Math.round(r.w * dpr));
+    const physH = Math.max(64, Math.round(r.h * dpr));
+    const setupBarH = 78;
+    const barCenterX = Math.max(255, Math.min(vw - 255, r.x + r.w / 2));
+    const barTop =
+      r.y + r.h + setupBarH + 22 <= vh
+        ? r.y + r.h + 12
+        : Math.max(58, Math.min(vh - setupBarH - 18, r.y + r.h - setupBarH - 16));
+
+    const handles: {
+      id: 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se';
+      style: React.CSSProperties;
+      cursor: string;
+    }[] = [
+      { id: 'nw', style: { top: -4.5, left: -4.5 }, cursor: 'nwse-resize' },
+      { id: 'n', style: { top: -4.5, left: '50%', marginLeft: -4.5 }, cursor: 'ns-resize' },
+      { id: 'ne', style: { top: -4.5, right: -4.5 }, cursor: 'nesw-resize' },
+      { id: 'w', style: { top: '50%', marginTop: -4.5, left: -4.5 }, cursor: 'ew-resize' },
+      { id: 'e', style: { top: '50%', marginTop: -4.5, right: -4.5 }, cursor: 'ew-resize' },
+      { id: 'sw', style: { bottom: -4.5, left: -4.5 }, cursor: 'nesw-resize' },
+      { id: 's', style: { bottom: -4.5, left: '50%', marginLeft: -4.5 }, cursor: 'ns-resize' },
+      { id: 'se', style: { bottom: -4.5, right: -4.5 }, cursor: 'nwse-resize' },
+    ];
+
+    const presetButtons: { id: RecPreset; label: string }[] = [
+      { id: 'free', label: t(lang, '自由选区', 'Free') },
+      { id: '16:9', label: '16:9' },
+      { id: '4:3', label: '4:3' },
+      { id: '1:1', label: '1:1' },
+      { id: 'full', label: t(lang, '全屏', 'Full Screen') },
+    ];
+
+    return (
+      <div
+        data-testid="recorder-stage1-overlay"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          userSelect: 'none',
+          cursor: recDrag?.kind === 'move' ? 'move' : 'crosshair',
+          background: bgSrc ? '#000' : 'rgba(15, 20, 28, 0.72)',
+          overflow: 'hidden',
+        }}
+        onMouseDown={(e) => {
+          if (recCountdownVal !== null) return;
+          if ((e.target as HTMLElement).closest('[data-sm-toolbar]')) return;
+          setRecPreset('free');
+          setRecDrag({ kind: 'draw', sx: e.clientX, sy: e.clientY });
+          setSel({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
+        }}
+        onMouseMove={(e) => {
+          if (!recDrag) return;
+          if (recDrag.kind === 'draw') {
+            const x = Math.min(recDrag.sx, e.clientX);
+            const y = Math.min(recDrag.sy, e.clientY);
+            const w = Math.abs(e.clientX - recDrag.sx);
+            const h = Math.abs(e.clientY - recDrag.sy);
+            setSel({ x, y, w, h });
+          } else if (recDrag.kind === 'move') {
+            const dx = e.clientX - recDrag.ox;
+            const dy = e.clientY - recDrag.oy;
+            const nx = Math.max(0, Math.min(vw - recDrag.init.w, recDrag.init.x + dx));
+            const ny = Math.max(0, Math.min(vh - recDrag.init.h, recDrag.init.y + dy));
+            setSel({ ...recDrag.init, x: nx, y: ny });
+          } else if (recDrag.kind === 'resize') {
+            const dx = e.clientX - recDrag.ox;
+            const dy = e.clientY - recDrag.oy;
+            let { x, y, w, h } = recDrag.init;
+            const minW = 120;
+            const minH = 90;
+            if (recDrag.handle.includes('e')) w = Math.max(minW, Math.min(vw - x, w + dx));
+            if (recDrag.handle.includes('s')) h = Math.max(minH, Math.min(vh - y, h + dy));
+            if (recDrag.handle.includes('w')) {
+              const nextX = Math.max(0, Math.min(x + w - minW, x + dx));
+              w = x + w - nextX;
+              x = nextX;
+            }
+            if (recDrag.handle.includes('n')) {
+              const nextY = Math.max(0, Math.min(y + h - minH, y + dy));
+              h = y + h - nextY;
+              y = nextY;
+            }
+            setSel({ x, y, w, h });
+          }
+        }}
+        onMouseUp={() => {
+          if (recDrag?.kind === 'draw' && sel && (sel.w < 40 || sel.h < 40)) {
+            setSel(buildDefaultRecordRect());
+          }
+          setRecDrag(null);
+        }}
+      >
+        {bgSrc && (
+          <img
+            src={bgSrc}
+            alt="frozen-record-screen"
+            draggable={false}
+            style={{ width: '100%', height: '100%', objectFit: 'fill', display: 'block' }}
+          />
+        )}
+
+        {/* Top Dark Instruction Pill */}
+        <div
+          data-sm-toolbar
+          style={{
+            position: 'fixed',
+            top: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '7px 14px',
+            borderRadius: 999,
+            background: 'var(--sm-tooltip-bg)',
+            border: '0.8px solid rgba(255,255,255,0.16)',
+            color: 'var(--sm-tooltip-fg)',
+            fontSize: 12,
+            fontWeight: 500,
+            zIndex: 70,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+          }}
+        >
+          {t(lang, '拖动调整录制区域 · 点击「开始录制」进入 3 秒倒计时 · Esc 取消', 'Drag to resize region · Click Start Recording for 3s countdown · Esc cancels')}
+        </div>
+
+        {/* Recording Selection Frame: 2px selection border, dimmed surround, 0.75px Rule-of-Thirds, 8×(9×9 r=2.5) handles */}
+        <div
+          data-sm-toolbar
+          onMouseDown={(e) => {
+            if (recCountdownVal !== null) return;
+            e.stopPropagation();
+            setRecDrag({ kind: 'move', ox: e.clientX, oy: e.clientY, init: r });
+          }}
+          style={{
+            position: 'fixed',
+            left: r.x,
+            top: r.y,
+            width: Math.max(24, r.w),
+            height: Math.max(24, r.h),
+            border: '2px solid var(--sm-selection)',
+            boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.44)',
+            cursor: 'move',
+            zIndex: 50,
+            boxSizing: 'border-box',
+          }}
+        >
+          {/* Top-Left 22px Resolution Badge */}
+          <div
+            className="tabular"
+            style={{
+              position: 'absolute',
+              top: r.y < 32 ? 6 : -28,
+              left: r.y < 32 ? 6 : 0,
+              height: 22,
+              padding: '0 8px',
+              borderRadius: 6,
+              background: 'var(--sm-tooltip-bg)',
+              border: '0.8px solid rgba(255,255,255,0.16)',
+              color: 'var(--sm-tooltip-fg)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 11,
+              display: 'inline-flex',
+              alignItems: 'center',
+              whiteSpace: 'nowrap',
+              pointerEvents: 'none',
+            }}
+          >
+            {physW} × {physH} px
+          </div>
+
+          {/* 0.75px Solid Rule-of-Thirds 3×3 Grid */}
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr 1fr',
+              gridTemplateRows: '1fr 1fr 1fr',
+              pointerEvents: 'none',
+            }}
+          >
+            {Array.from({ length: 9 }, (_, i) => (
+              <div key={i} style={{ border: '0.75px solid rgba(255,255,255,0.22)' }} />
+            ))}
+          </div>
+
+          {/* 8 Draggable 9×9 r=2.5 White Square Handles */}
+          {recCountdownVal === null &&
+            handles.map((h) => (
+              <span
+                key={h.id}
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setRecPreset('free');
+                  setRecDrag({ kind: 'resize', handle: h.id, ox: e.clientX, oy: e.clientY, init: r });
+                }}
+                style={{
+                  position: 'absolute',
+                  ...h.style,
+                  width: 9,
+                  height: 9,
+                  borderRadius: 2.5,
+                  background: '#FFFFFF',
+                  border: '1.5px solid var(--sm-selection)',
+                  cursor: h.cursor,
+                  zIndex: 55,
+                }}
+              />
+            ))}
+
+          {/* Stage 2A: Exact Blueprint Dark 112×112 r=22 Countdown Card */}
+          {recCountdownVal !== null && (
+            <div
+              data-testid="recorder-countdown"
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                transform: 'translate(-50%, -50%)',
+                width: 112,
+                height: 112,
+                borderRadius: 22,
+                background: 'var(--sm-tooltip-bg)',
+                border: '1.25px solid rgba(255,255,255,0.22)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 2,
+                color: 'var(--sm-tooltip-fg)',
+                zIndex: 80,
+              }}
+            >
+              <strong className="tabular" style={{ fontSize: 52, fontWeight: 700, lineHeight: 1 }}>
+                {Math.max(1, recCountdownVal)}
+              </strong>
+              <span style={{ fontSize: 10.5, fontWeight: 500, opacity: 0.8 }}>
+                {t(lang, 'Esc 取消', 'Esc to Cancel')}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Exact Blueprint Shadowless Dual-Row Setup Bar (hasShadow=false, pad 8×10, 7×7 solid dot Start CTA) */}
+        {recCountdownVal === null && (
+          <div
+            data-sm-toolbar
+            data-testid="recorder-stage1-setup-bar"
+            className="sm-floating-panel"
+            style={{
+              position: 'fixed',
+              left: barCenterX,
+              top: barTop,
+              transform: 'translateX(-50%)',
+              padding: '8px 10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              zIndex: 75,
+            }}
+          >
+            {/* Row 1: Aspect Presets + Live Dimensions */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+              {presetButtons.map((p) => {
+                const active = recPreset === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => applyRecordPreset(p.id)}
+                    style={{
+                      height: 24,
+                      padding: '0 8px',
+                      borderRadius: 6,
+                      border: 0,
+                      background: active ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+                      color: active ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+                      fontSize: 11.2,
+                      fontWeight: active ? 600 : 400,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      whiteSpace: 'nowrap',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+              <span
+                className="tabular"
+                style={{
+                  height: 24,
+                  padding: '0 7px',
+                  borderRadius: 6,
+                  background: 'var(--sm-control-fill)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 10.8,
+                  color: 'var(--sm-text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  marginLeft: 4,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {physW} × {physH}
+              </span>
+            </div>
+
+            <div className="sm-hdiv" />
+
+            {/* Row 2: Audio / Effects / Timer / FPS / Cancel / Start Recording */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                aria-label={t(lang, '系统声音', 'System Audio')}
+                title={t(lang, '录制系统声音（WASAPI 内录）', 'System Audio (WASAPI Loopback)')}
+                onClick={() => setRecSysAudio((v) => !v)}
+                style={{
+                  width: 28,
+                  height: 26,
+                  borderRadius: 6,
+                  border: 0,
+                  background: recSysAudio ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
+                  color: recSysAudio ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name={recSysAudio ? 'speaker.wave.2.fill' : 'speaker.slash'} pt={12.5} />
+              </button>
+              <button
+                type="button"
+                aria-label={t(lang, '麦克风', 'Microphone')}
+                title={t(lang, '录制麦克风声音', 'Record Microphone')}
+                onClick={() => setRecMicAudio((v) => !v)}
+                style={{
+                  width: 28,
+                  height: 26,
+                  borderRadius: 6,
+                  border: 0,
+                  background: recMicAudio ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
+                  color: recMicAudio ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name={recMicAudio ? 'mic.fill' : 'mic.slash'} pt={12.5} />
+              </button>
+              <span className="sm-vdiv-16" />
+              <button
+                type="button"
+                aria-label={t(lang, '鼠标点击波纹', 'Click Ripple')}
+                title={t(lang, '鼠标点击波纹特效', 'Mouse Click Ripple')}
+                onClick={() => setRecClickRipple((v) => !v)}
+                style={{
+                  width: 28,
+                  height: 26,
+                  borderRadius: 6,
+                  border: 0,
+                  background: recClickRipple ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
+                  color: recClickRipple ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name="cursorarrow.click.2" pt={12.5} />
+              </button>
+              <button
+                type="button"
+                aria-label={t(lang, '按键气泡', 'Keystroke HUD')}
+                title={t(lang, '实时快捷键气泡显示', 'Keystroke Overlay')}
+                onClick={() => setRecKeystroke((v) => !v)}
+                style={{
+                  width: 28,
+                  height: 26,
+                  borderRadius: 6,
+                  border: 0,
+                  background: recKeystroke ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
+                  color: recKeystroke ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name="keyboard.fill" pt={12.5} />
+              </button>
+              <button
+                type="button"
+                aria-label={t(lang, '3 秒倒计时', '3s Countdown')}
+                title={t(lang, '录前 3 秒倒计时', '3s Countdown Before Record')}
+                onClick={() => setRecCountdownOn((v) => !v)}
+                style={{
+                  width: 28,
+                  height: 26,
+                  borderRadius: 6,
+                  border: 0,
+                  background: recCountdownOn ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
+                  color: recCountdownOn ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <SfIcon name="timer" pt={12.5} />
+              </button>
+              <button
+                type="button"
+                className="tabular"
+                onClick={() => setRecFps((f) => (f === 60 ? 30 : 60))}
+                style={{
+                  height: 26,
+                  padding: '0 8px',
+                  borderRadius: 6,
+                  border: 0,
+                  background: 'var(--sm-control-fill)',
+                  color: 'var(--sm-text-primary)',
+                  fontFamily: 'var(--font-mono)',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                }}
+              >
+                {recFps} fps
+              </button>
+              <span className="sm-vdiv-16" />
+              <button
+                type="button"
+                onClick={hideOverlay}
+                style={{
+                  height: 28,
+                  padding: '0 10px',
+                  borderRadius: 6,
+                  border: 0,
+                  background: 'var(--sm-control-fill)',
+                  color: 'var(--sm-text-secondary)',
+                  fontSize: 11.8,
+                  fontWeight: 500,
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                }}
+              >
+                {t(lang, '取消', 'Cancel')}
+              </button>
+              <button
+                type="button"
+                className="sm-primary-btn"
+                style={{ height: 28, padding: '0 12px', borderRadius: 6, fontSize: 12, gap: 5, whiteSpace: 'nowrap' }}
+                onClick={beginRecordingFlow}
+              >
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--sm-accent-fg)', display: 'inline-block' }} />
+                {t(lang, '开始录制', 'Start Recording')}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   // Exact 8px gap below selection, right-aligned to selection right edge (clamped 10px inside display)
   const toolbarTop = sel

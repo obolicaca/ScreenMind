@@ -742,10 +742,12 @@ private struct ActiveWindowAIPanelView: View {
             HStack(spacing: 8) {
                 Spacer().frame(width: 70)
 
-                HStack(spacing: 5) {
-                    Image(systemName: "macwindow")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(palette.accentInkColor)
+                HStack(spacing: 6) {
+                    let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? theme : .appleMonochrome
+                    Image(nsImage: BrandIcons.appIconImage(for: iconTheme, style: settingsStore.settings.logoStyle, size: 36))
+                        .resizable()
+                        .frame(width: 18, height: 18)
+                        .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
                     Text(viewModel.sourceAppName)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)

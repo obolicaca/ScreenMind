@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
@@ -11,7 +12,7 @@ import {
   WindowCaptionControls,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
-import type { AppLanguageId } from '../shared/types';
+import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
 type ToolId =
   | 'shape'
@@ -56,8 +57,10 @@ interface AnnotationStroke {
  */
 export const CaptureWorkbenchWindow: React.FC<{
   lang: AppLanguageId;
+  theme?: AppThemeId;
+  logo?: AppLogoStyleId;
   onSendToOcr?: (imagePath: string) => void;
-}> = ({ lang, onSendToOcr }) => {
+}> = ({ lang, theme = 'mist_frosted', logo = 's_flow_flame', onSendToOcr }) => {
   const [stage, setStage] = useState<StudioStage>('studio_edit');
   const [windowPinned, setWindowPinned] = useState(false);
   const [scrollDirection, setScrollDirection] = useState<'vertical' | 'horizontal'>('vertical');
@@ -196,11 +199,14 @@ export const CaptureWorkbenchWindow: React.FC<{
           flexShrink: 0,
         }}
       >
-        <strong style={{ fontSize: 13, fontWeight: 600 }}>
-          {stage === 'capturing'
-            ? t(lang, '滚动长截图', 'Scrolling Capture')
-            : t(lang, '图像编辑与分割', 'Image Edit & Split')}
-        </strong>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <WindowBrandBadge theme={theme} logo={logo} size={18} />
+          <strong style={{ fontSize: 13, fontWeight: 600 }}>
+            {stage === 'capturing'
+              ? t(lang, '滚动长截图', 'Scrolling Capture')
+              : t(lang, '图像编辑与分割', 'Image Edit & Split')}
+          </strong>
+        </div>
 
         <div
           style={{

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BrandLogo, MenuBarGlyph } from '../shared/BrandLogo';
+import { BrandLogo, MenuBarGlyph, WindowBrandBadge } from '../shared/BrandLogo';
 import {
   PrimaryButton,
   SecondaryButton,
@@ -2282,11 +2282,13 @@ export const SettingsWindow: React.FC<{
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <div style={{ width: 16, height: 16, borderRadius: 4, overflow: 'hidden', lineHeight: 0 }}>
-            <BrandLogo theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'} style={state.logo} size={16} />
-          </div>
-          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+          <WindowBrandBadge
+            theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
+            logo={state.logo}
+            size={18}
+          />
+          <span style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
             {t(lang, 'ScreenMind 偏好设置', 'ScreenMind Preferences')}
           </span>
         </div>

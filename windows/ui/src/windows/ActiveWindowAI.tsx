@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
 import { emitToast } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
-import type { AppLanguageId } from '../shared/types';
+import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
 /**
@@ -16,8 +17,10 @@ import { useImeGuard } from '../shared/useImeGuard';
  */
 export const ActiveWindowAI: React.FC<{
   lang: AppLanguageId;
+  theme?: AppThemeId;
+  logo?: AppLogoStyleId;
   onExpandToSplit: () => void;
-}> = ({ lang, onExpandToSplit }) => {
+}> = ({ lang, theme = 'mist_frosted', logo = 's_flow_flame', onExpandToSplit }) => {
   const [windowTitle, setWindowTitle] = useState('Active Window');
   const [thumbPath, setThumbPath] = useState<string | null>(null);
   const [ocrText, setOcrText] = useState('');
@@ -110,9 +113,7 @@ export const ActiveWindowAI: React.FC<{
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-          <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex', flexShrink: 0 }}>
-            <SfIcon name="macwindow" pt={11.5} />
-          </span>
+          <WindowBrandBadge theme={theme} logo={logo} size={18} />
           <strong style={{ fontSize: 12.4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {windowTitle}
           </strong>

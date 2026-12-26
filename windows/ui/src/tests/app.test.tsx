@@ -201,4 +201,33 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     fireEvent.click(screen.getByLabelText('暂停'));
     expect(await screen.findByLabelText('继续')).toBeTruthy();
   });
+
+  it('Stage 7: renders Blueprint Section 08 Stage 1 Recording Setup + Countdown & theme-synced BrandLogo on all windows', async () => {
+    const { unmount: u0 } = render(<SelectionOverlayWindow lang="zh-Hans" initialMode="record" />);
+    expect(screen.getByTestId('recorder-stage1-overlay')).toBeTruthy();
+    expect(screen.getByTestId('recorder-stage1-setup-bar')).toBeTruthy();
+    expect(screen.getByText('自由选区')).toBeTruthy();
+    expect(screen.getByText('16:9')).toBeTruthy();
+    expect(screen.getByText('全屏')).toBeTruthy();
+    expect(screen.getByText('60 fps')).toBeTruthy();
+    fireEvent.click(screen.getByText('开始录制'));
+    expect(await screen.findByTestId('recorder-countdown')).toBeTruthy();
+    expect(screen.getByText('Esc 取消')).toBeTruthy();
+    u0();
+
+    const { unmount: u1 } = render(<SuperClipboardWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
+    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+    u1();
+    const { unmount: u2 } = render(<OCRAISplitWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
+    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+    u2();
+    const { unmount: u3 } = render(<RecorderStudioWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
+    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+    u3();
+    const { unmount: u4 } = render(<CaptureWorkbenchWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
+    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+    u4();
+    render(<ActiveWindowAI lang="zh-Hans" theme="sakura_mist" logo="capture_flame" onExpandToSplit={() => {}} />);
+    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+  });
 });

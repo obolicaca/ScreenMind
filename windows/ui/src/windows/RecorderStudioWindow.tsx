@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { WindowBrandBadge } from '../shared/BrandLogo';
 import { ThemedSwitch } from '../shared/components';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { PLAYBACK_RATES, t } from '../shared/i18n';
@@ -10,8 +12,8 @@ import {
   handleTitlebarMouseDown,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
-import type { AppLanguageId } from '../shared/types';
+import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
 interface TimelineSegment {
   id: string;
@@ -38,9 +40,23 @@ const BACKDROP_STYLES: Record<'none' | 'soft_gray' | 'obsidian' | 'warm_apricot'
  *   - 5px `.sm-split-divider`
  *   - Right 50%: `40px` Quick Toolbar (`.sm-toolbar-40`) + Encoding Card + Beautification Card (`28×22` gradient swatches) + Pinned Export Card (`16.5pt` bold estimate, `copy_squares` Copy + `arrow.down.to.line` 36px Export CTA) + `268px` Delete Confirm Popover.
  */
-export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
+interface RecordingClipMeta {
+  path: string;
+  width: number;
+  height: number;
+  fps: number;
+  durationSecs: number;
+}
+
+export const RecorderStudioWindow: React.FC<{
+  lang: AppLanguageId;
+  theme?: AppThemeId;
+  logo?: AppLogoStyleId;
+}> = ({ lang, theme = 'mist_frosted', logo = 's_flow_flame' }) => {
   const [stage, setStage] = useState<'setup' | 'studio_gif' | 'studio_video'>('studio_video');
   const [windowPinned, setWindowPinned] = useState(false);
+  const [clipMeta, setClipMeta] = useState<RecordingClipMeta | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [aspectPreset, setAspectPreset] = useState<string>('自由选区');
   const [sysAudio, setSysAudio] = useState(true);
   const [micAudio, setMicAudio] = useState(false);
@@ -82,6 +98,39 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
 
   const keptDuration =
     segments.filter((s) => !s.excluded).reduce((acc, s) => acc + Math.max(0.1, s.endSec - s.startSec), 0) / rate;
+
+  useEffect(() => {
+    const applyMeta = (meta: RecordingClipMeta | null) => {
+      if (!meta) return;
+      setClipMeta(meta);
+      setStage('studio_video');
+      const dur = Math.max(0.5, Number(meta.durationSecs.toFixed(1)));
+      setSegments([{ id: 'seg-1', startSec: 0, endSec: dur, excluded: false }]);
+      setSelectedSegId('seg-1');
+      if (meta.fps === 30 || meta.fps === 60) setFps(meta.fps);
+    };
+    safeInvoke<RecordingClipMeta | null>('get_last_recording_info').then(applyMeta);
+    let unlisten: (() => void) | undefined;
+    safeListen<RecordingClipMeta>('screenmind://recording-finished', applyMeta).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.playbackRate = rate;
+    v.loop = loopPreview;
+    v.muted = mutePreview;
+    if (playing) {
+      v.play().catch(() => {});
+    } else {
+      v.pause();
+    }
+  }, [playing, rate, loopPreview, mutePreview]);
 
   useEffect(() => {
     const isGif = stage === 'studio_gif' || format === 'gif';
@@ -200,10 +249,11 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <WindowBrandBadge theme={theme} logo={logo} size={18} />
           <strong style={{ fontSize: 13.2, fontWeight: 600 }}>{t(lang, '录屏回放与导出', 'Recording Studio')}</strong>
           <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
-            1920×1080 · {fps}fps
+            {clipMeta ? `${clipMeta.width}×${clipMeta.height}` : '1920×1080'} · {clipMeta?.fps || fps}fps
           </span>
         </div>
 
@@ -419,10 +469,22 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           {/* Left 50%: Player + Scrubber + Playback Strip + Playhead Multi-Segment Timeline */}
           <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--sm-pane-bg)' }}>
             <div className="sm-card-10" style={{ flex: 1, padding: '14px 14px 8px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8, minHeight: 180 }}>
-              <div style={{ flex: 1, borderRadius: 6, padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(36, paddingPx), background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'padding 140ms ease' }}>
-                <div style={{ width: '100%', height: '100%', borderRadius: 5, background: 'linear-gradient(135deg,#1e293b,#334155)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e2e8f0', fontSize: 12.5 }}>
-                  {recState === 'recording' ? t(lang, '录制进行中…', 'Recording live…') : 'Video Canvas Preview (1920 × 1080)'}
-                </div>
+              <div style={{ flex: 1, borderRadius: 6, padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(36, paddingPx), background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'padding 140ms ease', overflow: 'hidden' }}>
+                {clipMeta?.path && isTauriRuntime() ? (
+                  <video
+                    ref={videoRef}
+                    src={convertFileSrc(clipMeta.path)}
+                    controls={false}
+                    playsInline
+                    style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 5, background: '#0f172a', border: '1px solid var(--sm-border-subtle)' }}
+                  />
+                ) : (
+                  <div style={{ width: '100%', height: '100%', borderRadius: 5, background: 'linear-gradient(135deg,#1e293b,#334155)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e2e8f0', fontSize: 12.5 }}>
+                    {recState === 'recording'
+                      ? t(lang, '录制进行中…', 'Recording live…')
+                      : `Video Canvas Preview (${clipMeta ? `${clipMeta.width} × ${clipMeta.height}` : '1920 × 1080'})`}
+                  </div>
+                )}
               </div>
               {/* Scrubber */}
               <div style={{ height: 18, display: 'flex', alignItems: 'center' }}>
@@ -569,7 +631,9 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.2, color: 'var(--sm-text-secondary)' }}>
                 <span>{t(lang, '点击轨道定位播放头 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复', 'Click to scrub · S split · Double-click or ⌫ exclude/restore')}</span>
-                <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>{t(lang, '原始 00:12.3', 'Orig 00:12.3')}</span>
+                <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>
+                  {t(lang, '原始', 'Orig')} 00:{(clipMeta?.durationSecs ?? 12.3).toFixed(1).padStart(4, '0')}
+                </span>
               </div>
             </div>
           </section>
@@ -751,7 +815,7 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '画框留白边距', 'Frame Padding')}</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <input type="range" min={0} max={48} value={paddingPx} onChange={(e) => setPaddingPx(Number(e.target.value))} style={{ width: 112 }} />
+                  <input type="range" min={0} max={48} value={paddingPx} onChange={(e) => setPaddingPx(Number(e.target.value))} style={{ width: 112, accentColor: 'var(--sm-accent)' }} />
                   <span className="tabular" style={{ width: 34, textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--sm-text-secondary)' }}>
                     {paddingPx}px
                   </span>
@@ -781,8 +845,8 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
                 </div>
                 <div className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
                   {isGIF
-                    ? `GIF · ${Math.round(1920 * (gifScale / 100))}×${Math.round(1080 * (gifScale / 100))} · ${gifFps}fps · ${gifPalette}${t(lang, '色', ' colors')} · ${keptDuration.toFixed(1)}s`
-                    : `${format === 'mov' ? 'MOV' : 'MP4'} · 1920×1080 · ${fps}fps · ${includeAudio ? t(lang, '含音轨', 'With Audio') : t(lang, '静音', 'Muted')} · ${keptDuration.toFixed(1)}s`}
+                    ? `GIF · ${Math.round((clipMeta?.width || 1920) * (gifScale / 100))}×${Math.round((clipMeta?.height || 1080) * (gifScale / 100))} · ${gifFps}fps · ${gifPalette}${t(lang, '色', ' colors')} · ${keptDuration.toFixed(1)}s`
+                    : `${format === 'mov' ? 'MOV' : 'MP4'} · ${clipMeta?.width || 1920}×${clipMeta?.height || 1080} · ${clipMeta?.fps || fps}fps · ${includeAudio ? t(lang, '含音轨', 'With Audio') : t(lang, '静音', 'Muted')} · ${keptDuration.toFixed(1)}s`}
                 </div>
                 {exportStatus && (
                   <div className="tabular" style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 500, color: 'var(--sm-status-success)' }}>

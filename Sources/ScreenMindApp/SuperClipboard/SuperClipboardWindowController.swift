@@ -415,6 +415,12 @@ private struct SuperClipboardRootView: View {
             // Reserve 72pt for native macOS traffic lights
             Spacer().frame(width: 72)
 
+            let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? theme : .appleMonochrome
+            Image(nsImage: BrandIcons.appIconImage(for: iconTheme, style: settingsStore.settings.logoStyle, size: 36))
+                .resizable()
+                .frame(width: 18, height: 18)
+                .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+
             Text(L10n.text("超级剪贴板", "Super Clipboard", language: lang))
                 .font(.system(size: 13.2, weight: .semibold))
                 .foregroundStyle(palette.textPrimaryColor)

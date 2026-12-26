@@ -43,6 +43,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         minHeight: 40,
         padding: '6px 10px',
         gap: 8,
+        borderRadius: 8,
         justifyContent: 'space-between',
         cursor: 'move',
       }}
@@ -127,10 +128,11 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         <button
           type="button"
           className="sm-primary-btn"
-          style={{ height: 28, padding: '0 11px', borderRadius: 6, fontSize: 11.8, gap: 5 }}
+          style={{ height: 28, padding: '0 11px', borderRadius: 6, fontSize: 11.8, gap: 5, whiteSpace: 'nowrap' }}
           onClick={async () => {
             await safeInvoke('stop_and_export_recording', { format: 'mp4' });
             await safeInvoke('close_recorder_hud');
+            await safeInvoke('open_recorder_studio_window');
           }}
         >
           <span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--sm-accent-fg)', display: 'inline-block' }} />

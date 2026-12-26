@@ -216,7 +216,7 @@ private struct RecordingStudioRootView: View {
             totalWidth: totalWidth,
             ratio: viewModel.splitRatio,
             segmentedWidth: segmentedWidth,
-            leftReservedWidth: 322,
+            leftReservedWidth: 348,
             rightReservedWidth: 96
         )
         let maxLeftContentWidth = max(120, centerX - segmentedWidth / 2.0 - 82)
@@ -228,6 +228,12 @@ private struct RecordingStudioRootView: View {
                 Spacer().frame(width: 72)
 
                 HStack(spacing: 7) {
+                    let iconTheme: AppTheme = settingsStore.settings.syncIconWithTheme ? theme : .appleMonochrome
+                    Image(nsImage: BrandIcons.appIconImage(for: iconTheme, style: settingsStore.settings.logoStyle, size: 36))
+                        .resizable()
+                        .frame(width: 18, height: 18)
+                        .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+
                     Text(L10n.text("录屏回放与导出", "Recording Studio", language: lang))
                         .font(.system(size: 13.2, weight: .semibold))
                         .foregroundStyle(palette.textPrimaryColor)

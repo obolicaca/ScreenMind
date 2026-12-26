@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
@@ -15,7 +16,7 @@ import {
   type ContextMenuEntry,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
-import type { AppLanguageId } from '../shared/types';
+import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
 export interface ClipboardItemRecord {
@@ -51,7 +52,11 @@ function formatTs(ts: number): string {
  * - 42px bottom bar (`pin`, `character.book.closed OCR / 翻译`, `textformat 纯文本`, `sparkles 送入 AI`, `return 直接粘贴`)
  * - Complete 10-action + 3-separator context menu.
  */
-export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
+export const SuperClipboardWindow: React.FC<{
+  lang: AppLanguageId;
+  theme?: AppThemeId;
+  logo?: AppLogoStyleId;
+}> = ({ lang, theme = 'mist_frosted', logo = 's_flow_flame' }) => {
   const [expanded, setExpanded] = useState(true);
   const [windowPinned, setWindowPinned] = useState(true);
   const [detailTab, setDetailTab] = useState<'image' | 'ocr'>('image');
@@ -249,6 +254,7 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
         }}
       >
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <WindowBrandBadge theme={theme} logo={logo} size={18} />
           <strong style={{ fontSize: 13.2, fontWeight: 600 }}>{t(lang, '超级剪贴板', 'Super Clipboard')}</strong>
           <span
             style={{

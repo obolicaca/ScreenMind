@@ -718,6 +718,8 @@ pub fn close_pin_window(app: &AppHandle, label: &str) -> Result<(), String> {
 }
 
 pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
+    const HUD_W: f64 = 486.0;
+    const HUD_H: f64 = 44.0;
     let win = if let Some(existing) = app.get_webview_window("recorder-hud") {
         existing
     } else {
@@ -727,7 +729,7 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
             WebviewUrl::App("index.html#surface=recorder-hud".into()),
         )
         .title("ScreenMind Recorder HUD")
-        .inner_size(440.0, 52.0)
+        .inner_size(HUD_W, HUD_H)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -737,6 +739,15 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?
     };
+    let (_, area) = cursor_and_primary_work_area();
+    let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
+    let phys_w = (HUD_W * scale).round() as i32;
+    let phys_h = (HUD_H * scale).round() as i32;
+    let margin = (22.0 * scale).round() as i32;
+    let px = area.x + (area.width - phys_w) / 2;
+    let py = (area.y + area.height - phys_h - margin).max(area.y + margin);
+    let _ = win.set_size(LogicalSize::new(HUD_W, HUD_H));
+    let _ = win.set_position(PhysicalPosition::new(px, py));
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);

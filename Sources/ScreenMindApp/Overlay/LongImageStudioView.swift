@@ -58,6 +58,12 @@ struct LongImageStudioView: View {
                 // Leave space for macOS traffic lights (same single row)
                 Spacer().frame(width: 72)
 
+                let iconTheme: AppTheme = viewModel.settingsStore.settings.syncIconWithTheme ? theme : .appleMonochrome
+                Image(nsImage: BrandIcons.appIconImage(for: iconTheme, style: viewModel.settingsStore.settings.logoStyle, size: 36))
+                    .resizable()
+                    .frame(width: 18, height: 18)
+                    .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+
                 Text(
                     viewModel.activeTab == .edit
                         ? L10n.text("图像编辑", "Image Editor", language: lang)

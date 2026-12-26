@@ -86,6 +86,7 @@ pub struct AppState {
     pub last_selection_payload: Mutex<Option<SelectionReadyPayload>>,
     pub last_active_window_payload: Mutex<Option<ActiveWindowReadyPayload>>,
     pub last_split_payload: Mutex<Option<SplitHandoffPayload>>,
+    pub last_recording_info: Mutex<Option<RecordingFinishedPayload>>,
     pub tray_popover_last_show: Mutex<Option<std::time::Instant>>,
     pub tray_popover_last_blur: Mutex<Option<std::time::Instant>>,
     pub tray_popover_closing_on_click: AtomicBool,
@@ -107,6 +108,16 @@ pub struct BootstrapInfo {
     pub os_platform: &'static str,
     pub capabilities: WindowsCapabilities,
     pub hotkey_conflicts: Vec<HotkeyConflict>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingFinishedPayload {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub duration_secs: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -224,6 +235,11 @@ fn get_last_active_window_payload(state: State<'_, AppState>) -> Option<ActiveWi
 #[tauri::command]
 fn get_last_split_payload(state: State<'_, AppState>) -> Option<SplitHandoffPayload> {
     state.last_split_payload.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_last_recording_info(state: State<'_, AppState>) -> Option<RecordingFinishedPayload> {
+    state.last_recording_info.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -781,6 +797,7 @@ fn resume_screen_recording(state: State<'_, AppState>) -> bool {
 
 #[tauri::command]
 async fn stop_and_export_recording(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     format: String,
     rate: Option<f64>,
@@ -792,7 +809,13 @@ async fn stop_and_export_recording(
         .unwrap()
         .take()
         .ok_or_else(|| "no active recording session".to_string())?;
-    *state.recording_started_at.lock().unwrap() = None;
+    let elapsed_secs = state
+        .recording_started_at
+        .lock()
+        .unwrap()
+        .take()
+        .map(|s| s.elapsed().as_secs_f64())
+        .unwrap_or(1.0);
     state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
     let audio_cap = state.recording_audio.lock().unwrap().take();
     let profile = std::env::var_os("USERPROFILE")
@@ -831,13 +854,14 @@ async fn stop_and_export_recording(
         _ => None,
     });
     let speed = rate.unwrap_or(1.0);
-    tokio::task::spawn_blocking(move || {
+    let finished = tokio::task::spawn_blocking(move || {
         let clip = session.stop();
         let pcm16 = audio_cap.map(|a| a.stop()).unwrap_or_default();
         if clip.frames_rgba.is_empty() {
             return Err("no frames captured".into());
         }
-        if format == "gif" {
+        let duration_secs = (clip.frames_rgba.len() as f64 / clip.fps.max(1) as f64).max(elapsed_secs.min(0.5));
+        let path = if format == "gif" {
             let stats: GifExportStats = export_frames_to_gif(
                 &clip.frames_rgba,
                 clip.width.min(u16::MAX as u32) as u16,
@@ -845,7 +869,7 @@ async fn stop_and_export_recording(
                 clip.fps,
                 &out_path,
             )?;
-            Ok(stats.path)
+            stats.path
         } else {
             let _bytes = export_av_to_mp4_mf(
                 &clip.frames_rgba,
@@ -858,11 +882,21 @@ async fn stop_and_export_recording(
                 speed,
                 &out_path,
             )?;
-            Ok(out_path.to_string_lossy().to_string())
-        }
+            out_path.to_string_lossy().to_string()
+        };
+        Ok::<RecordingFinishedPayload, String>(RecordingFinishedPayload {
+            path,
+            width: clip.width,
+            height: clip.height,
+            fps: clip.fps,
+            duration_secs,
+        })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    *state.last_recording_info.lock().unwrap() = Some(finished.clone());
+    let _ = app.emit("screenmind://recording-finished", &finished);
+    Ok(finished.path)
 }
 
 #[tauri::command]
@@ -1218,6 +1252,7 @@ pub fn run() {
                 last_selection_payload: Mutex::new(None),
                 last_active_window_payload: Mutex::new(None),
                 last_split_payload: Mutex::new(None),
+                last_recording_info: Mutex::new(None),
                 tray_popover_last_show: Mutex::new(None),
                 tray_popover_last_blur: Mutex::new(None),
                 tray_popover_closing_on_click: AtomicBool::new(false),
@@ -1307,6 +1342,7 @@ pub fn run() {
             get_last_selection_payload,
             get_last_active_window_payload,
             get_last_split_payload,
+            get_last_recording_info,
             get_settings,
             save_settings,
             get_hotkey_conflicts,

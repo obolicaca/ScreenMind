@@ -209,6 +209,8 @@ export const App: React.FC = () => {
       return next;
     });
 
+  const brandTheme = settings.syncIconWithTheme ? settings.theme : 'apple_monochrome';
+
   const renderSurface = () => {
     if (surface === 'tray-popover') {
       return (
@@ -239,21 +241,35 @@ export const App: React.FC = () => {
           onTogglePauseRecording={() =>
             safeInvoke(trayStatus.isRecordingPaused ? 'resume_screen_recording' : 'pause_screen_recording')
           }
-          onStopRecording={() => safeInvoke('stop_and_export_recording', { format: 'mp4' })}
+          onStopRecording={async () => {
+            await safeInvoke('stop_and_export_recording', { format: 'mp4' });
+            await safeInvoke('close_recorder_hud');
+            await safeInvoke('open_recorder_studio_window');
+          }}
           onExitClickThrough={() => safeInvoke('exit_all_click_through_pins')}
           onQuit={() => safeInvoke('quit_app')}
         />
       );
     }
     if (surface === 'selection-overlay') return <SelectionOverlayWindow lang={lang} />;
-    if (surface === 'long-image-studio') return <CaptureWorkbenchWindow lang={lang} />;
-    if (surface === 'ocr-split') return <OCRAISplitWindow lang={lang} />;
-    if (surface === 'recorder-studio') return <RecorderStudioWindow lang={lang} />;
-    if (surface === 'clipboard-panel') return <SuperClipboardWindow lang={lang} />;
+    if (surface === 'long-image-studio') {
+      return <CaptureWorkbenchWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
+    }
+    if (surface === 'ocr-split') {
+      return <OCRAISplitWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
+    }
+    if (surface === 'recorder-studio') {
+      return <RecorderStudioWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
+    }
+    if (surface === 'clipboard-panel') {
+      return <SuperClipboardWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
+    }
     if (surface === 'active-window-ai') {
       return (
         <ActiveWindowAI
           lang={lang}
+          theme={brandTheme}
+          logo={settings.logo}
           onExpandToSplit={() =>
             safeInvoke('expand_active_ai_to_split', {
               payload: { imagePath: null, ocrText: '', prompt: null, messages: [] },
