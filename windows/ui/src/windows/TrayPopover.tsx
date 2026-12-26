@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrandLogo } from '../shared/BrandLogo';
 import { SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
+import { safeInvoke } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
 function formatElapsed(secs: number): string {
@@ -57,6 +58,16 @@ export const TrayPopover: React.FC<{
   onExitClickThrough,
   onQuit,
 }) => {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        safeInvoke('hide_tray_popover');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const iconTheme: AppThemeId = syncIcon ? theme : 'apple_monochrome';
   const tiles: { id: string; sfName: string; title: string; sub: string; key: string }[] = [
     {

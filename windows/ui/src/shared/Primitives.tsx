@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SfIcon, SmIcon, type SmIconName } from './Icons';
 import { t } from './i18n';
+import { isTauriRuntime } from './tauriBridge';
 import type { AppLanguageId } from './types';
 
 /* ==========================================================================
@@ -401,6 +403,119 @@ export const ContextMenu: React.FC<{
           </button>
         ),
       )}
+    </div>
+  );
+};
+
+/* ==========================================================================
+   Unified Single-Row Theme-Adapted Window Caption Controls (Win11 Frameless)
+   ========================================================================== */
+
+export function handleTitlebarMouseDown(e: React.MouseEvent) {
+  if (e.button !== 0) return;
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('button, input, select, textarea, a, [role="button"], [data-no-drag="true"]')) {
+    return;
+  }
+  if (isTauriRuntime()) {
+    getCurrentWindow().startDragging().catch(() => {});
+  }
+}
+
+export function handleTitlebarDoubleClick(e: React.MouseEvent) {
+  const target = e.target as HTMLElement | null;
+  if (target?.closest('button, input, select, textarea, a, [role="button"], [data-no-drag="true"]')) {
+    return;
+  }
+  if (isTauriRuntime()) {
+    getCurrentWindow().toggleMaximize().catch(() => {});
+  }
+}
+
+export const WindowCaptionControls: React.FC<{
+  lang: AppLanguageId;
+  allowMaximize?: boolean;
+  onClose?: () => void;
+}> = ({ lang, allowMaximize = true, onClose }) => {
+  const [maximized, setMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!isTauriRuntime() || !allowMaximize) return;
+    let alive = true;
+    const win = getCurrentWindow();
+    const sync = () => {
+      win.isMaximized().then((v) => { if (alive) setMaximized(v); }).catch(() => {});
+    };
+    sync();
+    let unlisten: (() => void) | undefined;
+    win.onResized(sync).then((fn) => { unlisten = fn; }).catch(() => {});
+    return () => {
+      alive = false;
+      if (unlisten) unlisten();
+    };
+  }, [allowMaximize]);
+
+  return (
+    <div className="sm-caption-group" data-no-drag="true" data-testid="window-caption-controls">
+      <button
+        type="button"
+        className="sm-caption-btn"
+        aria-label={t(lang, '最小化', 'Minimize')}
+        title={t(lang, '最小化', 'Minimize')}
+        onClick={() => {
+          if (isTauriRuntime()) getCurrentWindow().minimize().catch(() => {});
+        }}
+      >
+        <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
+          <path d="M1.5 5.5H9.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      </button>
+      {allowMaximize && (
+        <button
+          type="button"
+          className="sm-caption-btn"
+          aria-label={maximized ? t(lang, '还原', 'Restore') : t(lang, '最大化', 'Maximize')}
+          title={maximized ? t(lang, '还原', 'Restore') : t(lang, '最大化', 'Maximize')}
+          onClick={() => {
+            if (isTauriRuntime()) {
+              getCurrentWindow()
+                .toggleMaximize()
+                .then(() => getCurrentWindow().isMaximized().then(setMaximized))
+                .catch(() => {});
+            } else {
+              setMaximized((v) => !v);
+            }
+          }}
+        >
+          {maximized ? (
+            <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
+              <rect x="1.75" y="3.25" width="6" height="6" rx="1.1" stroke="currentColor" strokeWidth="1.2" />
+              <path d="M3.5 3.25V2.35C3.5 1.88 3.88 1.5 4.35 1.5H8.65C9.12 1.5 9.5 1.88 9.5 2.35V6.65C9.5 7.12 9.12 7.5 8.65 7.5H7.75" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            </svg>
+          ) : (
+            <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
+              <rect x="1.75" y="1.75" width="7.5" height="7.5" rx="1.4" stroke="currentColor" strokeWidth="1.25" />
+            </svg>
+          )}
+        </button>
+      )}
+      <button
+        type="button"
+        className="sm-caption-btn is-close"
+        aria-label={t(lang, '关闭', 'Close')}
+        title={t(lang, '关闭', 'Close')}
+        onClick={() => {
+          if (onClose) {
+            onClose();
+          } else if (isTauriRuntime()) {
+            getCurrentWindow().hide().catch(() => {});
+          }
+        }}
+      >
+        <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
+          <path d="M2.2 2.2L8.8 8.8M8.8 2.2L2.2 8.8" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
+        </svg>
+      </button>
     </div>
   );
 };

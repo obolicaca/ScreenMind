@@ -146,8 +146,9 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(await screen.findByText(/250, 500, 750/)).toBeTruthy();
   });
 
-  it('Stage 5: renders Split OCR 17 left + 13 right controls, outside-bubble 7-icon bar, outside MCP card & ActiveWindowAI', async () => {
+  it('Stage 5: renders Split OCR 17 left + 13 right controls, single-row caption controls, outside-bubble 7-icon bar, outside MCP card & ActiveWindowAI', async () => {
     render(<OCRAISplitWindow lang="zh-Hans" />);
+    expect(screen.getByTestId('window-caption-controls').querySelectorAll('button').length).toBe(3);
     expect(screen.getByTestId('split-left-toolbar').querySelectorAll('button').length).toBe(17);
     expect(screen.getByTestId('split-right-toolbar').querySelectorAll('button').length).toBe(13);
 

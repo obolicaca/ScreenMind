@@ -1237,3 +1237,49 @@ textarea::placeholder {
   color: var(--sm-accent-fg);
   font-weight: 600;
 }
+
+/* Unified Theme-Adapted Windows Caption Controls (Minimize / Maximize / Close) */
+.sm-caption-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.sm-caption-btn {
+  width: 28px;
+  height: 26px;
+  border-radius: 6.5px;
+  border: 0.8px solid transparent;
+  background: transparent;
+  color: var(--sm-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 110ms ease-out, border-color 110ms ease-out, color 110ms ease-out;
+}
+.sm-caption-btn:hover {
+  background: var(--sm-accent-soft);
+  border-color: color-mix(in srgb, var(--sm-accent) 32%, transparent);
+  color: var(--sm-accent-ink);
+}
+.sm-caption-btn:active {
+  background: color-mix(in srgb, var(--sm-accent) 26%, transparent);
+}
+.sm-caption-btn.is-close:hover {
+  background: var(--sm-status-danger);
+  border-color: transparent;
+  color: #FFFFFF;
+}
+[data-theme="sakura_mist"] .sm-caption-btn {
+  color: var(--sm-accent-ink);
+  opacity: 0.86;
+}
+[data-theme="sakura_mist"] .sm-caption-btn:hover {
+  opacity: 1;
+}
+[data-theme="sakura_mist"] .sm-caption-btn.is-close:hover {
+  background: #D9467A;
+  color: #FFFFFF;
+}

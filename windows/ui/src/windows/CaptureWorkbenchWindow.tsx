@@ -1,8 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
-import { emitToast, UnifiedExportPopover } from '../shared/Primitives';
+import {
+  emitToast,
+  handleTitlebarDoubleClick,
+  handleTitlebarMouseDown,
+  UnifiedExportPopover,
+  WindowCaptionControls,
+} from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
@@ -52,6 +59,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   onSendToOcr?: (imagePath: string) => void;
 }> = ({ lang, onSendToOcr }) => {
   const [stage, setStage] = useState<StudioStage>('studio_edit');
+  const [windowPinned, setWindowPinned] = useState(false);
   const [scrollDirection, setScrollDirection] = useState<'vertical' | 'horizontal'>('vertical');
   const [autoScrolling, setAutoScrolling] = useState(true);
   const [captureEnabled, setCaptureEnabled] = useState(true);
@@ -160,15 +168,28 @@ export const CaptureWorkbenchWindow: React.FC<{
   const imgUrl = capture?.path && isTauriRuntime() ? convertFileSrc(capture.path) : null;
 
   return (
-    <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 44px Unified Titlebar (padding 0 14px, center solid-accent tabs WITH icons) */}
+    <div
+      className="sm-win"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100%',
+        height: '100%',
+        borderRadius: 8,
+        overflow: 'hidden',
+      }}
+    >
+      {/* 44px Unified Single-Row Titlebar with Theme-Adapted Caption Controls */}
       <div
+        data-tauri-drag-region
+        onMouseDown={handleTitlebarMouseDown}
+        onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 44,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 14px',
+          padding: '0 10px 0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-titlebar-bg)',
           position: 'relative',
@@ -267,9 +288,21 @@ export const CaptureWorkbenchWindow: React.FC<{
           <button type="button" className="sm-tile-28-r7" title={t(lang, '偏好设置', 'Settings')} onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
             <SfIcon name="gearshape" pt={12.5} />
           </button>
-          <button type="button" className="sm-tile-28-r7" title={t(lang, '置顶', 'Pin')} onClick={() => emitToast(t(lang, '窗口置顶状态已切换', 'Toggled always-on-top'))}>
-            <SfIcon name="pin" pt={12.5} />
+          <button
+            type="button"
+            className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
+            title={t(lang, '置顶', 'Pin')}
+            onClick={() => {
+              const next = !windowPinned;
+              setWindowPinned(next);
+              if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+              emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
+            }}
+          >
+            <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
           </button>
+          <span className="sm-vdiv" />
+          <WindowCaptionControls lang={lang} />
         </div>
       </div>
 

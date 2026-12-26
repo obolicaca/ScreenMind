@@ -13,7 +13,12 @@ import {
 } from '../shared/components';
 import { SfIcon } from '../shared/Icons';
 import { HOTKEY_SPECS, SETTINGS_TABS, UNIFIED_WEB_ENGINES, t, type UnifiedWebEngine } from '../shared/i18n';
-import { emitToast } from '../shared/Primitives';
+import {
+  emitToast,
+  handleTitlebarDoubleClick,
+  handleTitlebarMouseDown,
+  WindowCaptionControls,
+} from '../shared/Primitives';
 import { safeInvoke, safeListen, type WindowsCapabilities } from '../shared/tauriBridge';
 import {
   ALL_LOGOS,
@@ -2253,11 +2258,42 @@ export const SettingsWindow: React.FC<{
       className="sm-win"
       style={{
         display: 'flex',
+        flexDirection: 'column',
         width: '100%',
         height: '100%',
-        border: 0,
+        borderRadius: 8,
+        overflow: 'hidden',
       }}
     >
+      {/* Unified 34px Single-Row Theme-Adapted Titlebar */}
+      <div
+        data-tauri-drag-region
+        onMouseDown={handleTitlebarMouseDown}
+        onDoubleClick={handleTitlebarDoubleClick}
+        style={{
+          height: 34,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 8px 0 12px',
+          borderBottom: '1px solid var(--sm-border-subtle)',
+          background: 'var(--sm-titlebar-bg)',
+          position: 'relative',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ width: 16, height: 16, borderRadius: 4, overflow: 'hidden', lineHeight: 0 }}>
+            <BrandLogo theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'} style={state.logo} size={16} />
+          </div>
+          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+            {t(lang, 'ScreenMind 偏好设置', 'ScreenMind Preferences')}
+          </span>
+        </div>
+        <WindowCaptionControls lang={lang} />
+      </div>
+
+      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
       {/* 192px Grouped Sidebar matching blueprint & macOS `SettingsWindowView.swift` */}
       <aside
         style={{
@@ -2309,6 +2345,7 @@ export const SettingsWindow: React.FC<{
       <main style={{ flex: 1, padding: '18px 22px', overflowY: 'auto', minWidth: 0, background: 'var(--sm-pane-bg)' }}>
         <div style={{ maxWidth: 540 }}>{renderContent()}</div>
       </main>
+      </div>
     </div>
   );
 };

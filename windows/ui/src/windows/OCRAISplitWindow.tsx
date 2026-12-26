@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { formatMarkdownTableToTsv, SLASH_COMMANDS, t } from '../shared/i18n';
 import {
@@ -7,7 +8,10 @@ import {
   ContextMenu,
   DarkTooltip,
   emitToast,
+  handleTitlebarDoubleClick,
+  handleTitlebarMouseDown,
   UnifiedExportPopover,
+  WindowCaptionControls,
   type ContextMenuEntry,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
@@ -51,6 +55,7 @@ const OCR_FONT_CYCLE = [13.5, 15.0, 17.0] as const;
 export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [rightMode, setRightMode] = useState<'chat' | 'translate'>('chat');
   const [rightOpen, setRightOpen] = useState(true);
+  const [windowPinned, setWindowPinned] = useState(false);
   const [ocrMode, setOcrMode] = useState<'plain' | 'layout' | 'code'>('plain');
   const [ocrFontIdx, setOcrFontIdx] = useState(0);
   const [showFind, setShowFind] = useState(false);
@@ -324,15 +329,28 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
   const latestAssistantMsg = [...messages].reverse().find((m) => m.role === 'assistant');
 
   return (
-    <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 44px Unified Titlebar with 196×30 Center Segmented Switch */}
+    <div
+      className="sm-win"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100%',
+        height: '100%',
+        borderRadius: 8,
+        overflow: 'hidden',
+      }}
+    >
+      {/* 44px Unified Single-Row Titlebar with 196×30 Center Switch & Theme-Adapted Caption Controls */}
       <div
+        data-tauri-drag-region
+        onMouseDown={handleTitlebarMouseDown}
+        onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 44,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 12px',
+          padding: '0 10px 0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-titlebar-bg)',
           position: 'relative',
@@ -369,7 +387,7 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
           </div>
         )}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
           <DarkTooltip text={t(lang, '收起 / 展开右栏 (Ctrl+I)', 'Toggle Right Pane (Ctrl+I)')} align="right">
             <button
               type="button"
@@ -391,12 +409,19 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
           </button>
           <button
             type="button"
-            className="sm-tile-28-r7"
+            className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
             aria-label={t(lang, '置顶', 'Pin')}
-            onClick={() => emitToast(t(lang, '已切换窗口置顶状态', 'Toggled pin'))}
+            onClick={() => {
+              const next = !windowPinned;
+              setWindowPinned(next);
+              if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+              emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
+            }}
           >
-            <SfIcon name="pin" pt={12.5} />
+            <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
           </button>
+          <span className="sm-vdiv" />
+          <WindowCaptionControls lang={lang} />
         </div>
       </div>
 

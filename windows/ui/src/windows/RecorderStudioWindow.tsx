@@ -1,9 +1,16 @@
 import React, { useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ThemedSwitch } from '../shared/components';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { PLAYBACK_RATES, t } from '../shared/i18n';
-import { CompactPopover, emitToast } from '../shared/Primitives';
-import { safeInvoke } from '../shared/tauriBridge';
+import {
+  CompactPopover,
+  emitToast,
+  handleTitlebarDoubleClick,
+  handleTitlebarMouseDown,
+  WindowCaptionControls,
+} from '../shared/Primitives';
+import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 interface TimelineSegment {
@@ -33,6 +40,7 @@ const BACKDROP_STYLES: Record<'none' | 'soft_gray' | 'obsidian' | 'warm_apricot'
  */
 export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [stage, setStage] = useState<'setup' | 'studio_gif' | 'studio_video'>('studio_video');
+  const [windowPinned, setWindowPinned] = useState(false);
   const [aspectPreset, setAspectPreset] = useState<string>('自由选区');
   const [sysAudio, setSysAudio] = useState(true);
   const [micAudio, setMicAudio] = useState(false);
@@ -164,15 +172,28 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
     .join('+');
 
   return (
-    <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 44px Titlebar with exact 316×30 (photo.on.rectangle / video) Center Switch */}
+    <div
+      className="sm-win"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100%',
+        height: '100%',
+        borderRadius: 8,
+        overflow: 'hidden',
+      }}
+    >
+      {/* 44px Unified Single-Row Titlebar with exact 316×30 Mode Switch & Theme-Adapted Caption Controls */}
       <div
+        data-tauri-drag-region
+        onMouseDown={handleTitlebarMouseDown}
+        onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 44,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 12px',
+          padding: '0 10px 0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-titlebar-bg)',
           position: 'relative',
@@ -254,9 +275,20 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           <button type="button" className="sm-tile-28-r7" onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
             <SfIcon name="gearshape" pt={13} />
           </button>
-          <button type="button" className="sm-tile-28-r7" onClick={() => emitToast(t(lang, '窗口置顶状态已切换', 'Toggled pin'))}>
-            <SfIcon name="pin" pt={12.5} />
+          <button
+            type="button"
+            className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
+            onClick={() => {
+              const next = !windowPinned;
+              setWindowPinned(next);
+              if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+              emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
+            }}
+          >
+            <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
           </button>
+          <span className="sm-vdiv" />
+          <WindowCaptionControls lang={lang} />
         </div>
       </div>
 

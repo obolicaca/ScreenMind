@@ -86,6 +86,9 @@ pub struct AppState {
     pub last_selection_payload: Mutex<Option<SelectionReadyPayload>>,
     pub last_active_window_payload: Mutex<Option<ActiveWindowReadyPayload>>,
     pub last_split_payload: Mutex<Option<SplitHandoffPayload>>,
+    pub tray_popover_last_show: Mutex<Option<std::time::Instant>>,
+    pub tray_popover_last_blur: Mutex<Option<std::time::Instant>>,
+    pub tray_popover_closing_on_click: AtomicBool,
     pub tray: Mutex<Option<TrayIcon>>,
     #[cfg(windows)]
     pub _job: Option<win32_window::ChildProcessJob>,
@@ -263,7 +266,15 @@ fn save_settings(
         .update_retention(next.clipboard_retention_days, next.clipboard_max_items);
     #[cfg(windows)]
     {
-        for label in ["main", "tray-popover", "ocr-split", "recorder-studio", "clipboard-panel", "active-window-ai"] {
+        for label in [
+            "main",
+            "tray-popover",
+            "ocr-split",
+            "recorder-studio",
+            "long-image-studio",
+            "clipboard-panel",
+            "active-window-ai",
+        ] {
             if let Some(win) = app.get_webview_window(label) {
                 if let Ok(hwnd) = win.hwnd() {
                     win32_window::apply_window_backdrop(
@@ -1080,6 +1091,7 @@ pub fn run() {
             let tray = TrayIconBuilder::new()
                 .icon(tray_icon_img)
                 .menu(&menu)
+                .show_menu_on_left_click(false)
                 .tooltip("ScreenMind")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "popover" => {
@@ -1093,15 +1105,27 @@ pub fn run() {
                     }
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Down,
+                        ..
+                    } => {
+                        windows_pool::note_tray_click_down(tray.app_handle());
+                    }
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
+                        position,
                         ..
-                    } = event
-                    {
-                        let _ = windows_pool::toggle_tray_popover(tray.app_handle());
+                    } => {
+                        let _ = windows_pool::handle_tray_click_up(
+                            tray.app_handle(),
+                            position.x.round() as i32,
+                            position.y.round() as i32,
+                        );
                     }
+                    _ => {}
                 })
                 .build(app)?;
 
@@ -1194,6 +1218,9 @@ pub fn run() {
                 last_selection_payload: Mutex::new(None),
                 last_active_window_payload: Mutex::new(None),
                 last_split_payload: Mutex::new(None),
+                tray_popover_last_show: Mutex::new(None),
+                tray_popover_last_blur: Mutex::new(None),
+                tray_popover_closing_on_click: AtomicBool::new(false),
                 tray: Mutex::new(Some(tray)),
                 #[cfg(windows)]
                 _job: win32_window::ChildProcessJob::new().ok(),
@@ -1236,22 +1263,40 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let label = window.label();
-                if matches!(
-                    label,
-                    "main"
-                        | "tray-popover"
-                        | "ocr-split"
-                        | "recorder-studio"
-                        | "long-image-studio"
-                        | "clipboard-panel"
-                        | "active-window-ai"
-                        | "selection-overlay"
-                ) {
-                    api.prevent_close();
-                    let _ = window.hide();
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let label = window.label();
+                    if matches!(
+                        label,
+                        "main"
+                            | "tray-popover"
+                            | "ocr-split"
+                            | "recorder-studio"
+                            | "long-image-studio"
+                            | "clipboard-panel"
+                            | "active-window-ai"
+                            | "selection-overlay"
+                    ) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
+                tauri::WindowEvent::Focused(false) if window.label() == "tray-popover" => {
+                    if let Some(state) = window.app_handle().try_state::<AppState>() {
+                        let recently_shown = state
+                            .tray_popover_last_show
+                            .lock()
+                            .unwrap()
+                            .map(|t| t.elapsed() < std::time::Duration::from_millis(200))
+                            .unwrap_or(false);
+                        if !recently_shown && window.is_visible().unwrap_or(false) {
+                            *state.tray_popover_last_blur.lock().unwrap() =
+                                Some(std::time::Instant::now());
+                            let _ = window.hide();
+                        }
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

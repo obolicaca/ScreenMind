@@ -9,6 +9,7 @@
 //! - `pin-<uuid>` (borderless always-on-top pins with click-through & Space inline edit)
 //! - `recorder-hud` (440×52 `WDA_EXCLUDEFROMCAPTURE` floating recording control bar)
 
+use crate::icon_renderer::render_taskbar_icon_rgba;
 use crate::{save_capture_png, win32_window, AppState};
 use screenmind_capture::capture_win32::{
     capture_frontmost_window_png, capture_virtual_screen_png, enumerate_visible_windows,
@@ -87,8 +88,19 @@ pub fn normalize_webview_zoom(win: &tauri::WebviewWindow) {
 #[cfg(windows)]
 fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState) {
     normalize_webview_zoom(win);
+    let s = state.settings.lock().unwrap();
+    let icon_theme = if s.sync_icon_with_theme {
+        s.theme
+    } else {
+        screenmind_core::AppTheme::AppleMonochrome
+    };
+    let icon_img = tauri::image::Image::new_owned(
+        render_taskbar_icon_rgba(icon_theme, s.logo_style, 64),
+        64,
+        64,
+    );
+    let _ = win.set_icon(icon_img);
     if let Ok(hwnd) = win.hwnd() {
-        let s = state.settings.lock().unwrap();
         win32_window::apply_window_backdrop(
             hwnd.0 as isize,
             s.theme.is_glass(),
@@ -167,20 +179,75 @@ pub fn show_tray_popover_near_corner(app: &AppHandle) -> Result<(), String> {
     open_or_position_tray_popover(app, anchor_x, anchor_y, false)
 }
 
-pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
-    // Blueprint Taskbar/Tray Click Spec: restore any minimized business window first; else toggle 312px Control Center.
-    for label in ["ocr-split", "clipboard-panel", "active-window-ai", "recorder-studio", "long-image-studio", "main"] {
-        if let Some(win) = app.get_webview_window(label) {
-            if win.is_minimized().unwrap_or(false) {
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
+/// Called on `MouseButtonState::Down` on the tray icon.
+/// Captures whether the popover was open (or just auto-hid by this click's blur within 250ms)
+/// so `MouseButtonState::Up` never race-reopens it even on slow clicks.
+pub fn note_tray_click_down(app: &AppHandle) {
+    let is_vis = app
+        .get_webview_window("tray-popover")
+        .map(|w| w.is_visible().unwrap_or(false))
+        .unwrap_or(false);
+    let recently_blurred = app
+        .try_state::<AppState>()
+        .and_then(|s| *s.tray_popover_last_blur.lock().unwrap())
+        .map(|t| t.elapsed() < std::time::Duration::from_millis(250))
+        .unwrap_or(false);
+    if is_vis || recently_blurred {
+        if let Some(state) = app.try_state::<AppState>() {
+            state
+                .tray_popover_closing_on_click
+                .store(true, Ordering::SeqCst);
+            *state.tray_popover_last_blur.lock().unwrap() = None;
+        }
+        if is_vis {
+            hide_tray_popover(app);
+        }
+    } else if let Some(state) = app.try_state::<AppState>() {
+        state
+            .tray_popover_closing_on_click
+            .store(false, Ordering::SeqCst);
+    }
+}
+
+/// Called on `MouseButtonState::Up` on the tray icon (after the Windows taskbar finishes click focus).
+pub fn handle_tray_click_up(app: &AppHandle, anchor_x: i32, anchor_y: i32) -> Result<(), String> {
+    if let Some(state) = app.try_state::<AppState>() {
+        if state
+            .tray_popover_closing_on_click
+            .swap(false, Ordering::SeqCst)
+        {
+            return Ok(());
+        }
+    }
+    toggle_tray_popover_at(app, anchor_x, anchor_y)
+}
+
+pub fn toggle_tray_popover_at(app: &AppHandle, anchor_x: i32, anchor_y: i32) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("tray-popover") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            if let Some(state) = app.try_state::<AppState>() {
+                *state.tray_popover_last_blur.lock().unwrap() = None;
+            }
+            return Ok(());
+        }
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        let mut blur_guard = state.tray_popover_last_blur.lock().unwrap();
+        if let Some(blurred_at) = *blur_guard {
+            if blurred_at.elapsed() < std::time::Duration::from_millis(250) {
+                *blur_guard = None;
                 return Ok(());
             }
         }
+        *blur_guard = None;
     }
+    open_or_position_tray_popover(app, anchor_x, anchor_y, false)
+}
+
+pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
     let ((cx, cy), _) = cursor_and_primary_work_area();
-    open_or_position_tray_popover(app, cx, cy, true)
+    toggle_tray_popover_at(app, cx, cy)
 }
 
 pub fn open_long_image_studio_window(app: &AppHandle) -> Result<(), String> {
@@ -196,7 +263,7 @@ pub fn open_long_image_studio_window(app: &AppHandle) -> Result<(), String> {
         .title("ScreenMind — 长图编辑与分割工作台")
         .inner_size(920.0, 620.0)
         .min_inner_size(760.0, 520.0)
-        .decorations(true)
+        .decorations(false)
         .transparent(true)
         .resizable(true)
         .center()
@@ -270,6 +337,10 @@ fn open_or_position_tray_popover(
         if let Some(state) = app.try_state::<AppState>() {
             apply_theme_backdrop(&win, &state);
         }
+        if let Some(state) = app.try_state::<AppState>() {
+            *state.tray_popover_last_show.lock().unwrap() = Some(std::time::Instant::now());
+            *state.tray_popover_last_blur.lock().unwrap() = None;
+        }
         let _ = win.show();
         let _ = win.set_focus();
         return Ok(());
@@ -285,7 +356,7 @@ fn open_or_position_tray_popover(
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
-    .skip_taskbar(false)
+    .skip_taskbar(true)
     .resizable(false)
     .visible(false)
     .build()
@@ -294,6 +365,10 @@ fn open_or_position_tray_popover(
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
         apply_theme_backdrop(&win, &state);
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        *state.tray_popover_last_show.lock().unwrap() = Some(std::time::Instant::now());
+        *state.tray_popover_last_blur.lock().unwrap() = None;
     }
     let _ = win.show();
     let _ = win.set_focus();
@@ -333,7 +408,7 @@ pub fn open_ocr_split_window(
         .title("ScreenMind — OCR & AI")
         .inner_size(1080.0, 700.0)
         .min_inner_size(920.0, 560.0)
-        .decorations(true)
+        .decorations(false)
         .transparent(true)
         .resizable(true)
         .center()
@@ -370,7 +445,7 @@ pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
         .title("ScreenMind — 录屏工作台")
         .inner_size(1120.0, 680.0)
         .min_inner_size(960.0, 580.0)
-        .decorations(true)
+        .decorations(false)
         .transparent(true)
         .resizable(true)
         .center()
