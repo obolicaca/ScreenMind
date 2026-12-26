@@ -41,14 +41,16 @@ use screenmind_ocr::{
     OcrResult, OnnxModelStatus, SelectionSearchEngine,
 };
 use screenmind_ai::{
+    agent_loop::{evaluate_agent_turn, AgentStepOutcome, ToolMetadata},
     mcp::{
-        bind_oauth_loopback_listener, generate_oauth_pkce, load_mcp_servers,
+        bind_oauth_loopback_listener, execute_mcp_tool, generate_oauth_pkce, load_mcp_servers,
         preview_mcp_json_import, probe_mcp_server, save_mcp_servers, McpServerPreview,
         McpServerRecord, OAuthPkcePair,
     },
     providers::{
-        build_translation_prompt, fetch_models, stream_chat, test_provider_connectivity,
-        ChatMessageInput, ChatRequestSpec, ConnectivityTestResult,
+        build_translation_prompt, fetch_models, stream_chat, stream_chat_cancellable,
+        test_provider_connectivity, ChatMessageInput, ChatRequestSpec, ConnectivityTestResult,
+        ImageAttachment, StreamUsage,
     },
     voice_win32::{list_audio_input_devices, transcribe_whisper_wav, AudioInputDevice, VoiceRecorder},
     web_search::{extract_script_for_engine, SearchResultItem},
@@ -64,9 +66,12 @@ use screenmind_recorder::{
     },
     FrameBeautifyBackdrop, FrameBeautifyOptions,
 };
-use screenmind_storage::{AiPromptTemplate, ClipboardFilterKind, ClipboardRecord, SqliteStore};
-use serde::Serialize;
-use std::collections::HashMap;
+use screenmind_storage::{
+    AiConversationRecord, AiMessageRecord, AiPromptTemplate, ClipboardFilterKind, ClipboardRecord,
+    SqliteStore,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -107,6 +112,9 @@ pub struct AppState {
     pub recording_audio: Mutex<Option<WasapiLoopbackCapture>>,
     pub voice: Mutex<Option<VoiceRecorder>>,
     pub search_broker: WebSearchBroker,
+    pub ai_cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    pub mcp_approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
+    pub session_allowed_mcp_tools: Mutex<HashSet<String>>,
     pub pins: Mutex<Vec<String>>,
     pub pin_groups: Mutex<HashMap<String, String>>,
     pub click_through_pins: Mutex<Vec<String>>,
@@ -1337,11 +1345,662 @@ fn list_ai_prompts(state: State<'_, AppState>) -> Result<Vec<AiPromptTemplate>, 
 }
 
 #[tauri::command]
+fn upsert_ai_prompt(state: State<'_, AppState>, prompt: AiPromptTemplate) -> Result<Vec<AiPromptTemplate>, String> {
+    state.store.upsert_prompt(&prompt).map_err(|e| e.to_string())?;
+    state.store.list_prompts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_ai_prompt(state: State<'_, AppState>, id: String) -> Result<Vec<AiPromptTemplate>, String> {
+    state.store.delete_prompt(&id).map_err(|e| e.to_string())?;
+    state.store.list_prompts().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_ai_conversations(
+    state: State<'_, AppState>,
+    query: Option<String>,
+) -> Result<Vec<AiConversationRecord>, String> {
+    state
+        .store
+        .list_conversations(query.as_deref().unwrap_or(""))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn load_ai_conversation(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<AiMessageRecord>, String> {
+    state.store.fetch_messages(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_ai_conversation(
+    state: State<'_, AppState>,
+    conversation: AiConversationRecord,
+    messages: Vec<AiMessageRecord>,
+) -> Result<(), String> {
+    state
+        .store
+        .upsert_conversation(&conversation)
+        .map_err(|e| e.to_string())?;
+    state
+        .store
+        .replace_conversation_messages(&conversation.id, &messages)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_ai_conversation_pinned(
+    state: State<'_, AppState>,
+    id: String,
+    is_pinned: bool,
+) -> Result<(), String> {
+    state
+        .store
+        .set_conversation_pinned(&id, is_pinned)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_ai_conversation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state
+        .store
+        .delete_conversation(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_selection_search_engines() -> Vec<SelectionSearchEngine> {
     builtin_selection_search_engines()
 }
 
-// MARK: - AI Streaming, Translation, MCP & Web Search
+// MARK: - AI Streaming, Multimodal AgentLoop, VLM OCR, Translation, MCP & Web Search
+
+fn load_image_attachment(path: &str) -> Option<ImageAttachment> {
+    let bytes = std::fs::read(path).ok()?;
+    let lower = path.to_lowercase();
+    let mime = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/png"
+    };
+    Some(ImageAttachment {
+        mime_type: mime.to_string(),
+        base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+    })
+}
+
+#[tauri::command]
+fn cancel_ai_stream(state: State<'_, AppState>, stream_id: String) {
+    if let Some(flag) = state.ai_cancel_flags.lock().unwrap().get(&stream_id) {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[tauri::command]
+fn respond_mcp_approval(
+    state: State<'_, AppState>,
+    approval_id: String,
+    decision: String,
+) -> bool {
+    if let Some(tx) = state.mcp_approvals.lock().unwrap().remove(&approval_id) {
+        let _ = tx.send(decision);
+        true
+    } else {
+        false
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChatRequest {
+    pub stream_id: String,
+    pub provider_id: Option<String>,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub messages: Vec<ChatMessageInput>,
+    pub image_paths: Option<Vec<String>>,
+    pub ocr_context: Option<String>,
+    pub system_prompt: Option<String>,
+    pub web_search_enabled: Option<bool>,
+    pub enabled_mcp_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentToolTrace {
+    pub name: String,
+    pub status: String,
+    pub latency_ms: u64,
+    pub args_json: String,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCitation {
+    pub idx: usize,
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChatResponse {
+    pub text: String,
+    pub reasoning: String,
+    pub model_id: String,
+    pub tool_traces: Vec<AgentToolTrace>,
+    pub citations: Vec<AgentCitation>,
+    pub usage: StreamUsage,
+    pub elapsed_secs: f64,
+    pub tps: f64,
+    pub cancelled: bool,
+}
+
+fn resolve_provider_url_and_model(s: &AppSettings, provider_id: &str) -> (String, String) {
+    let url = s
+        .provider_base_urls
+        .get(provider_id)
+        .filter(|v| !v.trim().is_empty())
+        .cloned()
+        .or_else(|| {
+            if s.default_ai_provider_id == provider_id && !s.custom_ai_base_url.trim().is_empty() {
+                Some(s.custom_ai_base_url.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| AppSettings::default_base_url(provider_id).to_string());
+    let model = s
+        .provider_default_models
+        .get(provider_id)
+        .filter(|v| !v.trim().is_empty())
+        .cloned()
+        .or_else(|| {
+            if !s.default_ai_model_name.trim().is_empty() {
+                Some(s.default_ai_model_name.clone())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "gpt-4.1-mini".to_string());
+    (url, model)
+}
+
+#[tauri::command]
+async fn ai_agent_chat(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    req: AgentChatRequest,
+) -> Result<AgentChatResponse, String> {
+    let started = std::time::Instant::now();
+    let cancel = Arc::new(AtomicBool::new(false));
+    state
+        .ai_cancel_flags
+        .lock()
+        .unwrap()
+        .insert(req.stream_id.clone(), Arc::clone(&cancel));
+
+    let (provider_id, base_url, model, confirm_writes, settings_snapshot) = {
+        let s = state.settings.lock().unwrap();
+        let pid = req
+            .provider_id
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| s.default_ai_provider_id.clone());
+        let (def_url, def_mdl) = resolve_provider_url_and_model(&s, &pid);
+        let url = req
+            .base_url
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(def_url);
+        let mdl = req
+            .model
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(def_mdl);
+        (pid, url, mdl, s.confirm_before_write_mcp_tool, s.clone())
+    };
+    let api_key = state
+        .secrets
+        .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
+        .ok()
+        .flatten();
+
+    // Load active MCP servers & tool catalog
+    let all_mcp = load_mcp_servers(&state.app_data.join("mcp_servers.json"));
+    let active_mcp: Vec<McpServerRecord> = all_mcp
+        .into_iter()
+        .filter(|srv| {
+            srv.enabled
+                && req
+                    .enabled_mcp_ids
+                    .as_ref()
+                    .map(|ids| ids.contains(&srv.id))
+                    .unwrap_or(true)
+        })
+        .collect();
+
+    let mut tool_catalog = Vec::<ToolMetadata>::new();
+    let mut tool_docs = Vec::<String>::new();
+    let web_on = req.web_search_enabled.unwrap_or(false);
+    if web_on {
+        tool_catalog.push(ToolMetadata {
+            name: "web_search".into(),
+            read_only_hint: Some(true),
+            destructive_hint: Some(false),
+        });
+        tool_docs.push("- web_search(query: string): 实时联网检索最新资料并返回来源链接。".into());
+    }
+    for srv in &active_mcp {
+        for tl in &srv.tools {
+            if srv.disabled_tools.contains(&tl.name) {
+                continue;
+            }
+            tool_catalog.push(ToolMetadata {
+                name: tl.name.clone(),
+                read_only_hint: Some(!tl.is_mutating),
+                destructive_hint: Some(tl.is_mutating),
+            });
+            tool_docs.push(format!(
+                "- {} [{}]: {}",
+                tl.name,
+                srv.name,
+                if tl.description.is_empty() {
+                    "MCP 工具"
+                } else {
+                    tl.description.as_str()
+                }
+            ));
+        }
+    }
+
+    let mut sys_parts = Vec::new();
+    if let Some(sp) = req.system_prompt.as_ref().filter(|v| !v.trim().is_empty()) {
+        sys_parts.push(sp.trim().to_string());
+    }
+    if let Some(ocr) = req.ocr_context.as_ref().filter(|v| !v.trim().is_empty()) {
+        sys_parts.push(format!("以下是当前捕获屏幕的 OCR 上下文：\n{ocr}"));
+    }
+    if !tool_docs.is_empty() {
+        sys_parts.push(format!(
+            "当你需要实时信息或外部操作时，可按需输出工具调用标签：<tool_call>{{\"name\":\"工具名\",\"arguments\":{{...}}}}</tool_call>\n可用工具：\n{}",
+            tool_docs.join("\n")
+        ));
+    }
+    let system_prompt = if sys_parts.is_empty() {
+        None
+    } else {
+        Some(sys_parts.join("\n\n"))
+    };
+
+    // Attach multimodal images onto the latest user message
+    let mut conv_msgs = req.messages.clone();
+    if let Some(paths) = &req.image_paths {
+        let mut attachments = Vec::new();
+        for p in paths {
+            if let Some(att) = load_image_attachment(p) {
+                attachments.push(att);
+            }
+        }
+        if !attachments.is_empty() {
+            if let Some(last_user) = conv_msgs.iter_mut().rev().find(|m| m.role == "user") {
+                last_user.images.extend(attachments);
+            }
+        }
+    }
+
+    let mut final_text = String::new();
+    let mut final_reasoning = String::new();
+    let mut total_usage = StreamUsage::default();
+    let mut traces = Vec::<AgentToolTrace>::new();
+    let mut citations = Vec::<AgentCitation>::new();
+    let mut was_cancelled = false;
+
+    for _turn in 0..5 {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            was_cancelled = true;
+            break;
+        }
+        let spec = ChatRequestSpec {
+            provider_id: provider_id.clone(),
+            base_url: base_url.clone(),
+            api_key: api_key.clone(),
+            model: model.clone(),
+            messages: conv_msgs.clone(),
+            system_prompt: system_prompt.clone(),
+            stream: true,
+            temperature: None,
+        };
+        let sid = req.stream_id.clone();
+        let app_ref = app.clone();
+        let res = stream_chat_cancellable(&spec, Arc::clone(&cancel), |delta| {
+            let _ = app_ref.emit(
+                "ai-agent-event",
+                serde_json::json!({
+                    "streamId": sid,
+                    "kind": "delta",
+                    "textDelta": delta.text_delta,
+                    "reasoningDelta": delta.reasoning_delta,
+                    "usage": delta.usage,
+                }),
+            );
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+        total_usage.prompt_tokens += res.usage.prompt_tokens;
+        total_usage.completion_tokens += res.usage.completion_tokens;
+        total_usage.cached_tokens += res.usage.cached_tokens;
+        if !res.reasoning.is_empty() {
+            if !final_reasoning.is_empty() {
+                final_reasoning.push('\n');
+            }
+            final_reasoning.push_str(&res.reasoning);
+        }
+        if res.cancelled {
+            final_text = res.text;
+            was_cancelled = true;
+            break;
+        }
+
+        match evaluate_agent_turn(&res.text, confirm_writes, &tool_catalog) {
+            AgentStepOutcome::FinalAnswer { text } => {
+                final_text = text;
+                break;
+            }
+            AgentStepOutcome::PendingApproval {
+                assistant_text,
+                tool_name,
+                arguments_json,
+            } => {
+                let server_name = active_mcp
+                    .iter()
+                    .find(|s| s.tools.iter().any(|t| t.name == tool_name))
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "mcp".into());
+                let key = format!("{server_name}/{tool_name}");
+                let already_allowed = state
+                    .session_allowed_mcp_tools
+                    .lock()
+                    .unwrap()
+                    .contains(&key);
+                let decision = if already_allowed {
+                    "allow_once".to_string()
+                } else {
+                    let approval_id = format!("appr-{}", Uuid::new_v4().simple());
+                    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+                    state
+                        .mcp_approvals
+                        .lock()
+                        .unwrap()
+                        .insert(approval_id.clone(), tx);
+                    let _ = app.emit(
+                        "ai-agent-event",
+                        serde_json::json!({
+                            "streamId": req.stream_id,
+                            "kind": "approval_required",
+                            "approvalId": approval_id,
+                            "server": server_name,
+                            "tool": tool_name,
+                            "argsJson": arguments_json,
+                        }),
+                    );
+                    rx.await.unwrap_or_else(|_| "reject".into())
+                };
+                if decision == "allow_session" {
+                    state.session_allowed_mcp_tools.lock().unwrap().insert(key);
+                }
+                let t0 = std::time::Instant::now();
+                let obs = if decision == "reject" {
+                    "用户拒绝了本次写入工具调用。请在不执行该写入操作的前提下告知用户。".to_string()
+                } else if let Some(srv) = active_mcp
+                    .iter()
+                    .find(|s| s.tools.iter().any(|t| t.name == tool_name))
+                {
+                    let bearer = state
+                        .secrets
+                        .read(&SecretKey::McpToken(srv.name.clone()))
+                        .ok()
+                        .flatten();
+                    let mut sec_env = HashMap::new();
+                    for k in &srv.secret_env_keys {
+                        if let Ok(Some(v)) = state.secrets.read(&SecretKey::McpEnvSecret {
+                            server_name: srv.name.clone(),
+                            key_name: k.clone(),
+                        }) {
+                            sec_env.insert(k.clone(), v);
+                        }
+                    }
+                    let mut sec_hdrs = HashMap::new();
+                    for k in &srv.secret_header_keys {
+                        if let Ok(Some(v)) = state.secrets.read(&SecretKey::McpHeaderSecret {
+                            server_name: srv.name.clone(),
+                            header_name: k.clone(),
+                        }) {
+                            sec_hdrs.insert(k.clone(), v);
+                        }
+                    }
+                    execute_mcp_tool(srv, &tool_name, &arguments_json, bearer.as_deref(), &sec_env, &sec_hdrs)
+                        .await
+                        .unwrap_or_else(|e| format!("工具执行失败: {e}"))
+                } else {
+                    format!("未找到 MCP 工具 {tool_name}")
+                };
+                let trace = AgentToolTrace {
+                    name: format!("{server_name} / {tool_name}"),
+                    status: if decision == "reject" { "denied".into() } else { "done".into() },
+                    latency_ms: t0.elapsed().as_millis() as u64,
+                    args_json: arguments_json,
+                    output: obs.clone(),
+                };
+                let _ = app.emit(
+                    "ai-agent-event",
+                    serde_json::json!({
+                        "streamId": req.stream_id,
+                        "kind": "tool_trace",
+                        "trace": trace,
+                    }),
+                );
+                traces.push(trace);
+                conv_msgs.push(ChatMessageInput {
+                    role: "assistant".into(),
+                    content: assistant_text,
+                    images: Vec::new(),
+                });
+                conv_msgs.push(ChatMessageInput {
+                    role: "user".into(),
+                    content: format!("[工具 {tool_name} 返回结果]\n{obs}"),
+                    images: Vec::new(),
+                });
+            }
+            AgentStepOutcome::AutoExecuteTools {
+                assistant_text,
+                calls,
+            } => {
+                let mut observations = Vec::new();
+                for (tool_name, args_json) in calls {
+                    let t0 = std::time::Instant::now();
+                    let obs = if tool_name == "web_search" {
+                        let parsed: serde_json::Value =
+                            serde_json::from_str(&args_json).unwrap_or_default();
+                        let q = parsed
+                            .get("query")
+                            .or_else(|| parsed.get("q"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let found = state
+                            .search_broker
+                            .execute_order(&app, &q, &settings_snapshot)
+                            .await;
+                        if found.is_empty() {
+                            format!("联网检索「{q}」未获取到结果，请基于已有知识诚实作答。")
+                        } else {
+                            let mut lines = Vec::new();
+                            for item in found.iter().take(5) {
+                                let idx = citations.len() + 1;
+                                citations.push(AgentCitation {
+                                    idx,
+                                    title: item.title.clone(),
+                                    url: item.url.clone(),
+                                });
+                                lines.push(format!("[{idx}] {} ({})\n{}", item.title, item.url, item.snippet));
+                            }
+                            lines.join("\n\n")
+                        }
+                    } else if let Some(srv) = active_mcp
+                        .iter()
+                        .find(|s| s.tools.iter().any(|t| t.name == tool_name))
+                    {
+                        let bearer = state
+                            .secrets
+                            .read(&SecretKey::McpToken(srv.name.clone()))
+                            .ok()
+                            .flatten();
+                        let mut sec_env = HashMap::new();
+                        for k in &srv.secret_env_keys {
+                            if let Ok(Some(v)) = state.secrets.read(&SecretKey::McpEnvSecret {
+                                server_name: srv.name.clone(),
+                                key_name: k.clone(),
+                            }) {
+                                sec_env.insert(k.clone(), v);
+                            }
+                        }
+                        let mut sec_hdrs = HashMap::new();
+                        for k in &srv.secret_header_keys {
+                            if let Ok(Some(v)) = state.secrets.read(&SecretKey::McpHeaderSecret {
+                                server_name: srv.name.clone(),
+                                header_name: k.clone(),
+                            }) {
+                                sec_hdrs.insert(k.clone(), v);
+                            }
+                        }
+                        execute_mcp_tool(srv, &tool_name, &args_json, bearer.as_deref(), &sec_env, &sec_hdrs)
+                            .await
+                            .unwrap_or_else(|e| format!("工具执行失败: {e}"))
+                    } else {
+                        format!("未知工具: {tool_name}")
+                    };
+                    let trace = AgentToolTrace {
+                        name: tool_name.clone(),
+                        status: "done".into(),
+                        latency_ms: t0.elapsed().as_millis() as u64,
+                        args_json,
+                        output: obs.clone(),
+                    };
+                    let _ = app.emit(
+                        "ai-agent-event",
+                        serde_json::json!({
+                            "streamId": req.stream_id,
+                            "kind": "tool_trace",
+                            "trace": trace,
+                        }),
+                    );
+                    traces.push(trace);
+                    observations.push(format!("[工具 {tool_name} 结果]\n{obs}"));
+                }
+                conv_msgs.push(ChatMessageInput {
+                    role: "assistant".into(),
+                    content: assistant_text,
+                    images: Vec::new(),
+                });
+                conv_msgs.push(ChatMessageInput {
+                    role: "user".into(),
+                    content: observations.join("\n\n"),
+                    images: Vec::new(),
+                });
+            }
+        }
+    }
+
+    state.ai_cancel_flags.lock().unwrap().remove(&req.stream_id);
+    let elapsed = started.elapsed().as_secs_f64().max(0.05);
+    let out_toks = if total_usage.completion_tokens > 0 {
+        total_usage.completion_tokens
+    } else {
+        (final_text.chars().count() as u64 / 2).max(1)
+    };
+    Ok(AgentChatResponse {
+        text: final_text,
+        reasoning: final_reasoning,
+        model_id: model,
+        tool_traces: traces,
+        citations,
+        usage: total_usage,
+        elapsed_secs: elapsed,
+        tps: out_toks as f64 / elapsed,
+        cancelled: was_cancelled,
+    })
+}
+
+#[tauri::command]
+async fn ai_vlm_enhance_ocr(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    image_path: String,
+    model_override: Option<String>,
+) -> Result<String, String> {
+    let att = load_image_attachment(&image_path)
+        .ok_or_else(|| format!("无法读取原始截图文件: {image_path}"))?;
+    let (provider_id, base_url, model) = {
+        let s = state.settings.lock().unwrap();
+        let pid = s.default_ai_provider_id.clone();
+        let (url, def_mdl) = resolve_provider_url_and_model(&s, &pid);
+        let mdl = model_override
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| {
+                if s.default_vlm_model_name.trim().is_empty() {
+                    None
+                } else {
+                    Some(s.default_vlm_model_name.clone())
+                }
+            })
+            .unwrap_or(def_mdl);
+        (pid, url, mdl)
+    };
+    let api_key = state
+        .secrets
+        .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
+        .ok()
+        .flatten();
+    let cancel = Arc::new(AtomicBool::new(false));
+    state
+        .ai_cancel_flags
+        .lock()
+        .unwrap()
+        .insert("vlm".into(), Arc::clone(&cancel));
+
+    let spec = ChatRequestSpec {
+        provider_id,
+        base_url,
+        api_key,
+        model,
+        messages: vec![ChatMessageInput {
+            role: "user".into(),
+            content: "请精准识别并还原这张图片中的所有文字内容。数学公式使用 LaTeX，代码保留缩进与围栏，表格还原为标准 Markdown 表格。仅输出还原后的正文，不要额外解释。".into(),
+            images: vec![att],
+        }],
+        system_prompt: None,
+        stream: true,
+        temperature: Some(0.0),
+    };
+    let res = stream_chat_cancellable(&spec, cancel, |delta| {
+        if !delta.text_delta.is_empty() {
+            let _ = app.emit("ai-vlm-delta", &delta.text_delta);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string());
+    state.ai_cancel_flags.lock().unwrap().remove("vlm");
+    Ok(res?.text)
+}
 
 #[tauri::command]
 async fn ai_stream_chat(
@@ -1379,28 +2038,62 @@ async fn ai_stream_chat(
 async fn ai_translate_text(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    provider_id: String,
-    base_url: String,
-    model: String,
-    target_lang: String,
+    text: String,
+    target_language: String,
     style: String,
-    source_text: String,
+    provider_id: Option<String>,
+    base_url: Option<String>,
+    model: Option<String>,
 ) -> Result<String, String> {
-    let (sys, user) = build_translation_prompt(&target_lang, &style, &source_text);
-    let (full, _) = ai_stream_chat(
-        app,
-        state,
-        provider_id,
-        base_url,
-        model,
-        vec![ChatMessageInput {
+    let (pid, url, mdl) = {
+        let s = state.settings.lock().unwrap();
+        let p = provider_id
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| s.default_ai_provider_id.clone());
+        let (def_u, def_m) = resolve_provider_url_and_model(&s, &p);
+        let u = base_url
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(def_u);
+        let m = model
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(def_m);
+        (p, u, m)
+    };
+    let api_key = state
+        .secrets
+        .read(&SecretKey::AiProviderApiKey(pid.clone()))
+        .ok()
+        .flatten();
+    let (sys, user) = build_translation_prompt(&target_language, &style, &text);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state
+        .ai_cancel_flags
+        .lock()
+        .unwrap()
+        .insert("translate".into(), Arc::clone(&cancel));
+    let spec = ChatRequestSpec {
+        provider_id: pid,
+        base_url: url,
+        api_key,
+        model: mdl,
+        messages: vec![ChatMessageInput {
             role: "user".into(),
             content: user,
+            images: Vec::new(),
         }],
-        Some(sys),
-    )
-    .await?;
-    Ok(full)
+        system_prompt: Some(sys),
+        stream: true,
+        temperature: Some(0.2),
+    };
+    let res = stream_chat_cancellable(&spec, cancel, |delta| {
+        if !delta.text_delta.is_empty() {
+            let _ = app.emit("ai-translate-delta", &delta.text_delta);
+        }
+    })
+    .await
+    .map_err(|e| e.to_string());
+    state.ai_cancel_flags.lock().unwrap().remove("translate");
+    Ok(res?.text)
 }
 
 #[tauri::command]
@@ -2499,6 +3192,9 @@ pub fn run() {
                 recording_audio: Mutex::new(None),
                 voice: Mutex::new(None),
                 search_broker: WebSearchBroker::default(),
+                ai_cancel_flags: Mutex::new(HashMap::new()),
+                mcp_approvals: Mutex::new(HashMap::new()),
+                session_allowed_mcp_tools: Mutex::new(HashSet::new()),
                 pins: Mutex::new(Vec::new()),
                 pin_groups: Mutex::new(HashMap::new()),
                 click_through_pins: Mutex::new(Vec::new()),
@@ -2655,7 +3351,18 @@ pub fn run() {
             paste_clipboard_item,
             build_clipboard_ai_context,
             list_ai_prompts,
+            upsert_ai_prompt,
+            delete_ai_prompt,
+            list_ai_conversations,
+            load_ai_conversation,
+            save_ai_conversation,
+            set_ai_conversation_pinned,
+            delete_ai_conversation,
             list_selection_search_engines,
+            cancel_ai_stream,
+            respond_mcp_approval,
+            ai_agent_chat,
+            ai_vlm_enhance_ocr,
             ai_stream_chat,
             ai_translate_text,
             list_ai_models,

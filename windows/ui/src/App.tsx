@@ -407,11 +407,9 @@ export const App: React.FC = () => {
           lang={lang}
           theme={brandTheme}
           logo={settings.logo}
-          onExpandToSplit={() =>
-            safeInvoke('expand_active_ai_to_split', {
-              payload: { imagePath: null, ocrText: '', prompt: null, messages: [] },
-            })
-          }
+          onExpandToSplit={() => {
+            // Handoff payload (imagePath + ocrText + messages + focusAi) is sent directly by ActiveWindowAI.
+          }}
         />
       );
     }

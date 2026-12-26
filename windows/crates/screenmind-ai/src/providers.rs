@@ -6,6 +6,8 @@ use base64::Engine;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -18,6 +20,15 @@ pub enum AiError {
     MissingBaseUrl(String),
     #[error("http status {status}: {body}")]
     HttpStatus { status: u16, body: String },
+    #[error("cancelled by user")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageAttachment {
+    pub mime_type: String,
+    pub base64: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +36,35 @@ pub enum AiError {
 pub struct ChatMessageInput {
     pub role: String,
     pub content: String,
+    #[serde(default)]
+    pub images: Vec<ImageAttachment>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamUsage {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub cached_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamDelta {
+    pub text_delta: String,
+    pub reasoning_delta: String,
+    pub done: bool,
+    #[serde(default)]
+    pub usage: Option<StreamUsage>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamCompletionResult {
+    pub text: String,
+    pub reasoning: String,
+    pub usage: StreamUsage,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,14 +78,6 @@ pub struct ChatRequestSpec {
     pub system_prompt: Option<String>,
     pub stream: bool,
     pub temperature: Option<f32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StreamDelta {
-    pub text_delta: String,
-    pub reasoning_delta: String,
-    pub done: bool,
 }
 
 pub struct PreparedHttpRequest {
@@ -78,7 +110,22 @@ pub fn prepare_chat_request(spec: &ChatRequestSpec) -> Result<PreparedHttpReques
                 "max_tokens": 4096,
                 "stream": spec.stream,
                 "messages": spec.messages.iter().map(|m| {
-                    serde_json::json!({ "role": m.role, "content": m.content })
+                    if m.images.is_empty() {
+                        serde_json::json!({ "role": m.role, "content": m.content })
+                    } else {
+                        let mut blocks: Vec<serde_json::Value> = m.images.iter().map(|img| {
+                            serde_json::json!({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": img.mime_type,
+                                    "data": img.base64
+                                }
+                            })
+                        }).collect();
+                        blocks.push(serde_json::json!({ "type": "text", "text": m.content }));
+                        serde_json::json!({ "role": m.role, "content": blocks })
+                    }
                 }).collect::<Vec<_>>(),
             });
             if let Some(sys) = spec.system_prompt.as_ref().filter(|s| !s.trim().is_empty()) {
@@ -107,7 +154,20 @@ pub fn prepare_chat_request(spec: &ChatRequestSpec) -> Result<PreparedHttpReques
                 .iter()
                 .map(|m| {
                     let role = if m.role == "assistant" { "model" } else { "user" };
-                    serde_json::json!({ "role": role, "parts": [{ "text": m.content }] })
+                    let mut parts: Vec<serde_json::Value> = m
+                        .images
+                        .iter()
+                        .map(|img| {
+                            serde_json::json!({
+                                "inlineData": {
+                                    "mimeType": img.mime_type,
+                                    "data": img.base64
+                                }
+                            })
+                        })
+                        .collect();
+                    parts.push(serde_json::json!({ "text": m.content }));
+                    serde_json::json!({ "role": role, "parts": parts })
                 })
                 .collect();
             let mut body = serde_json::json!({ "contents": contents });
@@ -128,7 +188,16 @@ pub fn prepare_chat_request(spec: &ChatRequestSpec) -> Result<PreparedHttpReques
                 msgs.push(serde_json::json!({ "role": "system", "content": sys }));
             }
             for m in &spec.messages {
-                msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+                if m.images.is_empty() {
+                    msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+                } else {
+                    let imgs: Vec<&str> = m.images.iter().map(|i| i.base64.as_str()).collect();
+                    msgs.push(serde_json::json!({
+                        "role": m.role,
+                        "content": m.content,
+                        "images": imgs
+                    }));
+                }
             }
             Ok(PreparedHttpRequest {
                 url: format!("{base}/api/chat"),
@@ -151,7 +220,20 @@ pub fn prepare_chat_request(spec: &ChatRequestSpec) -> Result<PreparedHttpReques
                 msgs.push(serde_json::json!({ "role": "system", "content": sys }));
             }
             for m in &spec.messages {
-                msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+                if m.images.is_empty() {
+                    msgs.push(serde_json::json!({ "role": m.role, "content": m.content }));
+                } else {
+                    let mut parts = vec![serde_json::json!({ "type": "text", "text": m.content })];
+                    for img in &m.images {
+                        parts.push(serde_json::json!({
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!("data:{};base64,{}", img.mime_type, img.base64)
+                            }
+                        }));
+                    }
+                    msgs.push(serde_json::json!({ "role": m.role, "content": parts }));
+                }
             }
             let url = if base.ends_with("/v1") {
                 format!("{base}/chat/completions")
@@ -163,6 +245,9 @@ pub fn prepare_chat_request(spec: &ChatRequestSpec) -> Result<PreparedHttpReques
                 "messages": msgs,
                 "stream": spec.stream,
             });
+            if spec.stream {
+                body["stream_options"] = serde_json::json!({ "include_usage": true });
+            }
             if let Some(t) = spec.temperature {
                 body["temperature"] = serde_json::json!(t);
             }
@@ -187,6 +272,7 @@ pub fn parse_sse_data(provider_id: &str, data: &str) -> Option<StreamDelta> {
             text_delta: String::new(),
             reasoning_delta: String::new(),
             done: true,
+            usage: None,
         });
     }
     let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
@@ -198,7 +284,23 @@ pub fn parse_sse_data(provider_id: &str, data: &str) -> Option<StreamDelta> {
                     text_delta: String::new(),
                     reasoning_delta: String::new(),
                     done: true,
+                    usage: None,
                 });
+            }
+            if kind == "message_start" || kind == "message_delta" {
+                let u = val.pointer("/message/usage").or_else(|| val.get("usage"));
+                if let Some(u) = u {
+                    return Some(StreamDelta {
+                        text_delta: String::new(),
+                        reasoning_delta: String::new(),
+                        done: false,
+                        usage: Some(StreamUsage {
+                            prompt_tokens: u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                            completion_tokens: u.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                            cached_tokens: u.get("cache_read_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                        }),
+                    });
+                }
             }
             let delta = val.get("delta")?;
             let text = delta
@@ -218,39 +320,55 @@ pub fn parse_sse_data(provider_id: &str, data: &str) -> Option<StreamDelta> {
                     text_delta: text,
                     reasoning_delta: reasoning,
                     done: false,
+                    usage: None,
                 })
             }
         }
         "gemini" => {
-            let parts = val
-                .pointer("/candidates/0/content/parts")
-                .and_then(|v| v.as_array())?;
+            let usage = val.get("usageMetadata").map(|u| StreamUsage {
+                prompt_tokens: u.get("promptTokenCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                completion_tokens: u.get("candidatesTokenCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                cached_tokens: u.get("cachedContentTokenCount").and_then(|v| v.as_u64()).unwrap_or(0),
+            });
             let mut text = String::new();
-            for p in parts {
-                if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
-                    text.push_str(t);
+            if let Some(parts) = val
+                .pointer("/candidates/0/content/parts")
+                .and_then(|v| v.as_array())
+            {
+                for p in parts {
+                    if let Some(t) = p.get("text").and_then(|v| v.as_str()) {
+                        text.push_str(t);
+                    }
                 }
             }
-            if text.is_empty() {
+            if text.is_empty() && usage.is_none() {
                 None
             } else {
                 Some(StreamDelta {
                     text_delta: text,
                     reasoning_delta: String::new(),
                     done: false,
+                    usage,
                 })
             }
         }
         _ => {
-            let delta = val.pointer("/choices/0/delta")?;
+            let usage = val.get("usage").map(|u| StreamUsage {
+                prompt_tokens: u.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                completion_tokens: u.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                cached_tokens: u
+                    .pointer("/prompt_tokens_details/cached_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0),
+            });
+            let delta = val.pointer("/choices/0/delta");
             let text = delta
-                .get("content")
+                .and_then(|d| d.get("content"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
             let reasoning = delta
-                .get("reasoning_content")
-                .or_else(|| delta.get("reasoning"))
+                .and_then(|d| d.get("reasoning_content").or_else(|| d.get("reasoning")))
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
@@ -258,13 +376,14 @@ pub fn parse_sse_data(provider_id: &str, data: &str) -> Option<StreamDelta> {
                 .pointer("/choices/0/finish_reason")
                 .and_then(|v| v.as_str())
                 .is_some();
-            if text.is_empty() && reasoning.is_empty() && !done {
+            if text.is_empty() && reasoning.is_empty() && !done && usage.is_none() {
                 None
             } else {
                 Some(StreamDelta {
                     text_delta: text,
                     reasoning_delta: reasoning,
                     done,
+                    usage,
                 })
             }
         }
@@ -285,6 +404,15 @@ pub fn parse_ollama_ndjson(line: &str) -> Option<StreamDelta> {
         .unwrap_or("")
         .to_string();
     let done = val.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+    let usage = if done {
+        Some(StreamUsage {
+            prompt_tokens: val.get("prompt_eval_count").and_then(|v| v.as_u64()).unwrap_or(0),
+            completion_tokens: val.get("eval_count").and_then(|v| v.as_u64()).unwrap_or(0),
+            cached_tokens: 0,
+        })
+    } else {
+        None
+    };
     if text.is_empty() && reasoning.is_empty() && !done {
         None
     } else {
@@ -292,12 +420,27 @@ pub fn parse_ollama_ndjson(line: &str) -> Option<StreamDelta> {
             text_delta: text,
             reasoning_delta: reasoning,
             done,
+            usage,
         })
     }
 }
 
 /// Streams a chat completion response from any of the 6 supported providers.
-pub async fn stream_chat<F>(spec: &ChatRequestSpec, mut on_delta: F) -> Result<(String, String), AiError>
+pub async fn stream_chat<F>(spec: &ChatRequestSpec, on_delta: F) -> Result<(String, String), AiError>
+where
+    F: FnMut(&StreamDelta),
+{
+    let cancel = Arc::new(AtomicBool::new(false));
+    let res = stream_chat_cancellable(spec, cancel, on_delta).await?;
+    Ok((res.text, res.reasoning))
+}
+
+/// Cancellable streaming chat completion returning text, reasoning, and token usage.
+pub async fn stream_chat_cancellable<F>(
+    spec: &ChatRequestSpec,
+    cancel: Arc<AtomicBool>,
+    mut on_delta: F,
+) -> Result<StreamCompletionResult, AiError>
 where
     F: FnMut(&StreamDelta),
 {
@@ -319,10 +462,19 @@ where
 
     let mut full_text = String::new();
     let mut full_reasoning = String::new();
+    let mut total_usage = StreamUsage::default();
     let mut buf = String::new();
     let mut stream = resp.bytes_stream();
 
     while let Some(chunk) = stream.next().await {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(StreamCompletionResult {
+                text: full_text,
+                reasoning: full_reasoning,
+                usage: total_usage,
+                cancelled: true,
+            });
+        }
         let bytes = chunk?;
         buf.push_str(&String::from_utf8_lossy(&bytes));
         while let Some(pos) = buf.find('\n') {
@@ -338,11 +490,27 @@ where
             if let Some(delta) = parsed {
                 full_text.push_str(&delta.text_delta);
                 full_reasoning.push_str(&delta.reasoning_delta);
+                if let Some(ref u) = delta.usage {
+                    if u.prompt_tokens > 0 {
+                        total_usage.prompt_tokens = u.prompt_tokens;
+                    }
+                    if u.completion_tokens > 0 {
+                        total_usage.completion_tokens = u.completion_tokens;
+                    }
+                    if u.cached_tokens > 0 {
+                        total_usage.cached_tokens = u.cached_tokens;
+                    }
+                }
                 on_delta(&delta);
             }
         }
     }
-    Ok((full_text, full_reasoning))
+    Ok(StreamCompletionResult {
+        text: full_text,
+        reasoning: full_reasoning,
+        usage: total_usage,
+        cancelled: false,
+    })
 }
 
 /// Fetches available model IDs via `/v1/models` (or Ollama `/api/tags`).
@@ -597,6 +765,7 @@ mod tests {
             messages: vec![ChatMessageInput {
                 role: "user".into(),
                 content: "hi".into(),
+                images: Vec::new(),
             }],
             system_prompt: None,
             stream: true,
@@ -633,5 +802,38 @@ mod tests {
         assert!(res.ok);
         assert_eq!(res.status_code, 200);
         assert_eq!(res.models_count, 2);
+    }
+
+    #[test]
+    fn prepares_multimodal_image_payloads_for_all_four_protocols() {
+        let msg = ChatMessageInput {
+            role: "user".into(),
+            content: "describe this".into(),
+            images: vec![ImageAttachment {
+                mime_type: "image/png".into(),
+                base64: "iVBORw0KGgo=".into(),
+            }],
+        };
+        for (pid, expected_key) in [
+            ("openAI", "image_url"),
+            ("claude", "base64"),
+            ("gemini", "inlineData"),
+            ("ollama", "images"),
+        ] {
+            let req = prepare_chat_request(&ChatRequestSpec {
+                provider_id: pid.into(),
+                base_url: "https://example.com".into(),
+                api_key: Some("k".into()),
+                model: "m".into(),
+                messages: vec![msg.clone()],
+                system_prompt: None,
+                stream: true,
+                temperature: None,
+            })
+            .unwrap();
+            let s = req.body.to_string();
+            assert!(s.contains(expected_key), "provider {pid} missing {expected_key} in {s}");
+            assert!(s.contains("iVBORw0KGgo="), "provider {pid} missing image base64");
+        }
     }
 }

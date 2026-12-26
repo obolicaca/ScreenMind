@@ -502,6 +502,68 @@ impl StdioMcpClient {
     }
 }
 
+/// Executes a real MCP tool call against a persisted `McpServerRecord` over STDIO or HTTP/SSE.
+pub async fn execute_mcp_tool(
+    srv: &McpServerRecord,
+    tool_name: &str,
+    args_json: &str,
+    bearer_token: Option<&str>,
+    secret_env: &HashMap<String, String>,
+    secret_headers: &HashMap<String, String>,
+) -> Result<String, String> {
+    let args_val: serde_json::Value =
+        serde_json::from_str(args_json).unwrap_or_else(|_| serde_json::json!({}));
+    match srv.transport {
+        McpTransportKind::Stdio => {
+            let mut env = srv.public_env.clone();
+            env.extend(secret_env.clone());
+            let mut client = StdioMcpClient::spawn(&srv.endpoint_or_command, &srv.args, &env)?;
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(12),
+                client.initialize(),
+            )
+            .await
+            .map_err(|_| "STDIO MCP 初始化超时".to_string())??;
+            let res = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                client.call_tool(tool_name, args_val),
+            )
+            .await
+            .map_err(|_| "STDIO MCP 工具调用超时".to_string())??;
+            Ok(serde_json::to_string_pretty(&res).unwrap_or_else(|_| res.to_string()))
+        }
+        McpTransportKind::StreamableHttp | McpTransportKind::Sse => {
+            let payload = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": Uuid::new_v4().to_string(),
+                "method": "tools/call",
+                "params": { "name": tool_name, "arguments": args_val }
+            });
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .unwrap_or_default();
+            let mut req = client.post(&srv.endpoint_or_command).json(&payload);
+            if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
+                req = req.bearer_auth(tok.trim());
+            }
+            for (k, v) in &srv.public_headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            for (k, v) in secret_headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            let resp = req.send().await.map_err(|e| format!("MCP HTTP 请求失败: {e}"))?;
+            let status = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            if !(200..300).contains(&status) {
+                return Err(format!("MCP HTTP {status}: {text}"));
+            }
+            Ok(text)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

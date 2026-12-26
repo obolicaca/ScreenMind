@@ -9,11 +9,16 @@ import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
+interface ActiveMsg {
+  role: 'user' | 'assistant';
+  text: string;
+  toolTraces?: { name: string; latencyMs: number; output: string }[];
+}
+
 /**
  * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 04:
- * 440×370..560 Active Window Floating AI Card with 40px titlebar, accentInk `macwindow`,
- * `展开至双栏问答` + `arrow.up.right`, 72×44 capture thumbnail, single-row horizontal 4 quick prompt cards,
- * and disabled copy button in empty state.
+ * 440×370..560 Active Window Floating AI Card with real multimodal streaming AgentLoop,
+ * live tool execution trace, WASAPI voice input, recapture, and lossless handoff to Split AI.
  */
 export const ActiveWindowAI: React.FC<{
   lang: AppLanguageId;
@@ -25,7 +30,11 @@ export const ActiveWindowAI: React.FC<{
   const [thumbPath, setThumbPath] = useState<string | null>(null);
   const [ocrText, setOcrText] = useState('');
   const [prompt, setPrompt] = useState('');
-  const [reply, setReply] = useState('');
+  const [messages, setMessages] = useState<ActiveMsg[]>([]);
+  const [streamingText, setStreamingText] = useState('');
+  const [liveTraces, setLiveTraces] = useState<{ name: string; latencyMs: number; output: string }[]>([]);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
   const [status, setStatus] = useState('');
   const ime = useImeGuard();
 
@@ -37,45 +46,134 @@ export const ActiveWindowAI: React.FC<{
       setThumbPath(initial.path || null);
       setWindowTitle(initial.title || 'Active Window');
       setOcrText(initial.ocrText || '');
+      setMessages([]);
+      setStreamingText('');
+      setLiveTraces([]);
     });
-    let unlisten: (() => void) | undefined;
+    let unlistenReady: (() => void) | undefined;
+    let unlistenAgent: (() => void) | undefined;
     safeListen<{ path: string; title: string; ocrText: string }>(
       'screenmind://active-window-ready',
       (data) => {
         setThumbPath(data.path || null);
         setWindowTitle(data.title || 'Active Window');
         setOcrText(data.ocrText || '');
+        setMessages([]);
+        setStreamingText('');
+        setLiveTraces([]);
       },
     ).then((fn) => {
-      unlisten = fn;
+      unlistenReady = fn;
+    });
+    safeListen<{
+      streamId?: string;
+      kind?: string;
+      textDelta?: string;
+      trace?: { name: string; latencyMs: number; output: string };
+    }>('ai-agent-event', (ev) => {
+      if (ev?.streamId !== 'active-ai') return;
+      if (ev.kind === 'delta' && ev.textDelta) {
+        setStreamingText((prev) => prev + ev.textDelta!);
+      } else if (ev.kind === 'tool_trace' && ev.trace) {
+        setLiveTraces((prev) => [...prev, ev.trace!]);
+      }
+    }).then((fn) => {
+      unlistenAgent = fn;
     });
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenReady) unlistenReady();
+      if (unlistenAgent) unlistenAgent();
     };
   }, []);
 
-  const handleCaptureAndAsk = async (override?: string) => {
-    const q = (override ?? prompt).trim();
-    setStatus(t(lang, '正在捕获前景窗口并执行离线 OCR…', 'Capturing active window & running offline OCR…'));
+  const handleRecapture = async () => {
+    setStatus(t(lang, '正在重新捕获前景窗口并执行离线 OCR…', 'Recapturing active window & running OCR…'));
     const cap = await safeInvoke<{ path: string; title?: string | null }>('capture_frontmost_window');
     if (cap) {
       setThumbPath(cap.path);
       if (cap.title) setWindowTitle(cap.title);
       const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: cap.path });
-      if (ocr?.text) setOcrText(ocr.text);
-      setStatus('');
-      if (q) {
-        setReply(t(lang, `已结合「${cap.title || windowTitle}」画面与 OCR 上下文提交：${q}`, `Submitted with "${cap.title || windowTitle}" context: ${q}`));
-        setPrompt('');
-      }
-      return;
+      setOcrText(ocr?.text || '');
+      emitToast(t(lang, '已重新捕获前景窗口', 'Recaptured active window'));
     }
     setStatus('');
-    if (q) {
-      setReply(t(lang, `已针对「${windowTitle}」发起提问：${q}`, `Asked about "${windowTitle}": ${q}`));
-      setPrompt('');
+  };
+
+  const handleAsk = async (override?: string) => {
+    const q = (override ?? prompt).trim();
+    if (!q || isStreaming) return;
+    const nextHistory: ActiveMsg[] = [...messages, { role: 'user', text: q }];
+    setMessages(nextHistory);
+    if (!override) setPrompt('');
+    setStreamingText('');
+    setLiveTraces([]);
+
+    if (!isTauriRuntime()) {
+      setMessages([
+        ...nextHistory,
+        {
+          role: 'assistant',
+          text: t(lang, `已针对「${windowTitle}」提交多模态问答：${q}`, `Submitted multimodal prompt for "${windowTitle}": ${q}`),
+        },
+      ]);
+      return;
+    }
+
+    setIsStreaming(true);
+    try {
+      const res = await safeInvoke<{
+        text: string;
+        toolTraces: { name: string; latencyMs: number; output: string }[];
+      }>('ai_agent_chat', {
+        req: {
+          streamId: 'active-ai',
+          providerId: null,
+          baseUrl: null,
+          model: null,
+          messages: nextHistory.map((m) => ({ role: m.role, content: m.text, images: [] })),
+          imagePaths: thumbPath ? [thumbPath] : [],
+          ocrContext: ocrText || null,
+          systemPrompt: `当前活动窗口标题：${windowTitle}。请结合画面截图与 OCR 文本简洁准确回答。`,
+          webSearchEnabled: true,
+          enabledMcpIds: null,
+        },
+      });
+      setIsStreaming(false);
+      setStreamingText('');
+      if (res) {
+        setMessages((prev) => [
+          ...prev,
+          { role: 'assistant', text: res.text || t(lang, '（模型未返回正文）', '(Empty response)'), toolTraces: res.toolTraces },
+        ]);
+      }
+    } catch (e) {
+      setIsStreaming(false);
+      setStreamingText('');
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          text: `${t(lang, '请求失败：', 'Request failed: ')}${String(e)}`,
+        },
+      ]);
     }
   };
+
+  const handleToggleVoice = async () => {
+    if (!recordingVoice) {
+      await safeInvoke('start_voice_input', { silenceSecs: 2.5, deviceId: null });
+      setRecordingVoice(true);
+    } else {
+      setRecordingVoice(false);
+      const text = await safeInvoke<string>('stop_voice_and_transcribe');
+      if (text) setPrompt((p) => (p ? `${p} ${text}` : text));
+    }
+  };
+
+  const latestReply =
+    streamingText ||
+    [...messages].reverse().find((m) => m.role === 'assistant')?.text ||
+    '';
 
   const thumbUrl = thumbPath && isTauriRuntime() ? convertFileSrc(thumbPath) : null;
 
@@ -121,13 +219,26 @@ export const ActiveWindowAI: React.FC<{
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
           <button
             type="button"
+            className="sm-btn-24"
+            data-sm-tip={t(lang, '重新捕获窗口', 'Recapture Window')}
+            aria-label={t(lang, '重新捕获窗口', 'Recapture Window')}
+            onClick={() => void handleRecapture()}
+          >
+            <SfIcon name="arrow.clockwise" pt={11} />
+          </button>
+          <button
+            type="button"
             onClick={() => {
+              const allMsgs = streamingText
+                ? [...messages, { role: 'assistant' as const, text: streamingText }]
+                : messages;
               safeInvoke('expand_active_ai_to_split', {
                 payload: {
                   imagePath: thumbPath,
                   ocrText,
                   prompt: prompt || null,
-                  messages: reply ? [{ role: 'assistant', text: reply }] : [],
+                  messages: allMsgs.map((m) => ({ role: m.role, text: m.text })),
+                  focusAi: true,
                 },
               });
               onExpandToSplit();
@@ -160,7 +271,7 @@ export const ActiveWindowAI: React.FC<{
         </div>
       </div>
 
-      {/* Captured Context Header (72×44 Thumbnail + Single-Row Horizontal 4 Quick Prompt Cards) */}
+      {/* Captured Context Header */}
       <div style={{ padding: '9px 12px', borderBottom: '1px solid var(--sm-border-subtle)', background: 'var(--sm-pane-bg)', display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <div
@@ -201,13 +312,12 @@ export const ActiveWindowAI: React.FC<{
             </div>
           </div>
         </div>
-        {/* Single-row horizontal quick prompt cards */}
         <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 1 }}>
           {SLASH_COMMANDS.map((c) => (
             <button
               key={c.cmd}
               type="button"
-              onClick={() => handleCaptureAndAsk(c.body)}
+              onClick={() => void handleAsk(c.body)}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -230,17 +340,72 @@ export const ActiveWindowAI: React.FC<{
         </div>
       </div>
 
-      {/* Conversation Body */}
-      <div style={{ flex: 1, padding: '20px 12px 12px', overflowY: 'auto', fontSize: 12, lineHeight: 1.58, color: reply ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)', whiteSpace: 'pre-wrap' }}>
-        {reply ||
-          t(
-            lang,
-            `点击上方快捷指令或在下方直接提问关于「${windowTitle}」的任何问题。`,
-            `Click a quick prompt above or ask anything about "${windowTitle}" below.`,
-          )}
+      {/* Conversation Body with Real Streaming & Tool Traces */}
+      <div style={{ flex: 1, padding: '12px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12, lineHeight: 1.56 }}>
+        {messages.length === 0 && !streamingText ? (
+          <div style={{ color: 'var(--sm-text-secondary)', paddingTop: 8 }}>
+            {t(
+              lang,
+              `点击上方快捷指令或在下方直接提问关于「${windowTitle}」的任何问题。`,
+              `Click a quick prompt above or ask anything about "${windowTitle}" below.`,
+            )}
+          </div>
+        ) : (
+          <>
+            {messages.map((m, idx) => (
+              <div
+                key={idx}
+                style={{
+                  alignSelf: m.role === 'user' ? 'flex-end' : 'stretch',
+                  maxWidth: m.role === 'user' ? '85%' : '100%',
+                  padding: '8px 10px',
+                  borderRadius: 9,
+                  background: m.role === 'user' ? 'var(--sm-bubble-user)' : 'var(--sm-bubble-ai)',
+                  color: m.role === 'user' ? 'var(--sm-bubble-user-text)' : 'var(--sm-read-text)',
+                  border: '1px solid var(--sm-border-subtle)',
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                {m.toolTraces && m.toolTraces.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                    {m.toolTraces.map((tr, ti) => (
+                      <span key={ti} className="sm-badge sm-badge-ok" style={{ fontSize: 10 }}>
+                        ✓ {tr.name} ({tr.latencyMs}ms)
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {m.text}
+              </div>
+            ))}
+            {(isStreaming || streamingText) && (
+              <div
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 9,
+                  background: 'var(--sm-bubble-ai)',
+                  color: 'var(--sm-read-text)',
+                  border: '1px solid var(--sm-border-subtle)',
+                  whiteSpace: 'pre-wrap',
+                }}
+              >
+                {liveTraces.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                    {liveTraces.map((tr, ti) => (
+                      <span key={ti} className="sm-badge sm-badge-ok" style={{ fontSize: 10 }}>
+                        ✓ {tr.name} ({tr.latencyMs}ms)
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {streamingText || t(lang, '正在结合窗口画面推理…', 'Analyzing active window…')}
+              </div>
+            )}
+          </>
+        )}
       </div>
 
-      {/* Bottom Composer (disabled copy in empty state) */}
+      {/* Bottom Composer */}
       <div style={{ borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-titlebar-bg)', display: 'flex', flexDirection: 'column', gap: 5 }}>
         <textarea
           value={prompt}
@@ -250,7 +415,7 @@ export const ActiveWindowAI: React.FC<{
             if (ime.isComposing(e)) return;
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
-              handleCaptureAndAsk();
+              void handleAsk();
             }
           }}
           rows={2}
@@ -270,12 +435,13 @@ export const ActiveWindowAI: React.FC<{
           <button
             type="button"
             className="sm-btn-26"
-            disabled={!reply}
+            disabled={!latestReply}
             data-sm-tip={t(lang, '复制最新回复', 'Copy Latest Reply')} aria-label={t(lang, '复制最新回复', 'Copy Latest Reply')}
-            style={{ opacity: reply ? 1 : 0.36 }}
-            onClick={() => {
-              if (!reply) return;
-              navigator.clipboard?.writeText(reply);
+            style={{ opacity: latestReply ? 1 : 0.36 }}
+            onClick={async () => {
+              if (!latestReply) return;
+              await safeInvoke('write_text_to_clipboard', { text: latestReply });
+              navigator.clipboard?.writeText(latestReply).catch(() => {});
               emitToast(t(lang, '已复制回复', 'Copied reply'));
             }}
           >
@@ -284,24 +450,43 @@ export const ActiveWindowAI: React.FC<{
           <button
             type="button"
             className="sm-btn-26"
+            style={{
+              background: recordingVoice ? 'var(--sm-accent)' : undefined,
+              color: recordingVoice ? 'var(--sm-accent-fg)' : undefined,
+            }}
             data-sm-tip={t(lang, '语音输入', 'Voice')} aria-label={t(lang, '语音输入', 'Voice')}
-            onClick={() => safeInvoke('start_voice_input', { silenceSecs: 2.5 })}
+            onClick={() => void handleToggleVoice()}
           >
             <SfIcon name="mic" pt={13} />
           </button>
-          <button
-            type="button"
-            aria-label={t(lang, '提问', 'Ask')}
-            className="sm-btn-26"
-            style={{
-              background: prompt.trim() ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
-              color: prompt.trim() ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
-              opacity: prompt.trim() ? 1 : 0.65,
-            }}
-            onClick={() => handleCaptureAndAsk()}
-          >
-            <SfIcon name="arrow.up" pt={12.2} />
-          </button>
+          {isStreaming ? (
+            <button
+              type="button"
+              aria-label={t(lang, '停止生成', 'Stop')}
+              className="sm-btn-26"
+              style={{ background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)' }}
+              onClick={() => {
+                void safeInvoke('cancel_ai_stream', { streamId: 'active-ai' });
+                setIsStreaming(false);
+              }}
+            >
+              <SfIcon name="stop.fill" pt={10} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              aria-label={t(lang, '提问', 'Ask')}
+              className="sm-btn-26"
+              style={{
+                background: prompt.trim() ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+                color: prompt.trim() ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+                opacity: prompt.trim() ? 1 : 0.65,
+              }}
+              onClick={() => void handleAsk()}
+            >
+              <SfIcon name="arrow.up" pt={12.2} />
+            </button>
+          )}
         </div>
       </div>
     </div>

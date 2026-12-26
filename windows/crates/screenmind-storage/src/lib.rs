@@ -678,6 +678,75 @@ impl SqliteStore {
         Ok(())
     }
 
+    pub fn set_conversation_pinned(&self, id: &str, is_pinned: bool) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE ai_conversations SET is_pinned = ?1, updated_at = ?2 WHERE id = ?3;",
+            params![if is_pinned { 1 } else { 0 }, now_millis(), id],
+        )?;
+        Ok(())
+    }
+
+    pub fn replace_conversation_messages(
+        &self,
+        conversation_id: &str,
+        messages: &[AiMessageRecord],
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM ai_messages WHERE conversation_id = ?1;",
+            params![conversation_id],
+        )?;
+        for msg in messages {
+            conn.execute(
+                "INSERT INTO ai_messages (id, conversation_id, role, content, attachments_json, citations_json, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);",
+                params![
+                    msg.id,
+                    conversation_id,
+                    msg.role,
+                    msg.content,
+                    msg.attachments_json,
+                    msg.citations_json,
+                    msg.created_at
+                ],
+            )?;
+        }
+        conn.execute(
+            "UPDATE ai_conversations SET updated_at = ?1 WHERE id = ?2;",
+            params![now_millis(), conversation_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn upsert_prompt(&self, prompt: &AiPromptTemplate) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO ai_prompts (id, name, icon, prompt_body, sort_order, is_builtin)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                icon = excluded.icon,
+                prompt_body = excluded.prompt_body,
+                sort_order = excluded.sort_order;",
+            params![
+                prompt.id,
+                prompt.name,
+                prompt.icon,
+                prompt.prompt_body,
+                prompt.sort_order,
+                if prompt.is_builtin { 1 } else { 0 }
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_prompt(&self, id: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM ai_prompts WHERE id = ?1;", params![id])?;
+        Ok(())
+    }
+
     pub fn append_message(&self, msg: &AiMessageRecord) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
