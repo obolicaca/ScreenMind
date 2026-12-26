@@ -342,8 +342,42 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     uClip();
 
     // ActiveWindowAI BrandBadge
-    render(<ActiveWindowAI lang="zh-Hans" theme="sakura_mist" logo="capture_flame" onExpandToSplit={() => {}} />);
+    const { unmount: uAct } = render(<ActiveWindowAI lang="zh-Hans" theme="sakura_mist" logo="capture_flame" onExpandToSplit={() => {}} />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
     expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
+    uAct();
+  });
+
+  it('Stage 8 (F1–F6 Functional Parity): RecorderStudio multi-segment split/exclude/last-segment-guard/undo & dynamic format CTAs', () => {
+    const { unmount } = render(<RecorderStudioWindow lang="zh-Hans" theme="mist_frosted" logo="s_flow_flame" />);
+
+    // Split initial segment into 2 segments
+    fireEvent.click(screen.getByRole('button', { name: /分割/ }));
+    expect(screen.getByText('①')).toBeTruthy();
+    expect(screen.getByText('②')).toBeTruthy();
+
+    // Exclude one segment, then verify last remaining segment cannot be excluded
+    const excludeBtn = screen.getByRole('button', { name: /剔除段/ });
+    fireEvent.click(excludeBtn);
+    expect(screen.getByText(/拼接：①/)).toBeTruthy();
+    // Select ① and attempt to exclude -> protected (still shows ①)
+    fireEvent.click(screen.getByText('①'));
+    fireEvent.click(excludeBtn);
+    expect(screen.getByText(/拼接：①/)).toBeTruthy();
+
+    // Undo restores excluded state
+    fireEvent.click(screen.getByLabelText('Undo'));
+    expect(screen.getByText(/拼接：①\+②/)).toBeTruthy();
+
+    // Switch formats -> Export & Copy CTA labels stay synced
+    fireEvent.click(screen.getByText('MP4 (HEVC)'));
+    expect(screen.getByText(/导出 MP4 \(HEVC\) 文件/)).toBeTruthy();
+    expect(screen.getByText(/复制 MP4 \(HEVC\)/)).toBeTruthy();
+    fireEvent.click(screen.getByText('MOV'));
+    expect(screen.getByText(/导出 MOV 文件/)).toBeTruthy();
+    expect(screen.getByText(/复制 MOV/)).toBeTruthy();
+
+    expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
+    unmount();
   });
 });
