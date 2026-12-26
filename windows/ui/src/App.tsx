@@ -365,7 +365,21 @@ export const App: React.FC = () => {
         />
       );
     }
-    if (surface === 'selection-overlay') return <SelectionOverlayWindow lang={lang} />;
+    if (surface === 'selection-overlay') {
+      return (
+        <SelectionOverlayWindow
+          lang={lang}
+          settings={{
+            completePinAndCopy: settings.completePinAndCopy,
+            maskStyle: settings.maskStyle,
+            exportSaveMode: settings.exportSaveMode,
+            autoCopyAfterOcr: settings.autoCopyAfterOcr,
+            recordingFps: settings.recordingFps,
+            captureSystemAudio: settings.captureSystemAudio,
+          }}
+        />
+      );
+    }
     if (surface === 'long-image-studio') {
       return <CaptureWorkbenchWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
     }
@@ -407,6 +421,7 @@ export const App: React.FC = () => {
           lang={lang}
           label={params.get('label') || 'pin'}
           imagePath={params.get('path') || ''}
+          allowSpaceInlineEdit={settings.pinSpaceInlineEdit}
         />
       );
     }

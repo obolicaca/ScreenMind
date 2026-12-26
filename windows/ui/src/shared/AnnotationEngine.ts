@@ -1,0 +1,611 @@
+/**
+ * Shared 8-tool vector annotation model, hit-testing, geometry snapping,
+ * trackpad wheel stepper, local 11x11 pixel loupe sampler, and lossless
+ * dual-layer composite PNG renderer shared by SelectionOverlayWindow,
+ * PinWindow (Space inline annotation), and CaptureWorkbenchWindow (LongImageStudio).
+ */
+
+export type AnnotationToolId =
+  | 'shape'
+  | 'lineArrow'
+  | 'pen'
+  | 'highlighter'
+  | 'gaussianBlur'
+  | 'stepCounter'
+  | 'text'
+  | 'eraser';
+
+export type ShapeKind = 'rect' | 'rounded' | 'oval';
+export type ShapeFill = 'outline' | 'dashed' | 'solid';
+export type LineKind = 'arrow' | 'dashedArrow' | 'line' | 'dashedLine' | 'biArrow';
+export type BlurMaskStyle = 'frosted_gaussian' | 'pixel_mosaic';
+
+export interface VecPoint {
+  x: number;
+  y: number;
+}
+
+export interface VectorAnnotation {
+  id: string;
+  tool: AnnotationToolId | 'eraserStroke';
+  /** Bounding/start coordinates in canvas logical space (origin = top-left of selection/image). */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** End point for lineArrow. */
+  x2?: number;
+  y2?: number;
+  /** Freehand points for pen / highlighter / partial eraserStroke. */
+  points?: VecPoint[];
+  color: string;
+  strokeWidth: number;
+  opacity: number; // 0..100
+  shapeKind?: ShapeKind;
+  shapeFill?: ShapeFill;
+  lineKind?: LineKind;
+  blurRadius?: number;
+  blurShape?: 'rect' | 'oval';
+  maskStyle?: BlurMaskStyle;
+  stepNum?: number;
+  stepSize?: 'S' | 'M' | 'L';
+  text?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  eraserSize?: number;
+}
+
+export interface ImageTransformSpec {
+  rotation?: number; // 0, 90, 180, 270
+  flipH?: boolean;
+  flipV?: boolean;
+  grayscale?: boolean;
+}
+
+export const ANNOTATION_HISTORY_LIMIT = 60;
+
+/** Trackpad-friendly wheel stepper matching macOS `WheelStepperFilter` (5290b62). */
+export class WheelStepperFilter {
+  private accum = 0;
+  private lastSign = 0;
+  private readonly threshold: number;
+
+  constructor(threshold = 42) {
+    this.threshold = threshold;
+  }
+
+  feed(deltaY: number): -1 | 0 | 1 {
+    if (deltaY === 0) return 0;
+    const sign = deltaY < 0 ? 1 : -1;
+    if (this.lastSign !== 0 && sign !== this.lastSign) {
+      this.accum = 0;
+    }
+    this.lastSign = sign;
+    // Discrete mouse wheel usually sends +/-100 or +/-120 per notch
+    if (Math.abs(deltaY) >= 80) {
+      this.accum = 0;
+      return sign;
+    }
+    this.accum += Math.abs(deltaY);
+    if (this.accum >= this.threshold) {
+      this.accum = 0;
+      return sign;
+    }
+    return 0;
+  }
+
+  reset() {
+    this.accum = 0;
+    this.lastSign = 0;
+  }
+}
+
+export function pushAnnotationHistory(
+  undoStack: VectorAnnotation[][],
+  snapshot: VectorAnnotation[],
+): VectorAnnotation[][] {
+  return [...undoStack.slice(-(ANNOTATION_HISTORY_LIMIT - 1)), snapshot];
+}
+
+export function nextStepNumber(annotations: VectorAnnotation[]): number {
+  let maxNum = 0;
+  for (const a of annotations) {
+    if (a.tool === 'stepCounter' && typeof a.stepNum === 'number' && a.stepNum > maxNum) {
+      maxNum = a.stepNum;
+    }
+  }
+  return maxNum + 1;
+}
+
+/** Locks 1:1 square/circle when Shift is held during shape/blur drag. */
+export function constrainShapeBox(
+  sx: number,
+  sy: number,
+  cx: number,
+  cy: number,
+  shiftKey: boolean,
+): { x: number; y: number; w: number; h: number } {
+  let dx = cx - sx;
+  let dy = cy - sy;
+  if (shiftKey) {
+    const side = Math.max(Math.abs(dx), Math.abs(dy));
+    dx = (dx < 0 ? -1 : 1) * side;
+    dy = (dy < 0 ? -1 : 1) * side;
+  }
+  const x = dx < 0 ? sx + dx : sx;
+  const y = dy < 0 ? sy + dy : sy;
+  return { x, y, w: Math.abs(dx), h: Math.abs(dy) };
+}
+
+/** Snaps line/arrow endpoint to 15-degree increments when Shift is held. */
+export function snapLineEndpoint(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  shiftKey: boolean,
+): VecPoint {
+  if (!shiftKey) return { x: x2, y: y2 };
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1) return { x: x2, y: y2 };
+  const angle = Math.atan2(dy, dx);
+  const step = Math.PI / 12; // 15 deg
+  const snapped = Math.round(angle / step) * step;
+  return {
+    x: x1 + Math.cos(snapped) * dist,
+    y: y1 + Math.sin(snapped) * dist,
+  };
+}
+
+function pointToSegmentDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const wx = px - x1;
+  const wy = py - y1;
+  const c1 = vx * wx + vy * wy;
+  if (c1 <= 0) return Math.hypot(px - x1, py - y1);
+  const c2 = vx * vx + vy * vy;
+  if (c2 <= c1) return Math.hypot(px - x2, py - y2);
+  const t = c1 / c2;
+  return Math.hypot(px - (x1 + t * vx), py - (y1 + t * vy));
+}
+
+export function stepBadgeRadius(sz?: 'S' | 'M' | 'L'): number {
+  return sz === 'S' ? 11 : sz === 'L' ? 16 : 13;
+}
+
+/** Accurate hit test for whole-object eraser & interactive text selection/move. */
+export function hitTestAnnotation(ann: VectorAnnotation, px: number, py: number, tolerance = 8): boolean {
+  if (ann.tool === 'eraserStroke') return false;
+  if (ann.tool === 'stepCounter') {
+    const r = stepBadgeRadius(ann.stepSize) + tolerance;
+    return Math.hypot(px - ann.x, py - ann.y) <= r;
+  }
+  if (ann.tool === 'lineArrow') {
+    const x2 = ann.x2 ?? ann.x + ann.w;
+    const y2 = ann.y2 ?? ann.y + ann.h;
+    return pointToSegmentDist(px, py, ann.x, ann.y, x2, y2) <= Math.max(tolerance, ann.strokeWidth + 5);
+  }
+  if ((ann.tool === 'pen' || ann.tool === 'highlighter') && ann.points && ann.points.length > 0) {
+    const hitR = Math.max(tolerance, ann.strokeWidth + 5);
+    if (ann.points.length === 1) {
+      return Math.hypot(px - ann.points[0].x, py - ann.points[0].y) <= hitR;
+    }
+    for (let i = 1; i < ann.points.length; i++) {
+      if (pointToSegmentDist(px, py, ann.points[i - 1].x, ann.points[i - 1].y, ann.points[i].x, ann.points[i].y) <= hitR) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (ann.tool === 'text') {
+    const lines = (ann.text || ' ').split('\n');
+    const fs = ann.fontSize || 16;
+    const estW = Math.max(ann.w || 60, ...lines.map((l) => l.length * fs * 0.7 + 20));
+    const estH = Math.max(ann.h || fs * 1.4, lines.length * fs * 1.35 + 10);
+    return px >= ann.x - tolerance && px <= ann.x + estW + tolerance && py >= ann.y - tolerance && py <= ann.y + estH + tolerance;
+  }
+  // shape or gaussianBlur
+  const left = Math.min(ann.x, ann.x + ann.w);
+  const top = Math.min(ann.y, ann.y + ann.h);
+  const w = Math.abs(ann.w);
+  const h = Math.abs(ann.h);
+  if (ann.tool === 'gaussianBlur' || ann.shapeFill === 'solid') {
+    return px >= left - tolerance && px <= left + w + tolerance && py >= top - tolerance && py <= top + h + tolerance;
+  }
+  // Outline shape: test near perimeter
+  const pad = Math.max(tolerance, ann.strokeWidth + 4);
+  const insideOuter = px >= left - pad && px <= left + w + pad && py >= top - pad && py <= top + h + pad;
+  const insideInner = px >= left + pad && px <= left + w - pad && py >= top + pad && py <= top + h - pad;
+  return insideOuter && !insideInner;
+}
+
+function drawRoundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function drawArrowhead(ctx: CanvasRenderingContext2D, fromX: number, fromY: number, toX: number, toY: number, strokeWidth: number) {
+  const headLen = Math.max(10, strokeWidth * 3.4);
+  const angle = Math.atan2(toY - fromY, toX - fromX);
+  const spread = Math.PI / 6.5;
+  ctx.beginPath();
+  ctx.moveTo(toX, toY);
+  ctx.lineTo(toX - headLen * Math.cos(angle - spread), toY - headLen * Math.sin(angle - spread));
+  ctx.lineTo(toX - headLen * Math.cos(angle + spread), toY - headLen * Math.sin(angle + spread));
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawSmoothPolyline(ctx: CanvasRenderingContext2D, points: VecPoint[]) {
+  if (points.length === 0) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  if (points.length === 1) {
+    ctx.lineTo(points[0].x + 0.1, points[0].y + 0.1);
+  } else if (points.length === 2) {
+    ctx.lineTo(points[1].x, points[1].y);
+  } else {
+    for (let i = 1; i < points.length - 1; i++) {
+      const mx = (points[i].x + points[i + 1].x) / 2;
+      const my = (points[i].y + points[i + 1].y) / 2;
+      ctx.quadraticCurveTo(points[i].x, points[i].y, mx, my);
+    }
+    const last = points[points.length - 1];
+    ctx.lineTo(last.x, last.y);
+  }
+  ctx.stroke();
+}
+
+function applyBlurOrMosaicAnnotation(
+  ctx: CanvasRenderingContext2D,
+  sourceCanvas: HTMLCanvasElement,
+  ann: VectorAnnotation,
+  scaleX: number,
+  scaleY: number,
+) {
+  const x = Math.round(ann.x * scaleX);
+  const y = Math.round(ann.y * scaleY);
+  const w = Math.max(2, Math.round(ann.w * scaleX));
+  const h = Math.max(2, Math.round(ann.h * scaleY));
+  const rad = Math.max(4, Math.round((ann.blurRadius ?? 16) * ((scaleX + scaleY) / 2)));
+
+  ctx.save();
+  ctx.beginPath();
+  if (ann.blurShape === 'oval') {
+    ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+  ctx.clip();
+
+  if (ann.maskStyle === 'pixel_mosaic') {
+    const block = Math.max(4, Math.round(rad * 0.65));
+    const smallW = Math.max(1, Math.ceil(w / block));
+    const smallH = Math.max(1, Math.ceil(h / block));
+    const tmp = document.createElement('canvas');
+    tmp.width = smallW;
+    tmp.height = smallH;
+    const tctx = tmp.getContext('2d');
+    if (tctx) {
+      tctx.imageSmoothingEnabled = true;
+      tctx.drawImage(sourceCanvas, x, y, w, h, 0, 0, smallW, smallH);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(tmp, 0, 0, smallW, smallH, x, y, w, h);
+      ctx.imageSmoothingEnabled = true;
+    }
+  } else {
+    // True Gaussian blur via offscreen padded scratch canvas so edges never bleed transparent
+    const pad = Math.min(48, rad * 2);
+    const sx = Math.max(0, x - pad);
+    const sy = Math.max(0, y - pad);
+    const sw = Math.min(sourceCanvas.width - sx, w + pad * 2);
+    const sh = Math.min(sourceCanvas.height - sy, h + pad * 2);
+    const tmp = document.createElement('canvas');
+    tmp.width = Math.max(1, sw);
+    tmp.height = Math.max(1, sh);
+    const tctx = tmp.getContext('2d');
+    if (tctx) {
+      tctx.filter = `blur(${Math.max(2, Math.round(rad * 0.55))}px)`;
+      tctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      ctx.drawImage(tmp, sx, sy);
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Renders vector annotations onto `targetCtx` (scaled by `scaleX`, `scaleY` from logical
+ * annotation coordinates to physical canvas pixels).
+ * Uses a separate offscreen vector layer so partial-eraser (`eraserStroke`) ONLY erases
+ * annotations and NEVER damages the underlying base screenshot pixels!
+ */
+export function renderAnnotationsOntoCanvas(
+  targetCtx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number,
+  annotations: VectorAnnotation[],
+  scaleX = 1,
+  scaleY = 1,
+  baseBackdropCanvas?: HTMLCanvasElement | null,
+  skipTextId?: string | null,
+) {
+  if (annotations.length === 0) return;
+
+  // 1. Render real blur/mosaic regions directly from base backdrop onto target first
+  if (baseBackdropCanvas) {
+    for (const ann of annotations) {
+      if (ann.tool === 'gaussianBlur') {
+        applyBlurOrMosaicAnnotation(targetCtx, baseBackdropCanvas, ann, scaleX, scaleY);
+      }
+    }
+  }
+
+  // 2. Render all vector annotations + partial eraser onto an isolated offscreen canvas
+  const layer = document.createElement('canvas');
+  layer.width = Math.max(1, canvasWidth);
+  layer.height = Math.max(1, canvasHeight);
+  const ctx = layer.getContext('2d');
+  if (!ctx) return;
+
+  ctx.save();
+  ctx.scale(scaleX, scaleY);
+
+  for (const ann of annotations) {
+    if (ann.tool === 'gaussianBlur') {
+      // Fallback visual preview if no baseBackdropCanvas was supplied (e.g. transparent preview canvas)
+      if (!baseBackdropCanvas) {
+        ctx.save();
+        ctx.fillStyle = ann.maskStyle === 'pixel_mosaic' ? 'rgba(148, 163, 184, 0.45)' : 'rgba(255, 255, 255, 0.34)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        if (ann.blurShape === 'oval') {
+          ctx.ellipse(ann.x + ann.w / 2, ann.y + ann.h / 2, Math.abs(ann.w) / 2, Math.abs(ann.h) / 2, 0, 0, Math.PI * 2);
+        } else {
+          ctx.rect(ann.x, ann.y, ann.w, ann.h);
+        }
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      continue;
+    }
+
+    if (ann.tool === 'eraserStroke' && ann.points && ann.points.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = ann.eraserSize ?? 18;
+      ctx.strokeStyle = 'rgba(0,0,0,1)';
+      drawSmoothPolyline(ctx, ann.points);
+      ctx.restore();
+      continue;
+    }
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.05, Math.min(1, (ann.opacity ?? 100) / 100));
+    ctx.strokeStyle = ann.color;
+    ctx.fillStyle = ann.color;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (ann.tool === 'shape') {
+      ctx.lineWidth = ann.strokeWidth;
+      if (ann.shapeFill === 'dashed') {
+        ctx.setLineDash([Math.max(6, ann.strokeWidth * 2.5), Math.max(4, ann.strokeWidth * 1.8)]);
+      }
+      if (ann.shapeKind === 'oval') {
+        ctx.beginPath();
+        ctx.ellipse(ann.x + ann.w / 2, ann.y + ann.h / 2, Math.abs(ann.w) / 2, Math.abs(ann.h) / 2, 0, 0, Math.PI * 2);
+      } else if (ann.shapeKind === 'rounded') {
+        drawRoundedRectPath(ctx, ann.x, ann.y, ann.w, ann.h, 8);
+      } else {
+        ctx.beginPath();
+        ctx.rect(ann.x, ann.y, ann.w, ann.h);
+      }
+      if (ann.shapeFill === 'solid') {
+        ctx.fill();
+      } else {
+        ctx.stroke();
+      }
+    } else if (ann.tool === 'lineArrow') {
+      const x1 = ann.x;
+      const y1 = ann.y;
+      const x2 = ann.x2 ?? ann.x + ann.w;
+      const y2 = ann.y2 ?? ann.y + ann.h;
+      const lk = ann.lineKind ?? 'arrow';
+      ctx.lineWidth = ann.strokeWidth;
+      if (lk === 'dashedArrow' || lk === 'dashedLine') {
+        ctx.setLineDash([Math.max(7, ann.strokeWidth * 2.6), Math.max(5, ann.strokeWidth * 1.8)]);
+      }
+      // Shorten shaft slightly when arrowheads exist so tip stays sharp
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const trim = Math.min(len * 0.35, Math.max(6, ann.strokeWidth * 2.2));
+      const hasEndHead = lk === 'arrow' || lk === 'dashedArrow' || lk === 'biArrow';
+      const hasStartHead = lk === 'biArrow';
+      const sx = hasStartHead ? x1 + (dx / len) * trim : x1;
+      const sy = hasStartHead ? y1 + (dy / len) * trim : y1;
+      const ex = hasEndHead ? x2 - (dx / len) * trim : x2;
+      const ey = hasEndHead ? y2 - (dy / len) * trim : y2;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (hasEndHead) drawArrowhead(ctx, x1, y1, x2, y2, ann.strokeWidth);
+      if (hasStartHead) drawArrowhead(ctx, x2, y2, x1, y1, ann.strokeWidth);
+    } else if (ann.tool === 'pen' && ann.points && ann.points.length > 0) {
+      ctx.lineWidth = ann.strokeWidth;
+      drawSmoothPolyline(ctx, ann.points);
+    } else if (ann.tool === 'highlighter' && ann.points && ann.points.length > 0) {
+      ctx.globalAlpha = Math.min(0.45, Math.max(0.18, (ann.opacity ?? 40) / 100));
+      ctx.lineWidth = Math.max(12, ann.strokeWidth * 3.2);
+      drawSmoothPolyline(ctx, ann.points);
+    } else if (ann.tool === 'stepCounter') {
+      const r = stepBadgeRadius(ann.stepSize);
+      ctx.beginPath();
+      ctx.arc(ann.x, ann.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `700 ${Math.round(r * 1.08)}px "Inter", "Segoe UI", system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(ann.stepNum ?? 1), ann.x, ann.y + 0.5);
+    } else if (ann.tool === 'text' && ann.id !== skipTextId && ann.text && ann.text.length > 0) {
+      const fs = ann.fontSize || 16;
+      const weight = ann.bold ? '700' : '400';
+      const style = ann.italic ? 'italic' : 'normal';
+      const family =
+        !ann.fontFamily || ann.fontFamily === '系统默认'
+          ? '"Inter", "Microsoft YaHei UI", "Segoe UI", sans-serif'
+          : `"${ann.fontFamily}", sans-serif`;
+      ctx.font = `${style} ${weight} ${fs}px ${family}`;
+      ctx.textBaseline = 'top';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+      ctx.shadowBlur = 2.5;
+      ctx.shadowOffsetY = 1;
+      const lines = ann.text.split('\n');
+      const lineH = fs * 1.32;
+      lines.forEach((line, idx) => {
+        const ly = ann.y + idx * lineH;
+        ctx.fillText(line, ann.x, ly);
+        if (ann.underline) {
+          const metrics = ctx.measureText(line);
+          ctx.fillRect(ann.x, ly + fs * 1.06, metrics.width, Math.max(1.2, fs * 0.08));
+        }
+      });
+    }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
+  targetCtx.drawImage(layer, 0, 0);
+}
+
+/**
+ * Losslessly composites a cropped region (from a frozen screen canvas or HTMLImageElement)
+ * with optional rotation/flip/grayscale transforms AND all vector annotations (incl. real
+ * blur/mosaic & partial eraser) at full physical resolution, returning a `data:image/png;base64,...` string.
+ */
+export function compositeImageWithAnnotationsToDataUrl(
+  source: HTMLImageElement | HTMLCanvasElement,
+  crop: { sx: number; sy: number; sw: number; sh: number },
+  logicalWidth: number,
+  logicalHeight: number,
+  annotations: VectorAnnotation[],
+  transforms?: ImageTransformSpec,
+): string {
+  const rot = ((transforms?.rotation ?? 0) % 360 + 360) % 360;
+  const swapped = rot === 90 || rot === 270;
+  const outW = Math.max(1, Math.round(swapped ? crop.sh : crop.sw));
+  const outH = Math.max(1, Math.round(swapped ? crop.sw : crop.sh));
+
+  const baseCanvas = document.createElement('canvas');
+  baseCanvas.width = outW;
+  baseCanvas.height = outH;
+  const bctx = baseCanvas.getContext('2d');
+  if (!bctx) return '';
+
+  bctx.save();
+  if (transforms?.grayscale) {
+    bctx.filter = 'grayscale(1)';
+  }
+  bctx.translate(outW / 2, outH / 2);
+  if (rot !== 0) {
+    bctx.rotate((rot * Math.PI) / 180);
+  }
+  const fx = transforms?.flipH ? -1 : 1;
+  const fy = transforms?.flipV ? -1 : 1;
+  if (fx !== 1 || fy !== 1) {
+    bctx.scale(fx, fy);
+  }
+  bctx.drawImage(
+    source,
+    crop.sx,
+    crop.sy,
+    crop.sw,
+    crop.sh,
+    -crop.sw / 2,
+    -crop.sh / 2,
+    crop.sw,
+    crop.sh,
+  );
+  bctx.restore();
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = outW;
+  outCanvas.height = outH;
+  const octx = outCanvas.getContext('2d');
+  if (!octx) return '';
+  octx.drawImage(baseCanvas, 0, 0);
+
+  const scaleX = logicalWidth > 0 ? outW / logicalWidth : 1;
+  const scaleY = logicalHeight > 0 ? outH / logicalHeight : 1;
+  renderAnnotationsOntoCanvas(octx, outW, outH, annotations, scaleX, scaleY, baseCanvas);
+
+  return outCanvas.toDataURL('image/png');
+}
+
+/**
+ * Zero-IPC local 11x11 magnifier loupe sampler directly reading the frozen desktop canvas.
+ */
+export function sample11x11FromCanvas(
+  ctx: CanvasRenderingContext2D,
+  canvasWidth: number,
+  canvasHeight: number,
+  imgX: number,
+  imgY: number,
+): { hex: string; pixels: string[] } {
+  const cx = Math.max(0, Math.min(canvasWidth - 1, Math.round(imgX)));
+  const cy = Math.max(0, Math.min(canvasHeight - 1, Math.round(imgY)));
+  const pixels: string[] = [];
+  let centerHex = '#0A84FF';
+  const startX = cx - 5;
+  const startY = cy - 5;
+  const readX = Math.max(0, startX);
+  const readY = Math.max(0, startY);
+  const readR = Math.min(canvasWidth, startX + 11);
+  const readB = Math.min(canvasHeight, startY + 11);
+  const readW = Math.max(1, readR - readX);
+  const readH = Math.max(1, readB - readY);
+  const data = ctx.getImageData(readX, readY, readW, readH).data;
+
+  const toHex = (r: number, g: number, b: number) =>
+    `#${[r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+  for (let row = 0; row < 11; row++) {
+    for (let col = 0; col < 11; col++) {
+      const px = startX + col;
+      const py = startY + row;
+      if (px < readX || px >= readR || py < readY || py >= readB) {
+        pixels.push('#0F172A');
+      } else {
+        const idx = ((py - readY) * readW + (px - readX)) * 4;
+        const hex = toHex(data[idx], data[idx + 1], data[idx + 2]);
+        pixels.push(hex);
+        if (row === 5 && col === 5) centerHex = hex;
+      }
+    }
+  }
+  return { hex: centerHex, pixels };
+}

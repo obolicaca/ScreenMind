@@ -49,6 +49,8 @@ pub struct SplitHandoffPayload {
     pub ocr_text: String,
     pub prompt: Option<String>,
     pub messages: Vec<SplitHandoffMessage>,
+    #[serde(default)]
+    pub focus_ai: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -802,9 +804,97 @@ pub fn create_pin_window(
     let _ = win.show();
     if let Some(state) = app.try_state::<AppState>() {
         state.pins.lock().unwrap().push(label.clone());
+        state
+            .pin_groups
+            .lock()
+            .unwrap()
+            .insert(label.clone(), "默认分组".to_string());
         state.pins_visible.store(true, Ordering::Relaxed);
     }
     Ok(label)
+}
+
+pub fn update_pin_window(
+    app: &AppHandle,
+    label: &str,
+    width: Option<u32>,
+    height: Option<u32>,
+    always_on_top: Option<bool>,
+    shadow: Option<bool>,
+    group_name: Option<String>,
+) -> Result<(), String> {
+    let win = app
+        .get_webview_window(label)
+        .ok_or_else(|| format!("pin window not found: {label}"))?;
+    if let (Some(w), Some(h)) = (width, height) {
+        let clamped_w = w.clamp(56, 2200) as f64;
+        let clamped_h = h.clamp(56, 1600) as f64;
+        let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
+        if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
+            let cx = pos.x + (size.width as i32) / 2;
+            let cy = pos.y + (size.height as i32) / 2;
+            let new_pw = (clamped_w * scale).round() as i32;
+            let new_ph = (clamped_h * scale).round() as i32;
+            let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
+            let _ = win.set_position(PhysicalPosition::new(cx - new_pw / 2, cy - new_ph / 2));
+        } else {
+            let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
+        }
+    }
+    if let Some(top) = always_on_top {
+        let _ = win.set_always_on_top(top);
+    }
+    if let Some(sh) = shadow {
+        let _ = win.set_shadow(sh);
+    }
+    if let Some(grp) = group_name {
+        if let Some(state) = app.try_state::<AppState>() {
+            state
+                .pin_groups
+                .lock()
+                .unwrap()
+                .insert(label.to_string(), grp);
+        }
+    }
+    Ok(())
+}
+
+pub fn set_pin_group_visibility(app: &AppHandle, group_name: &str, visible: bool) -> usize {
+    let Some(state) = app.try_state::<AppState>() else {
+        return 0;
+    };
+    let labels: Vec<String> = state
+        .pin_groups
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, g)| g.as_str() == group_name)
+        .map(|(l, _)| l.clone())
+        .collect();
+    let mut affected = 0;
+    for label in labels {
+        if let Some(win) = app.get_webview_window(&label) {
+            if visible {
+                let _ = win.show();
+            } else {
+                let _ = win.hide();
+            }
+            affected += 1;
+        }
+    }
+    affected
+}
+
+pub fn list_pin_groups(app: &AppHandle) -> Vec<String> {
+    let mut groups = vec!["默认分组".to_string(), "工作参考".to_string(), "设计素材".to_string()];
+    if let Some(state) = app.try_state::<AppState>() {
+        for g in state.pin_groups.lock().unwrap().values() {
+            if !groups.contains(g) {
+                groups.push(g.clone());
+            }
+        }
+    }
+    groups
 }
 
 pub fn toggle_all_pins(app: &AppHandle) -> bool {
@@ -879,6 +969,7 @@ pub fn close_pin_window(app: &AppHandle, label: &str) -> Result<(), String> {
     if let Some(state) = app.try_state::<AppState>() {
         state.pins.lock().unwrap().retain(|l| l != label);
         state.click_through_pins.lock().unwrap().retain(|l| l != label);
+        state.pin_groups.lock().unwrap().remove(label);
     }
     Ok(())
 }

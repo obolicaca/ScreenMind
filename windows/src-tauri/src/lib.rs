@@ -91,6 +91,7 @@ pub struct AppState {
     pub voice: Mutex<Option<VoiceRecorder>>,
     pub search_broker: WebSearchBroker,
     pub pins: Mutex<Vec<String>>,
+    pub pin_groups: Mutex<HashMap<String, String>>,
     pub click_through_pins: Mutex<Vec<String>>,
     pub pins_visible: AtomicBool,
     pub last_capture_rect: Mutex<Option<(i32, i32, u32, u32)>>,
@@ -1713,6 +1714,49 @@ async fn open_active_window_ai(app: tauri::AppHandle) -> Result<ActiveWindowRead
 }
 
 #[tauri::command]
+fn save_base64_png_temp(state: State<'_, AppState>, png_base64: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let stripped = png_base64
+        .split_once(",")
+        .map(|(_, b)| b)
+        .unwrap_or(png_base64.as_str());
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(stripped.trim())
+        .map_err(|e| format!("PNG base64 解码失败: {e}"))?;
+    let path = save_capture_png(&state.app_data, &bytes)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn ingest_capture_to_clipboard(
+    state: State<'_, AppState>,
+    image_path: String,
+    ocr_text: Option<String>,
+    copy_image_to_system: Option<bool>,
+) -> Result<(), String> {
+    let png_bytes = std::fs::read(&image_path).map_err(|e| format!("读取截图文件失败: {e}"))?;
+    if copy_image_to_system.unwrap_or(false) {
+        write_clipboard_image_png(&png_bytes)?;
+    }
+    state
+        .clipboard
+        .ingest_image_bytes(&state.store, &png_bytes, "ScreenMind", ocr_text)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_image_dimensions(path: String) -> Result<(u32, u32), String> {
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let decoder = png::Decoder::new(file);
+    if let Ok(reader) = decoder.read_info() {
+        let info = reader.info();
+        return Ok((info.width, info.height));
+    }
+    Ok((0, 0))
+}
+
+#[tauri::command]
 async fn create_pin_window(
     app: tauri::AppHandle,
     image_path: String,
@@ -1722,6 +1766,33 @@ async fn create_pin_window(
     height: u32,
 ) -> Result<String, String> {
     windows_pool::create_pin_window(&app, image_path, x, y, width, height)
+}
+
+#[tauri::command]
+async fn update_pin_window(
+    app: tauri::AppHandle,
+    label: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    always_on_top: Option<bool>,
+    shadow: Option<bool>,
+    group_name: Option<String>,
+) -> Result<(), String> {
+    windows_pool::update_pin_window(&app, &label, width, height, always_on_top, shadow, group_name)
+}
+
+#[tauri::command]
+async fn set_pin_group_visibility(
+    app: tauri::AppHandle,
+    group_name: String,
+    visible: bool,
+) -> usize {
+    windows_pool::set_pin_group_visibility(&app, &group_name, visible)
+}
+
+#[tauri::command]
+async fn list_pin_groups(app: tauri::AppHandle) -> Vec<String> {
+    windows_pool::list_pin_groups(&app)
 }
 
 #[tauri::command]
@@ -1984,6 +2055,7 @@ pub fn run() {
                 voice: Mutex::new(None),
                 search_broker: WebSearchBroker::default(),
                 pins: Mutex::new(Vec::new()),
+                pin_groups: Mutex::new(HashMap::new()),
                 click_through_pins: Mutex::new(Vec::new()),
                 pins_visible: AtomicBool::new(true),
                 last_capture_rect: Mutex::new(None),
@@ -2162,7 +2234,13 @@ pub fn run() {
             open_selection_overlay,
             toggle_clipboard_panel,
             open_active_window_ai,
+            save_base64_png_temp,
+            ingest_capture_to_clipboard,
+            get_image_dimensions,
             create_pin_window,
+            update_pin_window,
+            set_pin_group_visibility,
+            list_pin_groups,
             toggle_all_pins,
             set_pin_click_through,
             close_pin_window,
