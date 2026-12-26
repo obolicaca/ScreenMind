@@ -5,11 +5,57 @@ use crate::{classify_text_content, sha256_hex, should_ignore_formats, should_ign
 use screenmind_ocr::windows_ocr::recognize_png_bytes;
 use screenmind_storage::{ClipboardRecord, SqliteStore};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+/// Pure-Rust nearest-neighbor thumbnail generator (`<= max_side` px) for clipboard image previews.
+pub fn generate_thumbnail_png(png_bytes: &[u8], max_side: u32) -> Result<Vec<u8>, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let raw = &buf[..info.buffer_size()];
+    let w = info.width.max(1);
+    let h = info.height.max(1);
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => raw.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => raw.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        other => return Err(format!("unsupported color type: {other:?}")),
+    };
+    let longest = w.max(h);
+    if longest <= max_side.max(1) {
+        return Ok(png_bytes.to_vec());
+    }
+    let scale = max_side.max(1) as f64 / longest as f64;
+    let tw = ((w as f64 * scale).round() as u32).max(1);
+    let th = ((h as f64 * scale).round() as u32).max(1);
+    let mut out_rgba = vec![0u8; (tw * th * 4) as usize];
+    for y in 0..th {
+        let sy = ((y as u64 * h as u64) / th as u64).min(h as u64 - 1) as usize;
+        for x in 0..tw {
+            let sx = ((x as u64 * w as u64) / tw as u64).min(w as u64 - 1) as usize;
+            let si = (sy * w as usize + sx) * 4;
+            let di = (y as usize * tw as usize + x as usize) * 4;
+            out_rgba[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+        }
+    }
+    let mut out_png = Vec::new();
+    {
+        let mut enc = png::Encoder::new(std::io::Cursor::new(&mut out_png), tw, th);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+        writer.write_image_data(&out_rgba).map_err(|e| e.to_string())?;
+    }
+    Ok(out_png)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -301,6 +347,8 @@ fn read_clipboard_payload() -> Option<ClipboardPayload> {
 pub struct ClipboardService {
     ignored_apps: Arc<Mutex<Vec<String>>>,
     bg_ocr_enabled: Arc<Mutex<bool>>,
+    retention: Arc<Mutex<(u32, u32)>>,
+    stop_flag: Arc<AtomicBool>,
     ocr_tx: Sender<(String, Vec<u8>)>,
     last_target_hwnd: Arc<Mutex<Option<isize>>>,
     #[cfg(windows)]
@@ -308,7 +356,8 @@ pub struct ClipboardService {
 }
 
 impl ClipboardService {
-    /// Starts the background clipboard listener (`AddClipboardFormatListener`) and serial OCR thread.
+    /// Starts the background clipboard listener (`AddClipboardFormatListener`),
+    /// `EVENT_SYSTEM_FOREGROUND` target-window tracker, serial OCR worker, and 6h retention pruner.
     pub fn start(
         store: SqliteStore,
         ignored_apps: Vec<String>,
@@ -317,6 +366,8 @@ impl ClipboardService {
     ) -> Self {
         let ignored_arc = Arc::new(Mutex::new(ignored_apps));
         let ocr_arc = Arc::new(Mutex::new(bg_ocr_enabled));
+        let retention_arc = Arc::new(Mutex::new((30u32, 1000u32)));
+        let stop_flag = Arc::new(AtomicBool::new(false));
         let last_target = Arc::new(Mutex::new(None::<isize>));
         let (ocr_tx, ocr_rx) = mpsc::channel::<(String, Vec<u8>)>();
 
@@ -337,6 +388,28 @@ impl ClipboardService {
             })
             .ok();
 
+        // Background 6-hour retention pruning scheduler (protects pinned items + 30s orphan sweep).
+        let store_prune = store.clone();
+        let ret_clone = Arc::clone(&retention_arc);
+        let stop_prune = Arc::clone(&stop_flag);
+        thread::Builder::new()
+            .name("sm-clipboard-pruner".into())
+            .spawn(move || {
+                const SIX_HOURS_SECS: u64 = 6 * 3600;
+                let mut elapsed = 0u64;
+                while !stop_prune.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_secs(10));
+                    elapsed += 10;
+                    if elapsed >= SIX_HOURS_SECS {
+                        elapsed = 0;
+                        let (days, max_items) = *ret_clone.lock().unwrap();
+                        let _ = store_prune.prune_clipboard(days, max_items);
+                        let _ = store_prune.sweep_orphaned_clipboard_media(Duration::from_secs(30));
+                    }
+                }
+            })
+            .ok();
+
         #[cfg(windows)]
         let listener_hwnd = Arc::new(Mutex::new(None::<isize>));
 
@@ -348,6 +421,7 @@ impl ClipboardService {
             let ocr_tx_l = ocr_tx.clone();
             let cb_l = Arc::clone(&on_change);
             let hwnd_slot = Arc::clone(&listener_hwnd);
+            let target_slot = Arc::clone(&last_target);
             let _ = thread::Builder::new()
                 .name("sm-clipboard-listener".into())
                 .spawn(move || {
@@ -358,6 +432,7 @@ impl ClipboardService {
                         ocr_tx_l,
                         cb_l,
                         hwnd_slot,
+                        target_slot,
                     );
                 });
         }
@@ -365,6 +440,8 @@ impl ClipboardService {
         Self {
             ignored_apps: ignored_arc,
             bg_ocr_enabled: ocr_arc,
+            retention: retention_arc,
+            stop_flag,
             ocr_tx,
             last_target_hwnd: last_target,
             #[cfg(windows)]
@@ -375,6 +452,10 @@ impl ClipboardService {
     pub fn update_config(&self, ignored_apps: Vec<String>, bg_ocr_enabled: bool) {
         *self.ignored_apps.lock().unwrap() = ignored_apps;
         *self.bg_ocr_enabled.lock().unwrap() = bg_ocr_enabled;
+    }
+
+    pub fn update_retention(&self, retention_days: u32, max_items: u32) {
+        *self.retention.lock().unwrap() = (retention_days, max_items);
     }
 
     pub fn record_target_hwnd(&self, hwnd: isize) {
@@ -394,6 +475,7 @@ impl ClipboardService {
 
 impl Drop for ClipboardService {
     fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
         #[cfg(windows)]
         if let Some(raw) = *self.listener_hwnd.lock().unwrap() {
             use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -417,6 +499,7 @@ struct ListenerCtx {
 #[cfg(windows)]
 thread_local! {
     static LISTENER_CTX: std::cell::RefCell<Option<ListenerCtx>> = const { std::cell::RefCell::new(None) };
+    static TARGET_HWND_SLOT: std::cell::RefCell<Option<Arc<Mutex<Option<isize>>>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(windows)]
@@ -469,7 +552,8 @@ fn ingest_payload(ctx: &ListenerCtx, payload: ClipboardPayload) {
             }
             let hash = sha256_hex(&png_bytes);
             let media_pair = if !ctx.store.root_dir().as_os_str().is_empty() {
-                ctx.store.save_clipboard_media(&png_bytes, &png_bytes).ok()
+                let thumb = generate_thumbnail_png(&png_bytes, 160).unwrap_or_else(|_| png_bytes.clone());
+                ctx.store.save_clipboard_media(&png_bytes, &thumb).ok()
             } else {
                 None
             };
@@ -512,6 +596,7 @@ fn run_win32_clipboard_loop(
     ocr_tx: Sender<(String, Vec<u8>)>,
     on_change: Arc<dyn Fn(&str) + Send + Sync>,
     hwnd_slot: Arc<Mutex<Option<isize>>>,
+    target_slot: Arc<Mutex<Option<isize>>>,
 ) {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -519,11 +604,36 @@ fn run_win32_clipboard_loop(
         AddClipboardFormatListener, RemoveClipboardFormatListener,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        RegisterClassExW, TranslateMessage, HWND_MESSAGE, MSG, WM_CLIPBOARDUPDATE,
+        GetWindowThreadProcessId, RegisterClassExW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
+        HWND_MESSAGE, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLIPBOARDUPDATE,
         WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSEXW,
     };
+
+    unsafe extern "system" fn win_event_proc(
+        _hook: HWINEVENTHOOK,
+        event: u32,
+        hwnd: HWND,
+        _id_object: i32,
+        _id_child: i32,
+        _thread_id: u32,
+        _event_time: u32,
+    ) {
+        if event != EVENT_SYSTEM_FOREGROUND || hwnd.0.is_null() {
+            return;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 && pid != std::process::id() {
+            TARGET_HWND_SLOT.with(|cell| {
+                if let Some(slot) = cell.borrow().as_ref() {
+                    *slot.lock().unwrap() = Some(hwnd.0 as isize);
+                }
+            });
+        }
+    }
 
     unsafe extern "system" fn wnd_proc(
         hwnd: HWND,
@@ -552,6 +662,9 @@ fn run_win32_clipboard_loop(
             ocr_tx,
             on_change,
         });
+    });
+    TARGET_HWND_SLOT.with(|cell| {
+        *cell.borrow_mut() = Some(target_slot);
     });
 
     let class_name: Vec<u16> = "ScreenMindClipboardListener"
@@ -585,12 +698,24 @@ fn run_win32_clipboard_loop(
             return;
         };
         let _ = AddClipboardFormatListener(hwnd);
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            None,
+            Some(win_event_proc),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
         *hwnd_slot.lock().unwrap() = Some(hwnd.0 as isize);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, HWND::default(), 0, 0).into() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        if !hook.0.is_null() {
+            let _ = UnhookWinEvent(hook);
         }
         let _ = RemoveClipboardFormatListener(hwnd);
         let _ = DestroyWindow(hwnd);
@@ -762,5 +887,24 @@ mod tests {
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, all[0].id);
+    }
+
+    #[test]
+    fn generates_scaled_thumbnail_png_within_max_side() {
+        let w = 400u32;
+        let h = 200u32;
+        let rgba = vec![120u8; (w * h * 4) as usize];
+        let mut src = Vec::new();
+        {
+            let mut enc = png::Encoder::new(std::io::Cursor::new(&mut src), w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+        }
+        let thumb = generate_thumbnail_png(&src, 160).unwrap();
+        let dec = png::Decoder::new(std::io::Cursor::new(&thumb));
+        let reader = dec.read_info().unwrap();
+        assert_eq!(reader.info().width, 160);
+        assert_eq!(reader.info().height, 80);
     }
 }

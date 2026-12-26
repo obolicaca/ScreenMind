@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Columns2, Copy, Pin, Search, ShieldCheck, Trash2 } from 'lucide-react';
-import { SecondaryButton } from '../shared/components';
+import { convertFileSrc } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { Columns2, Copy, Pin, Search, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { PrimaryButton, SecondaryButton } from '../shared/components';
 import { t } from '../shared/i18n';
-import { safeInvoke, safeListen } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 export interface ClipboardItemRecord {
@@ -28,6 +30,7 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
   const [filter, setFilter] = useState<'all' | 'image' | 'text' | 'code' | 'link' | 'pinned'>('all');
   const [items, setItems] = useState<ClipboardItemRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<string>('');
 
   const refresh = useCallback(async () => {
@@ -61,19 +64,39 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
     };
   }, [refresh]);
 
-  const handlePasteItem = async (item: ClipboardItemRecord) => {
-    const text = item.textContent || item.ocrText || '';
-    if (!text) return;
-    const outcome = await safeInvoke<string>('paste_clipboard_item', {
-      text,
-      id: item.id,
-    });
-    if (outcome === 'copiedOnlyUipiFallback') {
-      setFeedback(t(lang, '目标为提权窗口，已复制到剪贴板', 'Elevated target; copied to clipboard'));
-    } else {
-      setFeedback(t(lang, '已复制并尝试粘贴', 'Copied & sent paste'));
-    }
-  };
+  const handlePasteItem = useCallback(
+    async (item: ClipboardItemRecord) => {
+      const text = item.textContent || item.ocrText || '';
+      if (!text) return;
+      const outcome = await safeInvoke<string>('paste_clipboard_item', {
+        text,
+        id: item.id,
+      });
+      if (outcome === 'copiedOnlyUipiFallback') {
+        setFeedback(t(lang, '目标为提权窗口，已复制到剪贴板', 'Elevated target; copied to clipboard'));
+      } else {
+        setFeedback(t(lang, '已复制并尝试粘贴', 'Copied & sent paste'));
+      }
+    },
+    [lang],
+  );
+
+  // Keyboard shortcuts: Enter paste selected, Alt+1..9 instant paste, Esc hide floating panel
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isTauriRuntime()) {
+        getCurrentWindow().hide().catch(() => {});
+      } else if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'INPUT') {
+        const cur = items.find((i) => i.id === selectedId);
+        if (cur) handlePasteItem(cur);
+      } else if (e.altKey && /^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (items[idx]) handlePasteItem(items[idx]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [items, selectedId, handlePasteItem]);
 
   const handleTogglePin = async (item: ClipboardItemRecord) => {
     await safeInvoke('set_clipboard_item_pinned', { id: item.id, isPinned: !item.isPinned });
@@ -82,7 +105,24 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
 
   const handleDelete = async (item: ClipboardItemRecord) => {
     await safeInvoke('delete_clipboard_item', { id: item.id });
+    setCheckedIds((prev) => prev.filter((id) => id !== item.id));
     refresh();
+  };
+
+  const handleSendCheckedToAi = async () => {
+    const picked = items.filter((i) => checkedIds.includes(i.id));
+    if (picked.length === 0) return;
+    const tuples = picked.map((i) => [i.contentType, i.textContent || i.metaSummary || '', i.ocrText ?? null]);
+    const context = await safeInvoke<string>('build_clipboard_ai_context', { items: tuples });
+    await safeInvoke('expand_active_ai_to_split', {
+      payload: {
+        imagePath: picked.find((i) => i.mediaPath)?.mediaPath ?? null,
+        ocrText: context || '',
+        prompt: null,
+        messages: [],
+      },
+    });
+    setCheckedIds([]);
   };
 
   const selected = items.find((i) => i.id === selectedId) || null;
@@ -121,6 +161,11 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           )}
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
+          {checkedIds.length > 0 && (
+            <PrimaryButton onClick={handleSendCheckedToAi}>
+              <Sparkles size={12} /> {t(lang, `送入 AI (${checkedIds.length})`, `AI (${checkedIds.length})`)}
+            </PrimaryButton>
+          )}
           <SecondaryButton
             onClick={() => setSortOrder(sortOrder === 'added_time' ? 'recent_used' : 'added_time')}
           >
@@ -157,44 +202,66 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
             </div>
           ) : (
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {items.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => setSelectedId(item.id)}
-                  onDoubleClick={() => handlePasteItem(item)}
-                  style={{
-                    padding: '8px 10px',
-                    borderRadius: 9,
-                    border: selectedId === item.id ? '1px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
-                    background: selectedId === item.id ? 'var(--sm-accent-soft)' : 'var(--sm-surface-read)',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 12.2, color: 'var(--sm-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {item.textContent || item.ocrText || item.metaSummary || `[${item.contentType}]`}
+              {items.map((item) => {
+                const thumbSrc =
+                  item.thumbPath && isTauriRuntime() ? convertFileSrc(item.thumbPath) : null;
+                const isChecked = checkedIds.includes(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedId(item.id)}
+                    onDoubleClick={() => handlePasteItem(item)}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 9,
+                      border: selectedId === item.id ? '1px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                      background: selectedId === item.id ? 'var(--sm-accent-soft)' : 'var(--sm-surface-read)',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        setCheckedIds((prev) =>
+                          e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
+                        )
+                      }
+                    />
+                    {thumbSrc && (
+                      <img
+                        src={thumbSrc}
+                        alt="thumb"
+                        style={{ width: 42, height: 32, objectFit: 'cover', borderRadius: 5, flexShrink: 0 }}
+                      />
+                    )}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 12.2, color: 'var(--sm-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {item.textContent || item.ocrText || item.metaSummary || `[${item.contentType}]`}
+                      </div>
+                      <div style={{ fontSize: 10.5, color: 'var(--sm-text-tertiary)', marginTop: 2 }}>
+                        {item.contentType} · {item.sourceAppName || 'System'} · ×{item.copyCount}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 10.5, color: 'var(--sm-text-tertiary)', marginTop: 2 }}>
-                      {item.contentType} · {item.sourceAppName || 'System'} · ×{item.copyCount}
+                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                      <button type="button" title="Paste" onClick={(e) => { e.stopPropagation(); handlePasteItem(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--sm-text-secondary)' }}>
+                        <Copy size={12} />
+                      </button>
+                      <button type="button" title="Pin" onClick={(e) => { e.stopPropagation(); handleTogglePin(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: item.isPinned ? 'var(--sm-accent)' : 'var(--sm-text-secondary)' }}>
+                        <Pin size={12} />
+                      </button>
+                      <button type="button" title="Delete" onClick={(e) => { e.stopPropagation(); handleDelete(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--sm-text-secondary)' }}>
+                        <Trash2 size={12} />
+                      </button>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                    <button type="button" title="Paste" onClick={(e) => { e.stopPropagation(); handlePasteItem(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--sm-text-secondary)' }}>
-                      <Copy size={12} />
-                    </button>
-                    <button type="button" title="Pin" onClick={(e) => { e.stopPropagation(); handleTogglePin(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: item.isPinned ? 'var(--sm-accent)' : 'var(--sm-text-secondary)' }}>
-                      <Pin size={12} />
-                    </button>
-                    <button type="button" title="Delete" onClick={(e) => { e.stopPropagation(); handleDelete(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--sm-text-secondary)' }}>
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -13,8 +13,11 @@ use screenmind_capture::{
     },
     compute_equal_split_cuts, DetectedWindow,
 };
-use screenmind_clipboard::win32_clipboard::{
-    paste_text_to_target, write_clipboard_text, AutoPasteOutcome, ClipboardService,
+use screenmind_clipboard::{
+    build_ai_context_from_clipboard,
+    win32_clipboard::{
+        paste_text_to_target, write_clipboard_text, AutoPasteOutcome, ClipboardService,
+    },
 };
 use screenmind_core::{
     AppLanguage, AppLogoStyle, AppSettings, AppTheme, ExportCategory, HotkeyAction,
@@ -166,6 +169,9 @@ fn save_settings(
         next.ignored_process_names.clone(),
         next.clipboard_background_image_ocr,
     );
+    state
+        .clipboard
+        .update_retention(next.clipboard_retention_days, next.clipboard_max_items);
     #[cfg(windows)]
     {
         if let Some(win) = app.get_webview_window("main") {
@@ -404,6 +410,11 @@ fn paste_clipboard_item(
         let _ = state.store.record_clipboard_usage(item_id);
     }
     paste_text_to_target(&text, state.clipboard.last_target_hwnd())
+}
+
+#[tauri::command]
+fn build_clipboard_ai_context(items: Vec<(String, String, Option<String>)>) -> String {
+    build_ai_context_from_clipboard(&items)
 }
 
 #[tauri::command]
@@ -943,6 +954,7 @@ pub fn run() {
             clear_unpinned_clipboard,
             write_text_to_clipboard,
             paste_clipboard_item,
+            build_clipboard_ai_context,
             list_ai_prompts,
             list_selection_search_engines,
             ai_stream_chat,

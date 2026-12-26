@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrandLogo } from '../shared/BrandLogo';
 import {
   PrimaryButton,
@@ -9,6 +9,7 @@ import {
   ThemedSwitch,
 } from '../shared/components';
 import { BUILTIN_WEB_ENGINES, HOTKEY_SPECS, SETTINGS_TABS, t } from '../shared/i18n';
+import { safeInvoke, type WindowsCapabilities } from '../shared/tauriBridge';
 import { ALL_LOGOS, ALL_THEMES, type AppLanguageId, type AppLogoStyleId, type AppThemeId } from '../shared/types';
 
 export interface SettingsState {
@@ -63,7 +64,24 @@ export const SettingsWindow: React.FC<{
   const [mcpJsonDraft, setMcpJsonDraft] = useState('');
   const [mcpStatus, setMcpStatus] = useState('');
   const [newBlacklistApp, setNewBlacklistApp] = useState('');
+  const [caps, setCaps] = useState<WindowsCapabilities | null>(null);
+  const [ocrLangs, setOcrLangs] = useState<string[]>([]);
   const { lang } = state;
+
+  useEffect(() => {
+    safeInvoke<boolean>('has_secret', { namespace: 'ai', id: state.aiProvider }).then((ok) => {
+      if (ok !== null) setHasSavedKey(ok);
+    });
+  }, [state.aiProvider]);
+
+  useEffect(() => {
+    safeInvoke<WindowsCapabilities>('get_capabilities').then((c) => {
+      if (c) setCaps(c);
+    });
+    safeInvoke<string[]>('list_ocr_languages').then((langs) => {
+      if (langs) setOcrLangs(langs);
+    });
+  }, []);
 
   const conflictEntries = Object.entries(hotkeyConflicts);
 
@@ -205,15 +223,33 @@ export const SettingsWindow: React.FC<{
                     style={{ width: 130, padding: '4px 8px', borderRadius: 6, background: 'var(--sm-surface-read)', color: 'var(--sm-text-primary)', border: '1px solid var(--sm-border-card)', fontSize: 12 }}
                   />
                   <PrimaryButton
-                    onClick={() => {
-                      if (apiKeyDraft.trim()) {
-                        setHasSavedKey(true);
-                        setApiKeyDraft('');
-                      }
+                    onClick={async () => {
+                      const trimmed = apiKeyDraft.trim();
+                      if (!trimmed) return;
+                      await safeInvoke('save_secret', {
+                        namespace: 'ai',
+                        id: state.aiProvider,
+                        value: trimmed,
+                      });
+                      setHasSavedKey(true);
+                      setApiKeyDraft('');
                     }}
                   >
                     {t(lang, '保存', 'Save')}
                   </PrimaryButton>
+                  {hasSavedKey && (
+                    <SecondaryButton
+                      onClick={async () => {
+                        await safeInvoke('delete_secret', {
+                          namespace: 'ai',
+                          id: state.aiProvider,
+                        });
+                        setHasSavedKey(false);
+                      }}
+                    >
+                      {t(lang, '清除', 'Clear')}
+                    </SecondaryButton>
+                  )}
                 </div>
               }
             />
@@ -255,8 +291,25 @@ export const SettingsWindow: React.FC<{
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <span style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)' }}>{mcpStatus}</span>
                   <PrimaryButton
-                    onClick={() => {
+                    onClick={async () => {
                       try {
+                        const previews = await safeInvoke<
+                          { name: string; secretEnvKeys: string[]; secretHeaderKeys: string[] }[]
+                        >('preview_mcp_import', { rawJson: mcpJsonDraft });
+                        if (previews) {
+                          const secCount = previews.reduce(
+                            (acc, p) => acc + p.secretEnvKeys.length + p.secretHeaderKeys.length,
+                            0,
+                          );
+                          setMcpStatus(
+                            t(
+                              lang,
+                              `已解析 ${previews.length} 个服务，已剥离 ${secCount} 个敏感键转存凭据管理器`,
+                              `Parsed ${previews.length} server(s); stripped ${secCount} secret key(s) for Credential Manager`,
+                            ),
+                          );
+                          return;
+                        }
                         const parsed = JSON.parse(mcpJsonDraft);
                         const count = Object.keys(parsed.mcpServers ?? parsed.servers ?? {}).length;
                         setMcpStatus(t(lang, `已解析 ${count} 个 MCP 服务，敏感项将转存凭据管理器`, `Parsed ${count} server(s); secrets routed to Credential Manager`));
@@ -597,10 +650,23 @@ export const SettingsWindow: React.FC<{
         return (
           <SettingsCard>
             {[
-              { title: 'Edge WebView2 Runtime', sub: t(lang, '用于毛玻璃界面与免 Key 联网搜索', 'Powers UI and zero-key web search') },
-              { title: 'Windows.Media.Ocr', sub: t(lang, '系统原生离线识字引擎（默认启用）', 'Built-in offline OCR engine (default)') },
+              {
+                title: 'Edge WebView2 Runtime',
+                sub: caps ? `Windows Build ${caps.osBuild}` : t(lang, '用于毛玻璃界面与免 Key 联网搜索', 'Powers UI and zero-key web search'),
+              },
+              {
+                title: 'Windows.Media.Ocr',
+                sub: ocrLangs.length > 0 ? `${ocrLangs.join(', ')}` : t(lang, '系统原生离线识字引擎（默认启用）', 'Built-in offline OCR engine (default)'),
+              },
               { title: t(lang, 'Windows 凭据管理器 / DPAPI', 'Credential Manager / DPAPI'), sub: t(lang, 'API Key 与 MCP 令牌加密托管', 'Encrypted secret storage') },
-              { title: 'WDA_EXCLUDEFROMCAPTURE', sub: t(lang, 'Win10 2004+/Win11 原生录屏不入画，1903 自动避让', 'Native on Win10 2004+/Win11; graceful fallback on 1903') },
+              {
+                title: 'WDA_EXCLUDEFROMCAPTURE',
+                sub: caps
+                  ? caps.supportsCaptureExclusion
+                    ? t(lang, '原生支持录屏不入画', 'Native capture exclusion supported')
+                    : t(lang, 'Win10 1903 自动避让降级', 'Win10 1903 graceful fallback')
+                  : t(lang, 'Win10 2004+/Win11 原生录屏不入画，1903 自动避让', 'Native on Win10 2004+/Win11; graceful fallback on 1903'),
+              },
               { title: t(lang, 'UIPI 提权说明', 'UIPI Elevation Note'), sub: t(lang, '面对管理员窗口无法自动模拟粘贴，将优雅降级为复制 + 提示', 'Falls back gracefully to copy + toast on elevated targets') },
             ].map((item, idx) => (
               <React.Fragment key={item.title}>
