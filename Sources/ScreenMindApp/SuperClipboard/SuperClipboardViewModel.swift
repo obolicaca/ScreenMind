@@ -1,4 +1,5 @@
 import AppKit
+import CaptureEngine
 import ClipboardEngine
 import Foundation
 import ScreenMindCore
@@ -53,9 +54,17 @@ final class SuperClipboardViewModel: ObservableObject {
             }
         }
     }
+    @Published var sortOrder: ClipboardSortOrder = .addedTime {
+        didSet {
+            if coordinator.settingsStore.settings.clipboardSortOrder != sortOrder {
+                coordinator.settingsStore.settings.clipboardSortOrder = sortOrder
+            }
+        }
+    }
     @Published var isDetailExpanded: Bool = false
     @Published var isWindowPinned: Bool = false
     @Published var copiedFlashItemID: UUID?
+    @Published var copiedFlashWasPasted: Bool = false
     @Published var imageDetailTab: SuperClipboardImageTab = .original
     @Published var selectedFullImage: NSImage?
     @Published var selectedFullImageData: Data?
@@ -92,6 +101,7 @@ final class SuperClipboardViewModel: ObservableObject {
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
         self.isDetailExpanded = coordinator.settingsStore.settings.clipboardInitialLayout == .splitPreview
+        self.sortOrder = coordinator.settingsStore.settings.clipboardSortOrder
         startObservingClipboardChanges()
     }
 
@@ -104,16 +114,27 @@ final class SuperClipboardViewModel: ObservableObject {
 
     var settings: AppSettings { coordinator.settingsStore.settings }
     var palette: ThemePalette { settings.resolvedPalette }
+    private func isRecordOrderedBefore(_ lhs: ClipboardRecord, _ rhs: ClipboardRecord) -> Bool {
+        switch sortOrder {
+        case .addedTime:
+            return lhs.firstCopiedAt > rhs.firstCopiedAt
+        case .recentUsed:
+            if lhs.lastCopiedAt != rhs.lastCopiedAt {
+                return lhs.lastCopiedAt > rhs.lastCopiedAt
+            }
+            return lhs.firstCopiedAt > rhs.firstCopiedAt
+        }
+    }
+
     var pinnedItems: [ClipboardRecord] {
-        items.filter(\.isPinned).sorted { $0.firstCopiedAt > $1.firstCopiedAt }
+        items.filter(\.isPinned).sorted(by: isRecordOrderedBefore)
     }
     var regularItems: [ClipboardRecord] {
-        items.filter { !$0.isPinned }.sorted { $0.firstCopiedAt > $1.firstCopiedAt }
+        items.filter { !$0.isPinned }.sorted(by: isRecordOrderedBefore)
     }
-    /// Strictly chronological order by addition time (`firstCopiedAt`) so clicking/copying
-    /// an existing item never teleports it to the top of the list.
+    /// Ordered by either initial addition time (`firstCopiedAt`) or live usage time (`lastCopiedAt`).
     var orderedItems: [ClipboardRecord] {
-        items.sorted { $0.firstCopiedAt > $1.firstCopiedAt }
+        items.sorted(by: isRecordOrderedBefore)
     }
 
     var selectedRecord: ClipboardRecord? {
@@ -299,7 +320,7 @@ final class SuperClipboardViewModel: ObservableObject {
         lastSingleClickStamp = (item.id, now)
         selectItem(item)
         if settings.clipboardSingleClickCopies {
-            copyItem(item, plainTextOnly: false)
+            pasteItem(item, plainTextOnly: false)
         }
     }
 
@@ -389,7 +410,6 @@ final class SuperClipboardViewModel: ObservableObject {
                             }
                         }
                         await reactivatePrev?()
-                        try? await Task.sleep(nanoseconds: 75_000_000)
                     }
                 )
                 if let updated = outcome.updatedRecord {
@@ -397,9 +417,9 @@ final class SuperClipboardViewModel: ObservableObject {
                 }
                 switch outcome.result {
                 case .pasted:
-                    self.flashCopiedFeedback(for: item.id)
+                    self.flashCopiedFeedback(for: item.id, pasted: true)
                 case .copiedFallbackRequiresAccessibility:
-                    self.flashCopiedFeedback(for: item.id)
+                    self.flashCopiedFeedback(for: item.id, pasted: false)
                     ToastHUD.shared.show(
                         L10n.text(
                             "已复制到剪贴板，请按 ⌘V 粘贴（授予辅助功能权限可直贴）",
@@ -630,6 +650,20 @@ final class SuperClipboardViewModel: ObservableObject {
         }
     }
 
+    func applyEditedImage(_ asset: CapturedImageAsset, for record: ClipboardRecord) {
+        guard let pngData = asset.pngData(), let image = NSImage(data: pngData) else { return }
+        if self.selectedID == record.id {
+            self.selectedFullImageData = pngData
+            self.selectedFullImage = image
+        }
+        if let thumbPath = record.thumbRelativePath {
+            thumbnailCache[thumbPath] = image
+        }
+        if let mediaPath = record.mediaRelativePath {
+            thumbnailCache[mediaPath] = image
+        }
+    }
+
     func loadSelectedFullImageIfNeeded() {
         loadFullImageTask?.cancel()
         guard let record = selectedRecord,
@@ -831,14 +865,16 @@ final class SuperClipboardViewModel: ObservableObject {
         }
     }
 
-    private func flashCopiedFeedback(for id: UUID) {
+    private func flashCopiedFeedback(for id: UUID, pasted: Bool = false) {
         copiedFlashTask?.cancel()
+        copiedFlashWasPasted = pasted
         copiedFlashItemID = id
         copiedFlashTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
             if self?.copiedFlashItemID == id {
                 self?.copiedFlashItemID = nil
+                self?.copiedFlashWasPasted = false
             }
         }
     }

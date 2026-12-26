@@ -8,6 +8,7 @@ struct InlineTextDraft: Equatable {
     var origin: CGPoint
     var text: String
     var editingElementID: UUID?
+    var initialCaretPoint: CGPoint? = nil
 }
 
 /// Shared `@MainActor` vector annotation editor state reused by both:
@@ -97,8 +98,9 @@ final class AnnotationEditorState: ObservableObject {
         let steps = wheelFilter.consume(deltaY: deltaY, isPrecise: isPrecise, isMomentum: isMomentum)
         guard steps != 0 else { return false }
 
-        // When a shape or blur element is selected and no freehand drawing tool overrides scroll,
-        // allow real-time scroll scaling of the selected geometry (ui-design-system.md §3.2).
+        // When an element is selected and no drawing tool overrides scroll:
+        // - shapes / blurs scale geometry in real time (ui-design-system.md §3.2)
+        // - text / step counters adjust fontSize directly
         if let selected = document.selectedElement, activeTool == nil {
             switch selected.payload {
             case .shape, .blur:
@@ -107,6 +109,16 @@ final class AnnotationEditorState: ObservableObject {
                     onCanvasNeedsRedraw?()
                     return true
                 }
+            case .text:
+                style.fontSize = min(72, max(10, style.fontSize + CGFloat(steps)))
+                document.applyStyleToSelected(style, recordUndo: false)
+                onCanvasNeedsRedraw?()
+                return true
+            case .stepCounter:
+                style.fontSize = min(48, max(11, style.fontSize + CGFloat(steps)))
+                document.applyStyleToSelected(style, recordUndo: false)
+                onCanvasNeedsRedraw?()
+                return true
             default:
                 break
             }
@@ -170,16 +182,30 @@ final class AnnotationEditorState: ObservableObject {
         onCanvasNeedsRedraw?()
     }
 
-    func beginInlineText(at origin: CGPoint, existingElement: AnnotationElement? = nil) {
+    func beginInlineText(
+        at origin: CGPoint,
+        existingElement: AnnotationElement? = nil,
+        initialCaretPoint: CGPoint? = nil
+    ) {
         commitInlineTextIfNeeded()
         if let existing = existingElement, case let .text(content, orig, fontSize, textStyle) = existing.payload {
             style.fontSize = fontSize
             style.textStyle = textStyle
             style.color = existing.color
             style.opacity = existing.opacity
-            inlineTextDraft = InlineTextDraft(origin: orig, text: content, editingElementID: existing.id)
+            inlineTextDraft = InlineTextDraft(
+                origin: orig,
+                text: content,
+                editingElementID: existing.id,
+                initialCaretPoint: initialCaretPoint
+            )
         } else {
-            inlineTextDraft = InlineTextDraft(origin: origin, text: "", editingElementID: nil)
+            inlineTextDraft = InlineTextDraft(
+                origin: origin,
+                text: "",
+                editingElementID: nil,
+                initialCaretPoint: nil
+            )
         }
         onCanvasNeedsRedraw?()
     }
@@ -206,6 +232,7 @@ final class AnnotationEditorState: ObservableObject {
                     elem.color = style.color
                     elem.opacity = style.opacity
                 }
+                document.clearSelection()
             }
         } else if !trimmed.isEmpty {
             let elem = AnnotationElement(
@@ -219,7 +246,8 @@ final class AnnotationEditorState: ObservableObject {
                 opacity: style.opacity,
                 lineWidth: style.lineWidth
             )
-            document.addElement(elem, recordUndo: true, autoSelectIfEditable: true)
+            document.addElement(elem, recordUndo: true, autoSelectIfEditable: false)
+            document.clearSelection()
         }
         onCanvasNeedsRedraw?()
     }

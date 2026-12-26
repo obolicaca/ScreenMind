@@ -12,6 +12,7 @@ struct SuperClipboardListView: View {
     @ObservedObject var settingsStore: SettingsStore
 
     @State private var showClearAllPopover = false
+    @State private var showSortOrderPopover = false
     @FocusState private var isSearchFocused: Bool
 
     private var palette: ThemePalette {
@@ -34,7 +35,7 @@ struct SuperClipboardListView: View {
             Rectangle().fill(palette.subtleBorderColor).frame(height: 1)
             footerBar
         }
-        .frame(width: SuperClipboardLayoutMath.collapsedWidth)
+        .frame(minWidth: SuperClipboardLayoutMath.collapsedWidth, maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
     }
 
@@ -88,6 +89,13 @@ struct SuperClipboardListView: View {
                 filterIconButton(.codeAndLink, symbol: "chevron.left.forwardslash.chevron.right", tooltip: t("代码与链接", "Code & Links"))
                 filterIconButton(.pinned, symbol: "pin", tooltip: t("已置顶收藏", "Pinned"))
 
+                Rectangle()
+                    .fill(palette.subtleBorderColor)
+                    .frame(width: 1, height: 15)
+                    .padding(.horizontal, 2)
+
+                sortOrderButton
+
                 Spacer()
 
                 let hasMultiSelected = !viewModel.multiSelectedIDs.isEmpty
@@ -107,7 +115,7 @@ struct SuperClipboardListView: View {
                                 ? palette.accentInkColor
                                 : palette.textPrimaryColor)
                     )
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 7.5)
                     .frame(height: 25)
                     .background(
                         hasMultiSelected
@@ -151,7 +159,7 @@ struct SuperClipboardListView: View {
                             .font(.system(size: 11.2, weight: .medium))
                     }
                     .foregroundStyle(palette.statusDangerColor)
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 7.5)
                     .frame(height: 25)
                     .background(palette.cardSurfaceColor)
                     .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -196,6 +204,89 @@ struct SuperClipboardListView: View {
         }
         .buttonStyle(.plain)
         .darkTooltip(tooltip, edge: .bottom)
+    }
+
+    private var sortOrderButton: some View {
+        let isLive = viewModel.sortOrder == .recentUsed
+        return Button {
+            showSortOrderPopover.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isLive ? "clock.arrow.circlepath" : "clock")
+                    .font(.system(size: 11, weight: .medium))
+                Text(viewModel.sortOrder.shortLabel(for: lang))
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .opacity(0.7)
+            }
+            .foregroundStyle(isLive ? palette.accentInkColor : palette.textPrimaryColor.opacity(0.86))
+            .padding(.horizontal, 7)
+            .frame(height: 24)
+            .background(isLive ? palette.accentSoftColor : palette.cardSurfaceColor)
+            .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    .stroke(
+                        isLive ? palette.accentPrimaryColor.opacity(0.45) : palette.cardBorderColor,
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .darkTooltip(t("切换时间排序方式", "Switch time sort order"), edge: .bottom)
+        .compactPopover(isPresented: $showSortOrderPopover, palette: palette, edge: .bottom) {
+            sortOrderPopover
+        }
+    }
+
+    private var sortOrderPopover: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(t("时间排序", "Sort by Time"))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(palette.textSecondaryColor)
+                .padding(.horizontal, 4)
+
+            ForEach(ClipboardSortOrder.allCases, id: \.self) { order in
+                let active = viewModel.sortOrder == order
+                Button {
+                    viewModel.sortOrder = order
+                    showSortOrderPopover = false
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: order == .recentUsed ? "clock.arrow.circlepath" : "clock")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(active ? palette.accentInkColor : palette.textSecondaryColor)
+                            .frame(width: 16)
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(order.localizedTitle(for: lang))
+                                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                .foregroundStyle(palette.textPrimaryColor)
+                            Text(order.localizedSubtitle(for: lang))
+                                .font(.system(size: 10.2))
+                                .foregroundStyle(palette.textSecondaryColor)
+                        }
+                        Spacer(minLength: 6)
+                        if active {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(palette.accentInkColor)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(active ? palette.accentSoftColor : Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .frame(width: 242)
+        .themedPopoverChrome(palette: palette)
     }
 
     private var clearAllConfirmationPopover: some View {
@@ -301,6 +392,8 @@ struct SuperClipboardListView: View {
             isChecked: viewModel.multiSelectedIDs.contains(item.id),
             hasAnyMultiSelection: viewModel.isMultiSelectMode || !viewModel.multiSelectedIDs.isEmpty,
             isCopiedFlash: viewModel.copiedFlashItemID == item.id,
+            isPastedFlash: viewModel.copiedFlashWasPasted,
+            sortOrder: viewModel.sortOrder,
             shortcutLabel: shortcutLabel,
             searchQuery: viewModel.searchQuery,
             didMatchOCR: viewModel.didSearchMatchOCR(for: item),
@@ -455,9 +548,13 @@ struct SuperClipboardListView: View {
                 )
             } else {
                 Text(
-                    viewModel.isDetailExpanded
-                        ? t("单击复制 · 双击粘贴 · ⌘I 收起", "Click Copy · Double-Click Paste · ⌘I")
-                        : t("单击复制 · 双击详情 · ⌘I 展开", "Click Copy · Double-Click Preview · ⌘I")
+                    settingsStore.settings.clipboardSingleClickCopies
+                        ? (viewModel.isDetailExpanded
+                            ? t("单击直贴 · ⌘I 收起", "Click Paste · ⌘I Collapse")
+                            : t("单击直贴 · 双击详情 · ⌘I 展开", "Click Paste · Double-Click Preview · ⌘I"))
+                        : (viewModel.isDetailExpanded
+                            ? t("单击选中 · 双击粘贴 · ⌘I 收起", "Click Select · Double-Click Paste · ⌘I")
+                            : t("单击选中 · 双击详情 · ⌘I 展开", "Click Select · Double-Click Preview · ⌘I"))
                 )
                     .font(.system(size: 10.5))
                     .foregroundStyle(palette.textSecondaryColor.opacity(0.85))

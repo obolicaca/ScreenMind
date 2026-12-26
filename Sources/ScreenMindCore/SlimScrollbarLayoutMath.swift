@@ -55,4 +55,20 @@ public enum SlimScrollbarLayoutMath {
         let finalY = isLayerTopDown ? bottomAlignedTopDownY : edgeMargin
         return CGRect(x: clampedX, y: finalY, width: width, height: thickness)
     }
+
+    /// Maps a pointer position along the scroller's primary axis (top-down for vertical,
+    /// left-to-right for horizontal) to a clamped normalized scroll fraction in `0.0...1.0`.
+    public static func dragFraction(
+        pointerAxis: CGFloat,
+        thumbLength: CGFloat,
+        trackLength: CGFloat,
+        endInset: CGFloat,
+        grabOffset: CGFloat
+    ) -> Double {
+        let travel = trackLength - thumbLength - endInset * 2
+        guard travel > 0.5 else { return 0.0 }
+        let thumbStart = pointerAxis - grabOffset
+        let normalized = (thumbStart - endInset) / travel
+        return Double(min(1.0, max(0.0, normalized)))
+    }
 }

@@ -110,6 +110,7 @@ struct MenuBarPopoverView: View {
                         edge: .top
                     )
 
+                    let recordShortcut = settingsStore.settings.shortcutDisplay(for: .recordScreen)
                     Button {
                         coordinator.onClosePopover?()
                         coordinator.stopActiveRecordingAndOpenStudio()
@@ -123,7 +124,15 @@ struct MenuBarPopoverView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .darkTooltip(L10n.text("停止并打开工作台 (⇧⌘R)", "Stop & Open Studio (⇧⌘R)", language: lang), edge: .top, alignment: .trailing)
+                    .darkTooltip(
+                        L10n.text(
+                            "停止并打开工作台 (\(recordShortcut))",
+                            "Stop & Open Studio (\(recordShortcut))",
+                            language: lang
+                        ),
+                        edge: .top,
+                        alignment: .trailing
+                    )
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -146,28 +155,28 @@ struct MenuBarPopoverView: View {
                     icon: "crop",
                     title: L10n.text("截图与贴图", "Capture & Pin", language: lang),
                     subtitle: L10n.text("选区 · 窗口吸附 · Pin", "Area · Snap · Pin", language: lang),
-                    shortcut: "⇧⌘A",
+                    shortcut: settingsStore.settings.shortcutDisplay(for: .captureArea),
                     action: .captureArea
                 )
                 workflowTile(
                     icon: "text.viewfinder",
                     title: L10n.text("OCR 与翻译", "OCR & Translate", language: lang),
                     subtitle: L10n.text("本地识字 · 双栏问答", "Offline OCR · Split AI", language: lang),
-                    shortcut: "⇧⌘O",
+                    shortcut: settingsStore.settings.shortcutDisplay(for: .ocrArea),
                     action: .ocrArea
                 )
                 workflowTile(
                     icon: "record.circle",
                     title: L10n.text("屏幕录制", "Screen Record", language: lang),
                     subtitle: L10n.text("区域 / 全屏 · 剪辑导出", "Region · Trim · GIF/MP4", language: lang),
-                    shortcut: "⇧⌘R",
+                    shortcut: settingsStore.settings.shortcutDisplay(for: .recordScreen),
                     action: .recordScreen
                 )
                 workflowTile(
                     icon: "clipboard",
                     title: L10n.text("超级剪贴板", "Super Clipboard", language: lang),
                     subtitle: L10n.text("历史记忆 · 图内 OCR", "FTS5 · Image OCR", language: lang),
-                    shortcut: "⇧⌘V",
+                    shortcut: settingsStore.settings.shortcutDisplay(for: .clipboardHistory),
                     action: .clipboardHistory
                 )
             }
@@ -179,7 +188,7 @@ struct MenuBarPopoverView: View {
             MenuBarHeroStripButton(
                 title: L10n.text("抓当前窗口问 AI", "Ask AI on Window", language: lang),
                 subtitle: displayFrontmostApp,
-                shortcut: "⌥⌘A",
+                shortcut: settingsStore.settings.shortcutDisplay(for: .askActiveWindow),
                 palette: palette
             ) {
                 coordinator.trigger(.askActiveWindow)

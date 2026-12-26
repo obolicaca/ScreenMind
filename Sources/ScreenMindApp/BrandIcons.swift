@@ -299,8 +299,8 @@ enum BrandIcons {
                 outerFlameStops: [srgb(0x67E8F9), srgb(0x0EA5E9), srgb(0x0369A1)],
                 innerFlameStops: [srgb(0xBAE6FD), srgb(0x38BDF8)],
                 frameStroke: srgb(0xE0F2FE),
-                rimColor: srgb(0xFFFFFF, alpha: 0.62),
-                rimWidth: 1.75
+                rimColor: srgb(0xFFFFFF, alpha: 0.0),
+                rimWidth: 0
             )
         case .mistFrosted:
             return ThemeIconSpec(
@@ -333,6 +333,65 @@ enum BrandIcons {
                 rimWidth: 1.35
             )
         }
+    }
+
+    /// Renders a macOS HIG-compliant Dock icon (824/1024 ≈ 80.5% squircle inside a transparent canvas
+    /// with Apple's standard subtle bottom drop shadow) backed by a concrete `NSBitmapImageRep` so
+    /// `NSApp.dockTile` always renders and updates instantaneously across all 6 themes.
+    static func dockIconImage(
+        for theme: AppTheme,
+        style: AppLogoStyle = .sFlowFlame,
+        size: CGFloat = 512
+    ) -> NSImage {
+        let pixelDim = Int(round(size))
+        let contentFraction: CGFloat = 824.0 / 1024.0
+        let innerSize = round(size * contentFraction)
+        let inset = round((size - innerSize) / 2.0)
+        let baseIcon = appIconImage(for: theme, style: style, size: innerSize)
+
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelDim,
+            pixelsHigh: pixelDim,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return baseIcon
+        }
+        rep.size = NSSize(width: size, height: size)
+
+        NSGraphicsContext.saveGraphicsState()
+        if let graphicsContext = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = graphicsContext
+            let ctx = graphicsContext.cgContext
+            ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
+            ctx.saveGState()
+            let shadowOffset = CGSize(width: 0, height: -round(size * 0.012))
+            let shadowBlur = round(size * 0.024)
+            ctx.setShadow(
+                offset: shadowOffset,
+                blur: shadowBlur,
+                color: CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.24)
+            )
+            baseIcon.draw(
+                in: NSRect(x: inset, y: inset, width: innerSize, height: innerSize),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1.0
+            )
+            ctx.restoreGState()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let image = NSImage(size: NSSize(width: size, height: size))
+        image.addRepresentation(rep)
+        image.isTemplate = false
+        return image
     }
 
     private static func srgb(_ hex: UInt32, alpha: CGFloat = 1.0) -> CGColor {

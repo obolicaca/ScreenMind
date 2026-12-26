@@ -84,8 +84,10 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         if let id = targetDisplayID, let panel = panels[id], let canvas = canvases[id] {
             panel.makeKeyAndOrderFront(nil)
             panel.makeFirstResponder(canvas)
+            panel.invalidateCursorRects(for: canvas)
             canvas.notifyInitialSelectionIfNeeded()
             canvas.refreshCursorAtCurrentMouse()
+            NSCursor.crosshair.set()
             DispatchQueue.main.async { [weak self, weak panel, weak canvas] in
                 guard let self, self.isActive, let panel, let canvas else { return }
                 if !panel.isKeyWindow {
@@ -93,6 +95,10 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
                     NSApp.activate()
                     panel.makeKeyAndOrderFront(nil)
                     panel.makeFirstResponder(canvas)
+                }
+                panel.invalidateCursorRects(for: canvas)
+                if canvas.phase == .selecting {
+                    NSCursor.crosshair.set()
                 }
             }
         }
@@ -145,6 +151,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
     func dismiss() {
         isActive = false
         onComplete = nil
+        NSCursor.arrow.set()
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
@@ -277,12 +284,9 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
                 self.finish(with: .pinOnly(asset))
             },
             onScrollCapture: { [weak self] in
-                guard let self else { return }
-                ToastHUD.shared.show(
-                    L10n.text("滚动长截图入口已预留，将在后续增强迭代中支持自动拼接", "Scrolling capture is planned for an upcoming release", language: self.settings.language),
-                    systemImage: "arrow.up.and.down.text.horizontal",
-                    palette: self.settings.resolvedPalette
-                )
+                guard let self, let active = self.activeCanvas,
+                      let region = active.currentRegionDescriptor() else { return }
+                self.finish(with: .scrollCaptureRequested(region))
             },
             onStartRecording: { [weak self] in
                 guard let self, let active = self.activeCanvas,

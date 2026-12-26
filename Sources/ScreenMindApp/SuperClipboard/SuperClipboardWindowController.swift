@@ -16,6 +16,14 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var keyEventMonitor: Any?
     private var previousFrontmostApp: NSRunningApplication?
+    private weak var previousInternalKeyWindow: NSWindow?
+    private nonisolated(unsafe) var workspaceActivationObserver: NSObjectProtocol?
+
+    deinit {
+        if let observer = workspaceActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
 
     init(coordinator: AppCoordinator) {
         self.coordinator = coordinator
@@ -43,10 +51,62 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             FloatingDarkTooltipPresenter.shared.hideImmediately()
         }
         viewModel.onReactivatePreviousAppForPaste = { [weak self] in
-            await MainActor.run {
-                if let prev = self?.previousFrontmostApp, !prev.isTerminated {
-                    prev.activate(options: [])
+            let target: (external: NSRunningApplication?, internalWindow: NSWindow?) = await MainActor.run {
+                guard let self else { return (nil, nil) }
+                if let internalWin = self.previousInternalKeyWindow,
+                   internalWin !== self.panel,
+                   internalWin.isVisible {
+                    return (nil, internalWin)
                 }
+                return (self.previousFrontmostApp, nil)
+            }
+            if let internalWin = target.internalWindow {
+                await MainActor.run {
+                    internalWin.makeKeyAndOrderFront(nil)
+                }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                return
+            }
+            guard let prev = target.external, !prev.isTerminated else { return }
+            let targetPID = prev.processIdentifier
+            let alreadyFront = await MainActor.run {
+                NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
+            }
+            if alreadyFront {
+                // Non-activating panel never stole focus from the target app — cursor is still in place!
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                return
+            }
+            await MainActor.run {
+                self?.panel?.makeFirstResponder(nil)
+                NSApp.yieldActivation(to: prev)
+                _ = prev.activate(options: [])
+            }
+            // Wait until the target app actually becomes frontmost (up to 300ms), then let its responder chain settle.
+            for _ in 0..<20 {
+                let isFront = await MainActor.run {
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID
+                }
+                if isFront { break }
+                try? await Task.sleep(nanoseconds: 15_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 45_000_000)
+        }
+
+        // Continuously track the most recently active external app so clicking a pinned Super Clipboard
+        // window immediately after clicking into another app's input field still pastes into that exact app.
+        workspaceActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.previousFrontmostApp = app
+                self?.previousInternalKeyWindow = nil
             }
         }
     }
@@ -60,10 +120,14 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
     }
 
     func present() {
-        // Record the external app that held focus BEFORE ScreenMind activates so `Enter` auto-paste targets it cleanly
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.bundleIdentifier != Bundle.main.bundleIdentifier {
-            previousFrontmostApp = front
+        // Record the external app (or other ScreenMind window) that held focus BEFORE Super Clipboard activates
+        if let front = NSWorkspace.shared.frontmostApplication {
+            if front.bundleIdentifier != Bundle.main.bundleIdentifier {
+                previousFrontmostApp = front
+                previousInternalKeyWindow = nil
+            } else if let currentKey = NSApp.keyWindow, currentKey !== panel {
+                previousInternalKeyWindow = currentKey
+            }
         }
 
         let wasVisible = panel?.isVisible == true
@@ -111,7 +175,14 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
                   let asset = self.coordinator.makeCapturedAsset(from: pngData, sourceTitle: record.sourceAppName) else {
                 return
             }
-            self.imagePreviewController.present(asset: asset, anchorWindow: self.panel)
+            self.coordinator.openLongImageStudio(
+                asset: asset,
+                initialTab: .edit,
+                showRecaptureScrollButton: false,
+                onConfirmEdit: { [weak self] edited, _ in
+                    self?.viewModel.applyEditedImage(edited, for: record)
+                }
+            )
         }
     }
 
@@ -138,7 +209,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
             : SuperClipboardLayoutMath.collapsedWidth
         let created = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: startWidth, height: SuperClipboardLayoutMath.defaultHeight),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -146,6 +217,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         created.title = L10n.text("超级剪贴板", "Super Clipboard", language: settings.language)
         created.titleVisibility = .hidden
         created.isMovableByWindowBackground = false
+        created.becomesKeyOnlyIfNeeded = true
         ThemeWindowStyler.apply(theme: settings.theme, palette: settings.resolvedPalette, to: created, customTitlebar: true)
         created.level = viewModel.isWindowPinned ? .floating : .normal
         created.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -175,7 +247,7 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
 
     private func applyWindowWidthConstraints(for width: CGFloat, on window: NSWindow) {
         window.minSize = NSSize(width: width, height: SuperClipboardLayoutMath.minHeight)
-        window.maxSize = NSSize(width: width, height: 1100)
+        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
     }
 
     private func animateToggleDetailWidth(expanded: Bool) {
@@ -272,11 +344,27 @@ final class SuperClipboardWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    func windowWillMiniaturize(_ notification: Notification) {
+        FloatingDarkTooltipPresenter.shared.hideImmediately()
+        if let panel {
+            coordinator.registerWindowMinimizedToDock(panel)
+        }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        if let panel {
+            coordinator.registerWindowRestoredFromDock(panel)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         imagePreviewController.close()
         viewModel.isPanelVisible = false
         FloatingDarkTooltipPresenter.shared.hideImmediately()
         removeKeyEventMonitor()
+        if let panel {
+            coordinator.registerWindowClosed(panel)
+        }
     }
 }
 

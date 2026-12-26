@@ -21,6 +21,7 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
     var onRequestOCRAsset: ((CapturedImageAsset) -> Void)?
     var onRequestAIAsset: ((CapturedImageAsset) -> Void)?
     var onRequestRecordRegion: ((CaptureRegionDescriptor) -> Void)?
+    var onRequestScrollCaptureRegion: ((CaptureRegionDescriptor) -> Void)?
 
     init(settingsProvider: @escaping () -> AppSettings) {
         self.settingsProvider = settingsProvider
@@ -151,6 +152,10 @@ final class PinWindowManager: ObservableObject, PinnedImagePanelDelegate {
 
     func pinPanel(_ panel: PinnedImagePanel, didRequestStartRecording region: CaptureRegionDescriptor) {
         onRequestRecordRegion?(region)
+    }
+
+    func pinPanel(_ panel: PinnedImagePanel, didRequestScrollCapture region: CaptureRegionDescriptor) {
+        onRequestScrollCaptureRegion?(region)
     }
 
     func pinPanelDidRequestNewFromClipboard(_ panel: PinnedImagePanel) {

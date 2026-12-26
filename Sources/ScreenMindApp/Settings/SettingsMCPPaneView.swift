@@ -4,29 +4,67 @@ import ScreenMindCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+private struct DraftKeyValueRow: Identifiable, Equatable {
+    let id: UUID
+    var key: String
+    var value: String
+
+    init(id: UUID = UUID(), key: String = "", value: String = "") {
+        self.id = id
+        self.key = key
+        self.value = value
+    }
+}
+
+private enum MCPInlinePanelMode: Equatable {
+    case form
+    case importJSON
+}
+
+private enum MCPToolSortMode: Equatable {
+    case source
+    case name
+}
+
 /// Full MCP Server management tab in Settings (`FR-04.1`):
-/// STDIO & Streamable HTTP add/edit/toggle/delete, live connect/tool count probe,
-/// `mcp.json` import with Keychain secret stripping, global write-tool confirmation toggle,
-/// unified theme chrome, and full bilingual (`简体中文` / `English`) support.
+/// Native ScreenMind `SettingsPaneHeader` + equal-width inline Add/Edit & two-step JSON Import panels,
+/// collapsible cross-server tool search, per-tool enable/disable toggles, SSE + Streamable-HTTP + STDIO,
+/// Browser OAuth 2.1 (PKCE) authentication, Keychain secret stripping, 6-theme & ZH/EN bilingual parity.
 struct SettingsMCPPaneView: View {
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject var settingsStore: SettingsStore
 
     @State private var servers: [MCPServerConfig] = []
     @State private var states: [String: MCPServerConnectionState] = [:]
+    @State private var liveToolsByServer: [String: [MCPToolDefinition]] = [:]
     @State private var statusBanner: String?
     @State private var isErrorBanner: Bool = false
 
-    // Add / Edit Server Sheet State
-    @State private var showServerSheet = false
+    // Inline Panel State (mutually exclusive: Add/Edit form vs Import JSON)
+    @State private var activePanel: MCPInlinePanelMode?
     @State private var editingServerOriginal: MCPServerConfig?
-    @State private var draftName = ""
-    @State private var draftTransport: MCPTransportKind = .stdio
-    @State private var draftCommandOrURL = ""
-    @State private var draftArgs = ""
-    @State private var draftSecretKeyName = ""
-    @State private var draftSecretValue = ""
+    @State private var draftName: String = ""
+    @State private var draftTransport: MCPTransportKind = .streamableHTTP
+    @State private var draftURL: String = ""
+    @State private var draftCommand: String = ""
+    @State private var draftArgs: String = ""
+    @State private var draftAuthMode: MCPAuthMode = .none
+    @State private var draftBearerToken: String = ""
+    @State private var draftHeaders: [DraftKeyValueRow] = []
+    @State private var draftEnvRows: [DraftKeyValueRow] = []
     @State private var draftValidationError: String?
+
+    // Two-step JSON Import State
+    @State private var importJSONText: String = ""
+    @State private var importPreviewItems: [MCPImportPreviewItem]?
+    @State private var importPreviewError: String?
+
+    // Cross-server Tool Search & Card Expansion
+    @State private var isToolSearchExpanded: Bool = false
+    @State private var toolSearchQuery: String = ""
+    @State private var toolSourceFilter: String = ""
+    @State private var toolSortMode: MCPToolSortMode = .source
+    @State private var expandedServerIDs: Set<UUID> = []
 
     private var palette: ThemePalette {
         settingsStore.settings.resolvedPalette
@@ -36,78 +74,125 @@ struct SettingsMCPPaneView: View {
         settingsStore.settings.language
     }
 
+    private func t(_ zh: String, _ en: String) -> String {
+        L10n.text(zh, en, language: lang)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
+            // 1. Native SettingsPaneHeader + Compact Write-Confirm Safety Toggle
+            HStack(alignment: .center, spacing: 12) {
                 SettingsPaneHeader(
                     icon: "point.3.connected.trianglepath.dotted",
-                    title: L10n.text("MCP 扩展", "MCP Extensions", language: lang),
-                    subtitle: L10n.text(
+                    title: t("MCP 扩展", "MCP Extensions"),
+                    subtitle: t(
                         "支持 STDIO 与 HTTP / SSE，密钥自动托管钥匙串。",
-                        "STDIO & HTTP/SSE servers with Keychain secret storage.",
-                        language: lang
+                        "STDIO & HTTP/SSE servers with Keychain secret storage."
                     ),
                     palette: palette
                 )
-                Spacer(minLength: 6)
-                HStack(spacing: 6) {
-                    SettingsSecondaryButton(palette: palette, action: {
-                        importMCPJSONFile()
-                    }) {
-                        Text(L10n.text("导入 mcp.json…", "Import mcp.json…", language: lang))
-                    }
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    Text(t("写入前确认", "Confirm Writes"))
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(palette.textSecondaryColor)
+                    Toggle("", isOn: $settingsStore.settings.confirmBeforeWriteMCPTool)
+                        .labelsHidden()
+                        .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(palette.cardSurfaceColor)
+                .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .stroke(palette.cardBorderColor, lineWidth: 1)
+                )
+                .darkTooltip(
+                    t("只读工具自动执行，修改/写入类工具先弹窗确认", "Read-only tools run automatically; mutating tools ask first"),
+                    edge: .bottom,
+                    alignment: .trailing
+                )
+            }
 
-                    SettingsPrimaryButton(
-                        title: L10n.text("添加服务", "Add Server", language: lang),
-                        palette: palette
-                    ) {
-                        openAddSheet()
+            // 2. Two Equal-Width Top Action Buttons (Inline Mutually Exclusive Panels)
+            HStack(spacing: 10) {
+                topActionButton(
+                    icon: "plus",
+                    title: t("添加 MCP 服务器", "Add MCP Server"),
+                    active: activePanel == .form && editingServerOriginal == nil
+                ) {
+                    if activePanel == .form && editingServerOriginal == nil {
+                        activePanel = nil
+                    } else {
+                        openAddForm()
+                    }
+                }
+
+                topActionButton(
+                    icon: "curlybraces",
+                    title: t("导入 JSON", "Import JSON"),
+                    active: activePanel == .importJSON
+                ) {
+                    if activePanel == .importJSON {
+                        activePanel = nil
+                    } else {
+                        editingServerOriginal = nil
+                        importPreviewItems = nil
+                        importPreviewError = nil
+                        activePanel = .importJSON
                     }
                 }
             }
 
             if let banner = statusBanner {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: isErrorBanner ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(isErrorBanner ? Color(hex: palette.statusDangerHex) : Color(hex: palette.statusSuccessHex))
+                        .font(.system(size: 12))
+                        .foregroundStyle(isErrorBanner ? palette.statusDangerColor : Color(hex: palette.statusSuccessHex))
                     Text(banner)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Color(hex: palette.textPrimaryHex))
+                        .font(.system(size: 11.6))
+                        .foregroundStyle(palette.textPrimaryColor)
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
+                    Button {
+                        statusBanner = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.textSecondaryColor)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background((isErrorBanner ? Color(hex: palette.statusDangerHex) : Color(hex: palette.statusSuccessHex)).opacity(0.09))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background((isErrorBanner ? palette.statusDangerColor : Color(hex: palette.statusSuccessHex)).opacity(0.09))
+                .clipShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             }
 
-            SettingsGroupedCard(palette: palette) {
-                SettingsToggleRow(
-                    title: L10n.text("写入类工具执行前确认", "Confirm Write Tools", language: lang),
-                    subtitle: L10n.text("只读自动执行，修改类操作先弹窗确认", "Read-only tools run automatically; writes ask first", language: lang),
-                    palette: palette,
-                    isOn: $settingsStore.settings.confirmBeforeWriteMCPTool
-                )
+            // 3. Inline Expandable Add/Edit or Two-Step JSON Import Card
+            if activePanel == .form {
+                inlineServerFormCard
+            } else if activePanel == .importJSON {
+                inlineImportJSONCard
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SettingsSectionLabel(
-                    text: L10n.text("已配置服务器（\(servers.count)）", "Configured Servers (\(servers.count))", language: lang),
-                    palette: palette
-                )
-                .padding(.bottom, 4)
+            // 4. Collapsible Cross-Server Tool Search Bar
+            if !servers.isEmpty {
+                collapsibleToolSearchCard
+            }
 
-                if servers.isEmpty {
-                    VStack(spacing: 6) {
-                        Text(L10n.text("尚未配置任何 MCP 服务器", "No MCP Servers Configured", language: lang))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(Color(hex: palette.textPrimaryHex))
+            // 5. Server Cards List
+            if servers.isEmpty {
+                SettingsGroupedCard(palette: palette) {
+                    VStack(spacing: 5) {
+                        Text(t("尚未配置任何 MCP 服务器", "No MCP Servers Configured"))
+                            .font(.system(size: 12.2, weight: .medium))
+                            .foregroundStyle(palette.textPrimaryColor)
                         Text(
-                            L10n.text(
-                                "可导入 mcp.json（兼容 Claude / Cursor）或手动添加服务。",
-                                "Import mcp.json (Claude / Cursor) or add a server manually.",
-                                language: lang
+                            t(
+                                "点击上方「添加 MCP 服务器」或「导入 JSON」（兼容 Claude / Cursor）即可快速接入。",
+                                "Click Add MCP Server or Import JSON (Claude / Cursor compatible) above to get started."
                             )
                         )
                         .font(.system(size: 11.2))
@@ -115,490 +200,1327 @@ struct SettingsMCPPaneView: View {
                         .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(20)
-                    .background(palette.cardSurfaceColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
-                } else {
-                    SettingsGroupedCard(palette: palette) {
-                        ForEach(Array(servers.enumerated()), id: \.element.id) { idx, server in
-                            if idx > 0 { SettingsCardDivider(palette: palette) }
-                            serverRow(server)
-                        }
+                    .padding(.vertical, 14)
+                }
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(servers) { server in
+                        serverCard(for: server)
                     }
                 }
             }
         }
         .task {
-            await reloadServers()
-        }
-        .sheet(isPresented: $showServerSheet) {
-            serverEditorSheet
+            await reloadAll(autoConnectEnabled: true)
         }
     }
 
-    private func serverRow(_ server: MCPServerConfig) -> some View {
-        let state = states[server.name] ?? .disconnected
-        return HStack(spacing: 9) {
-            Toggle(
-                "",
-                isOn: Binding(
-                    get: { server.isEnabled },
-                    set: { enabled in toggleServerEnabled(server, isEnabled: enabled) }
-                )
-            )
-            .labelsHidden()
-            .toggleStyle(.switch)
-            .controlSize(.mini)
-            .tint(Color(hex: palette.accentPrimaryHex))
-            .darkTooltip(
-                server.isEnabled
-                    ? L10n.text("停用该 MCP 服务", "Disable MCP server", language: lang)
-                    : L10n.text("启用该 MCP 服务", "Enable MCP server", language: lang),
-                edge: .bottom
-            )
+    // MARK: - Top Equal-Width Action Button
 
-            Circle()
-                .fill(stateColor(state))
-                .frame(width: 7, height: 7)
+    private func topActionButton(
+        icon: String,
+        title: String,
+        active: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.2, weight: .medium))
+                Text(title)
+                    .font(.system(size: 12, weight: active ? .semibold : .medium))
+            }
+            .foregroundStyle(active ? palette.accentInkColor : palette.textPrimaryColor)
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(active ? palette.accentSoftColor : (palette.isGlass ? palette.controlFillColor : palette.cardSurfaceColor))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(active ? palette.accentPrimaryColor.opacity(0.65) : palette.strongBorderColor, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(server.name)
-                        .font(.system(size: 12.6, weight: .semibold))
-                        .foregroundStyle(server.isEnabled ? Color(hex: palette.textPrimaryHex) : palette.textSecondaryColor)
-                    Text(server.transport == .stdio ? "STDIO" : "HTTP")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(palette.textSecondaryColor)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(palette.controlFillColor)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
-                    if !server.secretEnvKeys.isEmpty || !server.secretHeaderKeys.isEmpty {
-                        Label("Keychain", systemImage: "lock.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(Color(hex: palette.statusSuccessHex))
+    // MARK: - Inline Add / Edit Server Card (Fig 2)
+
+    private var inlineServerFormCard: some View {
+        SettingsGroupedCard(palette: palette) {
+            VStack(alignment: .leading, spacing: 12) {
+                // Name
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(t("名称", "Name"))
+                        .font(.system(size: 11.8, weight: .semibold))
+                        .foregroundStyle(palette.textPrimaryColor)
+                    TextField(
+                        t("例如：weather、github、my-tools", "e.g. weather, github, my-tools"),
+                        text: $draftName
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textPrimaryColor)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(palette.controlFillColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                            .stroke(palette.cardBorderColor, lineWidth: 1)
+                    )
+                }
+
+                // Transport Protocol Segmented Pills
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(t("传输协议", "Transport"))
+                        .font(.system(size: 11.8, weight: .semibold))
+                        .foregroundStyle(palette.textPrimaryColor)
+                    HStack(spacing: 6) {
+                        ForEach([MCPTransportKind.streamableHTTP, .sse, .stdio], id: \.self) { kind in
+                            let selected = draftTransport == kind
+                            Button {
+                                draftTransport = kind
+                                draftValidationError = nil
+                            } label: {
+                                Text(kind.protocolChipLabel)
+                                    .font(.system(size: 11.6, weight: selected ? .semibold : .medium))
+                                    .foregroundStyle(selected ? palette.accentForegroundColor : palette.textPrimaryColor)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 25)
+                                    .background(selected ? palette.accentPrimaryColor : palette.controlFillColor)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                            .stroke(selected ? Color.clear : palette.cardBorderColor, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
-                Text(serverCommandSummary(server))
-                    .font(.system(size: 10.6, design: .monospaced))
+
+                if draftTransport == .stdio {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(t("命令（Command）", "Command"))
+                            .font(.system(size: 11.8, weight: .semibold))
+                            .foregroundStyle(palette.textPrimaryColor)
+                        TextField(t("例如：npx、uvx、node", "e.g. npx, uvx, node"), text: $draftCommand)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.2, design: .monospaced))
+                            .foregroundStyle(palette.textPrimaryColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(palette.controlFillColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(t("参数（Args，空格分隔）", "Arguments (space-separated)"))
+                            .font(.system(size: 11.8, weight: .semibold))
+                            .foregroundStyle(palette.textPrimaryColor)
+                        TextField(t("例如：-y @modelcontextprotocol/server-filesystem /Users", "e.g. -y @modelcontextprotocol/server-filesystem /Users"), text: $draftArgs)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.2, design: .monospaced))
+                            .foregroundStyle(palette.textPrimaryColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(palette.controlFillColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
+                    }
+
+                    dynamicKeyValueSection(
+                        title: t("环境变量（Env）", "Environment Variables"),
+                        addTitle: t("+ 添加环境变量", "+ Add Variable"),
+                        keyPlaceholder: "API_KEY",
+                        rows: $draftEnvRows
+                    )
+                } else {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("URL")
+                            .font(.system(size: 11.8, weight: .semibold))
+                            .foregroundStyle(palette.textPrimaryColor)
+                        TextField("https://example.com/mcp", text: $draftURL)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12.2, design: .monospaced))
+                            .foregroundStyle(palette.textPrimaryColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(palette.controlFillColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
+                    }
+
+                    // Auth Mode Segmented Pills
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(t("认证方式", "Authentication"))
+                            .font(.system(size: 11.8, weight: .semibold))
+                            .foregroundStyle(palette.textPrimaryColor)
+                        HStack(spacing: 6) {
+                            authModePill(.none, title: t("无", "None"))
+                            authModePill(.bearerToken, title: "Bearer Token")
+                            authModePill(.oauth, title: t("OAuth 浏览器登录", "OAuth (Browser)"))
+                        }
+
+                        if draftAuthMode == .bearerToken {
+                            HStack(spacing: 8) {
+                                SecureField(
+                                    editingServerOriginal != nil
+                                        ? t("留空保留原钥匙串令牌，或输入新令牌", "Leave blank to keep existing Keychain token")
+                                        : t("输入访问令牌（自动存入 macOS 钥匙串）", "Enter access token (stored in Keychain)"),
+                                    text: $draftBearerToken
+                                )
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12.2, design: .monospaced))
+                                .foregroundStyle(palette.textPrimaryColor)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(palette.controlFillColor)
+                                .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7.5, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
+
+                                keychainBadge
+                            }
+                        } else if draftAuthMode == .oauth {
+                            Text(
+                                t(
+                                    "连接或遇到 401 时将自动拉起默认浏览器完成 OAuth 2.1 (PKCE) 授权，令牌仅存 macOS 钥匙串。",
+                                    "Opens your default browser for OAuth 2.1 (PKCE) sign-in on connect or HTTP 401. Tokens live exclusively in Keychain."
+                                )
+                            )
+                            .font(.system(size: 11.2))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(palette.controlFillColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                    }
+
+                    dynamicKeyValueSection(
+                        title: t("自定义 Headers", "Custom Headers"),
+                        addTitle: t("+ 添加 Header", "+ Add Header"),
+                        keyPlaceholder: "X-Custom-Header",
+                        rows: $draftHeaders
+                    )
+                }
+
+                if let err = draftValidationError {
+                    Text(err)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.statusDangerColor)
+                }
+
+                SettingsCardDivider(palette: palette)
+
+                HStack(spacing: 10) {
+                    Text(
+                        editingServerOriginal == nil
+                            ? t("新增服务器在保存后会自动连接并验证。", "New servers connect and verify automatically upon saving.")
+                            : t("保存后将自动重新连接并刷新工具清单。", "Reconnects and refreshes tools upon saving.")
+                    )
+                    .font(.system(size: 11.2))
                     .foregroundStyle(palette.textSecondaryColor)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Text(stateDescription(state))
-                    .font(.system(size: 10.2))
-                    .foregroundStyle(stateColor(state))
+                    Spacer(minLength: 6)
+                    SettingsSecondaryButton(palette: palette, action: {
+                        activePanel = nil
+                        editingServerOriginal = nil
+                        draftValidationError = nil
+                    }) {
+                        Text(t("取消", "Cancel"))
+                    }
+                    SettingsPrimaryButton(
+                        title: t("保存", "Save"),
+                        palette: palette,
+                        disabled: !canSubmitForm
+                    ) {
+                        saveServerForm()
+                    }
+                }
             }
-
-            Spacer(minLength: 8)
-
-            let isConnecting: Bool = {
-                if case .connecting = state { return true }
-                return false
-            }()
-            SettingsSecondaryButton(palette: palette, disabled: isConnecting, action: {
-                toggleConnection(for: server, currentlyConnected: isConnected(state))
-            }) {
-                Text(
-                    isConnecting
-                        ? L10n.text("连接中…", "Connecting…", language: lang)
-                        : (isConnected(state) ? L10n.text("断开", "Disconnect", language: lang) : L10n.text("连接", "Connect", language: lang))
-                )
-                .font(.system(size: 11.2, weight: .medium))
-            }
-
-            ThemedToolbarIconButton(
-                symbol: "pencil",
-                palette: palette,
-                size: 24,
-                iconFontSize: 11.5,
-                cornerRadius: 6
-            ) {
-                openEditSheet(for: server)
-            }
-            .darkTooltip(L10n.text("编辑此 MCP 服务器", "Edit MCP Server", language: lang), edge: .bottom)
-
-            ThemedToolbarIconButton(
-                symbol: "trash",
-                palette: palette,
-                isDestructive: true,
-                size: 24,
-                iconFontSize: 11.5,
-                cornerRadius: 6
-            ) {
-                deleteServer(server)
-            }
-            .darkTooltip(L10n.text("删除此 MCP 服务器", "Delete MCP Server", language: lang), edge: .bottom)
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 6)
     }
 
-    private var serverEditorSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(
-                editingServerOriginal == nil
-                    ? L10n.text("添加 MCP 工具服务器", "Add MCP Tool Server", language: lang)
-                    : L10n.text("编辑 MCP 工具服务器", "Edit MCP Tool Server", language: lang)
-            )
-            .font(.system(size: 14.5, weight: .semibold))
-            .foregroundStyle(Color(hex: palette.textPrimaryHex))
-
-            SettingsSegmentedControl(
-                options: [
-                    .init(value: MCPTransportKind.stdio, title: L10n.text("本地子进程 (STDIO)", "Local Process (STDIO)", language: lang)),
-                    .init(value: MCPTransportKind.streamableHTTP, title: L10n.text("远程 HTTP / SSE", "Remote HTTP / SSE", language: lang))
-                ],
-                selection: $draftTransport,
-                palette: palette,
-                expandsFullWidth: true
-            )
-
-            TextField(L10n.text("服务器名称（如 filesystem / github）", "Server name (e.g. filesystem / github)", language: lang), text: $draftName)
-                .textFieldStyle(.roundedBorder)
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
-
-            if draftTransport == .stdio {
-                TextField(L10n.text("可执行命令（如 npx / python3 / /usr/local/bin/...）", "Executable command (e.g. npx / python3)", language: lang), text: $draftCommandOrURL)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                TextField(L10n.text("命令参数（空格分隔）", "Arguments (space-separated)", language: lang), text: $draftArgs)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                TextField(L10n.text("可选敏感环境变量名（如 GITHUB_TOKEN）", "Optional secret env var name (e.g. GITHUB_TOKEN)", language: lang), text: $draftSecretKeyName)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                SecureField(
-                    editingServerOriginal == nil
-                        ? L10n.text("可选敏感环境变量值（存入 Keychain）", "Optional secret env value (stored in Keychain)", language: lang)
-                        : L10n.text("留空保留现有 Keychain 凭据，输入则覆盖", "Leave blank to keep existing Keychain secret", language: lang),
-                    text: $draftSecretValue
+    private func authModePill(_ mode: MCPAuthMode, title: String) -> some View {
+        let selected = draftAuthMode == mode
+        return Button {
+            draftAuthMode = mode
+        } label: {
+            Text(title)
+                .font(.system(size: 11.6, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? palette.accentForegroundColor : palette.textPrimaryColor)
+                .padding(.horizontal, 10)
+                .frame(height: 25)
+                .background(selected ? palette.accentPrimaryColor : palette.controlFillColor)
+                .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                        .stroke(selected ? Color.clear : palette.cardBorderColor, lineWidth: 1)
                 )
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
-            } else {
-                TextField(L10n.text("服务 Endpoint URL（如 https://mcp.example.com/mcp）", "Endpoint URL (e.g. https://mcp.example.com/mcp)", language: lang), text: $draftCommandOrURL)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                TextField(L10n.text("可选鉴权 Header 名（默认 Authorization）", "Optional auth header name (default Authorization)", language: lang), text: $draftSecretKeyName)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                SecureField(
-                    editingServerOriginal == nil
-                        ? L10n.text("可选鉴权 Token / Header 值（存入 Keychain）", "Optional auth token / header value (stored in Keychain)", language: lang)
-                        : L10n.text("留空保留现有 Keychain 凭据，输入则覆盖", "Leave blank to keep existing Keychain secret", language: lang),
-                    text: $draftSecretValue
-                )
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(Color(hex: palette.textPrimaryHex))
-            }
+        }
+        .buttonStyle(.plain)
+    }
 
-            if let draftValidationError {
-                Text(draftValidationError)
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.statusDangerColor)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack(spacing: 8) {
+    private func dynamicKeyValueSection(
+        title: String,
+        addTitle: String,
+        keyPlaceholder: String,
+        rows: Binding<[DraftKeyValueRow]>
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 11.8, weight: .semibold))
+                    .foregroundStyle(palette.textPrimaryColor)
                 Spacer()
-                SettingsSecondaryButton(palette: palette, action: {
-                    showServerSheet = false
-                }) {
-                    Text(L10n.text("取消", "Cancel", language: lang))
+                Text(t("敏感键自动转存钥匙串", "Sensitive keys auto-stored in Keychain"))
+                    .font(.system(size: 10.6))
+                    .foregroundStyle(palette.textTertiaryColor)
+            }
+
+            ForEach(rows) { $row in
+                let isSecret = MCPConfigStore.isSecretKeyName(row.key)
+                HStack(spacing: 6) {
+                    TextField(keyPlaceholder, text: $row.key)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.8, design: .monospaced))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: 170)
+                        .background(palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
+
+                    Group {
+                        if isSecret {
+                            SecureField(
+                                editingServerOriginal != nil ? t("留空保留原值", "Keep existing") : "Value",
+                                text: $row.value
+                            )
+                        } else {
+                            TextField("Value", text: $row.value)
+                        }
+                    }
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11.8, design: .monospaced))
+                    .foregroundStyle(palette.textPrimaryColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(palette.controlFillColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6.5, style: .continuous).stroke(palette.cardBorderColor, lineWidth: 1))
+
+                    if isSecret {
+                        keychainBadge
+                    }
+
+                    Button {
+                        rows.wrappedValue.removeAll { $0.id == row.id }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .darkTooltip(t("移除此项", "Remove row"), edge: .top)
                 }
-                SettingsPrimaryButton(
-                    title: editingServerOriginal == nil
-                        ? L10n.text("保存服务器", "Save Server", language: lang)
-                        : L10n.text("更新服务器", "Update Server", language: lang),
-                    palette: palette,
-                    disabled: draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || draftCommandOrURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ) {
-                    saveServerFromDraft()
+            }
+
+            Button {
+                rows.wrappedValue.append(DraftKeyValueRow())
+            } label: {
+                Text(addTitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.textSecondaryColor)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 31)
+                    .background(Color.clear)
+                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                            .stroke(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .foregroundStyle(palette.strongBorderColor)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var keychainBadge: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 8.5))
+            Text(t("钥匙串托管", "Keychain"))
+                .font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(palette.accentInkColor)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(palette.accentSoftColor)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+
+    private var canSubmitForm: Bool {
+        let nameOK = !draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if draftTransport == .stdio {
+            return nameOK && !draftCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return nameOK && !draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - Inline Two-Step Import JSON Card (Fig 3)
+
+    private var inlineImportJSONCard: some View {
+        SettingsGroupedCard(palette: palette) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(t("粘贴 MCP 配置 JSON", "Paste MCP Configuration JSON"))
+                        .font(.system(size: 12.2, weight: .semibold))
+                        .foregroundStyle(palette.textPrimaryColor)
+                    Spacer()
+                    if importPreviewItems == nil {
+                        Button {
+                            importJSONText = """
+                            {
+                              "mcpServers": {
+                                "weather": {
+                                  "type": "streamable-http",
+                                  "url": "https://example.com/mcp"
+                                }
+                              }
+                            }
+                            """
+                            importPreviewError = nil
+                        } label: {
+                            Text(t("填入示例", "Load Sample"))
+                                .font(.system(size: 11.2, weight: .medium))
+                                .foregroundStyle(palette.accentInkColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if let items = importPreviewItems {
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(items) { item in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(item.name)
+                                            .font(.system(size: 12.5, weight: .semibold))
+                                            .foregroundStyle(palette.textPrimaryColor)
+                                        protocolBadge(item.transport)
+                                        Text(item.willOverwrite ? t("将覆盖同名项", "Overwrites") : t("新增", "New"))
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(item.willOverwrite ? Color(hex: palette.statusWarningHex) : Color(hex: palette.statusSuccessHex))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background((item.willOverwrite ? Color(hex: palette.statusWarningHex) : Color(hex: palette.statusSuccessHex)).opacity(0.12))
+                                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                    }
+                                    Text(item.transport == .stdio ? ([item.commandOrURL] + item.args).joined(separator: " ") : item.commandOrURL)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundStyle(palette.textSecondaryColor)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer(minLength: 6)
+                                if item.secretCount > 0 {
+                                    Text(t("\(item.secretCount) 项密钥 → 钥匙串", "\(item.secretCount) secret(s) → Keychain"))
+                                        .font(.system(size: 10.2, weight: .semibold))
+                                        .foregroundStyle(palette.accentInkColor)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(palette.accentSoftColor)
+                                        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(palette.controlFillColor)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                } else {
+                    TextEditor(text: $importJSONText)
+                        .font(.system(size: 11.8, design: .monospaced))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .frame(minHeight: 116, maxHeight: 170)
+                        .background(palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(palette.cardBorderColor, lineWidth: 1)
+                        )
+                }
+
+                if let err = importPreviewError {
+                    Text(err)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.statusDangerColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                SettingsCardDivider(palette: palette)
+
+                HStack(spacing: 8) {
+                    if importPreviewItems != nil {
+                        SettingsSecondaryButton(palette: palette, action: {
+                            importPreviewItems = nil
+                            importPreviewError = nil
+                        }) {
+                            Text(t("返回修改", "Back to Edit"))
+                        }
+                    } else {
+                        SettingsSecondaryButton(palette: palette, action: {
+                            pickJSONFileIntoEditor()
+                        }) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "square.and.arrow.up")
+                                    .font(.system(size: 11))
+                                Text(t("上传 JSON", "Upload JSON"))
+                            }
+                        }
+                    }
+
+                    Spacer()
+
+                    SettingsSecondaryButton(palette: palette, action: {
+                        activePanel = nil
+                        importPreviewItems = nil
+                        importPreviewError = nil
+                    }) {
+                        Text(t("取消", "Cancel"))
+                    }
+
+                    if let items = importPreviewItems {
+                        SettingsPrimaryButton(
+                            title: t("确认导入 (\(items.count))", "Confirm Import (\(items.count))"),
+                            palette: palette
+                        ) {
+                            confirmJSONImport()
+                        }
+                    } else {
+                        SettingsPrimaryButton(
+                            title: t("预览配置", "Preview Config"),
+                            palette: palette,
+                            disabled: importJSONText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ) {
+                            previewJSONImport()
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    // MARK: - Collapsible Cross-Server Tool Search Bar
+
+    private var allVisibleTools: [MCPToolDefinition] {
+        var collected: [MCPToolDefinition] = []
+        var seen: Set<String> = []
+        for server in servers where server.isEnabled {
+            let tools = effectiveTools(for: server)
+            for tool in tools where seen.insert(tool.id).inserted {
+                collected.append(tool)
+            }
+        }
+        if !toolSourceFilter.isEmpty {
+            collected = collected.filter { $0.serverName == toolSourceFilter }
+        }
+        let q = toolSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty {
+            collected = collected.filter {
+                $0.toolName.lowercased().contains(q)
+                    || $0.description.lowercased().contains(q)
+                    || $0.serverName.lowercased().contains(q)
+            }
+        }
+        if toolSortMode == .name {
+            collected.sort { $0.toolName.localizedCaseInsensitiveCompare($1.toolName) == .orderedAscending }
+        }
+        return collected
+    }
+
+    private var collapsibleToolSearchCard: some View {
+        let matched = allVisibleTools
+        let sourcesWithTools = servers.filter { $0.isEnabled && !effectiveTools(for: $0).isEmpty }.map(\.name)
+
+        return SettingsGroupedCard(palette: palette) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        isToolSearchExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: isToolSearchExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .frame(width: 12)
+                        Text(t("搜索工具 · 来源排序", "Search Tools · Sort by Source"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.textPrimaryColor)
+                        Spacer()
+                        Text(t("\(matched.count) 个工具", "\(matched.count) tools"))
+                            .font(.system(size: 11.2))
+                            .foregroundStyle(palette.textTertiaryColor)
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                if isToolSearchExpanded {
+                    SettingsCardDivider(palette: palette)
+                        .padding(.vertical, 6)
+
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.textTertiaryColor)
+                            TextField(t("搜索工具名称或功能描述…", "Search tool name or description…"), text: $toolSearchQuery)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 12))
+                                .foregroundStyle(palette.textPrimaryColor)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(palette.controlFillColor)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                        Button {
+                            toolSortMode = (toolSortMode == .source) ? .name : .source
+                        } label: {
+                            Text(toolSortMode == .source ? t("按来源", "By Source") : t("按名称", "By Name"))
+                                .font(.system(size: 11.2, weight: .medium))
+                                .foregroundStyle(palette.textPrimaryColor)
+                                .padding(.horizontal, 9)
+                                .frame(height: 27)
+                                .background(palette.controlFillColor)
+                                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if !sourcesWithTools.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 5) {
+                                sourceFilterChip(label: t("全部来源", "All Sources"), value: "")
+                                ForEach(sourcesWithTools, id: \.self) { src in
+                                    sourceFilterChip(label: src, value: src)
+                                }
+                            }
+                            .padding(.top, 8)
+                        }
+                    }
+
+                    if matched.isEmpty {
+                        Text(t("未找到匹配工具", "No matching tools"))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(palette.textTertiaryColor)
+                            .padding(.top, 10)
+                            .padding(.bottom, 4)
+                    } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(matched) { tool in
+                                    HStack(alignment: .center, spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(tool.toolName)
+                                                .font(.system(size: 11.6, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(palette.textPrimaryColor)
+                                            if !tool.description.isEmpty {
+                                                Text(tool.description)
+                                                    .font(.system(size: 10.8))
+                                                    .foregroundStyle(palette.textSecondaryColor)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        Spacer(minLength: 6)
+                                        Text(tool.serverName)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(palette.textSecondaryColor)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(palette.cardSurfaceColor)
+                                            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                        toolSafetyBadge(isMutating: tool.isMutating)
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .background(palette.controlFillColor)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 200)
+                        .padding(.top, 8)
+                    }
                 }
             }
         }
-        .padding(18)
-        .frame(width: 440)
-        .background(ThemeWindowBackdrop(theme: settingsStore.settings.theme, palette: palette))
-        .preferredColorScheme(settingsStore.settings.theme.swiftUIColorScheme)
-        .environment(\.locale, lang.locale)
-        .tint(palette.accentPrimaryColor)
+    }
+
+    private func sourceFilterChip(label: String, value: String) -> some View {
+        let active = toolSourceFilter == value
+        return Button {
+            toolSourceFilter = value
+        } label: {
+            Text(label)
+                .font(.system(size: 10.8, weight: active ? .semibold : .medium))
+                .foregroundStyle(active ? palette.accentInkColor : palette.textSecondaryColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(active ? palette.accentSoftColor : palette.controlFillColor)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Server Card (Fig 1 + Browser OAuth + Per-Tool Toggles)
+
+    private func serverCard(for server: MCPServerConfig) -> some View {
+        let state = states[server.name] ?? .disconnected
+        let tools = effectiveTools(for: server)
+        let isExpanded = expandedServerIDs.contains(server.id)
+        let disabledSet = Set(server.disabledToolNames)
+
+        return SettingsGroupedCard(palette: palette) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 10) {
+                    // Expandable Left Info
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            if isExpanded {
+                                expandedServerIDs.remove(server.id)
+                            } else {
+                                expandedServerIDs.insert(server.id)
+                            }
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 7) {
+                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(palette.textSecondaryColor)
+                                    .frame(width: 11)
+                                Circle()
+                                    .fill(statusDotColor(state, enabled: server.isEnabled))
+                                    .frame(width: 7.5, height: 7.5)
+                                Text(server.name)
+                                    .font(.system(size: 12.6, weight: .semibold))
+                                    .foregroundStyle(palette.textPrimaryColor)
+                                    .lineLimit(1)
+                                if server.authMode == .oauth && !state.isAuthRequired {
+                                    Text("OAuth")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .foregroundStyle(palette.accentInkColor)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(palette.accentSoftColor)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                }
+                            }
+
+                            if let verified = server.lastVerifiedAt {
+                                Text("\(t("上次验证：", "Last verified: "))\(Self.formatVerifiedDate(verified))")
+                                    .font(.system(size: 10.8))
+                                    .foregroundStyle(palette.textSecondaryColor)
+                                    .padding(.leading, 18)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer(minLength: 6)
+
+                    // Right Controls Row
+                    HStack(spacing: 8) {
+                        protocolBadge(server.transport)
+
+                        if state.isAuthRequired && server.isEnabled {
+                            Button {
+                                startBrowserOAuth(for: server)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "arrow.up.right.square")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text(t("进行身份验证", "Authenticate"))
+                                        .font(.system(size: 11.2, weight: .semibold))
+                                }
+                                .foregroundStyle(palette.accentInkColor)
+                                .padding(.horizontal, 9)
+                                .frame(height: 25)
+                                .background(palette.accentSoftColor)
+                                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                        .stroke(palette.accentPrimaryColor.opacity(0.55), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .darkTooltip(t("跳转系统浏览器完成 OAuth 身份验证", "Open browser for OAuth sign-in"), edge: .top)
+                        } else {
+                            Text(statusLabel(state, enabled: server.isEnabled))
+                                .font(.system(size: 11.2))
+                                .foregroundStyle(palette.textSecondaryColor)
+                                .lineLimit(1)
+
+                            Text(
+                                tools.isEmpty
+                                    ? t("暂无清单", "No manifest")
+                                    : t("\(tools.count) 个工具", "\(tools.count) tools")
+                            )
+                            .font(.system(size: 11.2))
+                            .foregroundStyle(palette.textSecondaryColor)
+                            .lineLimit(1)
+                        }
+
+                        Toggle(
+                            "",
+                            isOn: Binding(
+                                get: { server.isEnabled },
+                                set: { enabled in toggleServerEnabled(server, enabled: enabled) }
+                            )
+                        )
+                        .labelsHidden()
+                        .toggleStyle(ThemedSwitchToggleStyle(palette: palette))
+
+                        Button {
+                            refreshServer(server)
+                        } label: {
+                            Group {
+                                if case .connecting = state {
+                                    ProgressView().controlSize(.mini).scaleEffect(0.75)
+                                } else {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundStyle(palette.textSecondaryColor)
+                                }
+                            }
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(t("重新连接并刷新工具", "Reconnect & refresh tools"), edge: .top)
+
+                        Rectangle()
+                            .fill(palette.subtleBorderColor)
+                            .frame(width: 1, height: 14)
+
+                        Button {
+                            openEditForm(for: server)
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(palette.textSecondaryColor)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(t("编辑服务器", "Edit server"), edge: .top)
+
+                        Button {
+                            deleteServer(server)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(palette.statusDangerColor.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(t("删除服务器并清除钥匙串密钥", "Delete server & Keychain secrets"), edge: .top)
+                    }
+                }
+                .padding(.vertical, 5)
+
+                // Active OAuth Waiting Banner
+                if case .authenticating = state {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.mini).scaleEffect(0.8)
+                        Text(t("已拉起系统浏览器，等待 OAuth 2.1 (127.0.0.1) 授权回调…", "Opened browser — waiting for OAuth 2.1 (127.0.0.1) callback…"))
+                            .font(.system(size: 11.4))
+                            .foregroundStyle(palette.textPrimaryColor)
+                        Spacer()
+                        Button {
+                            cancelBrowserOAuth(for: server)
+                        } label: {
+                            Text(t("取消", "Cancel"))
+                                .font(.system(size: 11.2, weight: .medium))
+                                .foregroundStyle(palette.accentInkColor)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(palette.accentSoftColor)
+                    .clipShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                    .padding(.top, 6)
+                }
+
+                // Red Actionable Error Strip
+                if server.isEnabled, let errMsg = state.errorMessage, !errMsg.isEmpty {
+                    SettingsCardDivider(palette: palette)
+                        .padding(.top, 6)
+                        .padding(.bottom, 7)
+                    Text(errMsg)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.statusDangerColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 2)
+                }
+
+                // Expanded Tools Drawer with Per-Tool Enable/Disable Switches
+                if isExpanded {
+                    SettingsCardDivider(palette: palette)
+                        .padding(.top, 6)
+                        .padding(.bottom, 8)
+
+                    if tools.isEmpty {
+                        Text(t("暂无已缓存的工具清单，请检查连接后点击刷新。", "No cached tools yet. Check connection and click Refresh."))
+                            .font(.system(size: 11.4))
+                            .foregroundStyle(palette.textTertiaryColor)
+                            .padding(.bottom, 4)
+                    } else {
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 6) {
+                                ForEach(tools) { tool in
+                                    let isToolEnabled = !disabledSet.contains(tool.toolName)
+                                    HStack(alignment: .center, spacing: 8) {
+                                        Toggle(
+                                            "",
+                                            isOn: Binding(
+                                                get: { isToolEnabled },
+                                                set: { on in toggleSingleTool(server: server, toolName: tool.toolName, enabled: on) }
+                                            )
+                                        )
+                                        .labelsHidden()
+                                        .toggleStyle(.checkbox)
+                                        .controlSize(.small)
+
+                                        VStack(alignment: .leading, spacing: 1.5) {
+                                            Text(tool.toolName)
+                                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                                .foregroundStyle(isToolEnabled ? palette.textPrimaryColor : palette.textTertiaryColor)
+                                            if !tool.description.isEmpty {
+                                                Text(tool.description)
+                                                    .font(.system(size: 10.6))
+                                                    .foregroundStyle(palette.textSecondaryColor)
+                                                    .lineLimit(2)
+                                            }
+                                        }
+                                        Spacer(minLength: 6)
+                                        toolSafetyBadge(isMutating: tool.isMutating)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(palette.controlFillColor)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 210)
+                    }
+                }
+            }
+        }
+    }
+
+    private func protocolBadge(_ kind: MCPTransportKind) -> some View {
+        Text(kind.badgeLabel)
+            .font(.system(size: 9.6, weight: .semibold, design: .monospaced))
+            .foregroundStyle(palette.textSecondaryColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(palette.controlFillColor)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .stroke(palette.cardBorderColor, lineWidth: 0.8)
+            )
+    }
+
+    private func toolSafetyBadge(isMutating: Bool) -> some View {
+        let color = isMutating ? Color(hex: palette.statusWarningHex) : Color(hex: palette.statusSuccessHex)
+        return Text(isMutating ? t("写入", "Write") : t("只读", "Read"))
+            .font(.system(size: 9.6, weight: .semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+    }
+
+    private func statusDotColor(_ state: MCPServerConnectionState, enabled: Bool) -> Color {
+        guard enabled else { return palette.textTertiaryColor.opacity(0.45) }
+        switch state {
+        case .connected: return Color(hex: palette.statusSuccessHex)
+        case .connecting, .authenticating: return palette.accentPrimaryColor
+        case .authRequired, .failed: return palette.textTertiaryColor
+        case .disconnected: return palette.textTertiaryColor.opacity(0.55)
+        }
+    }
+
+    private func statusLabel(_ state: MCPServerConnectionState, enabled: Bool) -> String {
+        guard enabled else { return t("已停用", "Disabled") }
+        switch state {
+        case .connected: return t("已连接", "Connected")
+        case .connecting: return t("连接中…", "Connecting…")
+        case .authenticating: return t("等待授权…", "Authenticating…")
+        case .authRequired, .failed: return t("需要处理", "Needs Attention")
+        case .disconnected: return t("未连接", "Disconnected")
+        }
+    }
+
+    private func effectiveTools(for server: MCPServerConfig) -> [MCPToolDefinition] {
+        if let live = liveToolsByServer[server.name], !live.isEmpty {
+            return live
+        }
+        return server.cachedTools
+    }
+
+    private static let verifiedDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy/MM/dd HH:mm:ss"
+        return f
+    }()
+
+    private static func formatVerifiedDate(_ date: Date) -> String {
+        verifiedDateFormatter.string(from: date)
     }
 
     // MARK: - Actions
 
-    private func reloadServers() async {
-        do {
-            servers = try await coordinator.aiService.mcpManager.loadConfigs()
-            states = await coordinator.aiService.mcpManager.allConnectionStates()
-        } catch {
-            AppLogger.ai.error("Failed reloading MCP servers: \(error.localizedDescription, privacy: .public)")
-            isErrorBanner = true
-            statusBanner = L10n.text("加载 MCP 配置失败：\(error.localizedDescription)", "Failed loading MCP config: \(error.localizedDescription)", language: lang)
-        }
-    }
-
-    private func openAddSheet() {
+    private func openAddForm() {
         editingServerOriginal = nil
         draftName = ""
-        draftTransport = .stdio
-        draftCommandOrURL = ""
+        draftTransport = .streamableHTTP
+        draftURL = ""
+        draftCommand = ""
         draftArgs = ""
-        draftSecretKeyName = ""
-        draftSecretValue = ""
+        draftAuthMode = .none
+        draftBearerToken = ""
+        draftHeaders = []
+        draftEnvRows = []
         draftValidationError = nil
-        showServerSheet = true
+        activePanel = .form
     }
 
-    private func openEditSheet(for server: MCPServerConfig) {
+    private func openEditForm(for server: MCPServerConfig) {
         editingServerOriginal = server
         draftName = server.name
         draftTransport = server.transport
-        draftCommandOrURL = server.commandOrURL
+        draftURL = server.transport == .stdio ? "" : server.commandOrURL
+        draftCommand = server.transport == .stdio ? server.commandOrURL : ""
         draftArgs = server.args.joined(separator: " ")
-        draftSecretKeyName = server.transport == .stdio
-            ? (server.secretEnvKeys.first ?? "")
-            : (server.secretHeaderKeys.first ?? "")
-        draftSecretValue = ""
-        draftValidationError = nil
-        showServerSheet = true
-    }
-
-    private func toggleServerEnabled(_ server: MCPServerConfig, isEnabled: Bool) {
-        var updated = server
-        updated.isEnabled = isEnabled
-        let currentLang = lang
-        Task {
-            do {
-                try await coordinator.aiService.mcpManager.upsertServer(updated)
-                if !isEnabled {
-                    await coordinator.aiService.mcpManager.disconnect(serverName: server.name)
-                    settingsStore.settings.enabledMCPServerNames.removeAll { $0 == server.name }
-                } else if !settingsStore.settings.enabledMCPServerNames.contains(server.name) {
-                    settingsStore.settings.enabledMCPServerNames.append(server.name)
-                }
-                await reloadServers()
-            } catch {
-                AppLogger.ai.error("Failed toggling MCP server \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                isErrorBanner = true
-                statusBanner = L10n.text("切换服务器状态失败：\(error.localizedDescription)", "Failed toggling server: \(error.localizedDescription)", language: currentLang)
-            }
+        draftAuthMode = server.authMode
+        draftBearerToken = ""
+        var hRows: [DraftKeyValueRow] = server.headers.sorted(by: { $0.key < $1.key }).map {
+            DraftKeyValueRow(key: $0.key, value: $0.value)
         }
+        for secretKey in server.secretHeaderKeys where secretKey.caseInsensitiveCompare("Authorization") != .orderedSame {
+            hRows.append(DraftKeyValueRow(key: secretKey, value: ""))
+        }
+        draftHeaders = hRows
+
+        var eRows: [DraftKeyValueRow] = server.nonSecretEnv.sorted(by: { $0.key < $1.key }).map {
+            DraftKeyValueRow(key: $0.key, value: $0.value)
+        }
+        for secretKey in server.secretEnvKeys {
+            eRows.append(DraftKeyValueRow(key: secretKey, value: ""))
+        }
+        draftEnvRows = eRows
+        draftValidationError = nil
+        activePanel = .form
     }
 
-    private func toggleConnection(for server: MCPServerConfig, currentlyConnected: Bool) {
-        let currentLang = lang
-        if case .connecting = states[server.name] {
+    private func saveServerForm() {
+        let trimmedName = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            draftValidationError = t("请输入服务器名称。", "Please enter a server name.")
             return
         }
-        Task {
-            if currentlyConnected {
-                await coordinator.aiService.mcpManager.disconnect(serverName: server.name)
-            } else {
-                states[server.name] = .connecting
-                do {
-                    let tools = try await coordinator.aiService.mcpManager.connect(serverName: server.name)
-                    if servers.contains(where: { $0.name == server.name }) {
-                        isErrorBanner = false
-                        statusBanner = L10n.text(
-                            "「\(server.name)」连接成功，发现 \(tools.count) 个工具。",
-                            "Connected to \"\(server.name)\" — discovered \(tools.count) tools.",
-                            language: currentLang
-                        )
-                    }
-                } catch is CancellationError {
-                    // Disconnected or superseded while connecting; ignore silently
-                } catch {
-                    if servers.contains(where: { $0.name == server.name }) {
-                        isErrorBanner = true
-                        statusBanner = L10n.text(
-                            "「\(server.name)」连接失败：\(error.localizedDescription)",
-                            "Connection to \"\(server.name)\" failed: \(error.localizedDescription)",
-                            language: currentLang
-                        )
-                    }
-                }
+        let endpoint: String
+        if draftTransport == .stdio {
+            endpoint = draftCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !endpoint.isEmpty else {
+                draftValidationError = t("请输入启动命令。", "Please enter a command.")
+                return
             }
-            states = await coordinator.aiService.mcpManager.allConnectionStates()
-        }
-    }
-
-    private func deleteServer(_ server: MCPServerConfig) {
-        let currentLang = lang
-        Task {
-            do {
-                try await coordinator.aiService.mcpManager.removeServer(named: server.name)
-                settingsStore.settings.enabledMCPServerNames.removeAll { $0 == server.name }
-                await reloadServers()
-                isErrorBanner = false
-                statusBanner = L10n.text("已删除 MCP 服务器「\(server.name)」。", "Removed MCP server \"\(server.name)\".", language: currentLang)
-            } catch {
-                AppLogger.ai.error("Failed deleting MCP server \(server.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                isErrorBanner = true
-                statusBanner = L10n.text("删除失败：\(error.localizedDescription)", "Delete failed: \(error.localizedDescription)", language: currentLang)
-            }
-        }
-    }
-
-    private func saveServerFromDraft() {
-        let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cmdOrURL = draftCommandOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsedArgs = draftArgs.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        let original = editingServerOriginal
-        let currentLang = lang
-
-        if draftTransport == .streamableHTTP {
-            guard let parsedURL = URL(string: cmdOrURL),
-                  let scheme = parsedURL.scheme?.lowercased(),
-                  (scheme == "http" || scheme == "https"),
-                  !(parsedURL.host ?? "").isEmpty else {
-                draftValidationError = L10n.text(
-                    "请输入有效的 http:// 或 https:// MCP 服务地址。",
-                    "Please enter a valid http:// or https:// MCP endpoint URL.",
-                    language: currentLang
-                )
+        } else {
+            endpoint = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: endpoint), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+                draftValidationError = t("请输入有效的 http:// 或 https:// 地址。", "Please enter a valid http:// or https:// URL.")
                 return
             }
         }
-        draftValidationError = nil
 
-        var secretEnvKeys = original?.secretEnvKeys ?? []
-        var secretHeaderKeys = original?.secretHeaderKeys ?? []
+        let parsedArgs = draftArgs.split(whereSeparator: \.isWhitespace).map(String.init)
+        var nonSecretEnv: [String: String] = [:]
+        var secretEnvKeys: [String] = []
         var secretEnvValues: [String: String] = [:]
-        var secretHeaderValues: [String: String] = [:]
-        let secretVal = draftSecretValue.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if !secretVal.isEmpty {
-            if draftTransport == .stdio {
-                let keyName = draftSecretKeyName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let resolvedKey = keyName.isEmpty ? "API_KEY" : keyName
-                secretEnvValues[resolvedKey] = secretVal
-                if !secretEnvKeys.contains(resolvedKey) { secretEnvKeys.append(resolvedKey) }
-            } else {
-                let headerName = draftSecretKeyName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let resolvedHeader = headerName.isEmpty ? "Authorization" : headerName
-                let formatted = (resolvedHeader.lowercased() == "authorization" && !secretVal.lowercased().hasPrefix("bearer "))
-                    ? "Bearer \(secretVal)"
-                    : secretVal
-                secretHeaderValues[resolvedHeader] = formatted
-                if !secretHeaderKeys.contains(resolvedHeader) { secretHeaderKeys.append(resolvedHeader) }
+        if draftTransport == .stdio {
+            for row in draftEnvRows {
+                let k = row.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !k.isEmpty else { continue }
+                if MCPConfigStore.isSecretKeyName(k) {
+                    secretEnvKeys.append(k)
+                    if !row.value.isEmpty { secretEnvValues[k] = row.value }
+                } else {
+                    nonSecretEnv[k] = row.value
+                }
             }
         }
 
+        var nonSecretHeaders: [String: String] = [:]
+        var secretHeaderKeys: [String] = []
+        var secretHeaderValues: [String: String] = [:]
+        if draftTransport != .stdio {
+            for row in draftHeaders {
+                let k = row.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !k.isEmpty else { continue }
+                if MCPConfigStore.isSecretKeyName(k) {
+                    secretHeaderKeys.append(k)
+                    if !row.value.isEmpty { secretHeaderValues[k] = row.value }
+                } else {
+                    nonSecretHeaders[k] = row.value
+                }
+            }
+            if draftAuthMode == .bearerToken {
+                secretHeaderKeys.append("Authorization")
+                let trimmedToken = draftBearerToken.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedToken.isEmpty {
+                    secretHeaderValues["Authorization"] = trimmedToken.lowercased().hasPrefix("bearer ")
+                        ? trimmedToken
+                        : "Bearer \(trimmedToken)"
+                }
+            }
+        }
+
+        let original = editingServerOriginal
         let config = MCPServerConfig(
             id: original?.id ?? UUID(),
-            name: name,
+            name: trimmedName,
             transport: draftTransport,
-            commandOrURL: cmdOrURL,
+            commandOrURL: endpoint,
             args: draftTransport == .stdio ? parsedArgs : [],
-            nonSecretEnv: original?.nonSecretEnv ?? [:],
-            secretEnvKeys: draftTransport == .stdio ? secretEnvKeys : [],
-            headers: original?.headers ?? [:],
-            secretHeaderKeys: draftTransport == .streamableHTTP ? secretHeaderKeys : [],
+            nonSecretEnv: nonSecretEnv,
+            secretEnvKeys: Array(Set(secretEnvKeys)).sorted(),
+            headers: nonSecretHeaders,
+            secretHeaderKeys: Array(Set(secretHeaderKeys)).sorted(),
+            authMode: draftTransport == .stdio ? .none : draftAuthMode,
             isEnabled: original?.isEnabled ?? true,
-            requiresWriteConfirmation: original?.requiresWriteConfirmation ?? true
+            requiresWriteConfirmation: original?.requiresWriteConfirmation ?? true,
+            lastVerifiedAt: original?.lastVerifiedAt,
+            cachedTools: original?.cachedTools ?? [],
+            disabledToolNames: original?.disabledToolNames ?? []
         )
 
-        showServerSheet = false
         Task {
             do {
-                if let original, original.name != name {
+                if let original, original.name != config.name {
                     try await coordinator.aiService.mcpManager.renameServer(
                         from: original.name,
                         to: config,
                         secretEnvValues: secretEnvValues,
                         secretHeaderValues: secretHeaderValues
                     )
-                    if let idx = settingsStore.settings.enabledMCPServerNames.firstIndex(of: original.name) {
-                        settingsStore.settings.enabledMCPServerNames[idx] = name
-                    }
                 } else {
                     try await coordinator.aiService.mcpManager.upsertServer(
                         config,
                         secretEnvValues: secretEnvValues,
                         secretHeaderValues: secretHeaderValues
                     )
-                    if original == nil, config.isEnabled, !settingsStore.settings.enabledMCPServerNames.contains(name) {
-                        settingsStore.settings.enabledMCPServerNames.append(name)
+                }
+                activePanel = nil
+                editingServerOriginal = nil
+                await reloadAll(autoConnectEnabled: false)
+                if config.isEnabled {
+                    if config.authMode == .oauth {
+                        await runConnectAndRefresh(serverName: config.name, autoTriggerBrowserOAuthOn401: true)
+                    } else {
+                        await runConnectAndRefresh(serverName: config.name, autoTriggerBrowserOAuthOn401: false)
                     }
                 }
-                await reloadServers()
-                isErrorBanner = false
-                statusBanner = original == nil
-                    ? L10n.text("已保存 MCP 服务器「\(name)」。", "Saved MCP server \"\(name)\".", language: currentLang)
-                    : L10n.text("已更新 MCP 服务器「\(name)」。", "Updated MCP server \"\(name)\".", language: currentLang)
             } catch {
-                AppLogger.ai.error("Failed saving MCP server \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                isErrorBanner = true
-                statusBanner = L10n.text("保存失败（含 Keychain 写入检查）：\(error.localizedDescription)", "Save failed (including Keychain check): \(error.localizedDescription)", language: currentLang)
+                draftValidationError = error.localizedDescription
             }
         }
     }
 
-    private func importMCPJSONFile() {
-        let currentLang = lang
+    private func pickJSONFileIntoEditor() {
         let panel = NSOpenPanel()
-        panel.title = L10n.text("选择标准 mcp.json 配置文件", "Choose Standard mcp.json File", language: currentLang)
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            importJSONText = try String(contentsOf: url, encoding: .utf8)
+            importPreviewItems = nil
+            importPreviewError = nil
+        } catch {
+            importPreviewError = error.localizedDescription
+        }
+    }
 
+    private func previewJSONImport() {
+        guard let data = importJSONText.data(using: .utf8) else { return }
         Task {
             do {
-                let data = try Data(contentsOf: url)
-                let imported = try await coordinator.aiService.mcpManager.importMCPJSON(data: data)
-                let secretCount = imported.reduce(0) { $0 + $1.secretEnvKeys.count + $1.secretHeaderKeys.count }
-                await reloadServers()
-                isErrorBanner = false
-                statusBanner = L10n.text(
-                    "已导入 \(imported.count) 个 MCP 服务器（\(secretCount) 项敏感凭据已自动剥离并转存至 Keychain）。",
-                    "Imported \(imported.count) MCP servers (\(secretCount) secrets moved into macOS Keychain).",
-                    language: currentLang
-                )
+                let preview = try await coordinator.aiService.mcpManager.previewImportMCPJSON(data: data)
+                importPreviewItems = preview
+                importPreviewError = nil
             } catch {
-                AppLogger.ai.error("Failed importing mcp.json: \(error.localizedDescription, privacy: .public)")
-                isErrorBanner = true
-                statusBanner = L10n.text("导入失败：\(error.localizedDescription)", "Import failed: \(error.localizedDescription)", language: currentLang)
+                importPreviewItems = nil
+                importPreviewError = error.localizedDescription
             }
         }
     }
 
-    private func serverCommandSummary(_ server: MCPServerConfig) -> String {
-        server.transport == .stdio
-            ? ([server.commandOrURL] + server.args).joined(separator: " ")
-            : server.commandOrURL
-    }
-
-    private func isConnected(_ state: MCPServerConnectionState) -> Bool {
-        if case .connected = state { return true }
-        return false
-    }
-
-    private func stateColor(_ state: MCPServerConnectionState) -> Color {
-        switch state {
-        case .disconnected: palette.textSecondaryColor.opacity(0.6)
-        case .connecting: Color(hex: palette.statusWarningHex)
-        case .connected: Color(hex: palette.statusSuccessHex)
-        case .failed: Color(hex: palette.statusDangerHex)
+    private func confirmJSONImport() {
+        guard let data = importJSONText.data(using: .utf8) else { return }
+        Task {
+            do {
+                let imported = try await coordinator.aiService.mcpManager.importMCPJSON(data: data)
+                activePanel = nil
+                importJSONText = ""
+                importPreviewItems = nil
+                importPreviewError = nil
+                statusBanner = t("已导入 \(imported.count) 台 MCP 服务器，正在自动连接验证…", "Imported \(imported.count) MCP server(s), connecting…")
+                isErrorBanner = false
+                await reloadAll(autoConnectEnabled: false)
+                for cfg in imported where cfg.isEnabled {
+                    await runConnectAndRefresh(serverName: cfg.name, autoTriggerBrowserOAuthOn401: false)
+                }
+            } catch {
+                importPreviewError = error.localizedDescription
+            }
         }
     }
 
-    private func stateDescription(_ state: MCPServerConnectionState) -> String {
-        switch state {
-        case .disconnected: L10n.text("未连接", "Disconnected", language: lang)
-        case .connecting: L10n.text("正在连接…", "Connecting…", language: lang)
-        case let .connected(count): L10n.text("已连接 · \(count) 个工具", "Connected · \(count) tools", language: lang)
-        case let .failed(msg): L10n.text("失败：\(msg)", "Failed: \(msg)", language: lang)
+    private func toggleServerEnabled(_ server: MCPServerConfig, enabled: Bool) {
+        var updated = server
+        updated.isEnabled = enabled
+        Task {
+            try? await coordinator.aiService.mcpManager.upsertServer(updated)
+            if enabled {
+                await runConnectAndRefresh(serverName: updated.name, autoTriggerBrowserOAuthOn401: false)
+            } else {
+                await coordinator.aiService.mcpManager.disconnect(serverName: updated.name)
+                await reloadAll(autoConnectEnabled: false)
+            }
+        }
+    }
+
+    private func toggleSingleTool(server: MCPServerConfig, toolName: String, enabled: Bool) {
+        Task {
+            try? await coordinator.aiService.mcpManager.setToolEnabled(
+                serverName: server.name,
+                toolName: toolName,
+                enabled: enabled
+            )
+            await reloadAll(autoConnectEnabled: false)
+        }
+    }
+
+    private func refreshServer(_ server: MCPServerConfig) {
+        Task {
+            await runConnectAndRefresh(serverName: server.name, autoTriggerBrowserOAuthOn401: false)
+        }
+    }
+
+    private func startBrowserOAuth(for server: MCPServerConfig) {
+        Task {
+            states[server.name] = .authenticating
+            do {
+                _ = try await coordinator.aiService.mcpManager.authenticateServerInBrowser(
+                    serverName: server.name,
+                    openURL: { url in
+                        await MainActor.run {
+                            _ = NSWorkspace.shared.open(url)
+                        }
+                    }
+                )
+                statusBanner = t("「\(server.name)」浏览器身份验证成功，已同步工具清单。", "\"\(server.name)\" authenticated via browser and connected.")
+                isErrorBanner = false
+            } catch is CancellationError {
+                statusBanner = nil
+            } catch {
+                statusBanner = error.localizedDescription
+                isErrorBanner = true
+            }
+            await reloadAll(autoConnectEnabled: false)
+        }
+    }
+
+    private func cancelBrowserOAuth(for server: MCPServerConfig) {
+        Task {
+            await coordinator.aiService.mcpManager.cancelBrowserAuthentication(serverName: server.name)
+            await reloadAll(autoConnectEnabled: false)
+        }
+    }
+
+    private func deleteServer(_ server: MCPServerConfig) {
+        Task {
+            try? await coordinator.aiService.mcpManager.removeServer(named: server.name)
+            expandedServerIDs.remove(server.id)
+            if editingServerOriginal?.id == server.id {
+                activePanel = nil
+                editingServerOriginal = nil
+            }
+            await reloadAll(autoConnectEnabled: false)
+        }
+    }
+
+    private func runConnectAndRefresh(serverName: String, autoTriggerBrowserOAuthOn401: Bool) async {
+        states[serverName] = .connecting
+        do {
+            _ = try await coordinator.aiService.mcpManager.connect(serverName: serverName)
+        } catch {
+            if autoTriggerBrowserOAuthOn401, MCPErrorDiagnostics.isAuthRequiredError(error),
+               let srv = servers.first(where: { $0.name == serverName }) {
+                startBrowserOAuth(for: srv)
+                return
+            }
+        }
+        await reloadAll(autoConnectEnabled: false)
+    }
+
+    private func reloadAll(autoConnectEnabled: Bool) async {
+        let loaded = (try? await coordinator.aiService.mcpManager.loadConfigs()) ?? []
+        servers = loaded
+        states = await coordinator.aiService.mcpManager.allConnectionStates()
+        var toolMap: [String: [MCPToolDefinition]] = [:]
+        for cfg in loaded {
+            let discovered = await coordinator.aiService.mcpManager.discoveredTools(for: cfg.name)
+            toolMap[cfg.name] = discovered.isEmpty ? cfg.cachedTools : discovered
+        }
+        liveToolsByServer = toolMap
+        await coordinator.refreshSplitMCPServersIfLoaded()
+
+        if autoConnectEnabled {
+            for cfg in loaded where cfg.isEnabled {
+                if case .disconnected = (states[cfg.name] ?? .disconnected) {
+                    Task {
+                        await runConnectAndRefresh(serverName: cfg.name, autoTriggerBrowserOAuthOn401: false)
+                    }
+                }
+            }
         }
     }
 }

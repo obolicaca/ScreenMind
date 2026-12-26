@@ -353,6 +353,82 @@ struct AnnotationEngineTests {
         #expect(WheelStepperFilter.adjustEraserDiameter(8, steps: -10) == 3)
     }
 
+    @Test("ScrollWheelRouter resolves passthrough, Cmd-zoom override, annotation adjustment, and browse zoom without conflict")
+    func scrollWheelRoutingContract() {
+        // 1. Passthrough regions (property bar, split sidebar, titlebar, open popovers) always pass through
+        #expect(
+            ScrollWheelRouter.route(
+                isOverPassthroughRegion: true,
+                commandPressed: true,
+                hasActiveAnnotationTool: true,
+                hasSelectedAnnotation: true,
+                supportsCanvasZoom: true
+            ) == .passThrough
+        )
+
+        // 2. Cmd + Scroll always force-zooms zoomable surfaces even when a tool or annotation is active
+        #expect(
+            ScrollWheelRouter.route(
+                isOverPassthroughRegion: false,
+                commandPressed: true,
+                hasActiveAnnotationTool: true,
+                hasSelectedAnnotation: true,
+                supportsCanvasZoom: true
+            ) == .zoomCanvas
+        )
+
+        // 3. Active tool or selected annotation routes plain scroll to annotation adjustment
+        #expect(
+            ScrollWheelRouter.route(
+                isOverPassthroughRegion: false,
+                commandPressed: false,
+                hasActiveAnnotationTool: true,
+                hasSelectedAnnotation: false,
+                supportsCanvasZoom: true
+            ) == .adjustAnnotation
+        )
+        #expect(
+            ScrollWheelRouter.route(
+                isOverPassthroughRegion: false,
+                commandPressed: false,
+                hasActiveAnnotationTool: false,
+                hasSelectedAnnotation: true,
+                supportsCanvasZoom: true
+            ) == .adjustAnnotation
+        )
+
+        // 4. Pure browse/pan mode zooms canvas on zoomable surfaces
+        #expect(
+            ScrollWheelRouter.route(
+                isOverPassthroughRegion: false,
+                commandPressed: false,
+                hasActiveAnnotationTool: false,
+                hasSelectedAnnotation: false,
+                supportsCanvasZoom: true
+            ) == .zoomCanvas
+        )
+
+        // 5. Fixed 1:1 surfaces (SelectionOverlay / Pin inline editing) never zoom canvas
+        #expect(
+            ScrollWheelRouter.route(
+                isOverPassthroughRegion: false,
+                commandPressed: true,
+                hasActiveAnnotationTool: true,
+                hasSelectedAnnotation: false,
+                supportsCanvasZoom: false
+            ) == .adjustAnnotation
+        )
+        #expect(
+            ScrollWheelRouter.route(
+                isOverPassthroughRegion: false,
+                commandPressed: false,
+                hasActiveAnnotationTool: false,
+                hasSelectedAnnotation: false,
+                supportsCanvasZoom: false
+            ) == .passThrough
+        )
+    }
+
     @Test("AnnotationRenderer composites at 2x Retina and partial eraser preserves pristine base screenshot")
     func partialEraserPreservesBaseScreenshotAt2x() {
         // 200x200 pixel image representing a 100x100 logical canvas at 2x Retina filled with pure green (#00CC44)

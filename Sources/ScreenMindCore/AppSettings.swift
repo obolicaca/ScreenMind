@@ -70,6 +70,32 @@ public enum ClipboardInitialLayout: String, CaseIterable, Codable, Sendable {
     }
 }
 
+public enum ClipboardSortOrder: String, CaseIterable, Codable, Sendable {
+    case addedTime = "added_time"
+    case recentUsed = "recent_used"
+
+    public func shortLabel(for language: AppLanguage) -> String {
+        switch self {
+        case .addedTime: L10n.text("加入时间", "Added", language: language)
+        case .recentUsed: L10n.text("最近使用", "Recent", language: language)
+        }
+    }
+
+    public func localizedTitle(for language: AppLanguage) -> String {
+        switch self {
+        case .addedTime: L10n.text("按加入时间", "Date Added", language: language)
+        case .recentUsed: L10n.text("按最近使用", "Recently Used", language: language)
+        }
+    }
+
+    public func localizedSubtitle(for language: AppLanguage) -> String {
+        switch self {
+        case .addedTime: L10n.text("按首次加入时间排列，点击不移动", "Fixed order by time added", language: language)
+        case .recentUsed: L10n.text("点击条目后实时置顶到第一位", "Moves clicked item to top live", language: language)
+        }
+    }
+}
+
 public enum MaskBlurStyle: String, CaseIterable, Codable, Sendable {
     case frostedGaussian = "frosted_gaussian"
     case pixelMosaic = "pixel_mosaic"
@@ -155,6 +181,271 @@ public struct CustomSearchEngineTemplate: Identifiable, Equatable, Codable, Send
     }
 }
 
+public enum WebSearchEngineKind: String, Codable, Equatable, Sendable {
+    case builtInWeb
+    case customWeb
+    case tavilyAPI
+    case perplexityAPI
+    case braveAPI
+    case searxng
+    case mcpSearch
+
+    public var requiresAPIKey: Bool {
+        switch self {
+        case .tavilyAPI, .perplexityAPI, .braveAPI:
+            return true
+        case .builtInWeb, .customWeb, .searxng, .mcpSearch:
+            return false
+        }
+    }
+
+    public var keychainBackendID: String? {
+        switch self {
+        case .tavilyAPI: return "tavily"
+        case .perplexityAPI: return "perplexitySonar"
+        case .braveAPI: return "brave"
+        default: return nil
+        }
+    }
+
+    public func badgeLabel(for language: AppLanguage) -> String {
+        switch self {
+        case .builtInWeb: L10n.text("免 Key", "No Key", language: language)
+        case .customWeb: L10n.text("自定义", "Custom", language: language)
+        case .tavilyAPI, .perplexityAPI, .braveAPI: "API"
+        case .searxng: L10n.text("自托管", "Self-Hosted", language: language)
+        case .mcpSearch: "MCP"
+        }
+    }
+}
+
+/// Unified search engine configuration shared by both AI multi-engine search
+/// and left-pane selection search. Supports reordering, per-engine toggles, custom `when` hints,
+/// custom DOM `extract({ document, query })` scripts, as well as API / SearXNG / MCP providers.
+public struct WebSearchEngineItem: Identifiable, Equatable, Codable, Sendable {
+    public let id: String
+    public var name: String
+    public var urlTemplate: String
+    public var whenHint: String
+    /// Empty string for built-in engines means "use built-in default extraction script".
+    public var extractScript: String
+    public var isEnabled: Bool
+    public var isBuiltIn: Bool
+    public var isVertical: Bool
+    public var kind: WebSearchEngineKind
+
+    public init(
+        id: String,
+        name: String,
+        urlTemplate: String,
+        whenHint: String = "",
+        extractScript: String = "",
+        isEnabled: Bool = true,
+        isBuiltIn: Bool = false,
+        isVertical: Bool = false,
+        kind: WebSearchEngineKind? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.urlTemplate = urlTemplate
+        self.whenHint = whenHint
+        self.extractScript = extractScript
+        self.isEnabled = isEnabled
+        self.isBuiltIn = isBuiltIn
+        self.isVertical = isVertical
+        self.kind = kind ?? (isBuiltIn ? .builtInWeb : .customWeb)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, urlTemplate, whenHint, extractScript, isEnabled, isBuiltIn, isVertical, kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        urlTemplate = try c.decodeIfPresent(String.self, forKey: .urlTemplate) ?? ""
+        whenHint = try c.decodeIfPresent(String.self, forKey: .whenHint) ?? ""
+        extractScript = try c.decodeIfPresent(String.self, forKey: .extractScript) ?? ""
+        isEnabled = try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
+        isBuiltIn = try c.decodeIfPresent(Bool.self, forKey: .isBuiltIn) ?? false
+        isVertical = try c.decodeIfPresent(Bool.self, forKey: .isVertical) ?? false
+        if let decodedKind = try c.decodeIfPresent(WebSearchEngineKind.self, forKey: .kind) {
+            kind = decodedKind
+        } else {
+            switch id {
+            case "tavily": kind = .tavilyAPI
+            case "perplexitySonar": kind = .perplexityAPI
+            case "braveAPI": kind = .braveAPI
+            case "searxng": kind = .searxng
+            case "mcpSearch": kind = .mcpSearch
+            default: kind = isBuiltIn ? .builtInWeb : .customWeb
+            }
+        }
+    }
+
+    public var displayDomain: String {
+        switch kind {
+        case .tavilyAPI: return "api.tavily.com"
+        case .perplexityAPI: return "api.perplexity.ai"
+        case .braveAPI: return "api.search.brave.com"
+        case .mcpSearch: return "mcp://enabled-servers"
+        case .searxng:
+            let trimmed = urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "http://127.0.0.1:8080" : trimmed
+        case .builtInWeb, .customWeb:
+            let sample = urlTemplate.replacingOccurrences(of: "{query}", with: "test")
+            guard let host = URL(string: sample)?.host?.lowercased() else { return urlTemplate }
+            return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        }
+    }
+
+    public static let defaultProviderEngines: [WebSearchEngineItem] = [
+        WebSearchEngineItem(
+            id: "tavily",
+            name: "Tavily AI Search",
+            urlTemplate: "https://api.tavily.com/search",
+            whenHint: "AI 摘要与高质量网页检索（需 API Key）",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .tavilyAPI
+        ),
+        WebSearchEngineItem(
+            id: "perplexitySonar",
+            name: "Perplexity Sonar",
+            urlTemplate: "https://api.perplexity.ai/chat/completions",
+            whenHint: "深度综述检索（需 API Key）",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .perplexityAPI
+        ),
+        WebSearchEngineItem(
+            id: "braveAPI",
+            name: "Brave Search API",
+            urlTemplate: "https://api.search.brave.com/res/v1/web/search",
+            whenHint: "官方 API 检索（需 API Key）",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .braveAPI
+        ),
+        WebSearchEngineItem(
+            id: "searxng",
+            name: "SearXNG",
+            urlTemplate: "http://127.0.0.1:8080",
+            whenHint: "本地或自建元搜索引擎",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .searxng
+        ),
+        WebSearchEngineItem(
+            id: "mcpSearch",
+            name: "MCP 搜索工具",
+            urlTemplate: "",
+            whenHint: "复用已挂载的 MCP 搜索服务",
+            isEnabled: false,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .mcpSearch
+        )
+    ]
+
+    public static let defaultGeneralEngines: [WebSearchEngineItem] = [
+        WebSearchEngineItem(
+            id: "bing",
+            name: "Bing",
+            urlTemplate: "https://www.bing.com/search?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .builtInWeb
+        ),
+        WebSearchEngineItem(
+            id: "google",
+            name: "Google",
+            urlTemplate: "https://www.google.com/search?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .builtInWeb
+        ),
+        WebSearchEngineItem(
+            id: "baidu",
+            name: "百度",
+            urlTemplate: "https://www.baidu.com/s?wd={query}",
+            whenHint: "中文查询",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .builtInWeb
+        ),
+        WebSearchEngineItem(
+            id: "duckduckgo",
+            name: "DuckDuckGo",
+            urlTemplate: "https://html.duckduckgo.com/html/?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .builtInWeb
+        ),
+        WebSearchEngineItem(
+            id: "brave",
+            name: "Brave",
+            urlTemplate: "https://search.brave.com/search?q={query}",
+            whenHint: "",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: false,
+            kind: .builtInWeb
+        )
+    ] + defaultVerticalEngines + defaultProviderEngines
+
+    public static let defaultVerticalEngines: [WebSearchEngineItem] = [
+        WebSearchEngineItem(
+            id: "so360",
+            name: "360 搜索",
+            urlTemplate: "https://www.so.com/s?q={query}",
+            whenHint: "中文补充回退",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        ),
+        WebSearchEngineItem(
+            id: "wechat",
+            name: "搜狗微信",
+            urlTemplate: "https://weixin.sogou.com/weixin?type=2&query={query}",
+            whenHint: "微信公众号文章",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        ),
+        WebSearchEngineItem(
+            id: "zhihu",
+            name: "知乎",
+            urlTemplate: "https://www.zhihu.com/search?q={query}&type=content",
+            whenHint: "知乎问答与专栏",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        ),
+        WebSearchEngineItem(
+            id: "toutiao",
+            name: "今日头条",
+            urlTemplate: "https://so.toutiao.com/search?keyword={query}",
+            whenHint: "今日头条资讯",
+            isEnabled: true,
+            isBuiltIn: true,
+            isVertical: true
+        )
+    ]
+}
+
 /// Non-sensitive application preferences persisted to UserDefaults.
 /// Secrets (API keys, MCP tokens) are strictly stored in `KeychainStore` and NEVER placed here.
 public struct AppSettings: Equatable, Codable, Sendable {
@@ -206,10 +497,13 @@ public struct AppSettings: Equatable, Codable, Sendable {
     public var defaultTranslateStyle: String = "技术文档 · 精准直白"
 
     // 5. 搜索与联网
-    public var defaultAISearchBackend: String = "Tavily AI Search"
+    public var defaultAISearchBackend: String = "builtInBrowser"
     public var searxngBaseURL: String = "http://127.0.0.1:8080"
     public var aiWebSearchEnabledByDefault: Bool = false
     public var includeSearchCitations: Bool = true
+    public var enableChineseVerticalSearchRouting: Bool = true
+    public var webSearchEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultGeneralEngines
+    public var verticalSearchEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultVerticalEngines
     public var customSearchEngines: [CustomSearchEngineTemplate] = []
 
     // 5B. 语音输入（非敏感配置；独立 Whisper API Key 存 KeychainStore .voiceAPIKey）
@@ -238,6 +532,7 @@ public struct AppSettings: Equatable, Codable, Sendable {
     // 7. 剪贴板与隐私
     public var clipboardInitialLayout: ClipboardInitialLayout = .slimList
     public var clipboardSingleClickCopies: Bool = true
+    public var clipboardSortOrder: ClipboardSortOrder = .addedTime
     public var clipboardBackgroundImageOCR: Bool = true
     public var clipboardRetentionDays: Int = 30
     public var clipboardMaxItems: Int = 1000
@@ -248,6 +543,9 @@ public struct AppSettings: Equatable, Codable, Sendable {
         "org.keepassxc.keepassxc",
         "com.apple.keychainaccess"
     ]
+
+    // 8. 自定义全局快捷键（key 为 HotkeyAction.rawValue，缺省则回退默认热键）
+    public var customHotkeys: [String: KeyCombo] = [:]
 
     // 8. 双栏窗口几何记忆
     public var splitWindowRatio: Double = 0.5
@@ -291,7 +589,48 @@ public struct AppSettings: Equatable, Codable, Sendable {
         searxngBaseURL = try c.decodeIfPresent(String.self, forKey: .searxngBaseURL) ?? defaults.searxngBaseURL
         aiWebSearchEnabledByDefault = try c.decodeIfPresent(Bool.self, forKey: .aiWebSearchEnabledByDefault) ?? defaults.aiWebSearchEnabledByDefault
         includeSearchCitations = try c.decodeIfPresent(Bool.self, forKey: .includeSearchCitations) ?? defaults.includeSearchCitations
+        enableChineseVerticalSearchRouting = try c.decodeIfPresent(Bool.self, forKey: .enableChineseVerticalSearchRouting) ?? defaults.enableChineseVerticalSearchRouting
         customSearchEngines = try c.decodeIfPresent([CustomSearchEngineTemplate].self, forKey: .customSearchEngines) ?? defaults.customSearchEngines
+        var decodedEngines = try c.decodeIfPresent([WebSearchEngineItem].self, forKey: .webSearchEngines) ?? defaults.webSearchEngines
+        if decodedEngines.isEmpty {
+            decodedEngines = defaults.webSearchEngines
+        }
+        // Ensure all built-in vertical & API / self-hosted / MCP entries exist in the unified list.
+        for vertical in WebSearchEngineItem.defaultVerticalEngines {
+            if !decodedEngines.contains(where: { $0.id == vertical.id }) {
+                decodedEngines.append(vertical)
+            }
+        }
+        for provider in WebSearchEngineItem.defaultProviderEngines {
+            if !decodedEngines.contains(where: { $0.id == provider.id }) {
+                var item = provider
+                if item.id == "searxng", !searxngBaseURL.isEmpty {
+                    item.urlTemplate = searxngBaseURL
+                }
+                decodedEngines.append(item)
+            }
+        }
+        // Migrate any legacy customSearchEngines into the unified webSearchEngines list once.
+        for legacy in customSearchEngines {
+            let alreadyExists = decodedEngines.contains {
+                $0.urlTemplate == legacy.urlTemplate || $0.id == "custom-\(legacy.id.uuidString.prefix(8).lowercased())"
+            }
+            if !alreadyExists {
+                decodedEngines.append(
+                    WebSearchEngineItem(
+                        id: "custom-\(legacy.id.uuidString.prefix(8).lowercased())",
+                        name: legacy.name,
+                        urlTemplate: legacy.urlTemplate,
+                        isEnabled: true,
+                        isBuiltIn: false,
+                        isVertical: false
+                    )
+                )
+            }
+        }
+        webSearchEngines = decodedEngines
+        let decodedVertical = try c.decodeIfPresent([WebSearchEngineItem].self, forKey: .verticalSearchEngines) ?? defaults.verticalSearchEngines
+        verticalSearchEngines = decodedVertical.isEmpty ? defaults.verticalSearchEngines : decodedVertical
 
         voiceInputEngine = try c.decodeIfPresent(VoiceInputEngineKind.self, forKey: .voiceInputEngine) ?? defaults.voiceInputEngine
         voiceInputLocaleID = try c.decodeIfPresent(String.self, forKey: .voiceInputLocaleID) ?? defaults.voiceInputLocaleID
@@ -317,10 +656,12 @@ public struct AppSettings: Equatable, Codable, Sendable {
 
         clipboardInitialLayout = try c.decodeIfPresent(ClipboardInitialLayout.self, forKey: .clipboardInitialLayout) ?? defaults.clipboardInitialLayout
         clipboardSingleClickCopies = try c.decodeIfPresent(Bool.self, forKey: .clipboardSingleClickCopies) ?? defaults.clipboardSingleClickCopies
+        clipboardSortOrder = try c.decodeIfPresent(ClipboardSortOrder.self, forKey: .clipboardSortOrder) ?? defaults.clipboardSortOrder
         clipboardBackgroundImageOCR = try c.decodeIfPresent(Bool.self, forKey: .clipboardBackgroundImageOCR) ?? defaults.clipboardBackgroundImageOCR
         clipboardRetentionDays = try c.decodeIfPresent(Int.self, forKey: .clipboardRetentionDays) ?? defaults.clipboardRetentionDays
         clipboardMaxItems = try c.decodeIfPresent(Int.self, forKey: .clipboardMaxItems) ?? defaults.clipboardMaxItems
         ignoredBundleIDs = try c.decodeIfPresent([String].self, forKey: .ignoredBundleIDs) ?? defaults.ignoredBundleIDs
+        customHotkeys = try c.decodeIfPresent([String: KeyCombo].self, forKey: .customHotkeys) ?? defaults.customHotkeys
 
         splitWindowRatio = try c.decodeIfPresent(Double.self, forKey: .splitWindowRatio) ?? defaults.splitWindowRatio
         splitWindowWidth = try c.decodeIfPresent(Double.self, forKey: .splitWindowWidth) ?? defaults.splitWindowWidth
@@ -414,6 +755,54 @@ public struct AppSettings: Equatable, Codable, Sendable {
         default:
             return ""
         }
+    }
+
+    // MARK: - Custom Global Hotkeys
+
+    public func keyCombo(for action: HotkeyAction) -> KeyCombo {
+        customHotkeys[action.rawValue] ?? action.defaultKeyCombo
+    }
+
+    public func shortcutDisplay(for action: HotkeyAction) -> String {
+        keyCombo(for: action).displayString
+    }
+
+    public func hasCustomHotkey(for action: HotkeyAction) -> Bool {
+        guard let custom = customHotkeys[action.rawValue] else { return false }
+        return !custom.matches(action.defaultKeyCombo)
+    }
+
+    public var hasAnyCustomHotkeys: Bool {
+        HotkeyAction.allCases.contains { hasCustomHotkey(for: $0) }
+    }
+
+    public var resolvedHotkeyMap: [HotkeyAction: KeyCombo] {
+        Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, keyCombo(for: $0)) })
+    }
+
+    public func conflictingAction(for combo: KeyCombo, excluding target: HotkeyAction) -> HotkeyAction? {
+        for action in HotkeyAction.allCases where action != target {
+            if keyCombo(for: action).matches(combo) {
+                return action
+            }
+        }
+        return nil
+    }
+
+    public mutating func setCustomHotkey(_ combo: KeyCombo, for action: HotkeyAction) {
+        if combo.matches(action.defaultKeyCombo) {
+            customHotkeys.removeValue(forKey: action.rawValue)
+        } else {
+            customHotkeys[action.rawValue] = combo
+        }
+    }
+
+    public mutating func resetHotkey(for action: HotkeyAction) {
+        customHotkeys.removeValue(forKey: action.rawValue)
+    }
+
+    public mutating func resetAllHotkeys() {
+        customHotkeys.removeAll()
     }
 }
 

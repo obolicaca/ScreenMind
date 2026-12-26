@@ -31,6 +31,9 @@ final class AppCoordinator: ObservableObject {
 
     // Sub-PRD 02 UI controllers
     let selectionOverlayController: SelectionOverlayController
+    let scrollCaptureController: ScrollCaptureController
+    private var scrollLightboxControllerStorage: ImagePreviewLightboxController?
+    private var longImageStudioControllerStorage: LongImageStudioWindowController?
     let pinWindowManager: PinWindowManager
 
     // Sub-PRD 03, 04 & 05 UI controllers (stored optionally so `shutdown()` never instantiates unopened controllers)
@@ -46,6 +49,11 @@ final class AppCoordinator: ObservableObject {
     private var captureSessionTask: Task<Void, Never>?
     private var ocrRouteTask: Task<Void, Never>?
     private var activeWindowAITask: Task<Void, Never>?
+    private struct WeakWindowBox {
+        weak var window: NSWindow?
+    }
+
+    private var minimizedDockWindows: [WeakWindowBox] = []
     private var lastAppliedAppearanceSignature: (AppTheme, GlassReadingSurfaceMode, Bool, AppLogoStyle)?
 
     var splitWindowController: OCRAISplitWindowController {
@@ -59,6 +67,12 @@ final class AppCoordinator: ObservableObject {
         }
         splitWindowControllerStorage = controller
         return controller
+    }
+
+    func refreshSplitMCPServersIfLoaded() async {
+        if let existing = splitWindowControllerStorage {
+            await existing.viewModel.refreshMCPServers()
+        }
     }
 
     var activeWindowAIController: ActiveWindowAIController {
@@ -117,6 +131,7 @@ final class AppCoordinator: ObservableObject {
         self.aiService = AIEngineService(keychain: keychainStore)
         self.recorderService = RecorderService()
         self.selectionOverlayController = SelectionOverlayController()
+        self.scrollCaptureController = ScrollCaptureController()
         self.pinWindowManager = PinWindowManager(settingsProvider: { settingsStore.settings })
         self.permissions = permissionChecker.currentStatus()
         self.frontmostAppName = L10n.text("桌面", "Desktop", language: settingsStore.settings.language)
@@ -130,7 +145,11 @@ final class AppCoordinator: ObservableObject {
                 return
             }
             self.lastAppliedAppearanceSignature = nextSig
-            self.applyAppIconForCurrentTheme()
+            self.applyAppIcon(
+                theme: updated.theme,
+                logoStyle: updated.logoStyle,
+                syncIconWithTheme: updated.syncIconWithTheme
+            )
             self.applyThemeAppearanceToAllWindows(updated.theme, palette: updated.resolvedPalette)
         }
 
@@ -142,7 +161,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func start() {
-        hotKeyManager.registerDefaults { [weak self] action in
+        hotKeyManager.register(combos: settingsStore.settings.resolvedHotkeyMap) { [weak self] action in
             self?.trigger(action)
         }
         Task {
@@ -166,6 +185,9 @@ final class AppCoordinator: ObservableObject {
         ToolbarPopupMenuHelper.dismiss()
         SystemColorPanelBridge.shared.unbind(closePanel: true)
         selectionOverlayController.dismiss()
+        scrollCaptureController.dismiss()
+        scrollLightboxControllerStorage?.close()
+        longImageStudioControllerStorage?.close()
         pinWindowManager.closeAllPins()
         splitWindowControllerStorage?.closeWindow()
         activeWindowAIControllerStorage?.close()
@@ -206,6 +228,25 @@ final class AppCoordinator: ObservableObject {
         applyThemeAppearanceToAllWindows(settingsStore.settings.theme, palette: settingsStore.settings.resolvedPalette)
     }
 
+    func setCustomHotkey(_ combo: KeyCombo, for action: HotkeyAction) {
+        settingsStore.settings.setCustomHotkey(combo, for: action)
+        hotKeyManager.updateCombos(settingsStore.settings.resolvedHotkeyMap)
+    }
+
+    func resetHotkey(for action: HotkeyAction) {
+        settingsStore.settings.resetHotkey(for: action)
+        hotKeyManager.updateCombos(settingsStore.settings.resolvedHotkeyMap)
+    }
+
+    func resetAllHotkeys() {
+        settingsStore.settings.resetAllHotkeys()
+        hotKeyManager.updateCombos(settingsStore.settings.resolvedHotkeyMap)
+    }
+
+    func setHotkeysSuspendedForRecording(_ suspended: Bool) {
+        hotKeyManager.setSuspended(suspended)
+    }
+
     func applyThemeAppearanceToAllWindows(_ theme: AppTheme? = nil, palette: ThemePalette? = nil) {
         let resolvedTheme = theme ?? settingsStore.settings.theme
         let resolvedPalette = palette ?? resolvedTheme.palette(readingMode: settingsStore.settings.liquidCrystalReadingMode)
@@ -218,6 +259,7 @@ final class AppCoordinator: ObservableObject {
         superClipboardControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         activeWindowAIControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         recordingStudioControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
+        longImageStudioControllerStorage?.applyThemeAppearance(resolvedTheme, palette: resolvedPalette)
         pinWindowManager.applyTheme(theme: resolvedTheme, palette: resolvedPalette, language: settingsStore.settings.language)
         if let moduleStubPanel {
             ThemeWindowStyler.apply(theme: resolvedTheme, palette: resolvedPalette, to: moduleStubPanel, customTitlebar: false)
@@ -267,13 +309,89 @@ final class AppCoordinator: ObservableObject {
         applyAppIconForCurrentTheme()
     }
 
-    func applyAppIconForCurrentTheme() {
-        let theme = settingsStore.settings.syncIconWithTheme ? settingsStore.settings.theme : .appleMonochrome
-        NSApp.applicationIconImage = BrandIcons.appIconImage(
-            for: theme,
-            style: settingsStore.settings.logoStyle,
-            size: 256
+    func currentThemedAppIconImage(
+        size: CGFloat = 512,
+        theme: AppTheme? = nil,
+        logoStyle: AppLogoStyle? = nil,
+        syncIconWithTheme: Bool? = nil
+    ) -> NSImage {
+        let sync = syncIconWithTheme ?? settingsStore.settings.syncIconWithTheme
+        let effectiveTheme = sync ? (theme ?? settingsStore.settings.theme) : .appleMonochrome
+        let effectiveStyle = logoStyle ?? settingsStore.settings.logoStyle
+        return BrandIcons.dockIconImage(
+            for: effectiveTheme,
+            style: effectiveStyle,
+            size: size
         )
+    }
+
+    func applyAppIconForCurrentTheme() {
+        applyAppIcon(
+            theme: settingsStore.settings.theme,
+            logoStyle: settingsStore.settings.logoStyle,
+            syncIconWithTheme: settingsStore.settings.syncIconWithTheme
+        )
+    }
+
+    func applyAppIcon(theme: AppTheme, logoStyle: AppLogoStyle, syncIconWithTheme: Bool) {
+        let icon = currentThemedAppIconImage(
+            size: 512,
+            theme: theme,
+            logoStyle: logoStyle,
+            syncIconWithTheme: syncIconWithTheme
+        )
+        NSApp.applicationIconImage = icon
+        let dockView = NSImageView(frame: NSRect(x: 0, y: 0, width: 128, height: 128))
+        dockView.image = icon
+        dockView.imageScaling = .scaleProportionallyUpOrDown
+        NSApp.dockTile.contentView = dockView
+        NSApp.dockTile.display()
+        splitWindowControllerStorage?.updateMiniwindowIcon(icon)
+        for box in minimizedDockWindows {
+            box.window?.miniwindowImage = icon
+        }
+    }
+
+    func registerWindowMinimizedToDock(_ window: NSWindow) {
+        minimizedDockWindows.removeAll { $0.window == nil || $0.window === window }
+        minimizedDockWindows.append(WeakWindowBox(window: window))
+        window.miniwindowImage = currentThemedAppIconImage(size: 512)
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+        applyAppIconForCurrentTheme()
+        DispatchQueue.main.async { [weak self] in
+            self?.applyAppIconForCurrentTheme()
+        }
+    }
+
+    func registerWindowRestoredFromDock(_ window: NSWindow) {
+        minimizedDockWindows.removeAll { $0.window == nil || $0.window === window }
+        applyAppIconForCurrentTheme()
+    }
+
+    func registerWindowClosed(_ window: NSWindow) {
+        minimizedDockWindows.removeAll { $0.window == nil || $0.window === window }
+        let hasRemainingMinimized = minimizedDockWindows.contains { $0.window?.isMiniaturized == true }
+        if !hasRemainingMinimized && NSApp.activationPolicy() == .regular {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    func restoreMinimizedOrOpenMainWindow() -> Bool {
+        minimizedDockWindows.removeAll { $0.window == nil }
+        for box in minimizedDockWindows.reversed() {
+            if let win = box.window, win.isMiniaturized {
+                win.deminiaturize(nil)
+                win.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+                return true
+            }
+        }
+        if let controller = splitWindowControllerStorage, controller.restoreFromDockIfAvailable() {
+            return true
+        }
+        return false
     }
 
     func restoreClickThroughPins() {
@@ -391,18 +509,26 @@ final class AppCoordinator: ObservableObject {
             self?.captureService.saveLastRegion(region)
             self?.routeRegionToRecorder(region)
         }
+
+        pinWindowManager.onRequestScrollCaptureRegion = { [weak self] region in
+            self?.captureService.saveLastRegion(region)
+            self?.routeRegionToScrollCapture(region)
+        }
     }
 
     func cancelPendingCaptureAndDismissOverlay() {
         captureSessionTask?.cancel()
         captureSessionTask = nil
         selectionOverlayController.dismiss()
+        scrollCaptureController.dismiss()
     }
 
     private func startCaptureSession(mode: SelectionOverlayMode) {
         recordingLaunchTask?.cancel()
         recordingLaunchTask = nil
         recordingSetupController.dismiss()
+        scrollCaptureController.dismiss()
+        NSCursor.crosshair.set()
 
         captureSessionTask?.cancel()
         captureSessionTask = Task { @MainActor [weak self] in
@@ -424,6 +550,7 @@ final class AppCoordinator: ObservableObject {
                 return
             } catch let error as ScreenMindError {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 if case .permissionDenied(.screenRecording) = error {
                     self.permissions = self.permissionChecker.currentStatus()
                     self.presentScreenRecordingPermissionAlert()
@@ -433,6 +560,7 @@ final class AppCoordinator: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 AppLogger.app.error("Unexpected capture failure: \(error.localizedDescription, privacy: .public)")
                 ToastHUD.shared.show(
                     L10n.text("截屏启动失败：\(error.localizedDescription)", "Capture failed: \(error.localizedDescription)", language: self.settingsStore.settings.language),
@@ -489,16 +617,125 @@ final class AppCoordinator: ObservableObject {
         case let .pickedColor(color, format):
             lastStatusBanner = L10n.text("已取色 \(color.formatted(as: format))", "Picked color \(color.formatted(as: format))", language: lang)
 
-        case .scrollCaptureRequested:
-            ToastHUD.shared.show(
-                L10n.text("滚动长截图将在后续增强迭代中支持", "Scrolling capture is planned for an upcoming release", language: lang),
-                systemImage: "arrow.up.and.down.text.horizontal",
-                palette: palette
-            )
+        case let .scrollCaptureRequested(region):
+            captureService.saveLastRegion(region)
+            routeRegionToScrollCapture(region)
 
         case .cancelled:
             break
         }
+    }
+
+    func routeRegionToScrollCapture(_ region: CaptureRegionDescriptor) {
+        let currentSettings = settingsStore.settings
+        scrollCaptureController.start(
+            region: region,
+            settings: currentSettings,
+            onAutoIngestCompleted: { [weak self] asset in
+                guard let self, let pngData = asset.pngData() else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    await self.clipboardService.ingestCapturedImage(
+                        pngData: pngData,
+                        pixelSize: asset.pixelSize,
+                        sourceAppName: AppConstants.appName
+                    )
+                }
+            },
+            onOpenLightbox: { [weak self] asset in
+                guard let self else { return }
+                let lightbox = self.scrollLightboxControllerStorage ?? {
+                    let ctrl = ImagePreviewLightboxController(settingsStore: self.settingsStore)
+                    self.scrollLightboxControllerStorage = ctrl
+                    return ctrl
+                }()
+                lightbox.present(asset: asset, anchorWindow: nil)
+            },
+            onResult: { [weak self] result in
+                guard let self else { return }
+                let palette = self.settingsStore.settings.resolvedPalette
+                let lang = self.settingsStore.settings.language
+                switch result {
+                case let .copy(asset):
+                    self.copyAssetToPasteboardAndIngest(asset)
+                    let msg = L10n.text("已复制滚动截图到剪贴板", "Copied scrolling capture", language: lang)
+                    self.lastStatusBanner = msg
+                    ToastHUD.shared.show(msg, systemImage: "doc.on.doc", palette: palette)
+
+                case let .save(asset, overrideMode, format):
+                    self.saveAssetToDisk(asset, overrideMode: overrideMode, format: format, associatedPin: nil)
+
+                case let .pin(asset):
+                    self.pinWindowManager.pin(asset: asset)
+                    let msg = L10n.text("已贴图置顶到桌面", "Pinned to desktop", language: lang)
+                    self.lastStatusBanner = msg
+                    ToastHUD.shared.show(msg, systemImage: "pin.fill", palette: palette)
+
+                case let .ocr(asset):
+                    self.routeAssetToOCR(asset)
+
+                case let .askAI(asset):
+                    self.routeAssetToAI(asset)
+
+                case let .openStudio(asset, initialTab):
+                    self.openLongImageStudio(asset: asset, initialTab: initialTab)
+
+                case .cancelled:
+                    break
+                }
+            }
+        )
+    }
+
+    func openLongImageStudio(
+        asset: CapturedImageAsset,
+        initialTab: LongImageStudioInitialTab,
+        showRecaptureScrollButton: Bool = true,
+        onConfirmEdit: ((CapturedImageAsset, Bool) -> Void)? = nil
+    ) {
+        let controller = longImageStudioControllerStorage ?? {
+            let ctrl = LongImageStudioWindowController(settingsStore: settingsStore)
+            ctrl.onRequestCopy = { [weak self] edited in
+                guard let self else { return }
+                self.copyAssetToPasteboardAndIngest(edited)
+                let lang = self.settingsStore.settings.language
+                let msg = L10n.text("已复制图像到剪贴板", "Copied image to clipboard", language: lang)
+                ToastHUD.shared.show(msg, systemImage: "doc.on.doc", palette: self.settingsStore.settings.resolvedPalette)
+            }
+            ctrl.onRequestSave = { [weak self] edited, mode, format in
+                self?.saveAssetToDisk(edited, overrideMode: mode, format: format, associatedPin: nil)
+            }
+            ctrl.onRequestPin = { [weak self] edited in
+                guard let self else { return }
+                self.pinWindowManager.pin(asset: edited)
+                let lang = self.settingsStore.settings.language
+                ToastHUD.shared.show(
+                    L10n.text("已贴图置顶到桌面", "Pinned to desktop", language: lang),
+                    systemImage: "pin.fill",
+                    palette: self.settingsStore.settings.resolvedPalette
+                )
+            }
+            ctrl.onRequestOCR = { [weak self] edited in
+                self?.routeAssetToOCR(edited)
+            }
+            ctrl.onRequestAI = { [weak self] edited in
+                self?.routeAssetToAI(edited)
+            }
+            ctrl.onRequestOpenSettings = { [weak self] in
+                self?.openSettings()
+            }
+            ctrl.onRequestNewScrollCapture = { [weak self] in
+                self?.trigger(.captureArea)
+            }
+            self.longImageStudioControllerStorage = ctrl
+            return ctrl
+        }()
+        controller.present(
+            asset: asset,
+            initialTab: initialTab,
+            showRecaptureScrollButton: showRecaptureScrollButton,
+            onConfirmEdit: onConfirmEdit
+        )
     }
 
     private func saveAssetToDisk(
@@ -610,6 +847,7 @@ final class AppCoordinator: ObservableObject {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 AppLogger.ocr.error("OCR recognition failed: \(error.localizedDescription, privacy: .public)")
                 self.splitWindowController.present(
                     asset: asset,
@@ -705,6 +943,7 @@ final class AppCoordinator: ObservableObject {
                 return
             } catch let error as ScreenMindError {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 if case .permissionDenied(.screenRecording) = error {
                     self.permissions = self.permissionChecker.currentStatus()
                     self.presentScreenRecordingPermissionAlert()
@@ -714,6 +953,7 @@ final class AppCoordinator: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                NSCursor.arrow.set()
                 AppLogger.ai.error("Active window capture failed: \(error.localizedDescription, privacy: .public)")
                 ToastHUD.shared.show(
                     L10n.text("抓取活动窗口失败：\(error.localizedDescription)", "Active window capture failed: \(error.localizedDescription)", language: lang),

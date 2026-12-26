@@ -113,7 +113,7 @@ struct SettingsWindowView: View {
                 case .voice: SettingsVoicePaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .capture: captureAndRecordingPane
                 case .clipboard: SettingsClipboardPaneView(coordinator: coordinator, settingsStore: settingsStore)
-                case .hotkeys: hotkeysPane
+                case .hotkeys: SettingsHotkeysPaneView(coordinator: coordinator, settingsStore: settingsStore)
                 case .about: aboutPane
                 case .permissions: permissionsPane
                 }
@@ -540,68 +540,6 @@ struct SettingsWindowView: View {
                 .padding(.vertical, 6)
             }
         }
-    }
-
-    // MARK: - 9. 快捷键
-
-    private var hotkeysPane: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            SettingsPaneHeader(
-                icon: "keyboard",
-                title: L10n.text("快捷键", "Shortcuts", language: lang),
-                subtitle: L10n.text(
-                    "全局原生热键，任意应用下均可直接唤出。",
-                    "Global native hotkeys available from any app.",
-                    language: lang
-                ),
-                palette: palette
-            )
-
-            SettingsSectionLabel(
-                text: L10n.text("核心工作流", "Core Workflows", language: lang),
-                palette: palette
-            )
-            SettingsGroupedCard(palette: palette) {
-                let core = HotkeyAction.allCases.filter(\.isCoreWorkflow)
-                ForEach(Array(core.enumerated()), id: \.element.id) { idx, action in
-                    if idx > 0 { SettingsCardDivider(palette: palette) }
-                    hotkeyRow(action)
-                }
-            }
-
-            SettingsSectionLabel(
-                text: L10n.text("高频快捷辅助", "Quick Utilities", language: lang),
-                palette: palette
-            )
-            SettingsGroupedCard(palette: palette) {
-                let aux = HotkeyAction.allCases.filter { !$0.isCoreWorkflow }
-                ForEach(Array(aux.enumerated()), id: \.element.id) { idx, action in
-                    if idx > 0 { SettingsCardDivider(palette: palette) }
-                    hotkeyRow(action)
-                }
-            }
-        }
-    }
-
-    private func hotkeyRow(_ action: HotkeyAction) -> some View {
-        HStack(spacing: 12) {
-            Text(action.localizedTitle(for: lang))
-                .font(.system(size: 12.8))
-                .foregroundStyle(palette.textPrimaryColor)
-            Spacer(minLength: 8)
-            Text(action.defaultShortcutDescription)
-                .font(.system(size: 12, weight: .medium, design: .monospaced))
-                .foregroundStyle(palette.textPrimaryColor)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(palette.controlFillColor)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(palette.cardBorderColor, lineWidth: 1)
-                )
-        }
-        .padding(.vertical, 6)
     }
 
     // MARK: - 10. 关于
@@ -1168,5 +1106,323 @@ private struct LogoStyleOptionCard: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+    }
+}
+
+// MARK: - Custom Hotkeys Pane & Live Shortcut Recorder
+
+@MainActor
+private final class HotkeyRecorderMonitor: ObservableObject {
+    private nonisolated(unsafe) var localMonitor: Any?
+
+    func start(handler: @escaping @MainActor (_ keyCode: UInt32, _ carbonModifiers: UInt32) -> Bool) {
+        stop()
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let keyCode = UInt32(event.keyCode)
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let carbonMods = KeyCombo.carbonModifiers(
+                command: flags.contains(.command),
+                option: flags.contains(.option),
+                control: flags.contains(.control),
+                shift: flags.contains(.shift)
+            )
+            let consumed = MainActor.assumeIsolated {
+                handler(keyCode, carbonMods)
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    func stop() {
+        if let monitor = localMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMonitor = nil
+        }
+    }
+
+    deinit {
+        if let monitor = localMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+    }
+}
+
+private struct SettingsHotkeysPaneView: View {
+    @ObservedObject var coordinator: AppCoordinator
+    @ObservedObject var settingsStore: SettingsStore
+
+    @StateObject private var recorderMonitor = HotkeyRecorderMonitor()
+    @State private var recordingAction: HotkeyAction?
+    @State private var validationMessage: String?
+
+    private var palette: ThemePalette { settingsStore.settings.resolvedPalette }
+    private var lang: AppLanguage { settingsStore.settings.language }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                SettingsPaneHeader(
+                    icon: "keyboard",
+                    title: L10n.text("快捷键", "Shortcuts", language: lang),
+                    subtitle: L10n.text(
+                        "点击右侧按键自定义全局热键，Esc 取消，⌫ 恢复默认。",
+                        "Click a shortcut to record. Esc cancels, ⌫ resets to default.",
+                        language: lang
+                    ),
+                    palette: palette
+                )
+                Spacer(minLength: 8)
+                if settingsStore.settings.hasAnyCustomHotkeys {
+                    SettingsSecondaryButton(palette: palette) {
+                        stopRecording()
+                        coordinator.resetAllHotkeys()
+                    } label: {
+                        Text(L10n.text("恢复默认", "Reset All", language: lang))
+                    }
+                    .padding(.top, 2)
+                }
+            }
+
+            if let validationMessage {
+                HStack(spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.statusWarningColor)
+                    Text(validationMessage)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(palette.textPrimaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button {
+                        self.validationMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(palette.textSecondaryColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(palette.statusWarningColor.opacity(palette.isDarkSurface ? 0.18 : 0.10))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(palette.statusWarningColor.opacity(0.35), lineWidth: 1)
+                )
+            }
+
+            SettingsSectionLabel(
+                text: L10n.text("核心工作流", "Core Workflows", language: lang),
+                palette: palette
+            )
+            SettingsGroupedCard(palette: palette) {
+                let core = HotkeyAction.allCases.filter(\.isCoreWorkflow)
+                ForEach(Array(core.enumerated()), id: \.element.id) { idx, action in
+                    if idx > 0 { SettingsCardDivider(palette: palette) }
+                    HotkeyRecorderRow(
+                        action: action,
+                        displayShortcut: settingsStore.settings.shortcutDisplay(for: action),
+                        isCustom: settingsStore.settings.hasCustomHotkey(for: action),
+                        isRecording: recordingAction == action,
+                        palette: palette,
+                        language: lang,
+                        onToggleRecord: { toggleRecording(for: action) },
+                        onReset: {
+                            if recordingAction == action {
+                                stopRecording()
+                            } else {
+                                validationMessage = nil
+                            }
+                            coordinator.resetHotkey(for: action)
+                        }
+                    )
+                }
+            }
+
+            SettingsSectionLabel(
+                text: L10n.text("高频快捷辅助", "Quick Utilities", language: lang),
+                palette: palette
+            )
+            SettingsGroupedCard(palette: palette) {
+                let aux = HotkeyAction.allCases.filter { !$0.isCoreWorkflow }
+                ForEach(Array(aux.enumerated()), id: \.element.id) { idx, action in
+                    if idx > 0 { SettingsCardDivider(palette: palette) }
+                    HotkeyRecorderRow(
+                        action: action,
+                        displayShortcut: settingsStore.settings.shortcutDisplay(for: action),
+                        isCustom: settingsStore.settings.hasCustomHotkey(for: action),
+                        isRecording: recordingAction == action,
+                        palette: palette,
+                        language: lang,
+                        onToggleRecord: { toggleRecording(for: action) },
+                        onReset: {
+                            if recordingAction == action {
+                                stopRecording()
+                            } else {
+                                validationMessage = nil
+                            }
+                            coordinator.resetHotkey(for: action)
+                        }
+                    )
+                }
+            }
+        }
+        .onDisappear {
+            stopRecording()
+        }
+    }
+
+    private func toggleRecording(for action: HotkeyAction) {
+        if recordingAction == action {
+            stopRecording()
+            return
+        }
+        validationMessage = nil
+        recordingAction = action
+        coordinator.setHotkeysSuspendedForRecording(true)
+        recorderMonitor.start { keyCode, carbonMods in
+            handleRecordedKeyDown(keyCode: keyCode, carbonModifiers: carbonMods, for: action)
+        }
+    }
+
+    private func stopRecording() {
+        recorderMonitor.stop()
+        if recordingAction != nil {
+            recordingAction = nil
+        }
+        validationMessage = nil
+        coordinator.setHotkeysSuspendedForRecording(false)
+    }
+
+    private func handleRecordedKeyDown(keyCode: UInt32, carbonModifiers carbonMods: UInt32, for action: HotkeyAction) -> Bool {
+        if KeyCombo.isModifierOnlyKeyCode(keyCode) {
+            return true
+        }
+
+        // Esc cancels recording
+        if keyCode == 53 && carbonMods == 0 {
+            stopRecording()
+            return true
+        }
+
+        // Delete / Forward Delete with no modifiers resets to default
+        if (keyCode == 51 || keyCode == 117) && carbonMods == 0 {
+            coordinator.resetHotkey(for: action)
+            stopRecording()
+            return true
+        }
+
+        let combo = KeyCombo(keyCode: keyCode, carbonModifiers: carbonMods)
+        guard combo.isValidGlobalHotkey else {
+            validationMessage = L10n.text(
+                "请搭配 ⌘ / ⌥ / ⌃ 修饰键，或使用 F1–F12。",
+                "Combine with ⌘ / ⌥ / ⌃, or use F1–F12.",
+                language: lang
+            )
+            return true
+        }
+
+        if let conflict = settingsStore.settings.conflictingAction(for: combo, excluding: action) {
+            validationMessage = L10n.text(
+                "与「\(conflict.localizedTitle(for: lang))」冲突，请换一个组合。",
+                "Conflicts with \"\(conflict.localizedTitle(for: lang))\". Try another combo.",
+                language: lang
+            )
+            return true
+        }
+
+        coordinator.setCustomHotkey(combo, for: action)
+        stopRecording()
+        return true
+    }
+}
+
+private struct HotkeyRecorderRow: View {
+    let action: HotkeyAction
+    let displayShortcut: String
+    let isCustom: Bool
+    let isRecording: Bool
+    let palette: ThemePalette
+    let language: AppLanguage
+    let onToggleRecord: () -> Void
+    let onReset: () -> Void
+
+    @State private var isPillHovered = false
+    @State private var isResetHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(action.localizedTitle(for: language))
+                .font(.system(size: 12.8))
+                .foregroundStyle(palette.textPrimaryColor)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            if isCustom && !isRecording {
+                Button(action: onReset) {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(isResetHovered ? palette.textPrimaryColor : palette.textTertiaryColor)
+                        .frame(width: 22, height: 22)
+                        .background(isResetHovered ? palette.cardHoverColor : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 5.5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .onHover { isResetHovered = $0 }
+                .darkTooltip(
+                    L10n.text(
+                        "恢复默认 (\(action.defaultShortcutDescription))",
+                        "Reset to default (\(action.defaultShortcutDescription))",
+                        language: language
+                    ),
+                    edge: .top
+                )
+            }
+
+            Button(action: onToggleRecord) {
+                Text(
+                    isRecording
+                        ? L10n.text("按下快捷键…", "Press keys…", language: language)
+                        : displayShortcut
+                )
+                .font(
+                    isRecording
+                        ? .system(size: 11.2, weight: .medium)
+                        : .system(size: 12, weight: .medium, design: .monospaced)
+                )
+                .foregroundStyle(isRecording ? palette.accentInkColor : palette.textPrimaryColor)
+                .frame(minWidth: 68)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3.5)
+                .background(
+                    isRecording
+                        ? palette.accentSoftColor
+                        : (isPillHovered ? palette.cardHoverColor : palette.controlFillColor)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(
+                            isRecording
+                                ? palette.accentPrimaryColor
+                                : (isPillHovered ? palette.accentPrimaryColor.opacity(0.6) : palette.cardBorderColor),
+                            lineWidth: isRecording ? 1.5 : 1
+                        )
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .onHover { isPillHovered = $0 }
+            .darkTooltip(
+                isRecording
+                    ? L10n.text("按下新组合键，Esc 取消", "Press new shortcut, Esc to cancel", language: language)
+                    : L10n.text("点击自定义快捷键", "Click to customize shortcut", language: language),
+                edge: .top
+            )
+        }
+        .padding(.vertical, 5)
     }
 }

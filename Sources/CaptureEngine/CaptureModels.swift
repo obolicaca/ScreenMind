@@ -259,6 +259,6 @@ public enum CaptureCompletionAction: @unchecked Sendable {
     case handoffAI(CapturedImageAsset)
     case handoffRecorder(CaptureRegionDescriptor)
     case pickedColor(SampledColor, format: ColorCopyFormat)
-    case scrollCaptureRequested
+    case scrollCaptureRequested(CaptureRegionDescriptor)
     case cancelled
 }

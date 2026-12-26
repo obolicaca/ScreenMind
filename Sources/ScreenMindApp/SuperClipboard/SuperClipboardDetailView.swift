@@ -61,7 +61,7 @@ struct SuperClipboardDetailView: View {
                 emptySelectionView
             }
         }
-        .frame(width: SuperClipboardLayoutMath.collapsedWidth)
+        .frame(minWidth: SuperClipboardLayoutMath.collapsedWidth, maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.isGlass ? Color.clear : Color(hex: palette.bgPaneAltHex))
         .overlay(alignment: .leading) {
             Rectangle()
@@ -463,7 +463,15 @@ struct SuperClipboardDetailView: View {
                         Button {
                             viewModel.copyOCRText(of: record)
                         } label: {
-                            Label(L10n.text("复制 OCR 全文", "Copy OCR Text", language: settingsStore.settings.language), systemImage: "doc.on.doc")
+                            HStack(spacing: 5) {
+                                CopySquaresIcon()
+                                    .stroke(
+                                        palette.readTextPrimaryColor,
+                                        style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
+                                    )
+                                    .frame(width: 12, height: 12)
+                                Text(L10n.text("复制 OCR 全文", "Copy OCR Text", language: settingsStore.settings.language))
+                            }
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(palette.readTextPrimaryColor)
                                 .padding(.horizontal, 9)

@@ -76,3 +76,40 @@ public struct WheelStepperFilter: Sendable {
         return min(1.0, max(0.25, (next * 100).rounded() / 100))
     }
 }
+
+/// Unified scroll-wheel routing outcome shared across Image Editor, Pin inline editing,
+/// Selection Overlay, and Image Lightbox so canvas zoom and annotation thickness never collide.
+public enum ScrollWheelAction: Equatable, Sendable {
+    /// Leave event unhandled so native scroll views, property sliders, sidebars, or popovers process it.
+    case passThrough
+    /// Adjust active annotation tool size/blur/font or scale the selected vector annotation.
+    case adjustAnnotation
+    /// Zoom the image canvas (or pin scale).
+    case zoomCanvas
+}
+
+/// Pure, deterministic scroll-wheel router enforcing one consistent interaction contract app-wide:
+/// 1. Passthrough regions (property bar, inspector sidebar, titlebar, open popovers) -> `.passThrough`
+/// 2. `⌘ + Scroll` on zoomable surfaces -> `.zoomCanvas` (always overrides active tool/selection)
+/// 3. Active annotation tool or selected annotation -> `.adjustAnnotation`
+/// 4. Browse/pan mode on zoomable surfaces -> `.zoomCanvas` (otherwise `.passThrough`)
+public enum ScrollWheelRouter: Sendable {
+    public static func route(
+        isOverPassthroughRegion: Bool,
+        commandPressed: Bool,
+        hasActiveAnnotationTool: Bool,
+        hasSelectedAnnotation: Bool,
+        supportsCanvasZoom: Bool
+    ) -> ScrollWheelAction {
+        if isOverPassthroughRegion {
+            return .passThrough
+        }
+        if commandPressed && supportsCanvasZoom {
+            return .zoomCanvas
+        }
+        if hasActiveAnnotationTool || hasSelectedAnnotation {
+            return .adjustAnnotation
+        }
+        return supportsCanvasZoom ? .zoomCanvas : .passThrough
+    }
+}

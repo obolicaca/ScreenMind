@@ -546,11 +546,39 @@ public actor StdioMCPTransport: MCPTransport {
 
     static func buildChildEnvironment(overrides: [String: String]) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
-        let requiredPaths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        var candidatePaths: [String] = [
+            "/opt/homebrew/bin",
+            "/opt/homebrew/sbin",
+            "/usr/local/bin",
+            "/usr/local/sbin",
+            "\(home)/.volta/bin",
+            "\(home)/.local/bin",
+            "\(home)/.bun/bin",
+            "\(home)/.cargo/bin"
+        ]
+
+        // Discover latest nvm / fnm Node bin directories so `npx` / `node` resolve when launched from .app bundle.
+        let nvmRoot = "\(home)/.nvm/versions/node"
+        if let versions = try? FileManager.default.contentsOfDirectory(atPath: nvmRoot) {
+            for v in versions.sorted().reversed() {
+                candidatePaths.append("\(nvmRoot)/\(v)/bin")
+            }
+        }
+        let fnmRoot = "\(home)/.fnm/node-versions"
+        if let versions = try? FileManager.default.contentsOfDirectory(atPath: fnmRoot) {
+            for v in versions.sorted().reversed() {
+                candidatePaths.append("\(fnmRoot)/\(v)/installation/bin")
+            }
+        }
+        candidatePaths.append(contentsOf: ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+
         let currentPath = env["PATH"] ?? ""
         var segments = currentPath.split(separator: ":").map(String.init)
-        for path in requiredPaths where !segments.contains(path) {
-            segments.append(path)
+        for path in candidatePaths where !segments.contains(path) {
+            if path.hasPrefix("/usr") || path == "/bin" || path == "/sbin" || FileManager.default.fileExists(atPath: path) {
+                segments.append(path)
+            }
         }
         env["PATH"] = segments.joined(separator: ":")
 

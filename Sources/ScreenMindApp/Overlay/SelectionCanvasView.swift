@@ -110,12 +110,34 @@ final class SelectionCanvasView: NSView {
         }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
+            options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
         addTrackingArea(area)
         trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if case .colorPickerOnly = mode {
+            addCursorRect(bounds, cursor: .crosshair)
+        } else if phase == .selecting {
+            addCursorRect(bounds, cursor: .crosshair)
+        }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        if case .colorPickerOnly = mode {
+            NSCursor.crosshair.set()
+            return
+        }
+        if phase == .selecting {
+            NSCursor.crosshair.set()
+            return
+        }
+        let local = convert(event.locationInWindow, from: nil)
+        updateCursorForSelectedPhase(at: local)
     }
 
     // MARK: - Coordination API
@@ -149,9 +171,11 @@ final class SelectionCanvasView: NSView {
         currentMousePoint = flippedLocal
 
         if case .colorPickerOnly = mode {
+            NSCursor.crosshair.set()
             updateMagnifier(at: flippedLocal)
             needsDisplay = true
         } else if phase == .selecting {
+            NSCursor.crosshair.set()
             hoveredWindow = WindowHitDetector.hitTest(
                 globalPoint: globalMouse,
                 windowsFrontToBack: snapshot.windows,
@@ -268,7 +292,10 @@ final class SelectionCanvasView: NSView {
         guard phase == .selected, selectionRect.width > 1, selectionRect.height > 1 else { return }
 
         if let base = currentSelectionBaseImage() {
-            var liveElements = editorState.document.elements
+            let editingID = editorState.inlineTextDraft?.editingElementID
+            var liveElements = editingID == nil
+                ? editorState.document.elements
+                : editorState.document.elements.filter { $0.id != editingID }
             if let draft = editorState.activeDraft {
                 liveElements.append(draft)
             }
@@ -401,12 +428,14 @@ final class SelectionCanvasView: NSView {
         currentMousePoint = local
 
         if case .colorPickerOnly = mode {
+            NSCursor.crosshair.set()
             updateMagnifier(at: local)
             needsDisplay = true
             return
         }
 
         if phase == .selecting {
+            NSCursor.crosshair.set()
             hoveredWindow = WindowHitDetector.hitTest(
                 globalPoint: NSEvent.mouseLocation,
                 windowsFrontToBack: snapshot.windows,
@@ -424,9 +453,44 @@ final class SelectionCanvasView: NSView {
         }
 
         loupeView.isHidden = true
+        updateCursorForSelectedPhase(at: local)
         let canvasPt = selectionRect.contains(local) ? toCanvasPoint(local) : nil
         if annotationInteractor.handleMouseMoved(atCanvasPoint: canvasPt, editor: editorState) {
             needsDisplay = true
+        }
+    }
+
+    private func updateCursorForSelectedPhase(at local: CGPoint) {
+        if let handle = hitTestSelectionHandle(at: local) {
+            cursor(for: handle).set()
+            return
+        }
+        if selectionRect.contains(local) {
+            if !annotationInteractor.isEditingInlineText,
+               (editorState.activeTool == nil || editorState.activeTool == .text),
+               AnnotationCanvasInteractor.hitTestCommittedText(at: toCanvasPoint(local), editor: editorState) != nil {
+                AnnotationCanvasInteractor.fourWayMoveCursor.set()
+                return
+            }
+            if let tool = editorState.activeTool {
+                if tool == .text {
+                    NSCursor.iBeam.set()
+                } else {
+                    NSCursor.crosshair.set()
+                }
+            } else {
+                NSCursor.openHand.set()
+            }
+            return
+        }
+        NSCursor.crosshair.set()
+    }
+
+    private func cursor(for handle: SelectionHandle) -> NSCursor {
+        switch handle {
+        case .left, .right: .resizeLeftRight
+        case .top, .bottom: .resizeUpDown
+        case .topLeft, .topRight, .bottomLeft, .bottomRight: .crosshair
         }
     }
 
@@ -481,6 +545,7 @@ final class SelectionCanvasView: NSView {
         }
 
         // 4. Otherwise drag the entire selection box & display magnifier during fine adjustment
+        NSCursor.closedHand.set()
         selectionDragOp = .movingSelection(startMouse: local, originalRect: selectionRect)
         updateMagnifier(at: local)
     }
@@ -571,6 +636,8 @@ final class SelectionCanvasView: NSView {
         case .movingSelection, .resizingSelection:
             loupeView.isHidden = true
             delegate?.canvasDidUpdateSelectionRect(on: self, selectionRectInFlippedDisplay: selectionRect)
+            let local = convert(event.locationInWindow, from: nil)
+            updateCursorForSelectedPhase(at: local)
             needsDisplay = true
 
         case .none:
@@ -592,11 +659,19 @@ final class SelectionCanvasView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard phase == .selected else { return }
-        if editorState.handleScrollWheel(
-            deltaY: event.scrollingDeltaY,
-            isPrecise: event.hasPreciseScrollingDeltas,
-            isMomentum: event.momentumPhase != []
-        ) {
+        let action = ScrollWheelRouter.route(
+            isOverPassthroughRegion: false,
+            commandPressed: event.modifierFlags.contains(.command),
+            hasActiveAnnotationTool: editorState.activeTool != nil,
+            hasSelectedAnnotation: editorState.document.selectedElementID != nil,
+            supportsCanvasZoom: false
+        )
+        if action == .adjustAnnotation,
+           editorState.handleScrollWheel(
+               deltaY: event.scrollingDeltaY,
+               isPrecise: event.hasPreciseScrollingDeltas,
+               isMomentum: event.momentumPhase != []
+           ) {
             needsDisplay = true
         }
     }

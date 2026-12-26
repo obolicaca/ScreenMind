@@ -1,3 +1,4 @@
+import AIEngine
 import AppKit
 import ScreenMindCore
 import SwiftUI
@@ -91,7 +92,7 @@ struct NativeMarkdownView: View {
             }
 
         case let .table(headers, rows):
-            MarkdownTableView(headers: headers, rows: rows, palette: palette, fontSize: max(11.5, baseFontSize - 1))
+            MarkdownTableView(headers: headers, rows: rows, palette: palette, fontSize: max(11.5, baseFontSize - 1), uiLanguage: language)
 
         case .horizontalRule:
             Rectangle()
@@ -147,8 +148,17 @@ private struct MarkdownCodeBlockView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 10.5, weight: .medium))
+                        if copied {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .medium))
+                        } else {
+                            CopySquaresIcon()
+                                .stroke(
+                                    palette.readTextSecondaryColor,
+                                    style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
+                                )
+                                .frame(width: 11.5, height: 11.5)
+                        }
                         Text(
                             copied
                                 ? L10n.text("已复制", "Copied", language: uiLanguage)
@@ -199,51 +209,128 @@ private struct MarkdownTableView: View {
     let rows: [[String]]
     let palette: ThemePalette
     let fontSize: CGFloat
+    var uiLanguage: AppLanguage = .zhHans
+    @State private var copiedMode: String?
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(Array(headers.enumerated()), id: \.offset) { idx, header in
-                        Text(header)
-                            .font(.system(size: fontSize, weight: .semibold))
-                            .foregroundStyle(palette.readTextPrimaryColor)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .frame(minWidth: 96, alignment: .leading)
-                        if idx < headers.count - 1 {
-                            Rectangle().fill(palette.readSubtleBorderColor).frame(width: 1)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(L10n.text("表格（\(rows.count) 行）", "Table (\(rows.count) rows)", language: uiLanguage))
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.readTextSecondaryColor)
+                Spacer()
+                tableCopyButton(
+                    mode: "tsv",
+                    title: L10n.text("复制表格", "Copy TSV", language: uiLanguage),
+                    tooltip: L10n.text("复制为制表符格式（可直接粘贴到 Excel / 飞书）", "Copy as TSV for Excel / Sheets", language: uiLanguage)
+                ) {
+                    let tsv = MarkdownTableExporter.toTSV(headers: headers, rows: rows)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(tsv, forType: .string)
                 }
-                .background(palette.codeBlockColor)
+                tableCopyButton(
+                    mode: "md",
+                    title: "Markdown",
+                    tooltip: L10n.text("复制为 Markdown 表格", "Copy as Markdown table", language: uiLanguage)
+                ) {
+                    let md = MarkdownTableExporter.toMarkdown(headers: headers, rows: rows)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(md, forType: .string)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(palette.isReadSurfaceDark ? Color.white.opacity(0.05) : Color.black.opacity(0.03))
 
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
+            Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 0) {
-                        ForEach(0..<headers.count, id: \.self) { col in
-                            let value = col < row.count ? row[col] : ""
-                            Text(value)
-                                .font(.system(size: fontSize))
+                        ForEach(Array(headers.enumerated()), id: \.offset) { idx, header in
+                            Text(header)
+                                .font(.system(size: fontSize, weight: .semibold))
                                 .foregroundStyle(palette.readTextPrimaryColor)
                                 .padding(.horizontal, 10)
-                                .padding(.vertical, 5.5)
+                                .padding(.vertical, 6)
                                 .frame(minWidth: 96, alignment: .leading)
-                            if col < headers.count - 1 {
+                            if idx < headers.count - 1 {
                                 Rectangle().fill(palette.readSubtleBorderColor).frame(width: 1)
                             }
                         }
                     }
+                    .background(palette.codeBlockColor)
+
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        Rectangle().fill(palette.readSubtleBorderColor).frame(height: 1)
+                        HStack(spacing: 0) {
+                            ForEach(0..<headers.count, id: \.self) { col in
+                                let value = col < row.count ? row[col] : ""
+                                Text(value)
+                                    .font(.system(size: fontSize))
+                                    .foregroundStyle(palette.readTextPrimaryColor)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5.5)
+                                    .frame(minWidth: 96, alignment: .leading)
+                                if col < headers.count - 1 {
+                                    Rectangle().fill(palette.readSubtleBorderColor).frame(width: 1)
+                                }
+                            }
+                        }
+                    }
                 }
+                .themedReadingSlimScrollbar(palette: palette)
             }
+        }
+        .background(palette.surfaceReadColor)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(palette.readSubtleBorderColor, lineWidth: 1)
+        )
+    }
+
+    private func tableCopyButton(
+        mode: String,
+        title: String,
+        tooltip: String,
+        copyAction: @escaping () -> Void
+    ) -> some View {
+        let isCopied = copiedMode == mode
+        return Button {
+            copyAction()
+            copiedMode = mode
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                if copiedMode == mode { copiedMode = nil }
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                if isCopied {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .medium))
+                } else {
+                    CopySquaresIcon()
+                        .stroke(
+                            palette.readTextSecondaryColor,
+                            style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
+                        )
+                        .frame(width: 11, height: 11)
+                }
+                Text(isCopied ? L10n.text("已复制", "Copied", language: uiLanguage) : title)
+                    .font(.system(size: 10.2, weight: .medium))
+            }
+            .foregroundStyle(isCopied ? palette.readStatusSuccessColor : palette.readTextSecondaryColor)
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 2.5)
             .background(palette.surfaceReadColor)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .stroke(palette.readSubtleBorderColor, lineWidth: 1)
             )
-            .themedReadingSlimScrollbar(palette: palette)
         }
+        .buttonStyle(.plain)
+        .darkTooltip(tooltip, edge: .top)
     }
 }
 

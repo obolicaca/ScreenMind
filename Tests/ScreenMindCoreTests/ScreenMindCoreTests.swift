@@ -16,6 +16,59 @@ struct ScreenMindCoreTests {
         #expect(HotkeyAction.colorPicker.defaultShortcutDescription == "⌃⌘C")
     }
 
+    @Test("Custom global hotkeys validate modifiers, detect conflicts, persist, and reset cleanly")
+    func customGlobalHotkeysLifecycle() throws {
+        // Plain letter or Shift-only letter must not be accepted as a global hotkey
+        let plainA = KeyCombo(keyCode: 0, carbonModifiers: 0)
+        #expect(plainA.isValidGlobalHotkey == false)
+        let shiftOnlyA = KeyCombo(keyCode: 0, carbonModifiers: KeyCombo.carbonModifiers(command: false, option: false, control: false, shift: true))
+        #expect(shiftOnlyA.isValidGlobalHotkey == false)
+
+        // Command+Option+S and bare F5 are valid global hotkeys
+        let optCmdS = KeyCombo(
+            keyCode: 1, // kVK_ANSI_S
+            carbonModifiers: KeyCombo.carbonModifiers(command: true, option: true, control: false, shift: false)
+        )
+        #expect(optCmdS.isValidGlobalHotkey == true)
+        #expect(optCmdS.displayString == "⌥⌘S")
+
+        let f5 = KeyCombo(keyCode: 96, carbonModifiers: 0) // kVK_F5
+        #expect(f5.isValidGlobalHotkey == true)
+        #expect(f5.displayString == "F5")
+
+        // Setting, conflict detection, JSON round-trip, and reset
+        var settings = AppSettings()
+        #expect(settings.hasAnyCustomHotkeys == false)
+        #expect(settings.shortcutDisplay(for: .captureArea) == "⇧⌘A")
+
+        // Conflict with ocrArea default (⇧⌘O)
+        #expect(settings.conflictingAction(for: HotkeyAction.ocrArea.defaultKeyCombo, excluding: .captureArea) == .ocrArea)
+        #expect(settings.conflictingAction(for: HotkeyAction.ocrArea.defaultKeyCombo, excluding: .ocrArea) == nil)
+
+        settings.setCustomHotkey(optCmdS, for: .captureArea)
+        #expect(settings.hasCustomHotkey(for: .captureArea) == true)
+        #expect(settings.hasAnyCustomHotkeys == true)
+        #expect(settings.shortcutDisplay(for: .captureArea) == "⌥⌘S")
+        #expect(settings.conflictingAction(for: optCmdS, excluding: .ocrArea) == .captureArea)
+
+        // Setting back to default clears custom override
+        settings.setCustomHotkey(HotkeyAction.captureArea.defaultKeyCombo, for: .captureArea)
+        #expect(settings.hasCustomHotkey(for: .captureArea) == false)
+        #expect(settings.hasAnyCustomHotkeys == false)
+
+        // Persistence round-trip
+        settings.setCustomHotkey(f5, for: .recordScreen)
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        #expect(decoded.shortcutDisplay(for: .recordScreen) == "F5")
+        #expect(decoded.hasCustomHotkey(for: .recordScreen) == true)
+
+        var mutableDecoded = decoded
+        mutableDecoded.resetAllHotkeys()
+        #expect(mutableDecoded.hasAnyCustomHotkeys == false)
+        #expect(mutableDecoded.shortcutDisplay(for: .recordScreen) == "⇧⌘R")
+    }
+
     @Test("Build configuration isolates local LocalProxy defaults to DEBUG only (ADR-0004)")
     func buildIsolatedLocalProxyDefaults() {
         let settings = AppSettings()
@@ -825,6 +878,13 @@ struct ScreenMindCoreTests {
         )
         #expect(hThumbTopDown?.maxX == 295.0)
         #expect(hThumbTopDown?.minY == 2.5)
+
+        // Direct drag mapping: top -> 0.0, midpoint -> 0.5, bottom -> 1.0, out-of-bounds clamped
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 25, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 0.0)
+        #expect(abs(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 125, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) - 0.5) < 0.001)
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 225, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 1.0)
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: -50, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 0.0)
+        #expect(SlimScrollbarLayoutMath.dragFraction(pointerAxis: 400, thumbLength: 40, trackLength: 250, endInset: 5, grabOffset: 20) == 1.0)
     }
 
     @Test("ImagePreviewZoomMath fits large images inside screen bounds, avoids upscaling small images, and clamps zoom/pan")

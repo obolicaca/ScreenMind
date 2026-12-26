@@ -3,6 +3,29 @@ import Foundation
 public enum MCPTransportKind: String, CaseIterable, Codable, Sendable {
     case stdio
     case streamableHTTP
+    case sse
+
+    public var badgeLabel: String {
+        switch self {
+        case .streamableHTTP: "STREAMABLE-HTTP"
+        case .sse: "SSE"
+        case .stdio: "STDIO"
+        }
+    }
+
+    public var protocolChipLabel: String {
+        switch self {
+        case .streamableHTTP: "streamable-http"
+        case .sse: "sse"
+        case .stdio: "stdio"
+        }
+    }
+}
+
+public enum MCPAuthMode: String, CaseIterable, Codable, Sendable {
+    case none
+    case bearerToken = "bearer_token"
+    case oauth
 }
 
 public struct MCPServerConfig: Identifiable, Equatable, Codable, Sendable {
@@ -15,8 +38,12 @@ public struct MCPServerConfig: Identifiable, Equatable, Codable, Sendable {
     public var secretEnvKeys: [String]
     public var headers: [String: String]
     public var secretHeaderKeys: [String]
+    public var authMode: MCPAuthMode
     public var isEnabled: Bool
     public var requiresWriteConfirmation: Bool
+    public var lastVerifiedAt: Date?
+    public var cachedTools: [MCPToolDefinition]
+    public var disabledToolNames: [String]
 
     public init(
         id: UUID = UUID(),
@@ -28,8 +55,12 @@ public struct MCPServerConfig: Identifiable, Equatable, Codable, Sendable {
         secretEnvKeys: [String] = [],
         headers: [String: String] = [:],
         secretHeaderKeys: [String] = [],
+        authMode: MCPAuthMode = .none,
         isEnabled: Bool = true,
-        requiresWriteConfirmation: Bool = true
+        requiresWriteConfirmation: Bool = true,
+        lastVerifiedAt: Date? = nil,
+        cachedTools: [MCPToolDefinition] = [],
+        disabledToolNames: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -40,8 +71,12 @@ public struct MCPServerConfig: Identifiable, Equatable, Codable, Sendable {
         self.secretEnvKeys = secretEnvKeys
         self.headers = headers
         self.secretHeaderKeys = secretHeaderKeys
+        self.authMode = authMode
         self.isEnabled = isEnabled
         self.requiresWriteConfirmation = requiresWriteConfirmation
+        self.lastVerifiedAt = lastVerifiedAt
+        self.cachedTools = cachedTools
+        self.disabledToolNames = disabledToolNames
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -54,8 +89,12 @@ public struct MCPServerConfig: Identifiable, Equatable, Codable, Sendable {
         case secretEnvKeys
         case headers
         case secretHeaderKeys
+        case authMode
         case isEnabled
         case requiresWriteConfirmation
+        case lastVerifiedAt
+        case cachedTools
+        case disabledToolNames
     }
 
     public init(from decoder: Decoder) throws {
@@ -69,8 +108,48 @@ public struct MCPServerConfig: Identifiable, Equatable, Codable, Sendable {
         self.secretEnvKeys = try container.decodeIfPresent([String].self, forKey: .secretEnvKeys) ?? []
         self.headers = try container.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
         self.secretHeaderKeys = try container.decodeIfPresent([String].self, forKey: .secretHeaderKeys) ?? []
+        let decodedAuth = try container.decodeIfPresent(MCPAuthMode.self, forKey: .authMode)
+        if let decodedAuth {
+            self.authMode = decodedAuth
+        } else if self.secretHeaderKeys.contains(where: { $0.caseInsensitiveCompare("Authorization") == .orderedSame }) {
+            self.authMode = .bearerToken
+        } else {
+            self.authMode = .none
+        }
         self.isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
         self.requiresWriteConfirmation = try container.decodeIfPresent(Bool.self, forKey: .requiresWriteConfirmation) ?? true
+        self.lastVerifiedAt = try container.decodeIfPresent(Date.self, forKey: .lastVerifiedAt)
+        self.cachedTools = try container.decodeIfPresent([MCPToolDefinition].self, forKey: .cachedTools) ?? []
+        self.disabledToolNames = try container.decodeIfPresent([String].self, forKey: .disabledToolNames) ?? []
+    }
+}
+
+public struct MCPImportPreviewItem: Identifiable, Equatable, Sendable {
+    public var id: String { name }
+    public let name: String
+    public let transport: MCPTransportKind
+    public let commandOrURL: String
+    public let args: [String]
+    public let secretCount: Int
+    public let willOverwrite: Bool
+    public let authMode: MCPAuthMode
+
+    public init(
+        name: String,
+        transport: MCPTransportKind,
+        commandOrURL: String,
+        args: [String],
+        secretCount: Int,
+        willOverwrite: Bool,
+        authMode: MCPAuthMode
+    ) {
+        self.name = name
+        self.transport = transport
+        self.commandOrURL = commandOrURL
+        self.args = args
+        self.secretCount = secretCount
+        self.willOverwrite = willOverwrite
+        self.authMode = authMode
     }
 }
 
@@ -147,8 +226,24 @@ public struct MCPToolDefinition: Identifiable, Equatable, Codable, Sendable {
 public enum MCPServerConnectionState: Equatable, Sendable {
     case disconnected
     case connecting
+    case authenticating
     case connected(toolCount: Int)
+    case authRequired(String)
     case failed(String)
+
+    public var isAuthRequired: Bool {
+        if case .authRequired = self { return true }
+        return false
+    }
+
+    public var errorMessage: String? {
+        switch self {
+        case let .authRequired(msg), let .failed(msg):
+            return msg
+        default:
+            return nil
+        }
+    }
 }
 
 public typealias MCPServerRuntimeStatus = MCPServerConnectionState

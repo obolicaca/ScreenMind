@@ -103,7 +103,10 @@ final class PinnedImageCanvasView: NSView {
         ctx.restoreGState()
 
         if isInlineEditing, let editor = inlineEditorState {
-            var liveElements = editor.document.elements
+            let editingID = editor.inlineTextDraft?.editingElementID
+            var liveElements = editingID == nil
+                ? editor.document.elements
+                : editor.document.elements.filter { $0.id != editingID }
             if let draft = editor.activeDraft {
                 liveElements.append(draft)
             }
@@ -176,6 +179,19 @@ final class PinnedImageCanvasView: NSView {
         let local = convert(event.locationInWindow, from: nil)
         currentMousePoint = local
         guard isInlineEditing, let editor = inlineEditorState else { return }
+        if !annotationInteractor.isEditingInlineText,
+           (editor.activeTool == nil || editor.activeTool == .text),
+           AnnotationCanvasInteractor.hitTestCommittedText(at: local, editor: editor) != nil {
+            AnnotationCanvasInteractor.fourWayMoveCursor.set()
+        } else if let tool = editor.activeTool {
+            if tool == .text {
+                NSCursor.iBeam.set()
+            } else {
+                NSCursor.crosshair.set()
+            }
+        } else {
+            NSCursor.arrow.set()
+        }
         if annotationInteractor.handleMouseMoved(atCanvasPoint: local, editor: editor) {
             needsDisplay = true
         }
@@ -247,23 +263,34 @@ final class PinnedImageCanvasView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         let isMomentum = event.momentumPhase != []
+        let editor = isInlineEditing ? inlineEditorState : nil
         // During inline editing, freeze pin zoom so WYSIWYG coordinates stay 1:1; route scroll to annotation tool/shape
-        if isInlineEditing, let editor = inlineEditorState {
-            if editor.handleScrollWheel(
+        let action = ScrollWheelRouter.route(
+            isOverPassthroughRegion: false,
+            commandPressed: event.modifierFlags.contains(.command),
+            hasActiveAnnotationTool: editor?.activeTool != nil,
+            hasSelectedAnnotation: editor?.document.selectedElementID != nil,
+            supportsCanvasZoom: !isInlineEditing
+        )
+        switch action {
+        case .adjustAnnotation:
+            if let editor, editor.handleScrollWheel(
                 deltaY: event.scrollingDeltaY,
                 isPrecise: event.hasPreciseScrollingDeltas,
                 isMomentum: isMomentum
             ) {
                 needsDisplay = true
             }
-            return
+        case .zoomCanvas:
+            delegate?.pinCanvasDidScroll(
+                deltaY: event.scrollingDeltaY,
+                isPrecise: event.hasPreciseScrollingDeltas,
+                isMomentum: isMomentum,
+                modifiers: event.modifierFlags
+            )
+        case .passThrough:
+            break
         }
-        delegate?.pinCanvasDidScroll(
-            deltaY: event.scrollingDeltaY,
-            isPrecise: event.hasPreciseScrollingDeltas,
-            isMomentum: isMomentum,
-            modifiers: event.modifierFlags
-        )
     }
 
     // MARK: - Keyboard

@@ -129,8 +129,11 @@ public actor StreamableHTTPMCPTransport: MCPTransport {
             }
             captureSessionID(from: http)
             guard (200..<300).contains(http.statusCode) else {
-                let detail = ProviderHelpers.extractErrorMessage(from: data, statusCode: http.statusCode)
-                throw ScreenMindError.mcpConnectionFailed(detail)
+                throw MCPErrorDiagnostics.formatHTTPError(
+                    statusCode: http.statusCode,
+                    body: data,
+                    serverName: serverName
+                )
             }
         } catch is CancellationError {
             throw CancellationError()
@@ -139,7 +142,7 @@ public actor StreamableHTTPMCPTransport: MCPTransport {
         } catch let urlError as URLError where urlError.code == .cancelled {
             throw CancellationError()
         } catch {
-            throw ScreenMindError.mcpConnectionFailed(error.localizedDescription)
+            throw MCPErrorDiagnostics.formatNetworkError(error, serverName: serverName)
         }
     }
 
@@ -160,8 +163,15 @@ public actor StreamableHTTPMCPTransport: MCPTransport {
 
             guard (200..<300).contains(http.statusCode) else {
                 let errorData = await ProviderHelpers.readErrorBody(from: bytes)
-                let detail = ProviderHelpers.extractErrorMessage(from: errorData, statusCode: http.statusCode)
-                throw mapError(detail, isToolExecution: isToolExecution)
+                if isToolExecution {
+                    let detail = ProviderHelpers.extractErrorMessage(from: errorData, statusCode: http.statusCode)
+                    throw mapError(detail, isToolExecution: true)
+                }
+                throw MCPErrorDiagnostics.formatHTTPError(
+                    statusCode: http.statusCode,
+                    body: errorData,
+                    serverName: serverName
+                )
             }
 
             let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
@@ -190,7 +200,10 @@ public actor StreamableHTTPMCPTransport: MCPTransport {
         } catch let urlError as URLError where urlError.code == .cancelled {
             throw CancellationError()
         } catch {
-            throw mapError(error.localizedDescription, isToolExecution: isToolExecution)
+            if isToolExecution {
+                throw mapError(error.localizedDescription, isToolExecution: true)
+            }
+            throw MCPErrorDiagnostics.formatNetworkError(error, serverName: serverName)
         }
     }
 

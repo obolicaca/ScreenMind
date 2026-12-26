@@ -296,6 +296,19 @@ final class ImagePreviewLightboxController: NSObject, NSWindowDelegate {
                 guard let state = self.state else { return event }
                 let delta = event.scrollingDeltaY
                 guard abs(delta) > 0.01 else { return event }
+                let locY = event.locationInWindow.y
+                let winHeight = targetPanel.contentLayoutRect.height
+                let isOverChrome = CompactPopoverRegistry.shared.isAnyPresented
+                    || locY > (winHeight - 44)
+                    || locY < 56
+                let action = ScrollWheelRouter.route(
+                    isOverPassthroughRegion: isOverChrome,
+                    commandPressed: event.modifierFlags.contains(.command),
+                    hasActiveAnnotationTool: false,
+                    hasSelectedAnnotation: false,
+                    supportsCanvasZoom: true
+                )
+                guard action == .zoomCanvas else { return event }
                 let factor: CGFloat = event.hasPreciseScrollingDeltas
                     ? (1.0 + max(-0.25, min(0.25, delta * 0.01)))
                     : (delta > 0 ? 1.12 : (1.0 / 1.12))

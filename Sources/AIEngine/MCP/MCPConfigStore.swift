@@ -56,30 +56,59 @@ public struct MCPConfigStore: Sendable {
         }
     }
 
-    /// Imports Claude Desktop / Cursor standard `{"mcpServers": { ... }}` (or VS Code `{"servers": { ... }}`) JSON.
-    /// Automatically strips secret env vars and headers into `KeychainStore` under `.mcpEnvSecret(serverName:keyName:)`,
-    /// keeping only key names in `secretEnvKeys`/`secretHeaderKeys` and NEVER writing secret values to `mcp-servers.json`.
-    public func importStandardMCPJSON(
-        data: Data,
-        keychain: KeychainStore,
-        persist: Bool = true
-    ) throws -> [MCPServerConfig] {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ScreenMindError.mcpConnectionFailed("mcp.json 格式无效：顶层必须是 JSON 对象。")
-        }
-
-        let serversDict = (root["mcpServers"] as? [String: Any])
-            ?? (root["servers"] as? [String: Any])
-
-        guard let serversDict else {
-            throw ScreenMindError.mcpConnectionFailed("mcp.json 缺少 \"mcpServers\" 字段。")
-        }
-
+    /// Parses standard Claude Desktop / Cursor `{"mcpServers": {...}}`, VS Code `{"servers": {...}}`,
+    /// OR a single-server JSON object (`{"name": "...", "url": "..."}` / `{"command": "..."}`)
+    /// without mutating disk or Keychain, returning structured preview items for two-step UI confirmation.
+    public func previewStandardMCPJSON(data: Data) throws -> [MCPImportPreviewItem] {
+        let parsedEntries = try parseServerEntries(from: data)
         let existing = (try? load()) ?? []
-        let existingByName = Dictionary(existing.map { ($0.name, $0) }, uniquingKeysWith: { _, latest in latest })
+        let existingNames = Set(existing.map(\.name))
 
-        var imported: [MCPServerConfig] = []
-        imported.reserveCapacity(serversDict.count)
+        return parsedEntries.map { entry in
+            let secretEnvCount = entry.rawEnv.keys.filter { Self.isSecretKeyName($0) }.count
+            let secretHeaderCount = entry.rawHeaders.keys.filter { Self.isSecretKeyName($0) }.count
+            return MCPImportPreviewItem(
+                name: entry.name,
+                transport: entry.transport,
+                commandOrURL: entry.commandOrURL,
+                args: entry.args,
+                secretCount: secretEnvCount + secretHeaderCount,
+                willOverwrite: existingNames.contains(entry.name),
+                authMode: entry.authMode
+            )
+        }
+    }
+
+    private struct ParsedJSONServerEntry {
+        let name: String
+        let transport: MCPTransportKind
+        let commandOrURL: String
+        let args: [String]
+        let rawEnv: [String: String]
+        let rawHeaders: [String: String]
+        let authMode: MCPAuthMode
+        let explicitEnabled: Bool?
+        let explicitRequiresWriteConfirmation: Bool?
+    }
+
+    private func parseServerEntries(from data: Data) throws -> [ParsedJSONServerEntry] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw ScreenMindError.mcpConnectionFailed("JSON 格式无效：顶层必须是 JSON 对象。")
+        }
+
+        let serversDict: [String: Any]
+        if let wrapped = (root["mcpServers"] as? [String: Any]) ?? (root["servers"] as? [String: Any]) {
+            serversDict = wrapped
+        } else if root["url"] is String || root["command"] is String {
+            let inferredName = (root["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let serverKey = (inferredName?.isEmpty == false ? inferredName! : "imported-mcp")
+            serversDict = [serverKey: root]
+        } else {
+            throw ScreenMindError.mcpConnectionFailed("JSON 缺少 \"mcpServers\" 字段，或未包含有效的 url / command。")
+        }
+
+        var entries: [ParsedJSONServerEntry] = []
+        entries.reserveCapacity(serversDict.count)
 
         for serverName in serversDict.keys.sorted() {
             let trimmedName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -90,15 +119,17 @@ public struct MCPConfigStore: Sendable {
 
             let command = (entry["command"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             let urlString = (entry["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let typeHint = (entry["type"] as? String)?.lowercased()
+            let typeHint = ((entry["type"] as? String) ?? (entry["transport"] as? String))?.lowercased()
 
             let transport: MCPTransportKind
             let commandOrURL: String
-            if let command, !command.isEmpty, typeHint != "http" && typeHint != "sse" && typeHint != "streamable-http" {
+            if let command, !command.isEmpty, typeHint != "http" && typeHint != "sse" && typeHint != "streamable-http" && typeHint != "streamablehttp" {
                 transport = .stdio
                 commandOrURL = command
             } else if let urlString, !urlString.isEmpty {
-                transport = .streamableHTTP
+                let isSSE = typeHint == "sse"
+                    || (typeHint == nil && (URL(string: urlString)?.path.lowercased().hasSuffix("/sse") == true))
+                transport = isSSE ? .sse : .streamableHTTP
                 commandOrURL = urlString
             } else if let command, !command.isEmpty {
                 transport = .stdio
@@ -109,63 +140,120 @@ public struct MCPConfigStore: Sendable {
 
             let args = (entry["args"] as? [String]) ?? []
 
+            var rawEnv: [String: String] = [:]
+            if let dict = entry["env"] as? [String: Any] {
+                for key in dict.keys.sorted() {
+                    rawEnv[key] = stringValue(from: dict[key])
+                }
+            }
+
+            var rawHeaders: [String: String] = [:]
+            if let dict = entry["headers"] as? [String: Any] {
+                for key in dict.keys.sorted() {
+                    rawHeaders[key] = stringValue(from: dict[key])
+                }
+            }
+
+            let explicitAuth = (entry["authMode"] as? String)?.lowercased()
+            let authMode: MCPAuthMode
+            if explicitAuth == "oauth" {
+                authMode = .oauth
+            } else if explicitAuth == "bearer" || explicitAuth == "bearer_token"
+                || rawHeaders.keys.contains(where: { $0.caseInsensitiveCompare("Authorization") == .orderedSame }) {
+                authMode = .bearerToken
+            } else {
+                authMode = .none
+            }
+
+            let explicitEnabled: Bool?
+            if let disabled = entry["disabled"] as? Bool {
+                explicitEnabled = !disabled
+            } else if let enabled = entry["enabled"] as? Bool {
+                explicitEnabled = enabled
+            } else {
+                explicitEnabled = nil
+            }
+
+            entries.append(ParsedJSONServerEntry(
+                name: trimmedName,
+                transport: transport,
+                commandOrURL: commandOrURL,
+                args: args,
+                rawEnv: rawEnv,
+                rawHeaders: rawHeaders,
+                authMode: authMode,
+                explicitEnabled: explicitEnabled,
+                explicitRequiresWriteConfirmation: entry["requiresWriteConfirmation"] as? Bool
+            ))
+        }
+
+        guard !entries.isEmpty else {
+            throw ScreenMindError.mcpConnectionFailed("未解析到任何有效的 MCP 服务器配置。")
+        }
+        return entries
+    }
+
+    /// Imports Claude Desktop / Cursor standard `{"mcpServers": { ... }}` (or VS Code `{"servers": { ... }}` / single-server JSON).
+    /// Automatically strips secret env vars and headers into `KeychainStore` under `.mcpEnvSecret(serverName:keyName:)`,
+    /// keeping only key names in `secretEnvKeys`/`secretHeaderKeys` and NEVER writing secret values to `mcp-servers.json`.
+    public func importStandardMCPJSON(
+        data: Data,
+        keychain: KeychainStore,
+        persist: Bool = true
+    ) throws -> [MCPServerConfig] {
+        let parsedEntries = try parseServerEntries(from: data)
+        let existing = (try? load()) ?? []
+        let existingByName = Dictionary(existing.map { ($0.name, $0) }, uniquingKeysWith: { _, latest in latest })
+
+        var imported: [MCPServerConfig] = []
+        imported.reserveCapacity(parsedEntries.count)
+
+        for entry in parsedEntries {
             var nonSecretEnv: [String: String] = [:]
             var secretEnvKeys: [String] = []
-            if let rawEnv = entry["env"] as? [String: Any] {
-                for envKey in rawEnv.keys.sorted() {
-                    let value = stringValue(from: rawEnv[envKey])
-                    if Self.isSecretKeyName(envKey) {
-                        if !value.isEmpty {
-                            try keychain.save(value, for: .mcpEnvSecret(serverName: trimmedName, keyName: envKey))
-                        }
-                        secretEnvKeys.append(envKey)
-                    } else {
-                        nonSecretEnv[envKey] = value
+            for envKey in entry.rawEnv.keys.sorted() {
+                let value = entry.rawEnv[envKey] ?? ""
+                if Self.isSecretKeyName(envKey) {
+                    if !value.isEmpty {
+                        try keychain.save(value, for: .mcpEnvSecret(serverName: entry.name, keyName: envKey))
                     }
+                    secretEnvKeys.append(envKey)
+                } else {
+                    nonSecretEnv[envKey] = value
                 }
             }
 
             var nonSecretHeaders: [String: String] = [:]
             var secretHeaderKeys: [String] = []
-            if let rawHeaders = entry["headers"] as? [String: Any] {
-                for headerKey in rawHeaders.keys.sorted() {
-                    let value = stringValue(from: rawHeaders[headerKey])
-                    if Self.isSecretKeyName(headerKey) {
-                        if !value.isEmpty {
-                            try keychain.save(value, for: .mcpEnvSecret(serverName: trimmedName, keyName: headerKey))
-                        }
-                        secretHeaderKeys.append(headerKey)
-                    } else {
-                        nonSecretHeaders[headerKey] = value
+            for headerKey in entry.rawHeaders.keys.sorted() {
+                let value = entry.rawHeaders[headerKey] ?? ""
+                if Self.isSecretKeyName(headerKey) {
+                    if !value.isEmpty {
+                        try keychain.save(value, for: .mcpEnvSecret(serverName: entry.name, keyName: headerKey))
                     }
+                    secretHeaderKeys.append(headerKey)
+                } else {
+                    nonSecretHeaders[headerKey] = value
                 }
             }
 
-            let isEnabled: Bool
-            if let disabled = entry["disabled"] as? Bool {
-                isEnabled = !disabled
-            } else if let enabled = entry["enabled"] as? Bool {
-                isEnabled = enabled
-            } else {
-                isEnabled = existingByName[trimmedName]?.isEnabled ?? true
-            }
-
-            let requiresWriteConfirmation = (entry["requiresWriteConfirmation"] as? Bool)
-                ?? existingByName[trimmedName]?.requiresWriteConfirmation
-                ?? true
-
+            let prev = existingByName[entry.name]
             let config = MCPServerConfig(
-                id: existingByName[trimmedName]?.id ?? UUID(),
-                name: trimmedName,
-                transport: transport,
-                commandOrURL: commandOrURL,
-                args: args,
+                id: prev?.id ?? UUID(),
+                name: entry.name,
+                transport: entry.transport,
+                commandOrURL: entry.commandOrURL,
+                args: entry.args,
                 nonSecretEnv: nonSecretEnv,
                 secretEnvKeys: secretEnvKeys,
                 headers: nonSecretHeaders,
                 secretHeaderKeys: secretHeaderKeys,
-                isEnabled: isEnabled,
-                requiresWriteConfirmation: requiresWriteConfirmation
+                authMode: entry.authMode,
+                isEnabled: entry.explicitEnabled ?? prev?.isEnabled ?? true,
+                requiresWriteConfirmation: entry.explicitRequiresWriteConfirmation ?? prev?.requiresWriteConfirmation ?? true,
+                lastVerifiedAt: prev?.lastVerifiedAt,
+                cachedTools: prev?.cachedTools ?? [],
+                disabledToolNames: prev?.disabledToolNames ?? []
             )
             imported.append(config)
         }
@@ -214,6 +302,13 @@ public struct MCPConfigStore: Sendable {
                 resolved[key] = token.lowercased().hasPrefix("bearer ") ? token : "Bearer \(token)"
             }
         }
+        let hasAuthHeader = resolved.keys.contains { $0.caseInsensitiveCompare("Authorization") == .orderedSame }
+        if !hasAuthHeader,
+           (config.authMode == .bearerToken || config.authMode == .oauth),
+           let token = try? keychain.read(for: .mcpToken(serverName: config.name)),
+           !token.isEmpty {
+            resolved["Authorization"] = token.lowercased().hasPrefix("bearer ") ? token : "Bearer \(token)"
+        }
         return resolved
     }
 
@@ -224,6 +319,7 @@ public struct MCPConfigStore: Sendable {
         for key in config.secretHeaderKeys {
             try? keychain.delete(for: .mcpEnvSecret(serverName: config.name, keyName: key))
         }
+        try? keychain.delete(for: .mcpEnvSecret(serverName: config.name, keyName: MCPOAuthManager.oauthBundleKeyName))
         try? keychain.delete(for: .mcpToken(serverName: config.name))
     }
 
@@ -236,7 +332,8 @@ public struct MCPConfigStore: Sendable {
         deleteOldSecrets: Bool = true
     ) throws {
         guard oldConfig.name != newServerName else { return }
-        let allKeys = Set(oldConfig.secretEnvKeys).union(oldConfig.secretHeaderKeys)
+        var allKeys = Set(oldConfig.secretEnvKeys).union(oldConfig.secretHeaderKeys)
+        allKeys.insert(MCPOAuthManager.oauthBundleKeyName)
         for key in allKeys {
             if let existing = try? keychain.read(for: .mcpEnvSecret(serverName: oldConfig.name, keyName: key)),
                !existing.isEmpty {

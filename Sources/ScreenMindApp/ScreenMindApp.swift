@@ -44,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if coordinator.restoreMinimizedOrOpenMainWindow() {
+            return true
+        }
         presentMainEntryUI(showStartupToast: false)
         return true
     }

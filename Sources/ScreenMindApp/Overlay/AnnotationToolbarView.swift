@@ -11,6 +11,7 @@ struct AnnotationToolbarView: View {
     let defaultSaveDisplayPath: String
     let defaultSaveMode: ExportSaveMode
     let completeActionPinAndCopy: Bool
+    var showCaptureHandoffButtons: Bool = true
 
     let onPin: () -> Void
     let onScrollCapture: () -> Void
@@ -74,16 +75,18 @@ struct AnnotationToolbarView: View {
                     : AppCopy.pin(lang),
                 action: onPin
             )
-            actionButton(
-                symbol: "arrow.up.and.down.text.horizontal",
-                help: t("长截图（敬请期待）", "Scroll Capture (Soon)"),
-                action: onScrollCapture
-            )
-            actionButton(
-                symbol: "record.circle",
-                help: t("录制选区", "Record Area"),
-                action: onStartRecording
-            )
+            if showCaptureHandoffButtons {
+                actionButton(
+                    symbol: "arrow.up.and.down.text.horizontal",
+                    help: t("滚动截图", "Scrolling Capture"),
+                    action: onScrollCapture
+                )
+                actionButton(
+                    symbol: "record.circle",
+                    help: t("录制选区", "Record Area"),
+                    action: onStartRecording
+                )
+            }
             actionButton(
                 symbol: "text.viewfinder",
                 help: AppCopy.ocrAndTranslate(lang),
@@ -114,7 +117,7 @@ struct AnnotationToolbarView: View {
                 isDarkSurface: palette.isDarkSurface,
                 action: onCopyOnly
             ) { _ in
-                ToolbarCopySquaresIcon()
+                CopySquaresIcon()
                     .stroke(
                         palette.textPrimaryColor,
                         style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
@@ -141,28 +144,12 @@ struct AnnotationToolbarView: View {
         .overlay(floatingBarBorder(cornerRadius: 12))
     }
 
-    @ViewBuilder
     private func floatingBarBackground(cornerRadius: CGFloat) -> some View {
-        if palette.isGlass {
-            ZStack {
-                VisualEffectBackdropView(
-                    material: palette.isDarkSurface ? .hudWindow : .popover,
-                    blendingMode: .behindWindow,
-                    appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
-                )
-                palette.chromeTintColor
-            }
-        } else {
-            Color(hex: palette.bgWindowHex).opacity(0.98)
-        }
+        FloatingToolbarChrome.background(palette: palette)
     }
 
     private func floatingBarBorder(cornerRadius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(
-                palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
-                lineWidth: palette.hasLuminousRim ? 1.25 : 1
-            )
+        FloatingToolbarChrome.border(palette: palette, cornerRadius: cornerRadius)
     }
 
     private var completeButtonTooltip: String {
@@ -174,70 +161,52 @@ struct AnnotationToolbarView: View {
             : t("复制并完成 (↵)", "Copy & Done (↵)")
     }
 
-    /// Dual-mode local save button (`⌘S` default mode + compact `▾` instant choice, pure borderless matching sibling icons).
+    /// Single unified save button matching OCR & Clipboard: click to open Scheme-3 export popover (`⌘S` still quick-saves).
     private var dualModeSaveControl: some View {
-        HStack(spacing: 0) {
-            ToolbarHoverIconTile(
-                width: 24,
-                height: 28,
-                cornerRadius: 8,
-                isActive: false,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { onSave(nil, .png) }
-            ) { _ in
-                ToolbarSaveTrayIcon()
-                    .stroke(
-                        palette.textPrimaryColor,
-                        style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
-                    )
-                    .frame(width: 14.5, height: 14.5)
-            }
-            .darkTooltip(t("保存 (⌘S)", "Save (⌘S)"), edge: .top)
-
-            ToolbarHoverIconTile(
-                width: 14,
-                height: 28,
-                cornerRadius: 6,
-                isActive: showSavePopover,
-                isDisabled: false,
-                activeFill: palette.accentPrimaryColor,
-                isDarkSurface: palette.isDarkSurface,
-                action: { showSavePopover.toggle() }
-            ) { _ in
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(showSavePopover ? palette.accentForegroundColor : palette.textPrimaryColor.opacity(0.72))
-            }
-            .darkTooltip(t("保存格式与方式", "Save Format & Mode"), edge: .top)
-            .compactPopover(isPresented: $showSavePopover, palette: palette, edge: .top) {
-                UnifiedExportPopoverView(
-                    initialMode: defaultSaveMode,
-                    defaultDirectoryDisplay: defaultSaveDisplayPath,
-                    options: [
-                        UnifiedExportOption(
-                            id: "shot-png",
-                            symbol: "photo",
-                            title: t("无损原图", "Lossless"),
-                            extensionBadge: ".png"
-                        ) { mode in
-                            onSave(mode, .png)
-                        },
-                        UnifiedExportOption(
-                            id: "shot-jpg",
-                            symbol: "photo.stack",
-                            title: t("压缩图片", "Compressed"),
-                            extensionBadge: ".jpg"
-                        ) { mode in
-                            onSave(mode, .jpeg)
-                        }
-                    ],
-                    palette: palette,
-                    language: lang
-                ) {
-                    showSavePopover = false
-                }
+        ToolbarHoverIconTile(
+            width: 28,
+            height: 28,
+            cornerRadius: 8,
+            isActive: showSavePopover,
+            isDisabled: false,
+            activeFill: palette.accentPrimaryColor,
+            isDarkSurface: palette.isDarkSurface,
+            action: { showSavePopover.toggle() }
+        ) { _ in
+            ToolbarSaveTrayIcon()
+                .stroke(
+                    showSavePopover ? palette.accentForegroundColor : palette.textPrimaryColor,
+                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+                )
+                .frame(width: 14.5, height: 14.5)
+        }
+        .darkTooltip(t("保存 (⌘S)", "Save (⌘S)"), edge: .top)
+        .compactPopover(isPresented: $showSavePopover, palette: palette, edge: .top) {
+            UnifiedExportPopoverView(
+                initialMode: defaultSaveMode,
+                defaultDirectoryDisplay: defaultSaveDisplayPath,
+                options: [
+                    UnifiedExportOption(
+                        id: "shot-png",
+                        symbol: "photo",
+                        title: t("无损原图", "Lossless"),
+                        extensionBadge: ".png"
+                    ) { mode in
+                        onSave(mode, .png)
+                    },
+                    UnifiedExportOption(
+                        id: "shot-jpg",
+                        symbol: "photo.stack",
+                        title: t("压缩图片", "Compressed"),
+                        extensionBadge: ".jpg"
+                    ) { mode in
+                        onSave(mode, .jpeg)
+                    }
+                ],
+                palette: palette,
+                language: lang
+            ) {
+                showSavePopover = false
             }
         }
     }
@@ -664,29 +633,31 @@ private struct ToolbarSaveTrayIcon: Shape {
     }
 }
 
-/// Minimalist overlapping rounded-squares copy icon matching the clean line-icon style of the annotation toolbar.
-private struct ToolbarCopySquaresIcon: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width
-        let h = rect.height
-        let x: (CGFloat) -> CGFloat = { rect.minX + $0 * w }
-        let y: (CGFloat) -> CGFloat = { rect.minY + $0 * h }
+/// Shared floating toolbar chrome matching `AnnotationToolbarView` pixel-for-pixel
+/// across screenshot annotation, scrolling capture HUD, and side preview panels.
+@MainActor
+enum FloatingToolbarChrome {
+    @ViewBuilder
+    static func background(palette: ThemePalette) -> some View {
+        if palette.isGlass {
+            ZStack {
+                VisualEffectBackdropView(
+                    material: palette.isDarkSurface ? .hudWindow : .popover,
+                    blendingMode: .behindWindow,
+                    appearance: NSAppearance(named: palette.isDarkSurface ? .darkAqua : .aqua)
+                )
+                palette.chromeTintColor
+            }
+        } else {
+            Color(hex: palette.bgWindowHex).opacity(0.98)
+        }
+    }
 
-        var path = Path()
-        // Front rounded square (bottom-right)
-        let front = CGRect(x: x(0.36), y: y(0.36), width: 0.56 * w, height: 0.56 * h)
-        let corner = min(w, h) * 0.12
-        path.addRoundedRect(in: front, cornerSize: CGSize(width: corner, height: corner))
-
-        // Back peeking rounded square (top-left)
-        path.move(to: CGPoint(x: x(0.22), y: y(0.64)))
-        path.addLine(to: CGPoint(x: x(0.18), y: y(0.64)))
-        path.addQuadCurve(to: CGPoint(x: x(0.08), y: y(0.52)), control: CGPoint(x: x(0.08), y: y(0.64)))
-        path.addLine(to: CGPoint(x: x(0.08), y: y(0.20)))
-        path.addQuadCurve(to: CGPoint(x: x(0.20), y: y(0.08)), control: CGPoint(x: x(0.08), y: y(0.08)))
-        path.addLine(to: CGPoint(x: x(0.52), y: y(0.08)))
-        path.addQuadCurve(to: CGPoint(x: x(0.64), y: y(0.18)), control: CGPoint(x: x(0.64), y: y(0.08)))
-        path.addLine(to: CGPoint(x: x(0.64), y: y(0.22)))
-        return path
+    static func border(palette: ThemePalette, cornerRadius: CGFloat = 12) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .strokeBorder(
+                palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
+                lineWidth: palette.hasLuminousRim ? 1.25 : 1
+            )
     }
 }

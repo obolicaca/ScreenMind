@@ -333,12 +333,13 @@ struct LeftOCRWorkbenchView: View {
                     .buttonStyle(.plain)
                 }
 
-                if !settingsStore.settings.customSearchEngines.isEmpty {
+                let customEngines = settingsStore.settings.webSearchEngines.filter { !$0.isBuiltIn && $0.isEnabled }
+                if !customEngines.isEmpty {
                     Rectangle().fill(palette.subtleBorderColor).frame(height: 1).padding(.vertical, 4)
-                    ForEach(settingsStore.settings.customSearchEngines) { custom in
+                    ForEach(customEngines) { custom in
                         Button {
                             showSearchPopover = false
-                            viewModel.openCustomSearch(custom)
+                            viewModel.openCustomSearch(CustomSearchEngineTemplate(name: custom.name, urlTemplate: custom.urlTemplate))
                         } label: {
                             HStack {
                                 Text(custom.name)

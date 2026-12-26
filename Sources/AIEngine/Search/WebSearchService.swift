@@ -8,14 +8,22 @@ public struct WebSearchRequest: Equatable, Sendable {
     public var apiKey: String?
     public var baseURL: String?
     public var timeoutSeconds: TimeInterval
+    public var preferredEngineID: String?
+    public var generalEngines: [WebSearchEngineItem]
+    public var verticalEngines: [WebSearchEngineItem]
+    public var enableChineseRouting: Bool
 
     public init(
         query: String,
-        backend: WebSearchBackend = .tavily,
-        maxResults: Int = 5,
+        backend: WebSearchBackend = .builtInBrowser,
+        maxResults: Int = 8,
         apiKey: String? = nil,
         baseURL: String? = nil,
-        timeoutSeconds: TimeInterval = 20
+        timeoutSeconds: TimeInterval = 25,
+        preferredEngineID: String? = nil,
+        generalEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultGeneralEngines,
+        verticalEngines: [WebSearchEngineItem] = WebSearchEngineItem.defaultVerticalEngines,
+        enableChineseRouting: Bool = true
     ) {
         self.query = query
         self.backend = backend
@@ -23,6 +31,10 @@ public struct WebSearchRequest: Equatable, Sendable {
         self.apiKey = apiKey
         self.baseURL = baseURL
         self.timeoutSeconds = timeoutSeconds
+        self.preferredEngineID = preferredEngineID
+        self.generalEngines = generalEngines
+        self.verticalEngines = verticalEngines
+        self.enableChineseRouting = enableChineseRouting
     }
 }
 
@@ -96,22 +108,26 @@ public extension WebSearchProviding {
 }
 
 /// Layer-3 unified web search service with zero third-party dependencies.
-/// Supports Tavily, Brave Search API, SearXNG, Perplexity Sonar, and an injectable MCP search handler.
+/// Supports built-in zero-API-key multi-engine WKWebView search, Tavily, Brave Search API,
+/// SearXNG, Perplexity Sonar, and an injectable MCP search handler.
 public struct WebSearchService: WebSearchProviding, Sendable {
     public typealias MCPSearchHandler = @Sendable (_ query: String, _ maxResults: Int) async throws -> [SearchCitation]
 
     public let session: URLSession
     public let keychain: KeychainStore
     private let mcpSearchHandler: MCPSearchHandler?
+    private let builtInOrchestrator: BuiltInWebSearchOrchestrator?
 
     public init(
         session: URLSession = .shared,
         keychain: KeychainStore = KeychainStore(),
-        mcpSearchHandler: MCPSearchHandler? = nil
+        mcpSearchHandler: MCPSearchHandler? = nil,
+        builtInOrchestrator: BuiltInWebSearchOrchestrator? = nil
     ) {
         self.session = session
         self.keychain = keychain
         self.mcpSearchHandler = mcpSearchHandler
+        self.builtInOrchestrator = builtInOrchestrator
     }
 
     public func search(_ request: WebSearchRequest) async throws -> WebSearchResponse {
@@ -124,6 +140,8 @@ public struct WebSearchService: WebSearchProviding, Sendable {
         normalized.query = trimmedQuery
 
         switch normalized.backend {
+        case .builtInBrowser:
+            return try await searchBuiltInBrowser(normalized)
         case .tavily:
             return try await searchTavily(normalized)
         case .brave:
@@ -134,6 +152,168 @@ public struct WebSearchService: WebSearchProviding, Sendable {
             return try await searchPerplexitySonar(normalized)
         case .mcpSearch:
             return try await searchViaMCP(normalized)
+        }
+    }
+
+    // MARK: - Unified Multi-Engine Search (Zero-Key + API + SearXNG + MCP in User Priority Order)
+
+    private func searchBuiltInBrowser(_ request: WebSearchRequest) async throws -> WebSearchResponse {
+        let orchestrator: BuiltInWebSearchOrchestrator
+        if let injected = builtInOrchestrator {
+            orchestrator = injected
+        } else {
+            orchestrator = await SharedBuiltInWebSearchHolder.shared.orchestrator()
+        }
+
+        // Build ordered enabled list honoring user priority + optional preferredEngineID
+        var ordered = request.generalEngines.filter(\.isEnabled)
+        if let pref = request.preferredEngineID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !pref.isEmpty,
+           let idx = ordered.firstIndex(where: { $0.id.lowercased() == pref }) {
+            let item = ordered.remove(at: idx)
+            ordered.insert(item, at: 0)
+        }
+
+        var allAttempts: [SearchEngineAttempt] = []
+        var webBatch: [WebSearchEngineItem] = []
+
+        func flushWebBatch() async throws -> WebSearchResponse? {
+            guard !webBatch.isEmpty else { return nil }
+            let batch = webBatch
+            webBatch = []
+            let outcome = try await orchestrator.search(
+                query: request.query,
+                preferredEngineID: request.preferredEngineID,
+                maxResults: request.maxResults,
+                generalEngines: batch,
+                verticalEngines: request.verticalEngines,
+                enableChineseRouting: request.enableChineseRouting
+            )
+            allAttempts.append(contentsOf: outcome.attempts)
+            if !outcome.results.isEmpty {
+                return WebSearchResponse(
+                    query: request.query,
+                    backend: .builtInBrowser,
+                    summary: outcome.formattedToolOutput(),
+                    citations: outcome.citations
+                )
+            }
+            return nil
+        }
+
+        for item in ordered {
+            try Task.checkCancellation()
+            switch item.kind {
+            case .builtInWeb, .customWeb:
+                webBatch.append(item)
+            case .tavilyAPI, .perplexityAPI, .braveAPI, .searxng, .mcpSearch:
+                if let webHit = try await flushWebBatch() {
+                    return webHit
+                }
+                let startedAt = Date()
+                do {
+                    let subResp = try await runProviderEngineItem(item, request: request)
+                    let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+                    if !subResp.citations.isEmpty || !(subResp.summary?.isEmpty ?? true) {
+                        return subResp
+                    }
+                    allAttempts.append(SearchEngineAttempt(engineID: item.id, engineName: item.name, outcome: "no-results", durationMs: elapsedMs))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+                    allAttempts.append(SearchEngineAttempt(engineID: item.id, engineName: item.name, outcome: "failed", durationMs: elapsedMs, detail: error.localizedDescription))
+                }
+            }
+        }
+
+        if let webHit = try await flushWebBatch() {
+            return webHit
+        }
+
+        let emptyOutcome = BuiltInWebSearchOutcome(
+            query: request.query,
+            winningEngineID: nil,
+            winningEngineName: nil,
+            results: [],
+            attempts: allAttempts
+        )
+        return WebSearchResponse(
+            query: request.query,
+            backend: .builtInBrowser,
+            summary: emptyOutcome.formattedToolOutput(),
+            citations: []
+        )
+    }
+
+    private func runProviderEngineItem(_ item: WebSearchEngineItem, request: WebSearchRequest) async throws -> WebSearchResponse {
+        var sub = request
+        switch item.kind {
+        case .tavilyAPI:
+            sub.backend = .tavily
+            return try await searchTavily(sub)
+        case .perplexityAPI:
+            sub.backend = .perplexitySonar
+            return try await searchPerplexitySonar(sub)
+        case .braveAPI:
+            sub.backend = .brave
+            return try await searchBrave(sub)
+        case .searxng:
+            sub.backend = .searxng
+            sub.baseURL = item.urlTemplate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? request.baseURL : item.urlTemplate
+            return try await searchSearXNG(sub)
+        case .mcpSearch:
+            sub.backend = .mcpSearch
+            return try await searchViaMCP(sub)
+        case .builtInWeb, .customWeb:
+            return try await searchBuiltInBrowser(sub)
+        }
+    }
+
+    /// Runs a live single-engine diagnostic test for any engine kind in the unified Settings list.
+    public func testSingleEngine(_ engine: WebSearchEngineItem, sampleQuery: String = "Swift 6") async throws -> BuiltInWebSearchOutcome {
+        let startedAt = Date()
+        switch engine.kind {
+        case .tavilyAPI, .perplexityAPI, .braveAPI, .searxng, .mcpSearch:
+            let req = WebSearchRequest(query: sampleQuery, backend: .builtInBrowser, maxResults: 5)
+            do {
+                let resp = try await runProviderEngineItem(engine, request: req)
+                let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+                let items = resp.citations.map { BuiltInSearchResultItem(title: $0.title, url: $0.url, snippet: $0.snippet) }
+                return BuiltInWebSearchOutcome(
+                    query: sampleQuery,
+                    winningEngineID: items.isEmpty ? nil : engine.id,
+                    winningEngineName: items.isEmpty ? nil : engine.name,
+                    results: items,
+                    attempts: [SearchEngineAttempt(engineID: engine.id, engineName: engine.name, outcome: items.isEmpty ? "no-results" : "ok", resultCount: items.count, durationMs: elapsedMs)]
+                )
+            } catch {
+                let elapsedMs = max(1, Int(Date().timeIntervalSince(startedAt) * 1000))
+                return BuiltInWebSearchOutcome(
+                    query: sampleQuery,
+                    winningEngineID: nil,
+                    winningEngineName: nil,
+                    results: [],
+                    attempts: [SearchEngineAttempt(engineID: engine.id, engineName: engine.name, outcome: "failed", durationMs: elapsedMs, detail: error.localizedDescription)]
+                )
+            }
+        case .builtInWeb, .customWeb:
+            let orchestrator: BuiltInWebSearchOrchestrator
+            if let injected = builtInOrchestrator {
+                orchestrator = injected
+            } else {
+                orchestrator = await SharedBuiltInWebSearchHolder.shared.orchestrator()
+            }
+            var forcedEnabled = engine
+            forcedEnabled.isEnabled = true
+            return try await orchestrator.search(
+                query: sampleQuery,
+                preferredEngineID: forcedEnabled.id,
+                maxResults: 5,
+                generalEngines: [forcedEnabled],
+                verticalEngines: [],
+                enableChineseRouting: false
+            )
         }
     }
 
