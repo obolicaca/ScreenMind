@@ -54,3 +54,14 @@ coverage/
 *.swp
 *.swo
 *~
+
+# Windows (Rust / Tauri / Node)
+windows/target/
+windows/ui/node_modules/
+windows/ui/dist/
+windows/src-tauri/gen/
+windows/dist/
+*.msi
+*.msix
+*.pdb
+Thumbs.db

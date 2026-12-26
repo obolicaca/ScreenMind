@@ -1,6 +1,6 @@
 # ScreenMind
 
-macOS 原生菜单栏效率工具（Swift 6 + SwiftUI + AppKit，macOS 14.0+，纯 SwiftPM 工程），围绕「所见即所捕获，所捕获即所问答」整合截图/标注/贴图、本地与 AI 增强 OCR、剪贴板记忆（SQLite FTS5 + 图片后台 OCR）、悬浮多模态 AI 问答及屏幕录制。
+macOS 原生菜单栏效率工具（Swift 6 + SwiftUI + AppKit，macOS 14.0+，纯 SwiftPM 工程）及独立目录 `windows/` 下的 Windows 跨平台版（Tauri 2 + Rust + React/TypeScript，Windows 10 1903+ / Windows 11），围绕「所见即所捕获，所捕获即所问答」整合截图/标注/贴图、本地与 AI 增强 OCR、剪贴板记忆（SQLite FTS5 + 图片后台 OCR）、悬浮多模态 AI 问答及屏幕录制。
 
 ## 文档导航
 
@@ -12,10 +12,17 @@ macOS 原生菜单栏效率工具（Swift 6 + SwiftUI + AppKit，macOS 14.0+，�
 
 ## Commands
 
+### macOS (SwiftPM)
 - Build: `swift build`
-- Test: `swift test`（需要完整 Xcode.app 提供 `XCTest`；纯 Command Line Tools 环境下不可用）
+- Test: `swift test`（需要完整 Xcode.app 提供 `XCTest`；纯 Command Line Tools 环境下不可用） / `./scripts/test.sh`
 - Bundle `.app`: `./scripts/bundle-app.sh`
 - Build, bundle & run: `./scripts/run.sh`
+
+### Windows (`windows/`, Tauri 2 + Rust + React/TS)
+- Rust check: `cargo check --manifest-path windows/Cargo.toml --workspace`
+- Rust test: `cargo test --manifest-path windows/Cargo.toml --workspace`
+- UI build: `npm --prefix windows/ui run build`
+- UI test: `npm --prefix windows/ui test`
 
 ## Engineering conventions
 
@@ -40,6 +47,20 @@ macOS 原生菜单栏效率工具（Swift 6 + SwiftUI + AppKit，macOS 14.0+，�
    - 任何真实 API Key、Token、密钥、凭据，或包含个人本机用户名的绝对路径（如 `/Users/<username>/...`）。
 3. **严禁提交办公设备截图**：禁止将任何在公司办公设备留存或截取的屏幕截图、录屏或界面图提交到仓库及 Git 历史中，避免隐藏/可见防泄密水印或工作信息外泄；官网展示与文档默认使用纯代码/CSS/矢量示意图。如需补充截图，仅可在个人纯净设备上新截并经人工核查无水印与敏感信息后提交。
 4. **提交与推送前必检**：每次 `git commit` 或 `git push` 前，必须核查 `user.name`、`user.email`、暂存文件列表及内容 diff，确保零密钥、零办公截图、零公司关联痕迹。
+
+### macOS / Windows 双端目录隔离与同步开发验证规范（强制执行）
+
+为确保 macOS 与 Windows 两端长期干净演进、合并零冲突且功能体验 1:1 一致，所有 AI Agent 必须严格遵守以下规则：
+
+1. **严格目录隔离**：
+   - macOS 全部源码、资源、测试与脚本仅存放在根目录 `Package.swift`、`Sources/`、`Resources/`、`Tests/`、`scripts/`；
+   - Windows 全部源码、配置、前端、测试与脚本**必须严格独立存放于根目录 `windows/` 下**，严禁与 macOS 目录混放或散落到仓库根目录。
+2. **双端同步变更**：
+   - 无论修改 macOS 还是 Windows 任一端的公共功能、界面交互、6 套主题 Token、2 套 Logo、双语 Copy、SQLite Schema、AI/联网搜索/MCP 协议能力或偏好设置项，都**必须同步在另一端落实等价变更**，保持 1:1 一致；
+   - 仅纯底层平台专属修复（如 macOS TCC 权限或 Windows Win32 `HWND`/UIPI 细节）可单端修改，但须在提交信息与说明中明确标注单端原因。
+3. **双端同步验证**：
+   - 每次涉及双端变更后，必须同步执行两端编译与自动化测试验证（macOS：`swift build` + `./scripts/test.sh`；Windows：`cargo check --manifest-path windows/Cargo.toml --workspace` + `cargo test --manifest-path windows/Cargo.toml --workspace` + `npm --prefix windows/ui run build` + `npm --prefix windows/ui test`）；
+   - 当当前宿主机操作系统仅能运行其中一端工具链时（例如 Windows 无法运行 `swift build`/`swift test`，或 macOS 无法运行 Win32 原生集成测试），**必须**对另一端执行静态一致性审查，并在回复与记录中显式列出另一端尚未执行的验证命令与待复核项，严禁谎报未实际跑过的测试通过。
 
 ## 项目目录与文件管理
 

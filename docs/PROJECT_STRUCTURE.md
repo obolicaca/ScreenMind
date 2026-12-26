@@ -69,6 +69,9 @@ ScreenMind/
 │   ├── test.sh                      # 兼容纯 CLT 与 Xcode 环境的 Swift Testing 自动化测试入口
 │   └── package-dmg.sh               # 基于原生 hdiutil 的压缩 UDZO DMG 镜像打包与 SHA-256 校验脚本
 │
+├── windows/                         # Windows 跨平台独立工程（Tauri 2 + Rust + React/TS，与 macOS 物理隔离便于干净合并）
+│   └── README.md                    # Windows 工程入口、目录规划与双端同步约定（crates/、src-tauri/、ui/、scripts/ 按阶段落地）
+│
 ├── website/                         # 官方对客产品展示网站（纯静态多页 HTML/CSS/JS，零构建依赖，直出 GitHub Pages）
 │   ├── .nojekyll                    # 禁用 GitHub Pages Jekyll 处理，原样托管静态资源
 │   ├── index.html                   # 产品首页（主题联动模块预览、核心卖点、方案对比与下载入口）
@@ -87,10 +90,11 @@ ScreenMind/
 │   ├── architecture/                # 深度技术架构分册
 │   │   ├── tech-stack.md            # 技术选型、备选对比与风险评估
 │   │   ├── module-design.md         # 模块边界、依赖 DAG、接口契约与 A/B/C 公共能力分级
-│   │   └── data-model.md            # ER 图、SQLite3+FTS5 Schema、迁移与磁盘生命周期
+│   │   ├── data-model.md            # ER 图、SQLite3+FTS5 Schema、迁移与磁盘生命周期
+│   │   └── windows-architecture.md  # Windows 版技术架构、API 映射与分阶段实施方案（Tauri 2）
 │   ├── adr/                         # 架构决策记录（ADR，NNNN-kebab-case.md）
 │   │   ├── README.md                # ADR 索引与新增规范
-│   │   └── 0001-*.md ~ 0005-*.md    # 关键技术栈、存储、解耦、安全与 Pi 风格 AI/MCP 决策记录
+│   │   └── 0001-*.md ~ 0006-*.md    # 关键技术栈、存储、解耦、安全、Pi 风格 AI/MCP 与 Windows 架构决策记录
 │   ├── guides/                      # 工程开发、调试与发布指南
 │   │   └── development-guide.md     # CLT 工具链、Swift 6 并发、测试与多 Agent 协作指南
 │   ├── features/                    # 模块级详细子 PRD 与 UI 设计规范
@@ -133,6 +137,7 @@ ScreenMind/
 | `Resources/` | `.app` 打包所需静态资源 | `Info.plist`、`.entitlements`、应用图标、菜单栏图标 | 源码文件、调试截图、构建产物 | 是 | `Resources/Info.plist` |
 | `Tests/` | 长期回归验证测试 | 单元测试、集成测试、`Fixtures/` 静态测试样例 | 一次性探索脚本、敏感真实数据 | 是 | `Tests/AIEngineTests/SSEParserTests.swift` |
 | `scripts/` | 可复用工程脚本 | 编译打包、运行启动、发布 DMG、维护检查脚本 | 一次性临时脚本、手写笔记 | 是 | `scripts/bundle-app.sh` |
+| `windows/` | Windows 版独立工程根目录 | Tauri 2 + Rust 7-crate 引擎、React/TS 前端、Windows 测试与打包脚本（与 macOS 严格隔离便于合并，公共变更须双端同步与验证） | macOS Swift 代码、临时调试文件、编译缓存 | 是 | `windows/README.md` |
 | `website/` | 官方产品展示静态网站 | 纯静态 HTML/CSS/原生 JS、`.nojekyll` 与官网静态资源（相对路径 `./`，直出 GitHub Pages） | Node/npm 打包产物、Swift 源码、临时调试截图 | 是 | `website/index.html` |
 | `.github/workflows/` | CI/CD 自动化工作流 | GitHub Actions YAML（如 GitHub Pages 自动发布） | 密钥、临时脚本 | 是 | `.github/workflows/pages.yml` |
 | `docs/` | 正式项目文档 | 架构文档、规范、路线图、任务清单、功能设计、ADR、指南 | 临时分析报告、草稿截图、代码备份 | 是 | `docs/features/clipboard-fts5.md` |

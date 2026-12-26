@@ -12,6 +12,7 @@
 | 技术选型与权衡 | [architecture/tech-stack.md](architecture/tech-stack.md) | 语言、UI、捕获、OCR、SQLite、网络、热键、日志与构建选型及优缺点分析 | 评估依赖引入或技术方案替换前 | 调整关键技术栈或引入外部依赖时 |
 | 模块设计与公共能力 | [architecture/module-design.md](architecture/module-design.md) | 8 模块依赖 DAG、接口契约、PRD 映射矩阵与 A/B/C 公共能力分级 | 新增模块接口、跨模块联动或抽取公共能力前 | 模块依赖关系、核心协议或公共基础设施调整时 |
 | 数据模型与持久化 | [architecture/data-model.md](architecture/data-model.md) | ER 图、SQLite3 WAL + FTS5 (`trigram`) Schema、迁移策略与媒体清理规则 | 实现或修改存储表、迁移或磁盘缓存前 | 新增表/列、调整 FTS5 策略或目录布局时 |
+| Windows 版架构方案 | [architecture/windows-architecture.md](architecture/windows-architecture.md) | Tauri 2 + Rust 架构、API 映射、双层离线 OCR、`Ctrl+Shift` 热键及 Phase 0–5 路线图 | 开发/评审 `windows/` 或同步双端变更前 | Windows 架构、API 策略或阶段里程碑变更时 |
 | 架构决策记录（ADR） | [adr/README.md](adr/README.md) | 重要架构与技术选型决策的上下文、备选方案与权衡记录 | 准备推翻或新增重大架构方案前 | 作出或变更长期影响的架构决策时 |
 | 工程开发指南 | [guides/development-guide.md](guides/development-guide.md) | CLT 构建命令、Swift 6 并发纪律、脱敏日志、无 Xcode 测试策略与多 Agent 规范 | 接手开发、编写测试或配置本机联调环境前 | 工具链、测试策略或开发规范变化时 |
 | 依赖驱动开发路线图 | [ROADMAP.md](ROADMAP.md) | 依赖拓扑图与 Phase 1–5 分阶段详细交付计划、验收标准与风险分析 | 规划阶段性开发顺序或拆分任务前 | 里程碑完成、范围调整或拆分子阶段时 |
