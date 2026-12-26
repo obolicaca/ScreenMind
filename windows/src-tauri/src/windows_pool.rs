@@ -58,6 +58,26 @@ pub struct SplitHandoffPayload {
 pub struct SplitHandoffMessage {
     pub role: String,
     pub text: String,
+    #[serde(default)]
+    pub reasoning: Option<String>,
+    #[serde(default)]
+    pub reasoning_secs: Option<f64>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub tool_traces: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub citations: Option<Vec<serde_json::Value>>,
+    #[serde(default)]
+    pub tokens_in: Option<u64>,
+    #[serde(default)]
+    pub tokens_out: Option<u64>,
+    #[serde(default)]
+    pub cached_tokens: Option<u64>,
+    #[serde(default)]
+    pub elapsed_secs: Option<f64>,
+    #[serde(default)]
+    pub tps: Option<f64>,
 }
 
 fn percent_encode(input: &str) -> String {
@@ -373,7 +393,7 @@ pub fn handle_tray_click_up(app: &AppHandle, anchor_x: i32, anchor_y: i32) -> Re
 pub fn toggle_tray_popover_at(app: &AppHandle, anchor_x: i32, anchor_y: i32) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("tray-popover") {
         if win.is_visible().unwrap_or(false) {
-            let _ = win.hide();
+            hide_tray_popover(app);
             if let Some(state) = app.try_state::<AppState>() {
                 *state.tray_popover_last_blur.lock().unwrap() = None;
             }
@@ -583,6 +603,17 @@ pub fn open_ocr_split_window(
     payload: Option<SplitHandoffPayload>,
 ) -> Result<(), String> {
     hide_tray_popover(app);
+    let (init_w, init_h) = app
+        .try_state::<AppState>()
+        .map(|st| {
+            let s = st.settings.lock().unwrap();
+            if s.remember_window_geometry {
+                (s.split_window_width.clamp(460.0, 2200.0), s.split_window_height.clamp(520.0, 1400.0))
+            } else {
+                (1080.0, 700.0)
+            }
+        })
+        .unwrap_or((1080.0, 700.0));
     let win = if let Some(existing) = app.get_webview_window("ocr-split") {
         existing
     } else {
@@ -592,8 +623,8 @@ pub fn open_ocr_split_window(
             WebviewUrl::App("index.html#surface=ocr-split".into()),
         )
         .title("ScreenMind — OCR & AI")
-        .inner_size(1080.0, 700.0)
-        .min_inner_size(920.0, 560.0)
+        .inner_size(init_w, init_h)
+        .min_inner_size(460.0, 520.0)
         .decorations(false)
         .transparent(true)
         .resizable(true)
@@ -715,13 +746,23 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
         let _ = win.show();
         return Ok(());
     }
+    let initial_width = app
+        .try_state::<AppState>()
+        .map(|st| {
+            let s = st.settings.lock().unwrap();
+            match s.clipboard_initial_layout {
+                screenmind_core::ClipboardInitialLayout::SlimList => 480.0,
+                screenmind_core::ClipboardInitialLayout::SplitPreview => 960.0,
+            }
+        })
+        .unwrap_or(480.0);
     let win = WebviewWindowBuilder::new(
         app,
         "clipboard-panel",
         WebviewUrl::App("index.html#surface=clipboard-panel".into()),
     )
     .title("ScreenMind 超级剪贴板")
-    .inner_size(960.0, 600.0)
+    .inner_size(initial_width, 600.0)
     .min_inner_size(480.0, 460.0)
     .decorations(false)
     .transparent(true)
@@ -946,8 +987,6 @@ pub fn set_pin_click_through(app: &AppHandle, label: &str, enabled: bool) -> Res
         let hwnd = win.hwnd().map_err(|e| e.to_string())?;
         win32_window::set_click_through(hwnd.0 as isize, enabled);
     }
-    #[cfg(not(windows))]
-    let _ = (win, enabled);
     if let Some(state) = app.try_state::<AppState>() {
         let mut ct = state.click_through_pins.lock().unwrap();
         if enabled {
@@ -957,8 +996,55 @@ pub fn set_pin_click_through(app: &AppHandle, label: &str, enabled: bool) -> Res
         } else {
             ct.retain(|l| l != label);
         }
+        let any_ct = !ct.is_empty();
+        drop(ct);
+        if enabled {
+            // Spawn a separate NON-click-through tiny floating pill anchored at top-right of the pin
+            // so the user can physically click "Exit Pass-Through" right on screen.
+            if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
+                let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
+                let pill_w = (122.0 * scale).round() as i32;
+                let px = pos.x + (size.width as i32) - pill_w - 6;
+                let py = (pos.y - (32.0 * scale).round() as i32).max(8);
+                let _ = open_pin_ct_exit_pill(app, px, py);
+            }
+        } else if !any_ct {
+            close_pin_ct_exit_pill(app);
+        }
     }
     Ok(())
+}
+
+fn open_pin_ct_exit_pill(app: &AppHandle, px: i32, py: i32) -> Result<(), String> {
+    let pill = if let Some(existing) = app.get_webview_window("pin-ct-exit") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "pin-ct-exit",
+            WebviewUrl::App("index.html#surface=pin-ct-exit".into()),
+        )
+        .title("Exit Pass-Through")
+        .inner_size(124.0, 30.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    normalize_webview_zoom(&pill);
+    let _ = pill.set_position(PhysicalPosition::new(px, py));
+    let _ = pill.show();
+    Ok(())
+}
+
+fn close_pin_ct_exit_pill(app: &AppHandle) {
+    if let Some(pill) = app.get_webview_window("pin-ct-exit") {
+        let _ = pill.hide();
+    }
 }
 
 pub fn exit_all_click_through_pins(app: &AppHandle) -> usize {
@@ -977,6 +1063,7 @@ pub fn exit_all_click_through_pins(app: &AppHandle) -> usize {
             cleared += 1;
         }
     }
+    close_pin_ct_exit_pill(app);
     cleared
 }
 
@@ -986,7 +1073,13 @@ pub fn close_pin_window(app: &AppHandle, label: &str) -> Result<(), String> {
     }
     if let Some(state) = app.try_state::<AppState>() {
         state.pins.lock().unwrap().retain(|l| l != label);
-        state.click_through_pins.lock().unwrap().retain(|l| l != label);
+        let mut ct = state.click_through_pins.lock().unwrap();
+        ct.retain(|l| l != label);
+        let empty = ct.is_empty();
+        drop(ct);
+        if empty {
+            close_pin_ct_exit_pill(app);
+        }
         state.pin_groups.lock().unwrap().remove(label);
     }
     Ok(())
@@ -1038,7 +1131,185 @@ pub fn close_recorder_hud(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("recorder-hud") {
         let _ = win.hide();
     }
+    close_recorder_border(app);
     close_recorder_live_overlay(app);
+}
+
+/// Opens an excluded-from-capture (`WDA_EXCLUDEFROMCAPTURE`) click-through red/accent border frame
+/// positioned cleanly outside `(x, y, width, height)` so the user sees live recording bounds & pause state.
+pub fn open_recorder_border(app: &AppHandle, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    const PAD: i32 = 4;
+    let bx = x - PAD;
+    let by = y - PAD;
+    let bw = width.max(64) + (PAD as u32) * 2;
+    let bh = height.max(64) + (PAD as u32) * 2;
+    let win = if let Some(existing) = app.get_webview_window("recorder-border") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "recorder-border",
+            WebviewUrl::App("index.html#surface=recorder-border".into()),
+        )
+        .title("ScreenMind Recorder Border")
+        .inner_size(bw as f64, bh as f64)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    normalize_webview_zoom(&win);
+    let _ = win.set_position(PhysicalPosition::new(bx, by));
+    let _ = win.set_size(PhysicalSize::new(bw, bh));
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
+        win32_window::set_click_through(hwnd.0 as isize, true);
+    }
+    let _ = win.show();
+    Ok(())
+}
+
+pub fn close_recorder_border(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("recorder-border") {
+        let _ = win.hide();
+    }
+}
+
+/// Opens the real multi-window click-through Scroll Capture overlay:
+/// 1. `scroll-border`: transparent `WS_EX_TRANSPARENT | WS_EX_TOPMOST` L-bracket frame around `(x, y, w, h)`
+/// 2. `scroll-hud`: draggable 38px non-click-through HUD anchored below/above the region
+/// 3. `scroll-preview`: 178px live stitched preview beside the region
+pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
+    let (_, area) = cursor_and_primary_work_area();
+    let scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0)
+        .clamp(1.0, 4.0);
+
+    // 1. Click-through transparent L-bracket border frame around capture region
+    let border = if let Some(existing) = app.get_webview_window("scroll-border") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "scroll-border",
+            WebviewUrl::App("index.html#surface=scroll-border".into()),
+        )
+        .title("ScreenMind Scroll Border")
+        .inner_size(width.max(64) as f64, height.max(64) as f64)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    let pad = 4;
+    let _ = border.set_position(PhysicalPosition::new(x - pad, y - pad));
+    let _ = border.set_size(PhysicalSize::new(width.max(64) + 8, height.max(64) + 8));
+    #[cfg(windows)]
+    if let Ok(hwnd) = border.hwnd() {
+        let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
+        win32_window::set_click_through(hwnd.0 as isize, true);
+    }
+    let _ = border.show();
+
+    // 2. Draggable 38px Scroll HUD anchored below (or above) the region
+    const HUD_W: f64 = 520.0;
+    const HUD_H: f64 = 46.0;
+    let hud = if let Some(existing) = app.get_webview_window("scroll-hud") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "scroll-hud",
+            WebviewUrl::App("index.html#surface=scroll-hud".into()),
+        )
+        .title("ScreenMind Scroll HUD")
+        .inner_size(HUD_W, HUD_H)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    normalize_webview_zoom(&hud);
+    let hud_pw = (HUD_W * scale).round() as i32;
+    let hud_ph = (HUD_H * scale).round() as i32;
+    let hud_x = (x + (width as i32 - hud_pw) / 2).clamp(area.x + 8, (area.x + area.width - hud_pw - 8).max(area.x + 8));
+    let below_y = y + height as i32 + 12;
+    let hud_y = if below_y + hud_ph <= area.y + area.height - 8 {
+        below_y
+    } else {
+        (y - hud_ph - 12).max(area.y + 8)
+    };
+    let _ = hud.set_position(PhysicalPosition::new(hud_x, hud_y));
+    #[cfg(windows)]
+    if let Ok(hwnd) = hud.hwnd() {
+        let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
+    }
+    let _ = hud.show();
+
+    // 3. 178px live stitched preview beside the capture region
+    const PREV_W: f64 = 186.0;
+    const PREV_H: f64 = 320.0;
+    let preview = if let Some(existing) = app.get_webview_window("scroll-preview") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "scroll-preview",
+            WebviewUrl::App("index.html#surface=scroll-preview".into()),
+        )
+        .title("ScreenMind Scroll Preview")
+        .inner_size(PREV_W, PREV_H)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    normalize_webview_zoom(&preview);
+    let prev_pw = (PREV_W * scale).round() as i32;
+    let prev_ph = (PREV_H * scale).round() as i32;
+    let right_x = x + width as i32 + 12;
+    let prev_x = if right_x + prev_pw <= area.x + area.width - 8 {
+        right_x
+    } else {
+        (x - prev_pw - 12).max(area.x + 8)
+    };
+    let prev_y = y.clamp(area.y + 8, (area.y + area.height - prev_ph - 8).max(area.y + 8));
+    let _ = preview.set_position(PhysicalPosition::new(prev_x, prev_y));
+    #[cfg(windows)]
+    if let Ok(hwnd) = preview.hwnd() {
+        let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
+    }
+    let _ = preview.show();
+    Ok(())
+}
+
+pub fn close_scroll_overlay_windows(app: &AppHandle) {
+    for label in ["scroll-border", "scroll-hud", "scroll-preview"] {
+        if let Some(win) = app.get_webview_window(label) {
+            let _ = win.hide();
+        }
+    }
 }
 
 /// Opens or updates the capturable transparent overlay over the active recording region

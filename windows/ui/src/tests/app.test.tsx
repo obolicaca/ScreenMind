@@ -380,4 +380,70 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
     unmount();
   });
+
+  it('Stage 9 (QA Audit Regressions): slash filter, honest Usage HUD, Tray pinsVisible, CaptureWorkbench Exact/FlipV & RecorderStudio backdrop auto-padding', () => {
+    // 1. TrayPopover hidden pins state
+    const { unmount: uTray } = render(
+      <TrayPopover
+        theme="mist_frosted"
+        logo="s_flow_flame"
+        lang="zh-Hans"
+        syncIcon
+        ready
+        pinCount={2}
+        pinsVisible={false}
+        clickThroughCount={0}
+        isRecording={false}
+        isRecordingPaused={false}
+        recordingElapsedSecs={0}
+        activeWindowTitle="VS Code"
+        hotkeyConflictCount={0}
+        onOpenWindow={() => {}}
+        onOpenSettings={() => {}}
+        onTogglePauseRecording={() => {}}
+        onStopRecording={() => {}}
+        onExitClickThrough={() => {}}
+        onQuit={() => {}}
+      />,
+    );
+    expect(screen.getByText('已隐藏 (2)')).toBeTruthy();
+    uTray();
+
+    // 2. OCRAISplitWindow live /prefix slash filtering + Traditional Chinese target + real Usage HUD (no fake 2.4k)
+    const { unmount: uSplit } = render(<OCRAISplitWindow lang="zh-Hans" theme="sakura_mist" logo="s_flow_flame" />);
+    const composer = screen.getByPlaceholderText(/继续提问或输入 \//);
+    fireEvent.change(composer, { target: { value: '/sum' } });
+    const slashPop = screen.getByTestId('slash-command-popover');
+    expect(slashPop.textContent).toContain('/summarize');
+    expect(slashPop.textContent).not.toContain('/diagnose-error');
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    expect((composer as HTMLTextAreaElement).value).toContain('核心要点');
+    // Submit message & verify CompactUsageHUD shows real fields without fake hardcoded "2.4k"
+    fireEvent.click(screen.getByLabelText('发送'));
+    fireEvent.click(screen.getByLabelText('用量统计'));
+    const hud = screen.getByTestId('compact-usage-hud');
+    expect(hud.textContent).not.toContain('2.4k');
+    expect(hud.textContent).toContain('320 命中');
+    // Switch to Translate & verify 繁體中文 option exists
+    fireEvent.click(screen.getByText('翻译对照'));
+    fireEvent.click(screen.getByRole('combobox', { name: '目标语言' }));
+    expect(screen.getByRole('option', { name: '繁體中文' })).toBeTruthy();
+    uSplit();
+
+    // 3. CaptureWorkbench FlipV button & Exact Split hides Split Count
+    const { unmount: uWb } = render(<CaptureWorkbenchWindow lang="zh-Hans" />);
+    expect(screen.getByLabelText('Flip Vertical')).toBeTruthy();
+    fireEvent.click(screen.getByText('图像分割'));
+    fireEvent.click(screen.getByText('精确分割'));
+    expect(screen.queryByLabelText('split-pieces')).toBeNull();
+    uWb();
+
+    // 4. RecorderStudio backdrop swatch auto-enables 24px padding & Reset Timeline exists
+    const { unmount: uRec } = render(<RecorderStudioWindow lang="zh-Hans" />);
+    expect(screen.getByText('0px')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('obsidian'));
+    expect(screen.getByText('24px')).toBeTruthy();
+    expect(screen.getByLabelText('重置时间轴')).toBeTruthy();
+    uRec();
+  });
 });

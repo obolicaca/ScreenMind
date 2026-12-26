@@ -174,6 +174,8 @@ pub enum OnnxModelState {
 #[serde(rename_all = "camelCase")]
 pub struct OnnxModelStatus {
     pub state: OnnxModelState,
+    pub installed: bool,
+    pub model_id: String,
     pub model_dir: String,
     pub version: String,
     pub size_bytes: u64,
@@ -182,7 +184,16 @@ pub struct OnnxModelStatus {
 }
 
 pub fn default_onnx_model_dir(local_app_data: &Path) -> PathBuf {
-    local_app_data.join("ScreenMind").join("models").join("ocr")
+    let already_scoped = local_app_data
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("ScreenMind"))
+        .unwrap_or(false);
+    if already_scoped {
+        local_app_data.join("models").join("ocr")
+    } else {
+        local_app_data.join("ScreenMind").join("models").join("ocr")
+    }
 }
 
 pub fn inspect_onnx_model(model_dir: &Path, version: &str) -> OnnxModelStatus {
@@ -202,6 +213,8 @@ pub fn inspect_onnx_model(model_dir: &Path, version: &str) -> OnnxModelStatus {
         } else {
             OnnxModelState::NotInstalled
         },
+        installed,
+        model_id: format!("rapidocr-{version}"),
         model_dir: model_dir.to_string_lossy().to_string(),
         version: version.to_string(),
         size_bytes,

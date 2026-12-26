@@ -450,23 +450,26 @@ pub fn export_av_to_mp4_mf(
             }
 
             if let Some(a_idx) = audio_stream {
-                let raw_bytes: Vec<u8> = pcm16_stereo_48k
-                    .iter()
-                    .flat_map(|s| s.to_le_bytes())
-                    .collect();
-                let mf_buf = MFCreateMemoryBuffer(raw_bytes.len() as u32).map_err(|e| e.to_string())?;
-                let mut ptr = std::ptr::null_mut();
-                mf_buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
-                std::ptr::copy_nonoverlapping(raw_bytes.as_ptr(), ptr, raw_bytes.len());
-                mf_buf.Unlock().map_err(|e| e.to_string())?;
-                mf_buf.SetCurrentLength(raw_bytes.len() as u32).map_err(|e| e.to_string())?;
-                let frames_audio = (pcm16_stereo_48k.len() / 2) as i64;
-                let dur_100ns = frames_audio * 10_000_000 / 48_000;
-                let sample = MFCreateSample().map_err(|e| e.to_string())?;
-                sample.AddBuffer(&mf_buf).map_err(|e| e.to_string())?;
-                sample.SetSampleTime(0).map_err(|e| e.to_string())?;
-                sample.SetSampleDuration(dur_100ns).map_err(|e| e.to_string())?;
-                let _ = writer.WriteSample(a_idx, &sample);
+                const CHUNK_FRAMES: usize = 1920; // 40ms @ 48kHz stereo
+                let mut frame_offset: i64 = 0;
+                for chunk in pcm16_stereo_48k.chunks(CHUNK_FRAMES * 2) {
+                    let raw_bytes: Vec<u8> = chunk.iter().flat_map(|s| s.to_le_bytes()).collect();
+                    let mf_buf = MFCreateMemoryBuffer(raw_bytes.len() as u32).map_err(|e| e.to_string())?;
+                    let mut ptr = std::ptr::null_mut();
+                    mf_buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
+                    std::ptr::copy_nonoverlapping(raw_bytes.as_ptr(), ptr, raw_bytes.len());
+                    mf_buf.Unlock().map_err(|e| e.to_string())?;
+                    mf_buf.SetCurrentLength(raw_bytes.len() as u32).map_err(|e| e.to_string())?;
+                    let frames_in_chunk = (chunk.len() / 2) as i64;
+                    let pts_100ns = frame_offset * 10_000_000 / 48_000;
+                    let dur_100ns = frames_in_chunk * 10_000_000 / 48_000;
+                    let sample = MFCreateSample().map_err(|e| e.to_string())?;
+                    sample.AddBuffer(&mf_buf).map_err(|e| e.to_string())?;
+                    sample.SetSampleTime(pts_100ns).map_err(|e| e.to_string())?;
+                    sample.SetSampleDuration(dur_100ns).map_err(|e| e.to_string())?;
+                    writer.WriteSample(a_idx, &sample).map_err(|e| e.to_string())?;
+                    frame_offset += frames_in_chunk;
+                }
             }
 
             writer.Finalize().map_err(|e| e.to_string())?;
@@ -637,9 +640,24 @@ pub fn export_frames_to_gif_with_options(
     } else {
         10
     };
+    // Quantize channel bit depth when user selects 64 or 128 colors so GIF color table & size genuinely shrink
+    let quant_mask: u8 = if options.palette_colors <= 64 {
+        0xC0 // 4 levels per channel (max 64 colors)
+    } else if options.palette_colors <= 128 {
+        0xE0 // 8 levels per channel (tightened palette)
+    } else {
+        0xFF
+    };
 
     for (idx, delay) in &grouped {
         let mut copy = scaled[*idx].clone();
+        if quant_mask != 0xFF {
+            for px in copy.chunks_exact_mut(4) {
+                px[0] &= quant_mask;
+                px[1] &= quant_mask;
+                px[2] &= quant_mask;
+            }
+        }
         let mut frame = Frame::from_rgba_speed(dst_w as u16, dst_h as u16, &mut copy, speed_q);
         frame.delay = *delay;
         encoder.write_frame(&frame).map_err(|e| e.to_string())?;
@@ -698,6 +716,45 @@ pub fn apply_timeline_and_speed_audio(
     out
 }
 
+/// Encodes the closest recorded RGBA frame at `timestamp_secs` into a lossless PNG file,
+/// optionally applying the active framing beautification backdrop.
+pub fn extract_frame_to_png_beautified(
+    frames_rgba: &[Vec<u8>],
+    width: u32,
+    height: u32,
+    fps: u32,
+    timestamp_secs: f64,
+    beautify: Option<&FrameBeautifyOptions>,
+    out_path: &Path,
+) -> Result<String, String> {
+    if frames_rgba.is_empty() {
+        return Err("no recorded frames available".into());
+    }
+    let idx = ((timestamp_secs.max(0.0) * fps.max(1) as f64).round() as usize)
+        .min(frames_rgba.len() - 1);
+    let (rgba, out_w, out_h) = if let Some(opts) = beautify {
+        apply_frame_beautification(&frames_rgba[idx], width, height, opts)
+    } else {
+        (frames_rgba[idx].clone(), width, height)
+    };
+    let expected = (out_w as usize) * (out_h as usize) * 4;
+    if rgba.len() < expected {
+        return Err("recorded frame buffer size mismatch".into());
+    }
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let file = File::create(out_path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), out_w, out_h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+    writer
+        .write_image_data(&rgba[..expected])
+        .map_err(|e| e.to_string())?;
+    Ok(out_path.to_string_lossy().to_string())
+}
+
 /// Encodes the closest recorded RGBA frame at `timestamp_secs` into a lossless PNG file.
 pub fn extract_frame_to_png(
     frames_rgba: &[Vec<u8>],
@@ -707,28 +764,7 @@ pub fn extract_frame_to_png(
     timestamp_secs: f64,
     out_path: &Path,
 ) -> Result<String, String> {
-    if frames_rgba.is_empty() {
-        return Err("no recorded frames available".into());
-    }
-    let idx = ((timestamp_secs.max(0.0) * fps.max(1) as f64).round() as usize)
-        .min(frames_rgba.len() - 1);
-    let rgba = &frames_rgba[idx];
-    let expected = (width as usize) * (height as usize) * 4;
-    if rgba.len() < expected {
-        return Err("recorded frame buffer size mismatch".into());
-    }
-    if let Some(parent) = out_path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let file = File::create(out_path).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-    writer
-        .write_image_data(&rgba[..expected])
-        .map_err(|e| e.to_string())?;
-    Ok(out_path.to_string_lossy().to_string())
+    extract_frame_to_png_beautified(frames_rgba, width, height, fps, timestamp_secs, None, out_path)
 }
 
 /// Dual-stream H.264/HEVC MP4/MOV export with quality presets, framing beautification,
@@ -763,10 +799,26 @@ pub fn export_av_to_video_mf(
     };
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
-    let processed_frames = apply_timeline_and_speed(frames_rgba, src_fps, timeline, playback_rate);
-    if processed_frames.is_empty() {
+    let raw_processed = apply_timeline_and_speed(frames_rgba, src_fps, timeline, playback_rate);
+    if raw_processed.is_empty() {
         return Err("no kept frames after timeline filtering".into());
     }
+    // Resample frame stream when `out_fps != src_fps` so real-time playback duration stays locked to audio.
+    let fps_val = out_fps.clamp(1, 60);
+    let effective_src_fps = src_fps.max(1);
+    let processed_frames: Vec<Vec<u8>> = if fps_val == effective_src_fps || raw_processed.len() <= 1 {
+        raw_processed
+    } else {
+        let total_secs = raw_processed.len() as f64 / effective_src_fps as f64;
+        let out_count = (total_secs * fps_val as f64).round().max(1.0) as usize;
+        (0..out_count)
+            .map(|i| {
+                let t = i as f64 / fps_val as f64;
+                let si = ((t * effective_src_fps as f64).floor() as usize).min(raw_processed.len() - 1);
+                raw_processed[si].clone()
+            })
+            .collect()
+    };
     let filtered_audio = if include_audio {
         apply_timeline_and_speed_audio(pcm16_stereo_48k, timeline, playback_rate)
     } else {
@@ -794,7 +846,6 @@ pub fn export_av_to_video_mf(
     if let Some(parent) = out_path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let fps_val = out_fps.clamp(1, 60);
     let q_mult = match quality {
         VideoQualityPreset::Original => 1.8f64,
         VideoQualityPreset::Standard => 1.0f64,
@@ -948,26 +999,29 @@ pub fn export_av_to_video_mf(
                 }
 
                 if let Some(a_idx) = audio_stream {
-                    let raw_bytes: Vec<u8> =
-                        filtered_audio.iter().flat_map(|s| s.to_le_bytes()).collect();
-                    let mf_buf =
-                        MFCreateMemoryBuffer(raw_bytes.len() as u32).map_err(|e| e.to_string())?;
-                    let mut ptr = std::ptr::null_mut();
-                    mf_buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
-                    std::ptr::copy_nonoverlapping(raw_bytes.as_ptr(), ptr, raw_bytes.len());
-                    mf_buf.Unlock().map_err(|e| e.to_string())?;
-                    mf_buf
-                        .SetCurrentLength(raw_bytes.len() as u32)
-                        .map_err(|e| e.to_string())?;
-                    let frames_audio = (filtered_audio.len() / 2) as i64;
-                    let dur_100ns = frames_audio * 10_000_000 / 48_000;
-                    let sample = MFCreateSample().map_err(|e| e.to_string())?;
-                    sample.AddBuffer(&mf_buf).map_err(|e| e.to_string())?;
-                    sample.SetSampleTime(0).map_err(|e| e.to_string())?;
-                    sample
-                        .SetSampleDuration(dur_100ns)
-                        .map_err(|e| e.to_string())?;
-                    let _ = writer.WriteSample(a_idx, &sample);
+                    const CHUNK_FRAMES: usize = 1920; // 40ms @ 48kHz stereo
+                    let mut frame_offset: i64 = 0;
+                    for chunk in filtered_audio.chunks(CHUNK_FRAMES * 2) {
+                        let raw_bytes: Vec<u8> = chunk.iter().flat_map(|s| s.to_le_bytes()).collect();
+                        let mf_buf =
+                            MFCreateMemoryBuffer(raw_bytes.len() as u32).map_err(|e| e.to_string())?;
+                        let mut ptr = std::ptr::null_mut();
+                        mf_buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
+                        std::ptr::copy_nonoverlapping(raw_bytes.as_ptr(), ptr, raw_bytes.len());
+                        mf_buf.Unlock().map_err(|e| e.to_string())?;
+                        mf_buf
+                            .SetCurrentLength(raw_bytes.len() as u32)
+                            .map_err(|e| e.to_string())?;
+                        let frames_in_chunk = (chunk.len() / 2) as i64;
+                        let pts_100ns = frame_offset * 10_000_000 / 48_000;
+                        let dur_100ns = frames_in_chunk * 10_000_000 / 48_000;
+                        let sample = MFCreateSample().map_err(|e| e.to_string())?;
+                        sample.AddBuffer(&mf_buf).map_err(|e| e.to_string())?;
+                        sample.SetSampleTime(pts_100ns).map_err(|e| e.to_string())?;
+                        sample.SetSampleDuration(dur_100ns).map_err(|e| e.to_string())?;
+                        writer.WriteSample(a_idx, &sample).map_err(|e| e.to_string())?;
+                        frame_offset += frames_in_chunk;
+                    }
                 }
 
                 writer.Finalize().map_err(|e| e.to_string())?;
@@ -1149,5 +1203,36 @@ mod tests {
         let audio = crate::audio_wasapi::generate_sine_stereo_48k(1.2, 440.0);
         let trimmed = apply_timeline_and_speed_audio(&audio, Some(&tl), 2.0);
         assert!(trimmed.len() > 1000 && trimmed.len() < audio.len() / 2);
+    }
+
+    #[test]
+    fn gif_64_color_palette_and_beautified_frame_extraction_work() {
+        let frames = generate_synthetic_frames(64, 48, 8);
+        let gif_out = std::env::temp_dir().join(format!("sm-64c-{}.gif", uuid::Uuid::new_v4()));
+        let opts = GifExportOptions {
+            fps: 10,
+            scale_percent: 100,
+            palette_colors: 64,
+            loop_forever: true,
+            dedup_static_frames: false,
+        };
+        let stats = export_frames_to_gif_with_options(
+            &frames, 64, 48, 10, None, None, 1.0, &opts, &gif_out,
+        )
+        .unwrap();
+        assert!(stats.file_size_bytes > 50);
+        let _ = std::fs::remove_file(&gif_out);
+
+        let b_opts = FrameBeautifyOptions {
+            backdrop: crate::FrameBeautifyBackdrop::SoftGray,
+            padding_px: 16,
+            corner_radius_px: 10,
+            shadow_enabled: true,
+        };
+        let png_out = std::env::temp_dir().join(format!("sm-bfrm-{}.png", uuid::Uuid::new_v4()));
+        extract_frame_to_png_beautified(&frames, 64, 48, 10, 0.2, Some(&b_opts), &png_out).unwrap();
+        let bytes = std::fs::read(&png_out).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"));
+        let _ = std::fs::remove_file(&png_out);
     }
 }

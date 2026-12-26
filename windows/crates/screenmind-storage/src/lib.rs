@@ -417,8 +417,8 @@ impl SqliteStore {
                 (ClipboardFilterKind::Image, _) => "c.content_type = 'image'",
                 (ClipboardFilterKind::Text, "") => "content_type IN ('text', 'rtf')",
                 (ClipboardFilterKind::Text, _) => "c.content_type IN ('text', 'rtf')",
-                (ClipboardFilterKind::Code, "") => "content_type = 'code'",
-                (ClipboardFilterKind::Code, _) => "c.content_type = 'code'",
+                (ClipboardFilterKind::Code, "") => "content_type IN ('code', 'link')",
+                (ClipboardFilterKind::Code, _) => "c.content_type IN ('code', 'link')",
                 (ClipboardFilterKind::Link, "") => "content_type = 'link'",
                 (ClipboardFilterKind::Link, _) => "c.content_type = 'link'",
                 (ClipboardFilterKind::File, "") => "content_type = 'file'",
@@ -951,5 +951,27 @@ mod tests {
         assert_eq!(store.fetch_messages("c1").unwrap().len(), 1);
         store.delete_conversation("c1").unwrap();
         assert!(store.fetch_messages("c1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn code_filter_includes_both_code_and_link_records() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let mut code_rec = sample_rec("c1", "hc1", "fn main() {}", None, false, 100);
+        code_rec.content_type = "code".into();
+        let mut link_rec = sample_rec("l1", "hl1", "https://example.com", None, false, 200);
+        link_rec.content_type = "link".into();
+        let mut text_rec = sample_rec("t1", "ht1", "plain note", None, false, 300);
+        text_rec.content_type = "text".into();
+        store.upsert_clipboard(&code_rec).unwrap();
+        store.upsert_clipboard(&link_rec).unwrap();
+        store.upsert_clipboard(&text_rec).unwrap();
+
+        let hits = store
+            .search_clipboard("", ClipboardFilterKind::Code, false, 20)
+            .unwrap();
+        let ids: Vec<&str> = hits.iter().map(|r| r.id.as_str()).collect();
+        assert!(ids.contains(&"c1"));
+        assert!(ids.contains(&"l1"));
+        assert!(!ids.contains(&"t1"));
     }
 }

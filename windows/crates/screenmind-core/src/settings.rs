@@ -259,6 +259,10 @@ pub struct UnifiedSearchEngineConfig {
     pub model_name: String,
     #[serde(default)]
     pub mcp_tool_name: String,
+    #[serde(default)]
+    pub when_hint: String,
+    #[serde(default)]
+    pub extract_script: String,
 }
 
 impl UnifiedSearchEngineConfig {
@@ -290,6 +294,8 @@ impl UnifiedSearchEngineConfig {
                 url_template: url.into(),
                 model_name: if id == "perplexity" { "sonar".into() } else { String::new() },
                 mcp_tool_name: String::new(),
+                when_hint: String::new(),
+                extract_script: String::new(),
             })
             .collect()
     }
@@ -430,7 +436,7 @@ impl Default for AppSettings {
             custom_screenshot_directory_path: None,
             custom_recording_directory_path: None,
             custom_ocr_directory_path: None,
-            default_recording_format: "MP4 · H.264（全平台兼容）".into(),
+            default_recording_format: "mp4_h264".into(),
             default_recording_fps: 60,
             capture_system_audio_by_default: true,
             clipboard_initial_layout: ClipboardInitialLayout::SlimList,
@@ -534,10 +540,24 @@ impl AppSettings {
     }
 
     pub fn load_from_file(path: &Path) -> Self {
-        match std::fs::read_to_string(path) {
+        let mut s = match std::fs::read_to_string(path) {
             Ok(raw) => serde_json::from_str::<Self>(&raw).unwrap_or_default(),
             Err(_) => Self::default(),
+        };
+        // Normalize legacy display-label recording format values to canonical IDs.
+        if !matches!(s.default_recording_format.as_str(), "mp4_h264" | "mp4_hevc" | "mov" | "gif") {
+            let lower = s.default_recording_format.to_ascii_lowercase();
+            s.default_recording_format = if lower.contains("hevc") || lower.contains("h.265") {
+                "mp4_hevc".into()
+            } else if lower.contains("mov") {
+                "mov".into()
+            } else if lower.contains("gif") {
+                "gif".into()
+            } else {
+                "mp4_h264".into()
+            };
         }
+        s
     }
 
     pub fn save_to_file(&self, path: &Path) -> std::io::Result<()> {

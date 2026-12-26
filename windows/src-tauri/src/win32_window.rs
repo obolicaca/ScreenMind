@@ -14,6 +14,81 @@ pub struct WindowsCapabilities {
     pub supports_capture_exclusion: bool,
     pub supports_win11_backdrop: bool,
     pub is_elevated: bool,
+    pub webview2_available: bool,
+    pub mic_permission_granted: bool,
+    pub has_hw_video_encoder: bool,
+}
+
+#[cfg(windows)]
+fn detect_webview2_available() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+    };
+    let paths = [
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+        (HKEY_CURRENT_USER, "Software\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"),
+    ];
+    for (root, sub) in paths {
+        let w: Vec<u16> = sub.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut hkey = HKEY::default();
+        unsafe {
+            if RegOpenKeyExW(root, PCWSTR(w.as_ptr()), 0, KEY_READ, &mut hkey).is_ok() {
+                let _ = RegCloseKey(hkey);
+                return true;
+            }
+        }
+    }
+    // We are running inside WebView2 already if launched; fallback check EdgeWebView folder
+    std::path::Path::new("C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application").exists()
+}
+
+#[cfg(windows)]
+fn detect_mic_privacy_granted() -> bool {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    };
+    let sub: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let val_name: Vec<u16> = "Value".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(sub.as_ptr()), 0, KEY_READ, &mut hkey).is_err() {
+            return true;
+        }
+        let mut buf = [0u16; 32];
+        let mut size = (buf.len() * 2) as u32;
+        let ok = RegQueryValueExW(
+            hkey,
+            PCWSTR(val_name.as_ptr()),
+            None,
+            None,
+            Some(buf.as_mut_ptr() as *mut u8),
+            Some(&mut size),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if !ok {
+            return true;
+        }
+        let len = (size as usize / 2).saturating_sub(1);
+        let s = String::from_utf16_lossy(&buf[..len]);
+        s.trim().eq_ignore_ascii_case("Allow")
+    }
+}
+
+#[cfg(windows)]
+fn detect_hw_video_encoder() -> bool {
+    // Check Media Foundation H.264 encoder DLL presence (always present on Windows 10/11 desktop, absent on N editions without Media Feature Pack)
+    let sys32 = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("C:\\Windows"))
+        .join("System32");
+    sys32.join("mfplat.dll").exists() && sys32.join("msmpeg2vdec.dll").exists()
 }
 
 #[cfg(windows)]
@@ -51,6 +126,9 @@ pub fn detect_capabilities() -> WindowsCapabilities {
         supports_capture_exclusion: os_build >= 19041,
         supports_win11_backdrop: os_build >= 22621,
         is_elevated: is_current_process_elevated(),
+        webview2_available: detect_webview2_available(),
+        mic_permission_granted: detect_mic_privacy_granted(),
+        has_hw_video_encoder: detect_hw_video_encoder(),
     }
 }
 
@@ -61,6 +139,9 @@ pub fn detect_capabilities() -> WindowsCapabilities {
         supports_capture_exclusion: false,
         supports_win11_backdrop: false,
         is_elevated: false,
+        webview2_available: false,
+        mic_permission_granted: false,
+        has_hw_video_encoder: false,
     }
 }
 
@@ -334,6 +415,20 @@ impl ChildProcessJob {
     pub fn handle(&self) -> windows::Win32::Foundation::HANDLE {
         self.handle
     }
+
+    /// Binds a spawned child process handle (e.g. STDIO MCP server) into this Job Object
+    /// so the entire child process tree terminates cleanly if ScreenMind exits or crashes.
+    pub fn assign_process_raw_handle(&self, proc_raw_handle: isize) -> Result<(), String> {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::JobObjects::AssignProcessToJobObject;
+        if proc_raw_handle == 0 {
+            return Err("invalid process handle".into());
+        }
+        unsafe {
+            AssignProcessToJobObject(self.handle, HANDLE(proc_raw_handle as *mut _))
+                .map_err(|e| e.to_string())
+        }
+    }
 }
 
 /// Acquires a per-user named Win32 mutex so only one ScreenMind instance owns the tray & 8 hotkeys.
@@ -364,9 +459,10 @@ pub fn acquire_single_instance_mutex() -> Option<isize> {
             let business_titles = [
                 "ScreenMind 设置\0",
                 "ScreenMind — OCR & AI\0",
-                "ScreenMind — 超级剪贴板\0",
-                "ScreenMind — 录屏回放与导出\0",
+                "ScreenMind 超级剪贴板\0",
+                "ScreenMind — 录屏工作台\0",
                 "ScreenMind — 长图编辑与分割工作台\0",
+                "ScreenMind Active Window AI\0",
             ];
             for title_str in business_titles {
                 let title: Vec<u16> = title_str.encode_utf16().collect();

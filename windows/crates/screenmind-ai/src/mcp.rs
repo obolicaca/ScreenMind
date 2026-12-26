@@ -121,6 +121,262 @@ fn parse_tools_array(val: &serde_json::Value) -> Vec<McpToolInfo> {
         .unwrap_or_default()
 }
 
+fn parse_sse_or_json_rpc_body(body: &str) -> serde_json::Value {
+    let trimmed = body.trim();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            return v;
+        }
+    }
+    // Streamable HTTP servers may return `text/event-stream` (`data: {...}\n\n`).
+    let mut last_val = serde_json::Value::Null;
+    for line in trimmed.lines() {
+        let l = line.trim();
+        if let Some(rest) = l.strip_prefix("data:") {
+            let data = rest.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(data) {
+                last_val = v;
+            }
+        }
+    }
+    last_val
+}
+
+fn resolve_sse_endpoint(base_sse_url: &str, raw_endpoint: &str) -> Result<String, String> {
+    let ep = raw_endpoint.trim();
+    if ep.starts_with("http://") || ep.starts_with("https://") {
+        return Ok(ep.to_string());
+    }
+    let base = reqwest::Url::parse(base_sse_url).map_err(|e| format!("invalid SSE url: {e}"))?;
+    base.join(ep)
+        .map(|u| u.to_string())
+        .map_err(|e| format!("failed to resolve SSE endpoint {ep}: {e}"))
+}
+
+/// Executes a real MCP JSON-RPC sequence (`initialize` -> `notifications/initialized` -> `method`)
+/// over Legacy SSE (`GET` event stream + `event: endpoint` POST URL).
+async fn run_legacy_sse_rpc(
+    sse_url: &str,
+    method: &str,
+    params: serde_json::Value,
+    bearer_token: Option<&str>,
+    public_headers: &HashMap<String, String>,
+    secret_headers: &HashMap<String, String>,
+    timeout_secs: u64,
+) -> Result<(u16, serde_json::Value), String> {
+    use futures_util::StreamExt;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .build()
+        .unwrap_or_default();
+
+    let apply_headers = |mut req: reqwest::RequestBuilder| {
+        for (k, v) in public_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        for (k, v) in secret_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
+            req = req.bearer_auth(tok.trim());
+        }
+        req
+    };
+
+    let resp = apply_headers(client.get(sse_url).header("Accept", "text/event-stream"))
+        .send()
+        .await
+        .map_err(|e| format!("MCP SSE 连接失败: {e}"))?;
+    let status = resp.status().as_u16();
+    if status == 401 || status == 403 {
+        return Ok((status, serde_json::Value::Null));
+    }
+    if !(200..300).contains(&status) {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("MCP SSE HTTP {status}: {}", body.chars().take(160).collect::<String>()));
+    }
+
+    let mut stream = resp.bytes_stream();
+    let mut buf = String::new();
+    let mut cur_event = String::new();
+    let mut post_url: Option<String> = None;
+    let init_id = format!("init-{}", Uuid::new_v4().simple());
+    let call_id = format!("call-{}", Uuid::new_v4().simple());
+    let mut init_sent = false;
+    let mut call_sent = false;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return Err("MCP SSE 响应超时".into());
+        }
+        let next = tokio::time::timeout(deadline - now, stream.next())
+            .await
+            .map_err(|_| "MCP SSE 响应超时".to_string())?;
+        let Some(chunk_res) = next else {
+            return Err("MCP SSE 流提前关闭".into());
+        };
+        let bytes = chunk_res.map_err(|e| format!("读取 SSE 流失败: {e}"))?;
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+
+        while let Some(nl) = buf.find('\n') {
+            let line = buf[..nl].trim_end_matches('\r').to_string();
+            buf.drain(..=nl);
+            if line.is_empty() {
+                cur_event.clear();
+                continue;
+            }
+            if let Some(ev) = line.strip_prefix("event:") {
+                cur_event = ev.trim().to_string();
+                continue;
+            }
+            if let Some(data_raw) = line.strip_prefix("data:") {
+                let data = data_raw.trim();
+                if cur_event == "endpoint" || (!init_sent && (data.starts_with('/') || data.starts_with("http"))) {
+                    let resolved = resolve_sse_endpoint(sse_url, data)?;
+                    post_url = Some(resolved.clone());
+                    init_sent = true;
+                    let init_payload = serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": init_id,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2024-11-05",
+                            "capabilities": {},
+                            "clientInfo": { "name": "ScreenMind", "version": "0.1.0" }
+                        }
+                    });
+                    let _ = apply_headers(client.post(&resolved).json(&init_payload)).send().await;
+                    continue;
+                }
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
+                    let resp_id = val.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                    if resp_id == init_id && !call_sent {
+                        if let Some(ref ep) = post_url {
+                            call_sent = true;
+                            let _ = apply_headers(client.post(ep).json(&serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "method": "notifications/initialized"
+                            })))
+                            .send()
+                            .await;
+                            let call_payload = serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": call_id,
+                                "method": method,
+                                "params": params,
+                            });
+                            let _ = apply_headers(client.post(ep).json(&call_payload)).send().await;
+                        }
+                    } else if resp_id == call_id || (call_sent && val.get("result").is_some()) {
+                        if let Some(err) = val.get("error") {
+                            return Err(err.to_string());
+                        }
+                        return Ok((200, val.get("result").cloned().unwrap_or(val)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Executes a full Streamable HTTP MCP handshake (`initialize` -> `notifications/initialized` -> `method`)
+/// with `Mcp-Session-Id` propagation and dual `application/json` / `text/event-stream` response parsing.
+async fn run_streamable_http_rpc(
+    url: &str,
+    method: &str,
+    params: serde_json::Value,
+    bearer_token: Option<&str>,
+    public_headers: &HashMap<String, String>,
+    secret_headers: &HashMap<String, String>,
+    timeout_secs: u64,
+) -> Result<(u16, serde_json::Value), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .build()
+        .unwrap_or_default();
+
+    let build_req = |session_id: Option<&str>, payload: &serde_json::Value| {
+        let mut req = client
+            .post(url)
+            .header("Accept", "application/json, text/event-stream")
+            .json(payload);
+        for (k, v) in public_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        for (k, v) in secret_headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
+            req = req.bearer_auth(tok.trim());
+        }
+        if let Some(sid) = session_id {
+            req = req.header("Mcp-Session-Id", sid);
+        }
+        req
+    };
+
+    // Step 1: initialize handshake to obtain optional Mcp-Session-Id
+    let init_payload = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": Uuid::new_v4().to_string(),
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": { "name": "ScreenMind", "version": "0.1.0" }
+        }
+    });
+    let mut session_id: Option<String> = None;
+    if let Ok(init_resp) = build_req(None, &init_payload).send().await {
+        let st = init_resp.status().as_u16();
+        if st == 401 || st == 403 {
+            return Ok((st, serde_json::Value::Null));
+        }
+        session_id = init_resp
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        if (200..300).contains(&st) {
+            let notif = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            });
+            let _ = build_req(session_id.as_deref(), &notif).send().await;
+        }
+    }
+
+    // Step 2: target JSON-RPC method
+    let payload = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": Uuid::new_v4().to_string(),
+        "method": method,
+        "params": params,
+    });
+    let resp = build_req(session_id.as_deref(), &payload)
+        .send()
+        .await
+        .map_err(|e| format!("MCP HTTP 请求失败: {e}"))?;
+    let status = resp.status().as_u16();
+    if status == 401 || status == 403 {
+        return Ok((status, serde_json::Value::Null));
+    }
+    let body = resp.text().await.unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status}: {}", body.chars().take(160).collect::<String>()));
+    }
+    let val = parse_sse_or_json_rpc_body(&body);
+    if let Some(err) = val.get("error") {
+        return Err(err.to_string());
+    }
+    Ok((status, val.get("result").cloned().unwrap_or(val)))
+}
+
 /// Probes an MCP server (HTTP / SSE / STDIO), detects 401 OAuth requirements,
 /// and discovers its real `tools/list` catalog with safety classification.
 pub async fn probe_mcp_server(
@@ -128,6 +384,18 @@ pub async fn probe_mcp_server(
     bearer_token: Option<&str>,
     secret_env: &HashMap<String, String>,
     secret_headers: &HashMap<String, String>,
+) -> McpServerRecord {
+    probe_mcp_server_with_job(server, bearer_token, secret_env, secret_headers, None).await
+}
+
+/// Probes an MCP server and invokes `on_stdio_handle` on spawned STDIO children so Windows
+/// Job Objects guarantee zero orphaned child processes.
+pub async fn probe_mcp_server_with_job(
+    server: &McpServerRecord,
+    bearer_token: Option<&str>,
+    secret_env: &HashMap<String, String>,
+    secret_headers: &HashMap<String, String>,
+    on_stdio_handle: Option<&(dyn Fn(isize) + Send + Sync)>,
 ) -> McpServerRecord {
     let mut updated = server.clone();
     let started = std::time::Instant::now();
@@ -142,6 +410,9 @@ pub async fn probe_mcp_server(
             env.extend(secret_env.clone());
             let fut = async {
                 let mut client = StdioMcpClient::spawn(&server.endpoint_or_command, &server.args, &env)?;
+                if let (Some(cb), Some(h)) = (on_stdio_handle, client.child_raw_handle()) {
+                    cb(h);
+                }
                 let _ = client.initialize().await?;
                 let res = client.list_tools().await?;
                 Ok::<Vec<McpToolInfo>, String>(parse_tools_array(&res))
@@ -171,55 +442,194 @@ pub async fn probe_mcp_server(
                 updated.last_error = Some("缺少 MCP 服务 URL".into());
                 return updated;
             }
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .unwrap_or_default();
-            let payload = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": Uuid::new_v4().to_string(),
-                "method": "tools/list",
-                "params": {},
-            });
-            let mut req = client.post(url).json(&payload);
-            for (k, v) in &server.public_headers {
-                req = req.header(k.as_str(), v.as_str());
-            }
-            for (k, v) in secret_headers {
-                req = req.header(k.as_str(), v.as_str());
-            }
-            if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
-                req = req.bearer_auth(tok.trim());
-            }
-            match req.send().await {
-                Ok(resp) => {
-                    let status = resp.status().as_u16();
-                    updated.latency_ms = Some(started.elapsed().as_millis() as u64);
-                    if status == 401 || status == 403 {
-                        updated.status = "needs_auth".into();
-                        updated.last_error = Some(format!("HTTP {status} · 需要 OAuth 2.1 授权或有效 Token"));
-                    } else if (200..300).contains(&status) {
-                        let txt = resp.text().await.unwrap_or_default();
-                        let val: serde_json::Value = serde_json::from_str(&txt).unwrap_or_default();
-                        let result = val.get("result").unwrap_or(&val);
-                        updated.tools = parse_tools_array(result);
-                        updated.status = "connected".into();
-                        updated.last_error = None;
-                    } else {
-                        let body: String = resp.text().await.unwrap_or_default().chars().take(140).collect();
-                        updated.status = "error".into();
-                        updated.last_error = Some(format!("HTTP {status}: {body}"));
-                    }
+            let rpc_res = if server.transport == McpTransportKind::Sse {
+                run_legacy_sse_rpc(
+                    url,
+                    "tools/list",
+                    serde_json::json!({}),
+                    bearer_token,
+                    &server.public_headers,
+                    secret_headers,
+                    12,
+                )
+                .await
+            } else {
+                run_streamable_http_rpc(
+                    url,
+                    "tools/list",
+                    serde_json::json!({}),
+                    bearer_token,
+                    &server.public_headers,
+                    secret_headers,
+                    12,
+                )
+                .await
+            };
+            updated.latency_ms = Some(started.elapsed().as_millis() as u64);
+            match rpc_res {
+                Ok((status, _)) if status == 401 || status == 403 => {
+                    updated.status = "needs_auth".into();
+                    updated.last_error = Some(format!("HTTP {status} · 需要 OAuth 2.1 授权或有效 Token"));
+                }
+                Ok((_, result)) => {
+                    updated.tools = parse_tools_array(&result);
+                    updated.status = "connected".into();
+                    updated.last_error = None;
                 }
                 Err(e) => {
                     updated.status = "error".into();
-                    updated.last_error = Some(format!("连接失败: {e}"));
-                    updated.latency_ms = Some(started.elapsed().as_millis() as u64);
+                    updated.last_error = Some(e);
                 }
             }
         }
     }
     updated
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredOAuthMetadata {
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub client_id: String,
+}
+
+/// Performs RFC 9728 / RFC 8414 OAuth 2.1 metadata discovery against an MCP server origin,
+/// falling back cleanly to `{origin}/authorize` and `{origin}/token`.
+pub async fn discover_oauth_metadata(server_url: &str, redirect_uri: &str) -> DiscoveredOAuthMetadata {
+    let parsed = reqwest::Url::parse(server_url.trim()).ok();
+    let origin = parsed
+        .as_ref()
+        .map(|u| {
+            let mut s = format!("{}://{}", u.scheme(), u.host_str().unwrap_or("localhost"));
+            if let Some(p) = u.port() {
+                s.push_str(&format!(":{p}"));
+            }
+            s
+        })
+        .unwrap_or_else(|| server_url.trim().trim_end_matches('/').to_string());
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+        .unwrap_or_default();
+
+    let mut auth_server_origin = origin.clone();
+    // 1. RFC 9728 Protected Resource Metadata
+    if let Ok(resp) = client
+        .get(format!("{origin}/.well-known/oauth-protected-resource"))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(first_as) = v
+                    .get("authorization_servers")
+                    .and_then(|a| a.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|s| s.as_str())
+                {
+                    auth_server_origin = first_as.trim_end_matches('/').to_string();
+                }
+            }
+        }
+    }
+
+    // 2. RFC 8414 Authorization Server Metadata
+    let mut authorization_endpoint = format!("{auth_server_origin}/authorize");
+    let mut token_endpoint = format!("{auth_server_origin}/token");
+    let mut client_id = "screenmind".to_string();
+
+    if let Ok(resp) = client
+        .get(format!("{auth_server_origin}/.well-known/oauth-authorization-server"))
+        .send()
+        .await
+    {
+        if resp.status().is_success() {
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(ae) = v.get("authorization_endpoint").and_then(|s| s.as_str()) {
+                    authorization_endpoint = ae.to_string();
+                }
+                if let Some(te) = v.get("token_endpoint").and_then(|s| s.as_str()) {
+                    token_endpoint = te.to_string();
+                }
+                // 3. Optional RFC 7591 Dynamic Client Registration
+                if let Some(reg_ep) = v.get("registration_endpoint").and_then(|s| s.as_str()) {
+                    if let Ok(reg_resp) = client
+                        .post(reg_ep)
+                        .json(&serde_json::json!({
+                            "client_name": "ScreenMind",
+                            "redirect_uris": [redirect_uri],
+                            "grant_types": ["authorization_code", "refresh_token"],
+                            "response_types": ["code"],
+                            "token_endpoint_auth_method": "none"
+                        }))
+                        .send()
+                        .await
+                    {
+                        if reg_resp.status().is_success() {
+                            if let Ok(rv) = reg_resp.json::<serde_json::Value>().await {
+                                if let Some(cid) = rv.get("client_id").and_then(|s| s.as_str()) {
+                                    client_id = cid.to_string();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    DiscoveredOAuthMetadata {
+        authorization_endpoint,
+        token_endpoint,
+        client_id,
+    }
+}
+
+/// Exchanges an OAuth 2.1 authorization `code` + PKCE `code_verifier` at `token_endpoint`
+/// for a real Bearer `access_token` (and optional `refresh_token`).
+pub async fn exchange_oauth_code_for_token(
+    token_endpoint: &str,
+    client_id: &str,
+    code: &str,
+    redirect_uri: &str,
+    code_verifier: &str,
+) -> Result<(String, Option<String>), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .unwrap_or_default();
+    let resp = client
+        .post(token_endpoint)
+        .form(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", client_id),
+            ("code", code),
+            ("redirect_uri", redirect_uri),
+            ("code_verifier", code_verifier),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("OAuth Token 交换请求失败: {e}"))?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("OAuth Token 交换 HTTP {}: {}", status.as_u16(), body.chars().take(160).collect::<String>()));
+    }
+    let val: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let access_token = val
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "OAuth 响应缺少 access_token".to_string())?
+        .to_string();
+    let refresh_token = val
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string);
+    Ok((access_token, refresh_token))
 }
 
 /// Starts a temporary localhost `127.0.0.1:<ephemeral_port>` OAuth 2.1 callback listener
@@ -245,11 +655,17 @@ pub struct McpServerPreview {
     pub secret_header_keys: Vec<String>,
 }
 
-/// Step 1 of safe 2-step `mcp.json` import: parses servers and isolates secret keys
-/// so secrets never enter plain JSON configs (destined for Windows Credential Manager/DPAPI).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct McpExtractedSecrets {
+    pub env: HashMap<String, String>,
+    pub headers: HashMap<String, String>,
+}
+
+/// Step 1 of safe 2-step `mcp.json` import: parses servers and isolates secret env & header
+/// namespaces separately so secrets save into their exact Credential Manager/DPAPI slots.
 pub fn preview_mcp_json_import(
     raw_json: &str,
-) -> Result<(Vec<McpServerPreview>, HashMap<String, HashMap<String, String>>), String> {
+) -> Result<(Vec<McpServerPreview>, HashMap<String, McpExtractedSecrets>), String> {
     let val: serde_json::Value =
         serde_json::from_str(raw_json).map_err(|e| format!("invalid mcp.json: {e}"))?;
     let servers = val
@@ -261,7 +677,7 @@ pub fn preview_mcp_json_import(
     let mut extracted_secrets = HashMap::new();
 
     for (name, cfg) in servers {
-        let mut server_secrets = HashMap::new();
+        let mut server_secrets = McpExtractedSecrets::default();
         let (transport, command_or_url, args) = if let Some(cmd) = cfg.get("command").and_then(|v| v.as_str()) {
             let args = cfg
                 .get("args")
@@ -299,7 +715,7 @@ pub fn preview_mcp_json_import(
             .unwrap_or_default();
         let (public_env, sec_env) = partition_mcp_secrets(&raw_env);
         let secret_env_keys: Vec<String> = sec_env.keys().cloned().collect();
-        server_secrets.extend(sec_env);
+        server_secrets.env = sec_env;
 
         let raw_headers: HashMap<String, String> = cfg
             .get("headers")
@@ -312,9 +728,9 @@ pub fn preview_mcp_json_import(
             .unwrap_or_default();
         let (public_headers, sec_headers) = partition_mcp_secrets(&raw_headers);
         let secret_header_keys: Vec<String> = sec_headers.keys().cloned().collect();
-        server_secrets.extend(sec_headers);
+        server_secrets.headers = sec_headers;
 
-        if !server_secrets.is_empty() {
+        if !server_secrets.env.is_empty() || !server_secrets.headers.is_empty() {
             extracted_secrets.insert(name.clone(), server_secrets);
         }
         previews.push(McpServerPreview {
@@ -429,6 +845,16 @@ impl StdioMcpClient {
         self.child.id()
     }
 
+    #[cfg(windows)]
+    pub fn child_raw_handle(&self) -> Option<isize> {
+        self.child.raw_handle().map(|h| h as isize)
+    }
+
+    #[cfg(not(windows))]
+    pub fn child_raw_handle(&self) -> Option<isize> {
+        None
+    }
+
     pub async fn request(
         &mut self,
         method: &str,
@@ -450,21 +876,46 @@ impl StdioMcpClient {
             .map_err(|e| e.to_string())?;
         self.stdin.flush().await.map_err(|e| e.to_string())?;
 
-        let mut resp_line = String::new();
-        let n = self
-            .stdout
-            .read_line(&mut resp_line)
-            .await
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Err("STDIO MCP process closed stdout".into());
+        // Loop skipping blank lines, log noise, and server notifications until matching `id` arrives.
+        let mut skipped = 0usize;
+        loop {
+            let mut resp_line = String::new();
+            let n = self
+                .stdout
+                .read_line(&mut resp_line)
+                .await
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                return Err("STDIO MCP process closed stdout".into());
+            }
+            let trimmed = resp_line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+                skipped += 1;
+                if skipped > 64 {
+                    return Err(format!("STDIO MCP emitted non-JSON output: {trimmed}"));
+                }
+                continue;
+            };
+            let matches_id = val
+                .get("id")
+                .and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                == Some(id);
+            if !matches_id {
+                // Skip server notification or unrelated id
+                skipped += 1;
+                if skipped > 128 {
+                    return Err("STDIO MCP did not return matching JSON-RPC id".into());
+                }
+                continue;
+            }
+            if let Some(err) = val.get("error") {
+                return Err(err.to_string());
+            }
+            return Ok(val.get("result").cloned().unwrap_or(serde_json::Value::Null));
         }
-        let val: serde_json::Value =
-            serde_json::from_str(resp_line.trim()).map_err(|e| e.to_string())?;
-        if let Some(err) = val.get("error") {
-            return Err(err.to_string());
-        }
-        Ok(val.get("result").cloned().unwrap_or(serde_json::Value::Null))
     }
 
     pub async fn initialize(&mut self) -> Result<serde_json::Value, String> {
@@ -502,7 +953,8 @@ impl StdioMcpClient {
     }
 }
 
-/// Executes a real MCP tool call against a persisted `McpServerRecord` over STDIO or HTTP/SSE.
+/// Executes a real MCP tool call against a persisted `McpServerRecord` over STDIO,
+/// Streamable HTTP, or Legacy SSE.
 pub async fn execute_mcp_tool(
     srv: &McpServerRecord,
     tool_name: &str,
@@ -511,6 +963,18 @@ pub async fn execute_mcp_tool(
     secret_env: &HashMap<String, String>,
     secret_headers: &HashMap<String, String>,
 ) -> Result<String, String> {
+    execute_mcp_tool_with_job(srv, tool_name, args_json, bearer_token, secret_env, secret_headers, None).await
+}
+
+pub async fn execute_mcp_tool_with_job(
+    srv: &McpServerRecord,
+    tool_name: &str,
+    args_json: &str,
+    bearer_token: Option<&str>,
+    secret_env: &HashMap<String, String>,
+    secret_headers: &HashMap<String, String>,
+    on_stdio_handle: Option<&(dyn Fn(isize) + Send + Sync)>,
+) -> Result<String, String> {
     let args_val: serde_json::Value =
         serde_json::from_str(args_json).unwrap_or_else(|_| serde_json::json!({}));
     match srv.transport {
@@ -518,6 +982,9 @@ pub async fn execute_mcp_tool(
             let mut env = srv.public_env.clone();
             env.extend(secret_env.clone());
             let mut client = StdioMcpClient::spawn(&srv.endpoint_or_command, &srv.args, &env)?;
+            if let (Some(cb), Some(h)) = (on_stdio_handle, client.child_raw_handle()) {
+                cb(h);
+            }
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(12),
                 client.initialize(),
@@ -532,34 +999,37 @@ pub async fn execute_mcp_tool(
             .map_err(|_| "STDIO MCP 工具调用超时".to_string())??;
             Ok(serde_json::to_string_pretty(&res).unwrap_or_else(|_| res.to_string()))
         }
-        McpTransportKind::StreamableHttp | McpTransportKind::Sse => {
-            let payload = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": Uuid::new_v4().to_string(),
-                "method": "tools/call",
-                "params": { "name": tool_name, "arguments": args_val }
-            });
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
-                .build()
-                .unwrap_or_default();
-            let mut req = client.post(&srv.endpoint_or_command).json(&payload);
-            if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
-                req = req.bearer_auth(tok.trim());
+        McpTransportKind::Sse => {
+            let (status, res) = run_legacy_sse_rpc(
+                &srv.endpoint_or_command,
+                "tools/call",
+                serde_json::json!({ "name": tool_name, "arguments": args_val }),
+                bearer_token,
+                &srv.public_headers,
+                secret_headers,
+                30,
+            )
+            .await?;
+            if status == 401 || status == 403 {
+                return Err(format!("MCP SSE HTTP {status} · 需要先完成 OAuth 身份验证"));
             }
-            for (k, v) in &srv.public_headers {
-                req = req.header(k.as_str(), v.as_str());
+            Ok(serde_json::to_string_pretty(&res).unwrap_or_else(|_| res.to_string()))
+        }
+        McpTransportKind::StreamableHttp => {
+            let (status, res) = run_streamable_http_rpc(
+                &srv.endpoint_or_command,
+                "tools/call",
+                serde_json::json!({ "name": tool_name, "arguments": args_val }),
+                bearer_token,
+                &srv.public_headers,
+                secret_headers,
+                30,
+            )
+            .await?;
+            if status == 401 || status == 403 {
+                return Err(format!("MCP HTTP {status} · 需要先完成 OAuth 身份验证"));
             }
-            for (k, v) in secret_headers {
-                req = req.header(k.as_str(), v.as_str());
-            }
-            let resp = req.send().await.map_err(|e| format!("MCP HTTP 请求失败: {e}"))?;
-            let status = resp.status().as_u16();
-            let text = resp.text().await.unwrap_or_default();
-            if !(200..300).contains(&status) {
-                return Err(format!("MCP HTTP {status}: {text}"));
-            }
-            Ok(text)
+            Ok(serde_json::to_string_pretty(&res).unwrap_or_else(|_| res.to_string()))
         }
     }
 }
@@ -587,7 +1057,10 @@ mod tests {
         let (previews, secrets) = preview_mcp_json_import(raw).unwrap();
         assert_eq!(previews.len(), 2);
         let fs_sec = secrets.get("local-fs").unwrap();
-        assert!(fs_sec.contains_key("API_TOKEN"));
+        assert!(fs_sec.env.contains_key("API_TOKEN"));
+        let sse_sec = secrets.get("remote-sse").unwrap();
+        assert!(sse_sec.headers.contains_key("Authorization"));
+        assert!(!sse_sec.env.contains_key("Authorization"));
         assert!(requires_write_confirmation("delete_file", true, None, None));
         assert!(!requires_write_confirmation("delete_file", false, None, None));
     }

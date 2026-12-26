@@ -17,6 +17,9 @@ pub struct ScrollStitcher {
     width: u32,
     height: u32,
     pixels: Vec<u8>,
+    last_frame: Vec<u8>,
+    last_frame_w: u32,
+    last_frame_h: u32,
 }
 
 impl ScrollStitcher {
@@ -26,6 +29,9 @@ impl ScrollStitcher {
             width: first_frame.width,
             height: first_frame.height,
             pixels: first_frame.data.clone(),
+            last_frame: first_frame.data.clone(),
+            last_frame_w: first_frame.width,
+            last_frame_h: first_frame.height,
         }
     }
 
@@ -38,27 +44,112 @@ impl ScrollStitcher {
     }
 
     /// Appends a newly scrolled frame by matching a strip from the previous tail
-    /// inside the new frame using mean absolute luma difference.
-    /// Returns the number of newly appended pixels along the scroll axis.
+    /// inside the new frame using mean absolute luma difference, with dynamic sticky
+    /// header/footer detection, cross-axis stationary sidebar exclusion, and jump recovery.
     pub fn append_frame(&mut self, next: &RgbaImage) -> Result<u32, String> {
-        match self.direction {
+        let res = match self.direction {
             ScrollDirection::Vertical => self.append_vertical(next),
             ScrollDirection::Horizontal => self.append_horizontal(next),
+        };
+        if res.is_ok() {
+            self.last_frame = next.data.clone();
+            self.last_frame_w = next.width;
+            self.last_frame_h = next.height;
         }
+        res
+    }
+
+    fn detect_vertical_sticky_bounds(&self, next: &RgbaImage) -> (u32, u32) {
+        if self.last_frame_w != next.width || self.last_frame_h != next.height || next.height < 120 {
+            return (0, 0);
+        }
+        let max_guard = (next.height * 32) / 100;
+        let w = next.width as usize;
+        let row_mad = |y: u32| -> f64 {
+            let off = (y as usize) * w * 4;
+            let mut sum = 0u64;
+            let mut cnt = 0u64;
+            let mut x = 0usize;
+            while x < w {
+                let la = luma(&self.last_frame[off + x * 4..off + x * 4 + 3]);
+                let lb = luma(&next.data[off + x * 4..off + x * 4 + 3]);
+                sum += (la - lb).unsigned_abs() as u64;
+                cnt += 1;
+                x += 4;
+            }
+            sum as f64 / cnt.max(1) as f64
+        };
+        let mut header = 0u32;
+        while header < max_guard && row_mad(header) < 2.2 {
+            header += 1;
+        }
+        let mut footer = 0u32;
+        while footer < max_guard && row_mad(next.height - 1 - footer) < 2.2 {
+            footer += 1;
+        }
+        // Only treat as sticky chrome if at least 8px (avoids tiny static margins triggering trim)
+        if header < 8 {
+            header = 0;
+        }
+        if footer < 8 {
+            footer = 0;
+        }
+        (header, footer)
+    }
+
+    fn compute_moving_columns_mask(&self, next: &RgbaImage, y0: u32, y1: u32) -> (usize, usize) {
+        let raw_w = next.width as usize;
+        let right_trim = if raw_w > 120 { raw_w - 24 } else { raw_w };
+        if self.last_frame_w != next.width || self.last_frame_h != next.height || right_trim < 160 || y1 <= y0 + 20 {
+            return (0, right_trim);
+        }
+        let cols = 16usize;
+        let col_w = right_trim / cols;
+        if col_w < 8 {
+            return (0, right_trim);
+        }
+        let mut moving = [false; 16];
+        for c in 0..cols {
+            let x_start = c * col_w;
+            let mut diff_sum = 0u64;
+            let mut samples = 0u64;
+            let mut y = y0 as usize;
+            while y < y1 as usize {
+                let off = y * raw_w * 4;
+                let mut x = x_start;
+                while x < x_start + col_w {
+                    let la = luma(&self.last_frame[off + x * 4..off + x * 4 + 3]);
+                    let lb = luma(&next.data[off + x * 4..off + x * 4 + 3]);
+                    diff_sum += (la - lb).unsigned_abs() as u64;
+                    samples += 1;
+                    x += 4;
+                }
+                y += 4;
+            }
+            moving[c] = (diff_sum as f64 / samples.max(1) as f64) >= 3.0;
+        }
+        let first_m = moving.iter().position(|&m| m);
+        let last_m = moving.iter().rposition(|&m| m);
+        if let (Some(a), Some(b)) = (first_m, last_m) {
+            if b >= a {
+                return (a * col_w, ((b + 1) * col_w).min(right_trim));
+            }
+        }
+        (0, right_trim)
     }
 
     fn append_vertical(&mut self, next: &RgbaImage) -> Result<u32, String> {
         if next.width != self.width {
             return Err("frame width mismatch during vertical stitch".into());
         }
-        // Exclude sticky bottom chrome (~8%) when sampling overlap strip if frame is tall enough.
-        let footer_guard = if next.height >= 240 { next.height / 14 } else { 0 };
-        let header_guard = if next.height >= 240 { next.height / 14 } else { 0 };
+        let (dyn_header, dyn_footer) = self.detect_vertical_sticky_bounds(next);
+        let header_guard = dyn_header;
+        let footer_guard = dyn_footer;
         let usable_h = next.height.saturating_sub(footer_guard);
-        let strip_h = (usable_h / 6)
+        let strip_h = (usable_h.saturating_sub(header_guard) / 5)
             .clamp(16, 48)
             .min(self.height.saturating_sub(footer_guard))
-            .min(usable_h);
+            .min(usable_h.saturating_sub(header_guard));
         if strip_h < 8 {
             return Ok(0);
         }
@@ -68,10 +159,13 @@ impl ScrollStitcher {
             return Ok(0);
         }
 
+        let (x_lo, x_hi) = self.compute_moving_columns_mask(next, header_guard, usable_h);
+        let sampled_cols = ((x_hi.saturating_sub(x_lo)) / 2).max(1);
+
         let mut best_y = header_guard;
         let mut best_sad = u64::MAX;
         for cand_y in header_guard..=max_search {
-            let sad = luma_sad_vertical(
+            let sad = luma_sad_vertical_range(
                 &self.pixels,
                 self.width,
                 tail_y,
@@ -79,16 +173,42 @@ impl ScrollStitcher {
                 next.width,
                 cand_y,
                 strip_h,
+                x_lo,
+                x_hi,
             );
             if sad < best_sad {
                 best_sad = sad;
                 best_y = cand_y;
             }
         }
-        let usable_w = self.width.saturating_sub(if self.width > 120 { 24 } else { 0 });
-        let avg_err = best_sad as f64 / ((usable_w as usize / 2).max(1) as f64 * strip_h as f64);
+        let avg_err = best_sad as f64 / (sampled_cols as f64 * strip_h as f64);
+
+        // Check if the frame actually changed at all vs previous frame
+        let body_diff = if self.last_frame_w == next.width && self.last_frame_h == next.height {
+            luma_sad_vertical_range(
+                &self.last_frame,
+                next.width,
+                header_guard,
+                &next.data,
+                next.width,
+                header_guard,
+                usable_h.saturating_sub(header_guard).min(80),
+                x_lo,
+                x_hi,
+            ) as f64
+                / (sampled_cols as f64 * usable_h.saturating_sub(header_guard).min(80).max(1) as f64)
+        } else {
+            10.0
+        };
+        if body_diff < 1.5 {
+            return Ok(0);
+        }
+
         let append_start = if avg_err < 18.0 {
             best_y + strip_h
+        } else if body_diff >= 8.0 {
+            // Large-jump recovery (fast PageDown / wheel burst): append new body below sticky header
+            header_guard
         } else {
             return Ok(0);
         };
@@ -112,6 +232,8 @@ impl ScrollStitcher {
         if next.height != self.height {
             return Err("frame height mismatch during horizontal stitch".into());
         }
+        // Exclude bottom 24px horizontal scrollbar when matching wide horizontal captures
+        let match_h = if self.height > 120 { self.height - 24 } else { self.height };
         let strip_w = (next.width / 6).clamp(16, 48).min(self.width).min(next.width);
         let tail_x = self.width - strip_w;
         let max_search = next.width.saturating_sub(strip_w);
@@ -129,7 +251,7 @@ impl ScrollStitcher {
                 &next.data,
                 next.width,
                 cand_x,
-                self.height,
+                match_h,
                 strip_w,
             );
             if sad < best_sad {
@@ -137,7 +259,7 @@ impl ScrollStitcher {
                 best_x = cand_x;
             }
         }
-        let avg_err = best_sad as f64 / ((self.height as usize / 2).max(1) as f64 * strip_w as f64);
+        let avg_err = best_sad as f64 / ((match_h as usize / 2).max(1) as f64 * strip_w as f64);
         let append_start = if avg_err < 18.0 {
             best_x + strip_w
         } else {
@@ -173,7 +295,8 @@ fn luma(px: &[u8]) -> i32 {
     (px[0] as i32 * 299 + px[1] as i32 * 587 + px[2] as i32 * 114) / 1000
 }
 
-fn luma_sad_vertical(
+#[allow(clippy::too_many_arguments)]
+fn luma_sad_vertical_range(
     a: &[u8],
     aw: u32,
     ay: u32,
@@ -181,16 +304,17 @@ fn luma_sad_vertical(
     bw: u32,
     by: u32,
     strip_h: u32,
+    x_lo: usize,
+    x_hi: usize,
 ) -> u64 {
     let mut sad = 0u64;
-    let raw_w = aw.min(bw) as usize;
-    // Exclude rightmost 24px scrollbar strip on wide captures so moving thumb never breaks match.
-    let w = if raw_w > 120 { raw_w - 24 } else { raw_w };
+    let max_w = aw.min(bw) as usize;
+    let hi = x_hi.min(max_w);
     for dy in 0..strip_h as usize {
         let ra = ((ay as usize + dy) * aw as usize) * 4;
         let rb = ((by as usize + dy) * bw as usize) * 4;
-        let mut x = 0usize;
-        while x < w {
+        let mut x = x_lo;
+        while x < hi {
             let la = luma(&a[ra + x * 4..ra + x * 4 + 3]);
             let lb = luma(&b[rb + x * 4..rb + x * 4 + 3]);
             sad += (la - lb).unsigned_abs() as u64;
@@ -434,6 +558,7 @@ pub fn slice_image_tiles(
         }
     }
     xs.push(img.width);
+    xs.sort_unstable();
     xs.dedup();
 
     let half_ov = overlap_px / 2;
@@ -486,10 +611,10 @@ pub fn send_scroll_wheel_at(cx: i32, cy: i32, direction: ScrollDirection, clicks
 
     unsafe {
         let _ = SetCursorPos(cx, cy);
-        let delta = (-120 * clicks) as u32;
-        let flag = match direction {
-            ScrollDirection::Vertical => MOUSEEVENTF_WHEEL,
-            ScrollDirection::Horizontal => MOUSEEVENTF_HWHEEL,
+        // On Win32: negative MOUSEEVENTF_WHEEL scrolls down; POSITIVE MOUSEEVENTF_HWHEEL scrolls right!
+        let (flag, delta) = match direction {
+            ScrollDirection::Vertical => (MOUSEEVENTF_WHEEL, (-120 * clicks) as u32),
+            ScrollDirection::Horizontal => (MOUSEEVENTF_HWHEEL, (120 * clicks) as u32),
         };
         let input = INPUT {
             r#type: INPUT_MOUSE,
@@ -589,5 +714,42 @@ mod tests {
         assert!(text.starts_with("%PDF-1.4"));
         assert!(text.contains("/Count 2"));
         assert!(text.contains("%%EOF"));
+    }
+
+    #[test]
+    fn stitcher_ignores_tall_sticky_header_and_slicer_handles_unsorted_x_cuts() {
+        let w = 64u32;
+        let h = 140u32;
+        let sticky_h = 30u32; // >21% sticky top navigation bar
+        let make_frame = |scroll_off: u32| -> RgbaImage {
+            let mut data = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    if y < sticky_h {
+                        data.extend_from_slice(&[240, 240, 244, 255]);
+                    } else {
+                        let gy = (y - sticky_h) + scroll_off;
+                        let r = ((gy * 19 + x * 5) % 256) as u8;
+                        let g = ((gy * 37 + x * 3) % 256) as u8;
+                        let b = ((gy * 53 + x * 7) % 256) as u8;
+                        data.extend_from_slice(&[r, g, b, 255]);
+                    }
+                }
+            }
+            RgbaImage { width: w, height: h, data }
+        };
+        let f1 = make_frame(0);
+        let f2 = make_frame(50);
+        let mut st = ScrollStitcher::new(ScrollDirection::Vertical, &f1);
+        let added = st.append_frame(&f2).unwrap();
+        assert_eq!(added, 50);
+        assert_eq!(st.current_image().height, h + 50);
+
+        // Unsorted x_cuts must still slice cleanly without panicking
+        let tiles = slice_image_tiles(&f1, &[70], &[48, 20], 0);
+        assert_eq!(tiles.len(), 6);
+        assert_eq!(tiles[0].width, 20);
+        assert_eq!(tiles[1].width, 28);
+        assert_eq!(tiles[2].width, 16);
     }
 }

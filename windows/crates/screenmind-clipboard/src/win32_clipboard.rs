@@ -220,6 +220,12 @@ pub enum ClipboardPayload {
         source_exe: String,
         source_name: String,
     },
+    Files {
+        paths: Vec<String>,
+        formats: Vec<String>,
+        source_exe: String,
+        source_name: String,
+    },
 }
 
 /// Writes UTF-16 text into the Windows clipboard cleanly.
@@ -482,6 +488,69 @@ pub fn paste_image_to_target(
 }
 
 #[cfg(windows)]
+fn is_hwnd_uipi_blocked(hwnd_raw: isize) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    unsafe {
+        let mut self_tok = HANDLE::default();
+        let self_elevated = if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut self_tok).is_ok() {
+            let mut elev = TOKEN_ELEVATION::default();
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                self_tok,
+                TokenElevation,
+                Some(&mut elev as *mut _ as *mut _),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(self_tok);
+            ok && elev.TokenIsElevated != 0
+        } else {
+            false
+        };
+        if self_elevated {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(HWND(hwnd_raw as *mut _), Some(&mut pid));
+        if pid == 0 {
+            return false;
+        }
+        let Ok(proc_h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            // Access denied on OpenProcess from a non-elevated process indicates an elevated / protected target.
+            return true;
+        };
+        let mut tok = HANDLE::default();
+        let target_elevated = if OpenProcessToken(proc_h, TOKEN_QUERY, &mut tok).is_ok() {
+            let mut elev = TOKEN_ELEVATION::default();
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                tok,
+                TokenElevation,
+                Some(&mut elev as *mut _ as *mut _),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut len,
+            )
+            .is_ok();
+            let _ = CloseHandle(tok);
+            ok && elev.TokenIsElevated != 0
+        } else {
+            true
+        };
+        let _ = CloseHandle(proc_h);
+        target_elevated
+    }
+}
+
+#[cfg(windows)]
 fn send_ctrl_v_to_target(target_hwnd: Option<isize>) -> Result<AutoPasteOutcome, String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -492,11 +561,16 @@ fn send_ctrl_v_to_target(target_hwnd: Option<isize>) -> Result<AutoPasteOutcome,
     let Some(hwnd_raw) = target_hwnd.filter(|&h| h != 0) else {
         return Ok(AutoPasteOutcome::CopiedOnlyNoTarget);
     };
+    if is_hwnd_uipi_blocked(hwnd_raw) {
+        return Ok(AutoPasteOutcome::CopiedOnlyUipiFallback);
+    }
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
         if !SetForegroundWindow(hwnd).as_bool() {
             return Ok(AutoPasteOutcome::CopiedOnlyUipiFallback);
         }
+        // Brief settle delay so the target window activates its focus/caret before Ctrl+V arrives.
+        std::thread::sleep(std::time::Duration::from_millis(35));
         let inputs = [
             INPUT {
                 r#type: INPUT_KEYBOARD,
@@ -741,69 +815,8 @@ pub fn extract_exe_icon_png(_exe_name_or_path: &str, _cache_dir: &Path) -> Optio
 /// Gracefully reports `CopiedOnlyUipiFallback` if the target process rejects synthesized input.
 #[cfg(windows)]
 pub fn paste_text_to_target(text: &str, target_hwnd: Option<isize>) -> Result<AutoPasteOutcome, String> {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_V,
-    };
-    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
-
     write_clipboard_text(text)?;
-    let Some(hwnd_raw) = target_hwnd.filter(|&h| h != 0) else {
-        return Ok(AutoPasteOutcome::CopiedOnlyNoTarget);
-    };
-    unsafe {
-        let hwnd = HWND(hwnd_raw as *mut _);
-        let focused = SetForegroundWindow(hwnd).as_bool();
-        if !focused {
-            return Ok(AutoPasteOutcome::CopiedOnlyUipiFallback);
-        }
-        let inputs = [
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_CONTROL,
-                        ..Default::default()
-                    },
-                },
-            },
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_V,
-                        ..Default::default()
-                    },
-                },
-            },
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_V,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        ..Default::default()
-                    },
-                },
-            },
-            INPUT {
-                r#type: INPUT_KEYBOARD,
-                Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT {
-                        wVk: VK_CONTROL,
-                        dwFlags: KEYEVENTF_KEYUP,
-                        ..Default::default()
-                    },
-                },
-            },
-        ];
-        let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-        if sent == inputs.len() as u32 {
-            Ok(AutoPasteOutcome::Pasted)
-        } else {
-            Ok(AutoPasteOutcome::CopiedOnlyUipiFallback)
-        }
-    }
+    send_ctrl_v_to_target(target_hwnd)
 }
 
 #[cfg(not(windows))]
@@ -865,7 +878,9 @@ fn read_clipboard_payload() -> Option<ClipboardPayload> {
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
+    const CF_DIB: u32 = 8;
     const CF_UNICODETEXT: u32 = 13;
+    const CF_HDROP: u32 = 15;
     let (source_exe, source_name) = foreground_app_info();
 
     unsafe {
@@ -915,6 +930,59 @@ fn read_clipboard_payload() -> Option<ClipboardPayload> {
                     });
                 }
                 let _ = GlobalUnlock(hglob);
+            }
+        }
+
+        if IsClipboardFormatAvailable(CF_DIB).is_ok() {
+            if let Ok(handle) = GetClipboardData(CF_DIB) {
+                let hglob = windows::Win32::Foundation::HGLOBAL(handle.0);
+                let size = GlobalSize(hglob);
+                let ptr = GlobalLock(hglob) as *const u8;
+                if !ptr.is_null() && size >= 40 {
+                    let dib = std::slice::from_raw_parts(ptr, size).to_vec();
+                    let _ = GlobalUnlock(hglob);
+                    if let Ok((png_bytes, width, height)) = cf_dib_to_png_bytes(&dib) {
+                        let _ = CloseClipboard();
+                        return Some(ClipboardPayload::ImagePng {
+                            png_bytes,
+                            width,
+                            height,
+                            formats,
+                            source_exe,
+                            source_name,
+                        });
+                    }
+                } else {
+                    let _ = GlobalUnlock(hglob);
+                }
+            }
+        }
+
+        if IsClipboardFormatAvailable(CF_HDROP).is_ok() {
+            use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+            if let Ok(handle) = GetClipboardData(CF_HDROP) {
+                let hdrop = HDROP(handle.0);
+                let count = DragQueryFileW(hdrop, u32::MAX, None);
+                let mut paths = Vec::new();
+                for i in 0..count.min(32) {
+                    let len = DragQueryFileW(hdrop, i, None);
+                    if len > 0 {
+                        let mut buf = vec![0u16; (len + 1) as usize];
+                        let copied = DragQueryFileW(hdrop, i, Some(&mut buf));
+                        if copied > 0 {
+                            paths.push(String::from_utf16_lossy(&buf[..copied as usize]));
+                        }
+                    }
+                }
+                if !paths.is_empty() {
+                    let _ = CloseClipboard();
+                    return Some(ClipboardPayload::Files {
+                        paths,
+                        formats,
+                        source_exe,
+                        source_name,
+                    });
+                }
             }
         }
 
@@ -1264,6 +1332,49 @@ fn ingest_payload(ctx: &ListenerCtx, payload: ClipboardPayload) {
                 if *ctx.bg_ocr_enabled.lock().unwrap() {
                     let _ = ctx.ocr_tx.send((id, png_bytes));
                 }
+            }
+        }
+        ClipboardPayload::Files {
+            paths,
+            formats,
+            source_exe,
+            source_name,
+        } => {
+            if should_ignore_formats(&formats) || should_ignore_process(&source_exe, &ignored) || paths.is_empty() {
+                return;
+            }
+            let joined = paths.join("\n");
+            let hash = sha256_hex(joined.as_bytes());
+            let first = paths[0].clone();
+            let first_name = Path::new(&first)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&first)
+                .to_string();
+            let summary = if paths.len() == 1 {
+                first_name
+            } else {
+                format!("{first_name} (+{} files)", paths.len() - 1)
+            };
+            let id = Uuid::new_v4().to_string();
+            let rec = ClipboardRecord {
+                id: id.clone(),
+                content_type: "file".into(),
+                content_hash: hash,
+                text_content: Some(joined),
+                ocr_text: None,
+                media_path: Some(first),
+                thumb_path: None,
+                source_app_id: if source_exe.is_empty() { None } else { Some(source_exe) },
+                source_app_name: source_name,
+                meta_summary: summary,
+                is_pinned: false,
+                copy_count: 1,
+                created_at: ts,
+                last_used_at: ts,
+            };
+            if ctx.store.upsert_clipboard(&rec).is_ok() {
+                (ctx.on_change)(&id);
             }
         }
     }

@@ -23,10 +23,31 @@ pub fn key_name_to_vk(key: &str) -> Option<u32> {
         }
     }
     match upper.as_str() {
-        "SPACE" => Some(0x20),
+        "SPACE" | " " => Some(0x20),
         "COMMA" | "," => Some(0xBC),
         "PERIOD" | "." => Some(0xBE),
         "SLASH" | "/" => Some(0xBF),
+        "MINUS" | "-" => Some(0xBD),
+        "EQUAL" | "EQUALS" | "=" => Some(0xBB),
+        "SEMICOLON" | ";" => Some(0xBA),
+        "QUOTE" | "'" => Some(0xDE),
+        "BRACKETLEFT" | "[" => Some(0xDB),
+        "BRACKETRIGHT" | "]" => Some(0xDD),
+        "BACKSLASH" | "\\" => Some(0xDC),
+        "BACKQUOTE" | "`" => Some(0xC0),
+        "TAB" => Some(0x09),
+        "ENTER" | "RETURN" => Some(0x0D),
+        "BACKSPACE" => Some(0x08),
+        "DELETE" | "DEL" => Some(0x2E),
+        "INSERT" | "INS" => Some(0x2D),
+        "HOME" => Some(0x24),
+        "END" => Some(0x23),
+        "PAGEUP" => Some(0x21),
+        "PAGEDOWN" => Some(0x22),
+        "ARROWUP" | "UP" => Some(0x26),
+        "ARROWDOWN" | "DOWN" => Some(0x28),
+        "ARROWLEFT" | "LEFT" => Some(0x25),
+        "ARROWRIGHT" | "RIGHT" => Some(0x27),
         _ => None,
     }
 }

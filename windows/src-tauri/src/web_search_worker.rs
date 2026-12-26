@@ -1,22 +1,38 @@
-//! Hidden WebView2 9-engine web search orchestrator with Chinese vertical routing,
-//! auto-fallback across engines, and `submit_web_search_results` IPC callback.
+//! Unified 14-engine web search orchestrator:
+//! - Reads `settings.unified_search_engines` as the single source of truth (respecting user ordering
+//!   and Chinese vertical routing promotion).
+//! - Routes Paid APIs (`tavily`, `perplexity`, `brave_api`), Self-Hosted (`searxng`), MCP Search
+//!   (`mcp_search`), and 9+ Zero-Key WebView2 engines (`bing`, `google`, `baidu`, `duckduckgo`,
+//!   `brave`, `so360`, `wechat`, `zhihu`, `toutiao` + custom URL templates/extract scripts).
+//! - Uses `.on_navigation(...)` callback (`https://screenmind.invalid/results#<encoded_json>`)
+//!   because external WebView2 origins never receive `window.__TAURI_INTERNALS__`, paired with
+//!   active DOM hydration polling (250ms × 14) and zero-key HTTP fallback.
 
+use screenmind_ai::mcp::{execute_mcp_tool, load_mcp_servers};
 use screenmind_ai::resolve_web_search_order;
-use screenmind_ai::web_search::{build_search_url, extract_script_for_engine, SearchResultItem};
+use screenmind_ai::web_search::{
+    build_search_url, extract_script_for_engine, search_brave_api, search_http_fallback,
+    search_perplexity, search_searxng, search_tavily, SearchResultItem,
+};
+use screenmind_core::secrets::{SecretKey, SecretStorage};
 use screenmind_core::AppSettings;
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
+const RESULT_BRIDGE_PREFIX: &str = "https://screenmind.invalid/results#";
+
 pub struct WebSearchBroker {
-    pending: Mutex<Option<oneshot::Sender<Vec<SearchResultItem>>>>,
+    pending: Arc<Mutex<Option<oneshot::Sender<Vec<SearchResultItem>>>>>,
 }
 
 impl Default for WebSearchBroker {
     fn default() -> Self {
         Self {
-            pending: Mutex::new(None),
+            pending: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -28,75 +44,254 @@ impl WebSearchBroker {
         }
     }
 
-    pub async fn execute_order(
-        &self,
-        app: &AppHandle,
-        query: &str,
-        settings: &AppSettings,
-    ) -> Vec<SearchResultItem> {
-        let general: Vec<String> = settings
-            .web_search_engines
-            .iter()
-            .filter(|e| e.is_enabled)
-            .map(|e| e.id.clone())
-            .collect();
-        let vertical: Vec<String> = settings
-            .vertical_search_engines
-            .iter()
-            .filter(|e| e.is_enabled)
-            .map(|e| e.id.clone())
-            .collect();
-        let order = resolve_web_search_order(
+    /// Resolves the ordered list of enabled engines directly from `settings.unified_search_engines`
+    /// with Chinese vertical search promotion applied cleanly.
+    pub fn resolve_unified_order(query: &str, settings: &AppSettings) -> Vec<String> {
+        let mut general = Vec::new();
+        let mut vertical = Vec::new();
+        let vertical_ids = ["so360", "wechat", "zhihu", "toutiao"];
+
+        if !settings.unified_search_engines.is_empty() {
+            for e in &settings.unified_search_engines {
+                if !e.enabled {
+                    continue;
+                }
+                if vertical_ids.contains(&e.id.as_str()) {
+                    vertical.push(e.id.clone());
+                } else {
+                    general.push(e.id.clone());
+                }
+            }
+        } else {
+            general = settings
+                .web_search_engines
+                .iter()
+                .filter(|e| e.is_enabled)
+                .map(|e| e.id.clone())
+                .collect();
+            vertical = settings
+                .vertical_search_engines
+                .iter()
+                .filter(|e| e.is_enabled)
+                .map(|e| e.id.clone())
+                .collect();
+        }
+        resolve_web_search_order(
             query,
             &general,
             &vertical,
             settings.enable_chinese_vertical_search_routing,
+        )
+    }
+
+    /// Executes a single explicitly requested engine (`tavily`, `perplexity`, `brave_api`,
+    /// `searxng`, `mcp_search`, any of the 9 built-in WebView2 engines, or a custom URL engine).
+    pub async fn execute_single_engine(
+        &self,
+        app: &AppHandle,
+        engine_id: &str,
+        query: &str,
+        settings: &AppSettings,
+        secrets: &dyn SecretStorage,
+        app_data: &Path,
+    ) -> Result<Vec<SearchResultItem>, String> {
+        match engine_id {
+            "tavily" => {
+                let key = secrets
+                    .read(&SecretKey::SearchApiKey("tavily".into()))
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "请先保存 Tavily API Key 到 Windows 凭据管理器".to_string())?;
+                search_tavily(query, &key).await
+            }
+            "perplexity" => {
+                let key = secrets
+                    .read(&SecretKey::SearchApiKey("perplexity".into()))
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "请先保存 Perplexity API Key 到 Windows 凭据管理器".to_string())?;
+                search_perplexity(query, &key).await
+            }
+            "brave_api" => {
+                let key = secrets
+                    .read(&SecretKey::SearchApiKey("brave_api".into()))
+                    .ok()
+                    .flatten()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or_else(|| "请先保存 Brave Search API Key 到 Windows 凭据管理器".to_string())?;
+                search_brave_api(query, &key).await
+            }
+            "searxng" => {
+                let base = settings
+                    .unified_search_engines
+                    .iter()
+                    .find(|e| e.id == "searxng")
+                    .map(|e| e.host.as_str())
+                    .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+                    .unwrap_or(settings.searxng_base_url.as_str());
+                search_searxng(query, base).await
+            }
+            "mcp_search" => {
+                let servers = load_mcp_servers(&app_data.join("mcp_servers.json"));
+                for srv in servers.iter().filter(|s| s.enabled) {
+                    if let Some(tool) = srv.tools.iter().find(|t| {
+                        let lower = t.name.to_lowercase();
+                        lower.contains("search") || lower.contains("web") || lower.contains("query")
+                    }) {
+                        let bearer = secrets.read(&SecretKey::McpToken(srv.name.clone())).ok().flatten();
+                        let mut sec_env = HashMap::new();
+                        for k in &srv.secret_env_keys {
+                            if let Ok(Some(v)) = secrets.read(&SecretKey::McpEnvSecret {
+                                server_name: srv.name.clone(),
+                                key_name: k.clone(),
+                            }) {
+                                sec_env.insert(k.clone(), v);
+                            }
+                        }
+                        let mut sec_hdrs = HashMap::new();
+                        for k in &srv.secret_header_keys {
+                            if let Ok(Some(v)) = secrets.read(&SecretKey::McpHeaderSecret {
+                                server_name: srv.name.clone(),
+                                header_name: k.clone(),
+                            }) {
+                                sec_hdrs.insert(k.clone(), v);
+                            }
+                        }
+                        let args = serde_json::json!({ "query": query, "q": query }).to_string();
+                        if let Ok(raw) = execute_mcp_tool(
+                            srv,
+                            &tool.name,
+                            &args,
+                            bearer.as_deref(),
+                            &sec_env,
+                            &sec_hdrs,
+                        )
+                        .await
+                        {
+                            if !raw.trim().is_empty() {
+                                return Ok(vec![SearchResultItem {
+                                    title: format!("MCP {} / {}", srv.name, tool.name),
+                                    url: srv.endpoint_or_command.clone(),
+                                    snippet: raw.chars().take(600).collect(),
+                                    engine_id: "mcp_search".into(),
+                                }]);
+                            }
+                        }
+                    }
+                }
+                Err("未找到已启用且包含搜索工具的 MCP 服务器".into())
+            }
+            _ => {
+                let items = self.run_webview_engine(app, engine_id, query, settings).await;
+                if !items.is_empty() {
+                    return Ok(items);
+                }
+                // Automatic lightweight HTTP fallback when WebView2 DOM is blocked or slow
+                let fallback = search_http_fallback(engine_id, query).await;
+                if !fallback.is_empty() {
+                    return Ok(fallback);
+                }
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    async fn run_webview_engine(
+        &self,
+        app: &AppHandle,
+        engine_id: &str,
+        query: &str,
+        settings: &AppSettings,
+    ) -> Vec<SearchResultItem> {
+        let unified_entry = settings
+            .unified_search_engines
+            .iter()
+            .find(|e| e.id == engine_id);
+        let template = unified_entry
+            .map(|e| e.url_template.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                settings
+                    .web_search_engines
+                    .iter()
+                    .chain(settings.vertical_search_engines.iter())
+                    .find(|e| e.id == engine_id)
+                    .map(|e| e.url_template.as_str())
+            })
+            .unwrap_or(match engine_id {
+                "google" => "https://www.google.com/search?q={query}",
+                "baidu" => "https://www.baidu.com/s?wd={query}",
+                "duckduckgo" => "https://duckduckgo.com/?q={query}",
+                "brave" => "https://search.brave.com/search?q={query}",
+                "so360" => "https://www.so.com/s?q={query}",
+                "wechat" => "https://weixin.sogou.com/weixin?type=2&query={query}",
+                "zhihu" => "https://www.zhihu.com/search?type=content&q={query}",
+                "toutiao" => "https://so.toutiao.com/search?dvpf=pc&keyword={query}",
+                _ => "https://www.bing.com/search?q={query}",
+            });
+
+        let target_url = build_search_url(template, query);
+        let Ok(parsed_url) = target_url.parse::<url::Url>() else {
+            return Vec::new();
+        };
+
+        let (tx, mut rx) = oneshot::channel();
+        *self.pending.lock().unwrap() = Some(tx);
+
+        let worker = if let Some(w) = app.get_webview_window("web-search-worker") {
+            let _ = w.navigate(parsed_url);
+            w
+        } else {
+            let pending_nav = Arc::clone(&self.pending);
+            match WebviewWindowBuilder::new(
+                app,
+                "web-search-worker",
+                WebviewUrl::External(parsed_url),
+            )
+            .visible(false)
+            .decorations(false)
+            .skip_taskbar(true)
+            .on_navigation(move |nav_url| {
+                let s = nav_url.as_str();
+                if let Some(encoded) = s.strip_prefix(RESULT_BRIDGE_PREFIX) {
+                    if let Ok(decoded) = urlencoding_decode(encoded) {
+                        if let Ok(items) = serde_json::from_str::<Vec<SearchResultItem>>(&decoded) {
+                            if let Some(sender) = pending_nav.lock().unwrap().take() {
+                                let _ = sender.send(items);
+                            }
+                        }
+                    }
+                    return false;
+                }
+                true
+            })
+            .build()
+            {
+                Ok(w) => w,
+                Err(_) => return Vec::new(),
+            }
+        };
+
+        let custom_script = unified_entry
+            .map(|e| e.extract_script.as_str())
+            .filter(|s| !s.trim().is_empty());
+        let script = custom_script.unwrap_or_else(|| extract_script_for_engine(engine_id));
+        let wrapped = format!(
+            "(() => {{ try {{ const r = {script}; if (Array.isArray(r) && r.length > 0) {{ window.location.href = '{RESULT_BRIDGE_PREFIX}' + encodeURIComponent(JSON.stringify(r.slice(0, 8))); }} }} catch {{}} }})()"
         );
 
-        for engine_id in order {
-            let template = settings
-                .web_search_engines
-                .iter()
-                .chain(settings.vertical_search_engines.iter())
-                .find(|e| e.id == engine_id)
-                .map(|e| e.url_template.as_str())
-                .unwrap_or("https://www.bing.com/search?q={query}");
-            let target_url = build_search_url(template, query);
-            let Ok(parsed_url) = target_url.parse::<url::Url>() else {
-                continue;
-            };
-
-            let (tx, rx) = oneshot::channel();
-            *self.pending.lock().unwrap() = Some(tx);
-
-            let worker = if let Some(w) = app.get_webview_window("web-search-worker") {
-                let _ = w.navigate(parsed_url);
-                w
-            } else {
-                match WebviewWindowBuilder::new(
-                    app,
-                    "web-search-worker",
-                    WebviewUrl::External(parsed_url),
-                )
-                .visible(false)
-                .decorations(false)
-                .skip_taskbar(true)
-                .build()
-                {
-                    Ok(w) => w,
-                    Err(_) => continue,
+        // Active DOM hydration polling: probe every 250ms up to 3.5s and exit immediately once results arrive!
+        for attempt in 0..14 {
+            tokio::time::sleep(Duration::from_millis(if attempt == 0 { 650 } else { 250 })).await;
+            if let Ok(items) = rx.try_recv() {
+                if !items.is_empty() {
+                    return items;
                 }
-            };
-
-            // Give the page time to settle, then evaluate the engine's exact DOM extractor.
-            tokio::time::sleep(Duration::from_millis(2200)).await;
-            let script = extract_script_for_engine(&engine_id);
-            let wrapped = format!(
-                "try {{ const r = {script}; window.__TAURI_INTERNALS__?.invoke('submit_web_search_results', {{ items: r || [] }}); }} catch {{}}"
-            );
+            }
             let _ = worker.eval(&wrapped);
-
-            if let Ok(Ok(items)) = tokio::time::timeout(Duration::from_secs(6), rx).await {
+            if let Ok(Ok(items)) = tokio::time::timeout(Duration::from_millis(120), &mut rx).await {
                 if !items.is_empty() {
                     return items;
                 }
@@ -104,4 +299,45 @@ impl WebSearchBroker {
         }
         Vec::new()
     }
+
+    pub async fn execute_order(
+        &self,
+        app: &AppHandle,
+        query: &str,
+        settings: &AppSettings,
+        secrets: &dyn SecretStorage,
+        app_data: &Path,
+    ) -> Vec<SearchResultItem> {
+        let order = Self::resolve_unified_order(query, settings);
+        for engine_id in order {
+            if let Ok(items) = self
+                .execute_single_engine(app, &engine_id, query, settings, secrets, app_data)
+                .await
+            {
+                if !items.is_empty() {
+                    return items;
+                }
+            }
+        }
+        // Final guaranteed zero-key HTTP fallback if all configured web engines returned empty
+        search_http_fallback("bing", query).await
+    }
+}
+
+fn urlencoding_decode(input: &str) -> Result<String, ()> {
+    let mut bytes = Vec::with_capacity(input.len());
+    let raw = input.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            let hi = (raw[i + 1] as char).to_digit(16).ok_or(())?;
+            let lo = (raw[i + 2] as char).to_digit(16).ok_or(())?;
+            bytes.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            bytes.push(raw[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| ())
 }

@@ -6,6 +6,9 @@ export interface WindowsCapabilities {
   supportsCaptureExclusion: boolean;
   supportsWin11Backdrop: boolean;
   isElevated: boolean;
+  webview2Available?: boolean;
+  micPermissionGranted?: boolean;
+  hasHwVideoEncoder?: boolean;
 }
 
 export interface HotkeyConflict {

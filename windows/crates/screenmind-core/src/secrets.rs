@@ -9,6 +9,7 @@ pub enum SecretKey {
     SearchApiKey(String),
     VoiceApiKey,
     McpToken(String),
+    McpOAuthBundle(String),
     McpEnvSecret { server_name: String, key_name: String },
     McpHeaderSecret { server_name: String, header_name: String },
 }
@@ -20,6 +21,7 @@ impl SecretKey {
             Self::SearchApiKey(id) => format!("search.backend.{id}"),
             Self::VoiceApiKey => "voice.transcription.apiKey".into(),
             Self::McpToken(name) => format!("mcp.server.{name}"),
+            Self::McpOAuthBundle(name) => format!("mcp.server.{name}.oauth"),
             Self::McpEnvSecret {
                 server_name,
                 key_name,

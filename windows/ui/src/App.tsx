@@ -6,8 +6,13 @@ import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
 import { PinWindow } from './windows/PinWindow';
 import { RecorderHudWindow } from './windows/RecorderHudWindow';
-import { RecorderLiveOverlayWindow } from './windows/RecorderLiveOverlayWindow';
+import { RecorderBorderWindow, RecorderLiveOverlayWindow } from './windows/RecorderLiveOverlayWindow';
 import { RecorderStudioWindow } from './windows/RecorderStudioWindow';
+import {
+  ScrollBorderOverlayWindow,
+  ScrollHudOverlayWindow,
+  ScrollPreviewOverlayWindow,
+} from './windows/ScrollOverlaySurfaces';
 import { SelectionOverlayWindow } from './windows/SelectionOverlayWindow';
 import { SettingsWindow, type SettingsState } from './windows/SettingsWindow';
 import { SuperClipboardWindow } from './windows/SuperClipboardWindow';
@@ -15,11 +20,119 @@ import { TrayPopover } from './windows/TrayPopover';
 
 interface TrayStatusSnapshot {
   pinCount: number;
+  pinsVisible: boolean;
   clickThroughCount: number;
   isRecording: boolean;
   isRecordingPaused: boolean;
   recordingElapsedSecs: number;
   activeWindowTitle: string;
+}
+
+function parseRemoteHotkeys(rawHk: unknown): Record<string, string> {
+  const customHkMap: Record<string, string> = {};
+  if (!rawHk || typeof rawHk !== 'object') return customHkMap;
+  for (const [k, v] of Object.entries(rawHk as Record<string, Record<string, unknown>>)) {
+    if (!v || typeof v !== 'object' || typeof v.key !== 'string' || !v.key.trim()) continue;
+    const mods: string[] = [];
+    if (v.ctrl) mods.push('Ctrl');
+    if (v.alt) mods.push('Alt');
+    if (v.shift) mods.push('Shift');
+    if (v.win) mods.push('Win');
+    // Fallback for legacy array format
+    if (mods.length === 0 && Array.isArray(v.modifiers)) {
+      for (const m of v.modifiers as string[]) {
+        const l = m.toLowerCase();
+        mods.push(l === 'ctrl' ? 'Ctrl' : l === 'alt' ? 'Alt' : l === 'shift' ? 'Shift' : l === 'win' ? 'Win' : m);
+      }
+    }
+    if (mods.length > 0) {
+      customHkMap[k] = [...mods, v.key].join('+');
+    }
+  }
+  return customHkMap;
+}
+
+function serializeHotkeysToRust(
+  customHotkeys: Record<string, string> | undefined,
+): Record<string, { ctrl: boolean; shift: boolean; alt: boolean; win: boolean; key: string }> {
+  const out: Record<string, { ctrl: boolean; shift: boolean; alt: boolean; win: boolean; key: string }> = {};
+  for (const [id, combo] of Object.entries(customHotkeys || {})) {
+    const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      const key = parts[parts.length - 1];
+      const modSet = new Set(parts.slice(0, -1).map((m) => m.toLowerCase()));
+      out[id] = {
+        ctrl: modSet.has('ctrl') || modSet.has('control'),
+        shift: modSet.has('shift'),
+        alt: modSet.has('alt') || modSet.has('option'),
+        win: modSet.has('win') || modSet.has('meta') || modSet.has('super'),
+        key,
+      };
+    }
+  }
+  return out;
+}
+
+function applyRemoteSettings(remote: Record<string, unknown>, prev: SettingsState): SettingsState {
+  const customHkMap =
+    remote.customHotkeys !== undefined ? parseRemoteHotkeys(remote.customHotkeys) : prev.customHotkeys;
+  return {
+    ...prev,
+    theme: (remote.theme as SettingsState['theme']) ?? prev.theme,
+    logo: (remote.logoStyle as SettingsState['logo']) ?? prev.logo,
+    lang: (remote.language as SettingsState['lang']) ?? prev.lang,
+    syncIconWithTheme: (remote.syncIconWithTheme as boolean) ?? prev.syncIconWithTheme,
+    launchAtLogin: (remote.launchAtLogin as boolean) ?? prev.launchAtLogin,
+    rememberWindowGeometry: (remote.rememberWindowGeometry as boolean) ?? prev.rememberWindowGeometry,
+    aiProvider: (remote.defaultAiProviderId as string) ?? prev.aiProvider,
+    aiBaseUrl: (remote.customAiBaseUrl as string) ?? prev.aiBaseUrl,
+    aiModel: (remote.defaultAiModelName as string) ?? prev.aiModel,
+    providerBaseUrls: (remote.providerBaseUrls as Record<string, string>) ?? prev.providerBaseUrls,
+    providerDefaultModels: (remote.providerDefaultModels as Record<string, string>) ?? prev.providerDefaultModels,
+    providerFetchedModels: (remote.providerFetchedModels as Record<string, string[]>) ?? prev.providerFetchedModels,
+    aiStreaming: (remote.enableAiStreaming as boolean) ?? prev.aiStreaming,
+    activeWindowFrontmostOnly: (remote.activeWindowAiOnlyFrontmost as boolean) ?? prev.activeWindowFrontmostOnly,
+    ocrEngine: (remote.ocrEngine as SettingsState['ocrEngine']) ?? prev.ocrEngine,
+    autoCopyAfterOcr: (remote.autoCopyAfterOcr as boolean) ?? prev.autoCopyAfterOcr,
+    mergeOcrLineBreaks: (remote.mergeOcrLineBreaksByDefault as boolean) ?? prev.mergeOcrLineBreaks,
+    vlmModel: (remote.defaultVlmModelName as string) ?? prev.vlmModel,
+    translateTarget: (remote.defaultTranslateTarget as string) ?? prev.translateTarget,
+    translateStyle: (remote.defaultTranslateStyle as string) ?? prev.translateStyle,
+    confirmBeforeWriteMcp: (remote.confirmBeforeWriteMcpTool as boolean) ?? prev.confirmBeforeWriteMcp,
+    defaultWebSearch: (remote.aiWebSearchEnabledByDefault as boolean) ?? prev.defaultWebSearch,
+    chineseVerticalRouting: (remote.enableChineseVerticalSearchRouting as boolean) ?? prev.chineseVerticalRouting,
+    includeCitations: (remote.includeSearchCitations as boolean) ?? prev.includeCitations,
+    searxngBaseUrl: (remote.searxngBaseUrl as string) ?? prev.searxngBaseUrl,
+    unifiedSearchEngines: (remote.unifiedSearchEngines as SettingsState['unifiedSearchEngines']) ?? prev.unifiedSearchEngines,
+    voiceEngine: (remote.voiceInputEngine as SettingsState['voiceEngine']) ?? prev.voiceEngine,
+    voiceLocale: (remote.voiceInputLocaleId as string) ?? prev.voiceLocale,
+    voicePreferOffline: (remote.voicePreferOffline as boolean) ?? prev.voicePreferOffline,
+    voiceSilenceSecs: (remote.voiceAutoStopSilenceSeconds as number) ?? prev.voiceSilenceSecs,
+    voiceAutoSend: (remote.voiceAutoSendAfterRecognition as boolean) ?? prev.voiceAutoSend,
+    voiceMicId:
+      remote.voicePreferredMicrophoneUid !== undefined
+        ? ((remote.voicePreferredMicrophoneUid as string | null) ?? 'default')
+        : prev.voiceMicId,
+    voiceWhisperReuseKey: (remote.voiceWhisperReuseAiProvider as boolean) ?? prev.voiceWhisperReuseKey,
+    voiceWhisperBaseUrl: (remote.voiceWhisperBaseUrl as string) ?? prev.voiceWhisperBaseUrl,
+    voiceWhisperModel: (remote.voiceWhisperModelName as string) ?? prev.voiceWhisperModel,
+    completePinAndCopy: (remote.completeActionPinAndCopy as boolean) ?? prev.completePinAndCopy,
+    maskStyle: (remote.defaultMaskStyle as SettingsState['maskStyle']) ?? prev.maskStyle,
+    pinSpaceInlineEdit: (remote.enablePinSpaceInlineEdit as boolean) ?? prev.pinSpaceInlineEdit,
+    clipboardInitialLayout: (remote.clipboardInitialLayout as SettingsState['clipboardInitialLayout']) ?? prev.clipboardInitialLayout,
+    clipboardSingleClickPaste: (remote.clipboardSingleClickCopies as boolean) ?? prev.clipboardSingleClickPaste,
+    clipboardBgImageOcr: (remote.clipboardBackgroundImageOcr as boolean) ?? prev.clipboardBgImageOcr,
+    clipboardSortOrder: (remote.clipboardSortOrder as SettingsState['clipboardSortOrder']) ?? prev.clipboardSortOrder,
+    clipboardRetentionDays: (remote.clipboardRetentionDays as number) ?? prev.clipboardRetentionDays,
+    clipboardMaxItems: (remote.clipboardMaxItems as number) ?? prev.clipboardMaxItems,
+    ignoredApps: (remote.ignoredProcessNames as string[]) ?? prev.ignoredApps,
+    captureSystemAudio: (remote.captureSystemAudioByDefault as boolean) ?? prev.captureSystemAudio,
+    recordingFps: remote.defaultRecordingFps !== undefined ? ((remote.defaultRecordingFps as number) === 30 ? 30 : 60) : prev.recordingFps,
+    defaultRecordingFormat: (remote.defaultRecordingFormat as string) ?? prev.defaultRecordingFormat,
+    exportSaveMode: (remote.exportSaveMode as SettingsState['exportSaveMode']) ?? prev.exportSaveMode,
+    customHotkeys: customHkMap,
+    splitWindowRatio: (remote.splitWindowRatio as number) ?? prev.splitWindowRatio,
+  };
 }
 
 const DEFAULT_SETTINGS: SettingsState = {
@@ -84,8 +197,10 @@ function parseSurfaceHash(): { surface: string; params: URLSearchParams } {
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<SettingsState>(DEFAULT_SETTINGS);
   const [hotkeyConflicts, setHotkeyConflicts] = useState<Record<string, string>>({});
+  const [capsReady, setCapsReady] = useState(true);
   const [trayStatus, setTrayStatus] = useState<TrayStatusSnapshot>({
     pinCount: 0,
+    pinsVisible: true,
     clickThroughCount: 0,
     isRecording: false,
     isRecordingPaused: false,
@@ -125,103 +240,40 @@ export const App: React.FC = () => {
   useEffect(() => {
     safeInvoke<Record<string, unknown>>('get_settings').then((remote) => {
       if (!remote) return;
-      const customHkMap: Record<string, string> = {};
-      const rawHk = remote.customHotkeys as Record<string, { modifiers?: string[]; key?: string }> | undefined;
-      if (rawHk && typeof rawHk === 'object') {
-        for (const [k, v] of Object.entries(rawHk)) {
-          if (v && Array.isArray(v.modifiers) && v.key) {
-            const mods = v.modifiers.map((m) =>
-              m.toLowerCase() === 'ctrl' ? 'Ctrl' : m.toLowerCase() === 'alt' ? 'Alt' : m.toLowerCase() === 'shift' ? 'Shift' : m,
-            );
-            customHkMap[k] = [...mods, v.key].join('+');
-          }
-        }
-      }
-      setSettings((prev) => ({
-        ...prev,
-        theme: (remote.theme as SettingsState['theme']) ?? prev.theme,
-        logo: (remote.logoStyle as SettingsState['logo']) ?? prev.logo,
-        lang: (remote.language as SettingsState['lang']) ?? prev.lang,
-        syncIconWithTheme: (remote.syncIconWithTheme as boolean) ?? prev.syncIconWithTheme,
-        launchAtLogin: (remote.launchAtLogin as boolean) ?? prev.launchAtLogin,
-        rememberWindowGeometry: (remote.rememberWindowGeometry as boolean) ?? prev.rememberWindowGeometry,
-        aiProvider: (remote.defaultAiProviderId as string) ?? prev.aiProvider,
-        aiBaseUrl: (remote.customAiBaseUrl as string) ?? prev.aiBaseUrl,
-        aiModel: (remote.defaultAiModelName as string) ?? prev.aiModel,
-        providerBaseUrls: (remote.providerBaseUrls as Record<string, string>) ?? prev.providerBaseUrls,
-        providerDefaultModels: (remote.providerDefaultModels as Record<string, string>) ?? prev.providerDefaultModels,
-        providerFetchedModels: (remote.providerFetchedModels as Record<string, string[]>) ?? prev.providerFetchedModels,
-        aiStreaming: (remote.enableAiStreaming as boolean) ?? prev.aiStreaming,
-        activeWindowFrontmostOnly: (remote.activeWindowAiOnlyFrontmost as boolean) ?? prev.activeWindowFrontmostOnly,
-        ocrEngine: (remote.ocrEngine as SettingsState['ocrEngine']) ?? prev.ocrEngine,
-        autoCopyAfterOcr: (remote.autoCopyAfterOcr as boolean) ?? prev.autoCopyAfterOcr,
-        mergeOcrLineBreaks: (remote.mergeOcrLineBreaksByDefault as boolean) ?? prev.mergeOcrLineBreaks,
-        vlmModel: (remote.defaultVlmModelName as string) ?? prev.vlmModel,
-        translateTarget: (remote.defaultTranslateTarget as string) ?? prev.translateTarget,
-        translateStyle: (remote.defaultTranslateStyle as string) ?? prev.translateStyle,
-        confirmBeforeWriteMcp: (remote.confirmBeforeWriteMcpTool as boolean) ?? prev.confirmBeforeWriteMcp,
-        defaultWebSearch: (remote.aiWebSearchEnabledByDefault as boolean) ?? prev.defaultWebSearch,
-        chineseVerticalRouting: (remote.enableChineseVerticalSearchRouting as boolean) ?? prev.chineseVerticalRouting,
-        includeCitations: (remote.includeSearchCitations as boolean) ?? prev.includeCitations,
-        searxngBaseUrl: (remote.searxngBaseUrl as string) ?? prev.searxngBaseUrl,
-        unifiedSearchEngines: (remote.unifiedSearchEngines as SettingsState['unifiedSearchEngines']) ?? prev.unifiedSearchEngines,
-        voiceEngine: (remote.voiceInputEngine as SettingsState['voiceEngine']) ?? prev.voiceEngine,
-        voiceLocale: (remote.voiceInputLocaleId as string) ?? prev.voiceLocale,
-        voicePreferOffline: (remote.voicePreferOffline as boolean) ?? prev.voicePreferOffline,
-        voiceSilenceSecs: (remote.voiceAutoStopSilenceSeconds as number) ?? prev.voiceSilenceSecs,
-        voiceAutoSend: (remote.voiceAutoSendAfterRecognition as boolean) ?? prev.voiceAutoSend,
-        voiceMicId: (remote.voicePreferredMicrophoneUid as string | null) ?? 'default',
-        voiceWhisperReuseKey: (remote.voiceWhisperReuseAiProvider as boolean) ?? prev.voiceWhisperReuseKey,
-        voiceWhisperBaseUrl: (remote.voiceWhisperBaseUrl as string) ?? prev.voiceWhisperBaseUrl,
-        voiceWhisperModel: (remote.voiceWhisperModelName as string) ?? prev.voiceWhisperModel,
-        completePinAndCopy: (remote.completeActionPinAndCopy as boolean) ?? prev.completePinAndCopy,
-        maskStyle: (remote.defaultMaskStyle as SettingsState['maskStyle']) ?? prev.maskStyle,
-        pinSpaceInlineEdit: (remote.enablePinSpaceInlineEdit as boolean) ?? prev.pinSpaceInlineEdit,
-        clipboardInitialLayout: (remote.clipboardInitialLayout as SettingsState['clipboardInitialLayout']) ?? prev.clipboardInitialLayout,
-        clipboardSingleClickPaste: (remote.clipboardSingleClickCopies as boolean) ?? prev.clipboardSingleClickPaste,
-        clipboardBgImageOcr: (remote.clipboardBackgroundImageOcr as boolean) ?? prev.clipboardBgImageOcr,
-        clipboardSortOrder: (remote.clipboardSortOrder as SettingsState['clipboardSortOrder']) ?? prev.clipboardSortOrder,
-        clipboardRetentionDays: (remote.clipboardRetentionDays as number) ?? prev.clipboardRetentionDays,
-        clipboardMaxItems: (remote.clipboardMaxItems as number) ?? prev.clipboardMaxItems,
-        ignoredApps: (remote.ignoredProcessNames as string[]) ?? prev.ignoredApps,
-        captureSystemAudio: (remote.captureSystemAudioByDefault as boolean) ?? prev.captureSystemAudio,
-        recordingFps: ((remote.defaultRecordingFps as number) === 30 ? 30 : 60),
-        defaultRecordingFormat: (remote.defaultRecordingFormat as string) ?? prev.defaultRecordingFormat,
-        exportSaveMode: (remote.exportSaveMode as SettingsState['exportSaveMode']) ?? prev.exportSaveMode,
-        customHotkeys: customHkMap,
-      }));
+      setSettings((prev) => applyRemoteSettings(remote, prev));
     });
 
-    safeInvoke<{ action: string; status: string; combo: string }[]>('get_hotkey_conflicts').then(
-      (list) => {
-        if (!list) return;
-        const map: Record<string, string> = {};
-        for (const c of list) {
-          if (c.status !== 'registered') map[c.action] = `${c.combo} (${c.status})`;
-        }
-        setHotkeyConflicts(map);
-      },
-    );
+    safeInvoke<{ osBuild: number; webview2Available?: boolean }>('get_capabilities').then((c) => {
+      if (c) setCapsReady(c.osBuild === 0 || (c.osBuild >= 18362 && c.webview2Available !== false));
+    });
+
+    const applyConflicts = (list: { action: string; status: string; combo: string }[] | null) => {
+      if (!list) return;
+      const map: Record<string, string> = {};
+      for (const c of list) {
+        if (c.status !== 'registered') map[c.action] = `${c.combo} (${c.status})`;
+      }
+      setHotkeyConflicts(map);
+    };
+
+    safeInvoke<{ action: string; status: string; combo: string }[]>('get_hotkey_conflicts').then(applyConflicts);
 
     let unlistenSettings: (() => void) | undefined;
-    safeListen<{
-      theme?: SettingsState['theme'];
-      logoStyle?: SettingsState['logo'];
-      language?: SettingsState['lang'];
-      syncIconWithTheme?: boolean;
-    }>('screenmind://settings-changed', (next) => {
-      setSettings((prev) => ({
-        ...prev,
-        theme: next.theme ?? prev.theme,
-        logo: next.logoStyle ?? prev.logo,
-        lang: next.language ?? prev.lang,
-        syncIconWithTheme: next.syncIconWithTheme ?? prev.syncIconWithTheme,
-      }));
+    let unlistenConflicts: (() => void) | undefined;
+    safeListen<Record<string, unknown>>('screenmind://settings-changed', (next) => {
+      if (!next || typeof next !== 'object') return;
+      setSettings((prev) => applyRemoteSettings(next, prev));
     }).then((fn) => {
       unlistenSettings = fn;
     });
+    safeListen<{ action: string; status: string; combo: string }[]>('screenmind://hotkey-conflicts', (list) => {
+      applyConflicts(list);
+    }).then((fn) => {
+      unlistenConflicts = fn;
+    });
     return () => {
       if (unlistenSettings) unlistenSettings();
+      if (unlistenConflicts) unlistenConflicts();
     };
   }, []);
 
@@ -245,16 +297,8 @@ export const App: React.FC = () => {
   const patchSettings = (patch: Partial<SettingsState>) =>
     setSettings((prev) => {
       const next = { ...prev, ...patch };
-      // Serialize custom hotkey strings ("Ctrl+Shift+A") into Rust KeyCombo structs
-      const serializedHotkeys: Record<string, { modifiers: string[]; key: string }> = {};
-      for (const [id, combo] of Object.entries(next.customHotkeys || {})) {
-        const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
-        if (parts.length >= 2) {
-          const key = parts[parts.length - 1];
-          const modifiers = parts.slice(0, -1).map((m) => m.toLowerCase());
-          serializedHotkeys[id] = { modifiers, key };
-        }
-      }
+      // Serialize custom hotkey strings ("Ctrl+Shift+A") into exact Rust KeyCombo structs
+      const serializedHotkeys = serializeHotkeysToRust(next.customHotkeys);
       safeInvoke('get_settings').then((remote) => {
         if (!remote) return;
         const merged = {
@@ -309,6 +353,7 @@ export const App: React.FC = () => {
           defaultRecordingFormat: next.defaultRecordingFormat,
           exportSaveMode: next.exportSaveMode,
           customHotkeys: serializedHotkeys,
+          ...(typeof next.splitWindowRatio === 'number' ? { splitWindowRatio: next.splitWindowRatio } : {}),
         };
         safeInvoke<{ action: string; status: string; combo: string }[]>('save_settings', {
           next: merged,
@@ -334,14 +379,16 @@ export const App: React.FC = () => {
           logo={settings.logo}
           lang={lang}
           syncIcon={settings.syncIconWithTheme}
-          ready={true}
+          ready={capsReady}
           pinCount={trayStatus.pinCount}
+          pinsVisible={trayStatus.pinsVisible}
           clickThroughCount={trayStatus.clickThroughCount}
           isRecording={trayStatus.isRecording}
           isRecordingPaused={trayStatus.isRecordingPaused}
           recordingElapsedSecs={trayStatus.recordingElapsedSecs}
           activeWindowTitle={trayStatus.activeWindowTitle}
           hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
+          customHotkeys={settings.customHotkeys}
           onOpenWindow={(w) => {
             if (w === 'capture') safeInvoke('open_selection_overlay', { mode: 'capture' });
             else if (w === 'ocr') safeInvoke('open_selection_overlay', { mode: 'ocr' });
@@ -375,6 +422,7 @@ export const App: React.FC = () => {
             maskStyle: settings.maskStyle,
             exportSaveMode: settings.exportSaveMode,
             autoCopyAfterOcr: settings.autoCopyAfterOcr,
+            mergeOcrLineBreaks: settings.mergeOcrLineBreaks,
             recordingFps: settings.recordingFps,
             captureSystemAudio: settings.captureSystemAudio,
           }}
@@ -382,7 +430,15 @@ export const App: React.FC = () => {
       );
     }
     if (surface === 'long-image-studio') {
-      return <CaptureWorkbenchWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
+      return (
+        <CaptureWorkbenchWindow
+          lang={lang}
+          theme={brandTheme}
+          logo={settings.logo}
+          exportSaveMode={settings.exportSaveMode}
+          maskStyle={settings.maskStyle}
+        />
+      );
     }
     if (surface === 'ocr-split') {
       return (
@@ -397,7 +453,17 @@ export const App: React.FC = () => {
       );
     }
     if (surface === 'recorder-studio') {
-      return <RecorderStudioWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
+      return (
+        <RecorderStudioWindow
+          lang={lang}
+          theme={brandTheme}
+          logo={settings.logo}
+          defaultRecordingFormat={settings.defaultRecordingFormat}
+          recordingFps={settings.recordingFps}
+          captureSystemAudio={settings.captureSystemAudio}
+          exportSaveMode={settings.exportSaveMode}
+        />
+      );
     }
     if (surface === 'clipboard-panel') {
       return <SuperClipboardWindow lang={lang} theme={brandTheme} logo={settings.logo} />;
@@ -408,8 +474,12 @@ export const App: React.FC = () => {
           lang={lang}
           theme={brandTheme}
           logo={settings.logo}
+          defaultWebSearch={settings.defaultWebSearch}
+          voiceSilenceSecs={settings.voiceSilenceSecs}
+          voiceMicId={settings.voiceMicId}
+          voiceAutoSend={settings.voiceAutoSend}
           onExpandToSplit={() => {
-            // Handoff payload (imagePath + ocrText + messages + focusAi) is sent directly by ActiveWindowAI.
+            // Handoff payload (imagePath + ocrText + rich messages + focusAi) is sent directly by ActiveWindowAI.
           }}
         />
       );
@@ -421,11 +491,42 @@ export const App: React.FC = () => {
           label={params.get('label') || 'pin'}
           imagePath={params.get('path') || ''}
           allowSpaceInlineEdit={settings.pinSpaceInlineEdit}
+          defaultMaskStyle={settings.maskStyle}
         />
+      );
+    }
+    if (surface === 'pin-ct-exit') {
+      return (
+        <button
+          type="button"
+          onClick={() => void safeInvoke('exit_all_click_through_pins')}
+          style={{
+            position: 'fixed',
+            inset: 2,
+            borderRadius: 999,
+            border: '1px solid rgba(255,255,255,0.28)',
+            background: 'var(--sm-accent)',
+            color: 'var(--sm-accent-fg)',
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 4,
+            boxShadow: '0 4px 12px rgba(0,0,0,0.32)',
+          }}
+        >
+          {lang === 'zh-Hans' ? '退出穿透' : 'Exit Click-Through'}
+        </button>
       );
     }
     if (surface === 'recorder-hud') return <RecorderHudWindow lang={lang} />;
     if (surface === 'recorder-live-overlay') return <RecorderLiveOverlayWindow />;
+    if (surface === 'recorder-border') return <RecorderBorderWindow />;
+    if (surface === 'scroll-border') return <ScrollBorderOverlayWindow />;
+    if (surface === 'scroll-hud') return <ScrollHudOverlayWindow lang={lang} />;
+    if (surface === 'scroll-preview') return <ScrollPreviewOverlayWindow lang={lang} />;
 
     return (
       <SettingsWindow

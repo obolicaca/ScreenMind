@@ -80,23 +80,43 @@ export const SuperClipboardWindow: React.FC<{
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [menuState, setMenuState] = useState<{ x: number; y: number; item: ClipboardItemRecord } | null>(null);
+  const lastSingleClickPasteRef = React.useRef<{ id: string; at: number }>({ id: '', at: 0 });
   const ime = useImeGuard();
+
+  const applyClipboardSettings = useCallback((remote: Record<string, unknown> | null) => {
+    if (!remote) return;
+    if (typeof remote.clipboardSingleClickCopies === 'boolean') {
+      setSingleClickPaste(remote.clipboardSingleClickCopies);
+    }
+    if (remote.clipboardSortOrder === 'added_time' || remote.clipboardSortOrder === 'recent_used') {
+      setSortOrder(remote.clipboardSortOrder);
+    }
+    if (remote.clipboardInitialLayout === 'slim_list') {
+      setExpanded(false);
+    } else if (remote.clipboardInitialLayout === 'split_preview') {
+      setExpanded(true);
+    }
+  }, []);
 
   useEffect(() => {
     safeInvoke<string>('resolve_export_directory', { category: 'screenshot' }).then((p) => {
       if (p) setDefaultExportDir(p);
     });
+    safeInvoke<Record<string, unknown>>('get_settings').then(applyClipboardSettings);
+    let unlisten: (() => void) | undefined;
+    safeListen<Record<string, unknown>>('screenmind://settings-changed', applyClipboardSettings).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [applyClipboardSettings]);
+
+  const persistSortOrder = useCallback((nextOrder: 'added_time' | 'recent_used') => {
+    setSortOrder(nextOrder);
     safeInvoke<Record<string, unknown>>('get_settings').then((remote) => {
       if (!remote) return;
-      if (typeof remote.clipboardSingleClickCopies === 'boolean') {
-        setSingleClickPaste(remote.clipboardSingleClickCopies);
-      }
-      if (remote.clipboardSortOrder === 'added_time' || remote.clipboardSortOrder === 'recent_used') {
-        setSortOrder(remote.clipboardSortOrder);
-      }
-      if (remote.clipboardInitialLayout === 'compact_list') {
-        setExpanded(false);
-      }
+      void safeInvoke('save_settings', { next: { ...remote, clipboardSortOrder: nextOrder } });
     });
   }, []);
 
@@ -197,6 +217,8 @@ export const SuperClipboardWindow: React.FC<{
       });
       if (outcome === 'copiedOnlyUipiFallback') {
         emitToast(t(lang, '目标为提权窗口，已复制到剪贴板', 'Elevated target; copied to clipboard'));
+      } else if (outcome === 'copiedOnlyNoTarget') {
+        emitToast(t(lang, '未检测到可粘贴光标，已复制到剪贴板', 'No active paste target; copied to clipboard'));
       } else {
         setLastPastedId(item.id);
         setTimeout(() => setLastPastedId((cur) => (cur === item.id ? null : cur)), 2200);
@@ -220,15 +242,13 @@ export const SuperClipboardWindow: React.FC<{
         return;
       }
       const saved = await safeInvoke<string | null>('export_payload', {
-        req: {
-          category: isImgFmt ? 'screenshot' : 'ocr',
-          format: fmt,
-          mode,
-          sourcePath: isImgFmt ? item.mediaPath : null,
-          textContent: isImgFmt ? null : textBody,
-          pngBase64: null,
-          suggestedName: null,
-        },
+        category: isImgFmt ? 'screenshot' : 'ocrText',
+        format: fmt,
+        mode,
+        sourcePath: isImgFmt ? item.mediaPath : null,
+        textContent: isImgFmt ? null : textBody,
+        pngBase64: null,
+        suggestedName: null,
       });
       if (saved) {
         emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
@@ -291,16 +311,38 @@ export const SuperClipboardWindow: React.FC<{
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const inInput = (e.target as HTMLElement).tagName === 'INPUT';
+      if (ime.isComposing(e)) return;
+      const inInput = (e.target as HTMLElement)?.tagName === 'INPUT';
       if (e.key === 'Escape') {
+        if (menuState) {
+          setMenuState(null);
+          return;
+        }
+        if (sortPopoverOpen || clearPopoverOpen) {
+          setSortPopoverOpen(false);
+          setClearPopoverOpen(false);
+          return;
+        }
         if (lightboxOpen) {
           setLightboxOpen(false);
-        } else if (isTauriRuntime()) {
+          return;
+        }
+        if (query.trim().length > 0) {
+          setQuery('');
+          return;
+        }
+        if (isTauriRuntime()) {
           getCurrentWindow().hide().catch(() => {});
         }
       } else if (e.ctrlKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         toggleExpanded();
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'c' && !inInput) {
+        const cur = items.find((i) => i.id === selectedId);
+        if (cur) {
+          e.preventDefault();
+          void handleCopyItem(cur, false);
+        }
       } else if (e.key === 'ArrowDown' && items.length > 0) {
         e.preventDefault();
         const curIdx = items.findIndex((i) => i.id === selectedId);
@@ -311,9 +353,12 @@ export const SuperClipboardWindow: React.FC<{
         const curIdx = items.findIndex((i) => i.id === selectedId);
         const nextIdx = curIdx <= 0 ? 0 : curIdx - 1;
         setSelectedId(items[nextIdx].id);
-      } else if (e.key === 'Enter' && !inInput) {
-        const cur = items.find((i) => i.id === selectedId);
-        if (cur) handlePasteItem(cur, e.shiftKey);
+      } else if (e.key === 'Enter') {
+        const cur = items.find((i) => i.id === selectedId) || items[0];
+        if (cur) {
+          e.preventDefault();
+          void handlePasteItem(cur, e.shiftKey);
+        }
       } else if (e.altKey && e.key.toLowerCase() === 'p') {
         e.preventDefault();
         const cur = items.find((i) => i.id === selectedId);
@@ -328,7 +373,21 @@ export const SuperClipboardWindow: React.FC<{
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items, selectedId, lightboxOpen, handlePasteItem, handleTogglePin, handleDelete, toggleExpanded]);
+  }, [
+    ime,
+    items,
+    selectedId,
+    lightboxOpen,
+    menuState,
+    sortPopoverOpen,
+    clearPopoverOpen,
+    query,
+    handleCopyItem,
+    handlePasteItem,
+    handleTogglePin,
+    handleDelete,
+    toggleExpanded,
+  ]);
 
   const handleSendToAi = async (picked: ClipboardItemRecord[], focusAi = true) => {
     if (picked.length === 0) return;
@@ -604,7 +663,7 @@ export const SuperClipboardWindow: React.FC<{
                   <button
                     type="button"
                     className={`sm-pop-row ${!isRecent ? 'is-active' : ''}`}
-                    onClick={() => { setSortOrder('added_time'); setSortPopoverOpen(false); }}
+                    onClick={() => { persistSortOrder('added_time'); setSortPopoverOpen(false); }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
                       <span style={{ width: 16, paddingTop: 2, display: 'inline-flex', justifyContent: 'center' }}><SfIcon name="clock" pt={12} /></span>
@@ -618,7 +677,7 @@ export const SuperClipboardWindow: React.FC<{
                   <button
                     type="button"
                     className={`sm-pop-row ${isRecent ? 'is-active' : ''}`}
-                    onClick={() => { setSortOrder('recent_used'); setSortPopoverOpen(false); }}
+                    onClick={() => { persistSortOrder('recent_used'); setSortPopoverOpen(false); }}
                   >
                     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
                       <span style={{ width: 16, paddingTop: 2, display: 'inline-flex', justifyContent: 'center' }}><SfIcon name="clock.arrow.circlepath" pt={12} /></span>
@@ -751,10 +810,23 @@ export const SuperClipboardWindow: React.FC<{
                     onClick={() => {
                       setSelectedId(item.id);
                       if (singleClickPaste && !multiSelectMode && isTauriRuntime()) {
+                        const now = Date.now();
+                        const prev = lastSingleClickPasteRef.current;
+                        if (prev.id === item.id && now - prev.at < 350) return;
+                        lastSingleClickPasteRef.current = { id: item.id, at: now };
                         void handlePasteItem(item, false);
                       }
                     }}
-                    onDoubleClick={() => void handlePasteItem(item)}
+                    onDoubleClick={() => {
+                      if (!expanded) {
+                        toggleExpanded();
+                        return;
+                      }
+                      const now = Date.now();
+                      const prev = lastSingleClickPasteRef.current;
+                      if (singleClickPaste && prev.id === item.id && now - prev.at < 450) return;
+                      void handlePasteItem(item);
+                    }}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setSelectedId(item.id);

@@ -63,6 +63,7 @@ pub struct StreamDelta {
 pub struct StreamCompletionResult {
     pub text: String,
     pub reasoning: String,
+    pub reasoning_secs: f64,
     pub usage: StreamUsage,
     pub cancelled: bool,
 }
@@ -435,10 +436,24 @@ where
     Ok((res.text, res.reasoning))
 }
 
-/// Cancellable streaming chat completion returning text, reasoning, and token usage.
+/// Cancellable streaming (or non-streaming when `spec.stream == false`) chat completion
+/// returning text, reasoning, real reasoning duration, and token usage.
 pub async fn stream_chat_cancellable<F>(
     spec: &ChatRequestSpec,
     cancel: Arc<AtomicBool>,
+    on_delta: F,
+) -> Result<StreamCompletionResult, AiError>
+where
+    F: FnMut(&StreamDelta),
+{
+    stream_chat_with_notify(spec, cancel, None, on_delta).await
+}
+
+/// Immediate-abort streaming chat completion supporting `tokio::sync::Notify` wakeup.
+pub async fn stream_chat_with_notify<F>(
+    spec: &ChatRequestSpec,
+    cancel: Arc<AtomicBool>,
+    cancel_notify: Option<Arc<tokio::sync::Notify>>,
     mut on_delta: F,
 ) -> Result<StreamCompletionResult, AiError>
 where
@@ -450,7 +465,19 @@ where
     for (k, v) in &prep.headers {
         req = req.header(k.as_str(), v.as_str());
     }
-    let resp = req.send().await?;
+
+    let send_fut = req.send();
+    let resp = if let Some(ref notify) = cancel_notify {
+        tokio::select! {
+            r = send_fut => r?,
+            _ = notify.notified() => {
+                return Ok(StreamCompletionResult { cancelled: true, ..Default::default() });
+            }
+        }
+    } else {
+        send_fut.await?
+    };
+
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
@@ -460,21 +487,127 @@ where
         });
     }
 
+    // Handle non-streaming response cleanly when user disables SSE streaming in Settings
+    if !spec.stream {
+        let txt = resp.text().await?;
+        let val: serde_json::Value = serde_json::from_str(&txt).unwrap_or_default();
+        let (text, reasoning, usage) = match spec.provider_id.as_str() {
+            "claude" => {
+                let mut t = String::new();
+                let mut r = String::new();
+                if let Some(arr) = val.get("content").and_then(|v| v.as_array()) {
+                    for b in arr {
+                        if let Some(s) = b.get("text").and_then(|v| v.as_str()) { t.push_str(s); }
+                        if let Some(s) = b.get("thinking").and_then(|v| v.as_str()) { r.push_str(s); }
+                    }
+                }
+                let u = val.get("usage").map(|u| StreamUsage {
+                    prompt_tokens: u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                    completion_tokens: u.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                    cached_tokens: u.get("cache_read_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                }).unwrap_or_default();
+                (t, r, u)
+            }
+            "gemini" => {
+                let mut t = String::new();
+                if let Some(parts) = val.pointer("/candidates/0/content/parts").and_then(|v| v.as_array()) {
+                    for p in parts {
+                        if let Some(s) = p.get("text").and_then(|v| v.as_str()) { t.push_str(s); }
+                    }
+                }
+                let u = val.get("usageMetadata").map(|u| StreamUsage {
+                    prompt_tokens: u.get("promptTokenCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                    completion_tokens: u.get("candidatesTokenCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                    cached_tokens: u.get("cachedContentTokenCount").and_then(|v| v.as_u64()).unwrap_or(0),
+                }).unwrap_or_default();
+                (t, String::new(), u)
+            }
+            "ollama" => {
+                let t = val.pointer("/message/content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let r = val.pointer("/message/thinking").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let u = StreamUsage {
+                    prompt_tokens: val.get("prompt_eval_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                    completion_tokens: val.get("eval_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                    cached_tokens: 0,
+                };
+                (t, r, u)
+            }
+            _ => {
+                let msg = val.pointer("/choices/0/message");
+                let t = msg.and_then(|m| m.get("content")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let r = msg.and_then(|m| m.get("reasoning_content").or_else(|| m.get("reasoning"))).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let u = val.get("usage").map(|u| StreamUsage {
+                    prompt_tokens: u.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                    completion_tokens: u.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                    cached_tokens: u.pointer("/prompt_tokens_details/cached_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+                }).unwrap_or_default();
+                (t, r, u)
+            }
+        };
+        if !text.is_empty() || !reasoning.is_empty() {
+            on_delta(&StreamDelta {
+                text_delta: text.clone(),
+                reasoning_delta: reasoning.clone(),
+                done: true,
+                usage: Some(usage.clone()),
+            });
+        }
+        return Ok(StreamCompletionResult {
+            text,
+            reasoning,
+            reasoning_secs: 0.0,
+            usage,
+            cancelled: false,
+        });
+    }
+
     let mut full_text = String::new();
     let mut full_reasoning = String::new();
+    let mut reasoning_start: Option<std::time::Instant> = None;
+    let mut reasoning_end: Option<std::time::Instant> = None;
     let mut total_usage = StreamUsage::default();
     let mut buf = String::new();
     let mut stream = resp.bytes_stream();
 
-    while let Some(chunk) = stream.next().await {
+    loop {
         if cancel.load(Ordering::Relaxed) {
+            let r_secs = match (reasoning_start, reasoning_end) {
+                (Some(s), Some(e)) => e.saturating_duration_since(s).as_secs_f64(),
+                (Some(s), None) => s.elapsed().as_secs_f64(),
+                _ => 0.0,
+            };
             return Ok(StreamCompletionResult {
                 text: full_text,
                 reasoning: full_reasoning,
+                reasoning_secs: r_secs,
                 usage: total_usage,
                 cancelled: true,
             });
         }
+        let next_chunk = if let Some(ref notify) = cancel_notify {
+            tokio::select! {
+                c = stream.next() => c,
+                _ = notify.notified() => {
+                    let r_secs = match (reasoning_start, reasoning_end) {
+                        (Some(s), Some(e)) => e.saturating_duration_since(s).as_secs_f64(),
+                        (Some(s), None) => s.elapsed().as_secs_f64(),
+                        _ => 0.0,
+                    };
+                    return Ok(StreamCompletionResult {
+                        text: full_text,
+                        reasoning: full_reasoning,
+                        reasoning_secs: r_secs,
+                        usage: total_usage,
+                        cancelled: true,
+                    });
+                }
+            }
+        } else {
+            stream.next().await
+        };
+        let Some(chunk) = next_chunk else {
+            break;
+        };
         let bytes = chunk?;
         buf.push_str(&String::from_utf8_lossy(&bytes));
         while let Some(pos) = buf.find('\n') {
@@ -488,6 +621,14 @@ where
                 None
             };
             if let Some(delta) = parsed {
+                if !delta.reasoning_delta.is_empty() {
+                    if reasoning_start.is_none() {
+                        reasoning_start = Some(std::time::Instant::now());
+                    }
+                    reasoning_end = Some(std::time::Instant::now());
+                } else if !delta.text_delta.is_empty() && reasoning_start.is_some() && reasoning_end.is_none() {
+                    reasoning_end = Some(std::time::Instant::now());
+                }
                 full_text.push_str(&delta.text_delta);
                 full_reasoning.push_str(&delta.reasoning_delta);
                 if let Some(ref u) = delta.usage {
@@ -505,9 +646,15 @@ where
             }
         }
     }
+    let reasoning_secs = match (reasoning_start, reasoning_end) {
+        (Some(s), Some(e)) => e.saturating_duration_since(s).as_secs_f64().max(0.1),
+        (Some(s), None) => s.elapsed().as_secs_f64().max(0.1),
+        _ => 0.0,
+    };
     Ok(StreamCompletionResult {
         text: full_text,
         reasoning: full_reasoning,
+        reasoning_secs,
         usage: total_usage,
         cancelled: false,
     })
@@ -692,13 +839,26 @@ pub fn build_vlm_ocr_body(model: &str, png_bytes: &[u8]) -> serde_json::Value {
 
 /// Builds system + user prompt for the 3-style Translation comparison pane.
 pub fn build_translation_prompt(target_lang: &str, style: &str, source_text: &str) -> (String, String) {
+    build_translation_prompt_with_source(None, target_lang, style, source_text)
+}
+
+pub fn build_translation_prompt_with_source(
+    source_lang: Option<&str>,
+    target_lang: &str,
+    style: &str,
+    source_text: &str,
+) -> (String, String) {
     let style_guide = match style {
         "academic" => "使用学术论文般严谨、精准、正式的术语与句式。",
         "natural" => "使用自然流畅、符合母语者阅读习惯的地道表达。",
         _ => "采用技术文档风格：精准直白、保留代码/API/专有名词原文。",
     };
+    let src_clause = match source_lang.map(str::trim).filter(|s| !s.is_empty() && *s != "自动检测" && !s.eq_ignore_ascii_case("auto")) {
+        Some(src) => format!("将「{src}」原文"),
+        None => "将用户输入".to_string(),
+    };
     let system = format!(
-        "你是专业翻译引擎。请将用户输入翻译为「{target_lang}」。{style_guide} 仅输出译文，不要额外寒暄。"
+        "你是专业翻译引擎。请{src_clause}翻译为「{target_lang}」。{style_guide} 仅输出译文，不要额外寒暄。"
     );
     (system, source_text.to_string())
 }

@@ -353,19 +353,22 @@ export const CompactPopover: React.FC<{
       onClose();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         if (typeof document !== 'undefined' && document.querySelector('[data-sm-select-menu="true"]')) {
           return;
         }
+        e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       }
     };
     window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [open, onClose]);
 
@@ -506,9 +509,11 @@ export const ThemedSelect: React.FC<{
       setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         setOpen(false);
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -526,10 +531,10 @@ export const ThemedSelect: React.FC<{
       }
     };
     window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [open, options, highlightIdx, onChange]);
 
@@ -761,6 +766,7 @@ export const ThemedCombobox: React.FC<{
   }, [open]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) {
@@ -898,7 +904,11 @@ export const ThemedCombobox: React.FC<{
         <button
           type="button"
           tabIndex={-1}
-          aria-label={ariaLabel ? `${ariaLabel} 列表` : '展开候选列表'}
+          aria-label={
+            ariaLabel
+              ? `${ariaLabel} ${typeof document !== 'undefined' && document.documentElement.lang === 'en' ? 'options' : '列表'}`
+              : 'Toggle options'
+          }
           className="sm-combobox-toggle"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
@@ -975,7 +985,11 @@ export const ThemedNumberInput: React.FC<{
       <button
         type="button"
         tabIndex={-1}
-        aria-label={ariaLabel ? `${ariaLabel} 减小` : '减小'}
+        aria-label={
+          ariaLabel
+            ? `${ariaLabel} ${typeof document !== 'undefined' && document.documentElement.lang === 'en' ? 'decrease' : '减小'}`
+            : 'Decrease'
+        }
         className="sm-number-step-btn"
         onClick={() => onChange(clamp(value - step))}
       >
@@ -984,7 +998,11 @@ export const ThemedNumberInput: React.FC<{
       <button
         type="button"
         tabIndex={-1}
-        aria-label={ariaLabel ? `${ariaLabel} 增加` : '增加'}
+        aria-label={
+          ariaLabel
+            ? `${ariaLabel} ${typeof document !== 'undefined' && document.documentElement.lang === 'en' ? 'increase' : '增加'}`
+            : 'Increase'
+        }
         className="sm-number-step-btn"
         onClick={() => onChange(clamp(value + step))}
       >
@@ -1194,16 +1212,19 @@ export const ContextMenu: React.FC<{
       onClose();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation();
         onClose();
       }
     };
     window.addEventListener('mousedown', onDown, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [open, onClose]);
 

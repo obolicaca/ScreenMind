@@ -70,7 +70,10 @@ export interface SettingsState {
     urlTemplate: string;
     modelName: string;
     mcpToolName: string;
+    whenHint?: string;
+    extractScript?: string;
   }[];
+  splitWindowRatio?: number;
   voiceEngine: 'windows_speech' | 'openai_whisper';
   voiceLocale: string;
   voicePreferOffline?: boolean;
@@ -268,6 +271,7 @@ interface McpServerItem {
   id: string;
   name: string;
   transport: 'streamable-http' | 'sse' | 'stdio';
+  endpointOrCommand: string;
   status: 'connected' | 'auth_required' | 'error';
   enabled: boolean;
   lastVerified?: string;
@@ -275,38 +279,7 @@ interface McpServerItem {
   tools: { name: string; desc: string; mutating: boolean; enabled: boolean }[];
 }
 
-const DEFAULT_MCP_SERVERS: McpServerItem[] = [
-  {
-    id: 'github-mcp',
-    name: 'github-mcp',
-    transport: 'streamable-http',
-    status: 'connected',
-    enabled: true,
-    lastVerified: '2026/12/26 16:40:12',
-    tools: [
-      { name: 'search_repositories', desc: '按关键词检索代码仓库与提交 / Search repositories', mutating: false, enabled: true },
-      { name: 'create_issue', desc: '在目标仓库创建 Issue（执行前二次确认）', mutating: true, enabled: true },
-    ],
-  },
-  {
-    id: 'notion-workspace',
-    name: 'notion-workspace',
-    transport: 'sse',
-    status: 'auth_required',
-    enabled: true,
-    errorMessage: '未通过身份验证 (401)。请检查登录状态或点击「进行身份验证」完成浏览器 OAuth 2.1 授权。',
-    tools: [],
-  },
-  {
-    id: 'legacy-docs',
-    name: 'legacy-docs',
-    transport: 'streamable-http',
-    status: 'error',
-    enabled: true,
-    errorMessage: '找不到 MCP 端点 (404)。请检查服务器地址和路径。',
-    tools: [],
-  },
-];
+const DEFAULT_MCP_SERVERS: McpServerItem[] = [];
 
 const DEFAULT_PRIVACY_BLOCKLIST = [
   '1Password.exe',
@@ -353,7 +326,9 @@ export const SettingsWindow: React.FC<{
   const [webEngines, setWebEngines] = useState<UnifiedWebEngine[]>(UNIFIED_WEB_ENGINES);
   const [expandedEngineId, setExpandedEngineId] = useState<string | null>(null);
   const [engineApiKeys, setEngineApiKeys] = useState<Record<string, string>>({});
+  const [engineHasKey, setEngineHasKey] = useState<Record<string, boolean>>({});
   const [engineDomScripts, setEngineDomScripts] = useState<Record<string, string>>({});
+  const [hasWhisperKey, setHasWhisperKey] = useState(false);
   const [searchAddOpen, setSearchAddOpen] = useState(false);
   const [engineMenuId, setEngineMenuId] = useState<string | null>(null);
   const [newEngineName, setNewEngineName] = useState('');
@@ -396,8 +371,9 @@ export const SettingsWindow: React.FC<{
   const defaultExportFormat = state.defaultRecordingFormat ?? 'mp4_h264';
   const defaultWebSearch = state.defaultWebSearch ?? false;
 
-  const syncWebEnginesToSettings = (nextList: UnifiedWebEngine[]) => {
+  const syncWebEnginesToSettings = (nextList: UnifiedWebEngine[], nextScripts?: Record<string, string>) => {
     setWebEngines(nextList);
+    const scripts = nextScripts ?? engineDomScripts;
     onChange({
       unifiedSearchEngines: nextList.map((e) => ({
         id: e.id,
@@ -409,6 +385,8 @@ export const SettingsWindow: React.FC<{
         urlTemplate: e.url ?? `https://${e.domain}/search?q={query}`,
         modelName: e.id === 'perplexity' ? 'sonar' : '',
         mcpToolName: '',
+        whenHint: e.hintZh || e.hintEn || '',
+        extractScript: scripts[e.id] ?? '',
       })),
     });
   };
@@ -421,9 +399,11 @@ export const SettingsWindow: React.FC<{
 
   useEffect(() => {
     if (state.unifiedSearchEngines && state.unifiedSearchEngines.length > 0) {
+      const scriptsMap: Record<string, string> = {};
       setWebEngines(
         state.unifiedSearchEngines.map((e) => {
           const fallback = UNIFIED_WEB_ENGINES.find((u) => u.id === e.id);
+          if (e.extractScript) scriptsMap[e.id] = e.extractScript;
           return {
             id: e.id,
             kind: e.kind === 'api' ? 'api' : e.kind === 'selfhost' ? 'searxng' : e.kind === 'mcp' ? 'mcp' : 'web',
@@ -431,14 +411,17 @@ export const SettingsWindow: React.FC<{
             nameEn: e.nameEn || fallback?.nameEn || e.id,
             domain: e.host || fallback?.domain || '',
             url: e.urlTemplate || fallback?.url,
-            hintZh: fallback?.hintZh,
-            hintEn: fallback?.hintEn,
+            hintZh: e.whenHint || fallback?.hintZh,
+            hintEn: e.whenHint || fallback?.hintEn,
             badgeZh: fallback?.badgeZh || (e.kind === 'api' ? 'API' : e.kind === 'selfhost' ? '自托管' : e.kind === 'mcp' ? 'MCP' : '自定义'),
             badgeEn: fallback?.badgeEn || (e.kind === 'api' ? 'API' : e.kind === 'selfhost' ? 'Self-Host' : e.kind === 'mcp' ? 'MCP' : 'Custom'),
             enabled: e.enabled,
           };
         }),
       );
+      if (Object.keys(scriptsMap).length > 0) {
+        setEngineDomScripts((prev) => ({ ...prev, ...scriptsMap }));
+      }
     }
   }, [state.unifiedSearchEngines]);
 
@@ -491,6 +474,7 @@ export const SettingsWindow: React.FC<{
       id: s.id,
       name: s.name,
       transport: s.transport === 'stdio' ? 'stdio' : s.transport === 'sse' ? 'sse' : 'streamable-http',
+      endpointOrCommand: s.endpointOrCommand || '',
       status: s.status === 'connected' ? 'connected' : s.status === 'needs_auth' ? 'auth_required' : 'error',
       enabled: s.enabled,
       lastVerified: s.latencyMs != null ? `${s.latencyMs} ms` : undefined,
@@ -505,7 +489,7 @@ export const SettingsWindow: React.FC<{
 
   const refreshMcpServers = () => {
     safeInvoke<Parameters<typeof mapBackendMcp>[0]>('list_mcp_servers').then((list) => {
-      if (list && list.length > 0) setMcpServers(mapBackendMcp(list));
+      if (list) setMcpServers(mapBackendMcp(list));
     });
   };
 
@@ -543,15 +527,26 @@ export const SettingsWindow: React.FC<{
     safeInvoke<string>('get_app_data_dir').then((d) => {
       if (d) setAppDataDir(d);
     });
-    safeInvoke<{ installed: boolean; totalBytes?: number; modelId?: string }>('get_onnx_model_status').then((st) => {
+    safeInvoke<{ installed?: boolean; state?: string; sizeBytes?: number; modelId?: string; version?: string }>('get_onnx_model_status').then((st) => {
       if (st) {
-        onChange({ onnxInstalled: st.installed });
-        if (st.installed) {
-          const mb = ((st.totalBytes || 0) / (1024 * 1024)).toFixed(1);
-          setOnnxStatusText(`${st.modelId || 'rapidocr-v4'} (${mb} MB)`);
+        const isInstalled = Boolean(st.installed || st.state === 'installed');
+        onChange({ onnxInstalled: isInstalled });
+        if (isInstalled) {
+          const mb = ((st.sizeBytes || 0) / (1024 * 1024)).toFixed(1);
+          setOnnxStatusText(`${st.modelId || st.version || 'rapidocr-v4'} (${mb} MB)`);
+        } else {
+          setOnnxStatusText('');
         }
       }
     });
+    safeInvoke<boolean>('has_secret', { namespace: 'voice', id: 'whisper' }).then((ok) => {
+      if (ok !== null) setHasWhisperKey(ok);
+    });
+    for (const engId of ['tavily', 'perplexity', 'brave_api']) {
+      safeInvoke<boolean>('has_secret', { namespace: 'search', id: engId }).then((ok) => {
+        if (ok !== null) setEngineHasKey((prev) => ({ ...prev, [engId]: ok }));
+      });
+    }
     safeInvoke<string[]>('list_running_processes').then((procs) => {
       if (procs) setRunningProcs(procs);
     });
@@ -826,7 +821,12 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '默认模型', 'Default Model')}
                     value={state.aiModel}
                     options={fetchedModels}
-                    onChange={(v) => onChange({ aiModel: v })}
+                    onChange={(v) =>
+                      onChange({
+                        aiModel: v,
+                        providerDefaultModels: { ...(state.providerDefaultModels || {}), [state.aiProvider]: v.trim() },
+                      })
+                    }
                     placeholder="claude-sonnet-4"
                     emptyText={t(lang, '暂无匹配模型，可直接回车使用当前输入', 'No matching model — press Enter to use typed ID')}
                     width={196}
@@ -893,7 +893,13 @@ export const SettingsWindow: React.FC<{
                 right={
                   <input autoComplete="off"
                     value={state.aiBaseUrl}
-                    onChange={(e) => onChange({ aiBaseUrl: e.target.value })}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      onChange({
+                        aiBaseUrl: v,
+                        providerBaseUrls: { ...(state.providerBaseUrls || {}), [state.aiProvider]: v.trim() },
+                      });
+                    }}
                     placeholder="https://api.example.com/v1"
                     style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                   />
@@ -1208,7 +1214,7 @@ export const SettingsWindow: React.FC<{
                           }
                         } else {
                           setMcpServers((prev) => [
-                            { id, name, transport: mcpTransport, status: 'connected', enabled: true, lastVerified: new Date().toLocaleString(), tools: [] },
+                            { id, name, transport: mcpTransport, endpointOrCommand: newMcpUrlOrCmd.trim(), status: 'connected', enabled: true, lastVerified: new Date().toLocaleString(), tools: [] },
                             ...prev,
                           ]);
                         }
@@ -1302,14 +1308,14 @@ export const SettingsWindow: React.FC<{
                           onClick={async () => {
                             try {
                               const previews = await safeInvoke<
-                                { name: string; transport?: string; secretEnvKeys: string[]; secretHeaderKeys: string[] }[]
+                                { name: string; transport?: string; commandOrUrl?: string; secretEnvKeys: string[]; secretHeaderKeys: string[] }[]
                               >('preview_mcp_import', { rawJson: mcpJsonDraft });
                               if (previews) {
                                 setMcpImportPreview(
                                   previews.map((p) => ({
                                     name: p.name,
                                     transport: (p.transport || 'STREAMABLE-HTTP').toUpperCase(),
-                                    endpoint: p.name,
+                                    endpoint: p.commandOrUrl || p.name,
                                     secrets: p.secretEnvKeys.length + p.secretHeaderKeys.length,
                                   })),
                                 );
@@ -1467,7 +1473,7 @@ export const SettingsWindow: React.FC<{
                               onClick={async () => {
                                 const res = await safeInvoke<{ redirectUri: string; authorizeUrl: string }>(
                                   'start_mcp_oauth_flow',
-                                  { serverName: srv.name, serverUrl: 'https://api.example.com/mcp' },
+                                  { serverName: srv.name, serverUrl: srv.endpointOrCommand || '' },
                                 );
                                 emitToast(
                                   res
@@ -1681,12 +1687,20 @@ export const SettingsWindow: React.FC<{
                           setOnnxStatusText('');
                           emitToast(t(lang, '已删除离线 ONNX 模型并切回 Windows.Media.Ocr', 'Deleted ONNX model'));
                         } else {
-                          const st = await safeInvoke<{ installed: boolean }>('get_onnx_model_status');
-                          if (st?.installed) {
+                          const st = await safeInvoke<{ installed?: boolean; state?: string; sizeBytes?: number; modelId?: string; modelDir?: string }>('get_onnx_model_status');
+                          if (st?.installed || st?.state === 'installed') {
+                            const mb = ((st.sizeBytes || 0) / (1024 * 1024)).toFixed(1);
                             onChange({ onnxInstalled: true });
+                            setOnnxStatusText(`${st.modelId || 'rapidocr-v4'} (${mb} MB)`);
                             emitToast(t(lang, '离线 ONNX 模型已就绪', 'ONNX model ready'));
                           } else {
-                            emitToast(t(lang, '当前使用内置 Windows.Media.Ocr（零下载离线识字）', 'Using built-in Windows.Media.Ocr'));
+                            emitToast(
+                              t(
+                                lang,
+                                `未检测到 ONNX 模型文件（目录：${st?.modelDir || '%LOCALAPPDATA%\\ScreenMind\\models\\ocr'}），当前自动使用 Windows.Media.Ocr`,
+                                `ONNX model files not found in ${st?.modelDir || 'models/ocr'}; using Windows.Media.Ocr`,
+                              ),
+                            );
                           }
                         }
                       }}
@@ -1755,11 +1769,16 @@ export const SettingsWindow: React.FC<{
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>API Key</span>
+                  {engineHasKey[eng.id] && (
+                    <span className="sm-badge sm-badge-ok" style={{ fontSize: 9.5, flexShrink: 0 }}>
+                      ● {t(lang, '已存', 'Saved')}
+                    </span>
+                  )}
                   <input autoComplete="off" spellCheck={false}
                     type="password"
                     value={engineApiKeys[eng.id] ?? ''}
                     onChange={(e) => setEngineApiKeys((p) => ({ ...p, [eng.id]: e.target.value }))}
-                    placeholder={t(lang, '输入 API Key（加密存至凭据管理器）', 'Enter API Key (stored in Credential Manager)')}
+                    placeholder={engineHasKey[eng.id] ? '••••••••••••' : t(lang, '输入 API Key（加密存至凭据管理器）', 'Enter API Key (stored in Credential Manager)')}
                     style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 11 }}
                   />
                   <PrimaryButton
@@ -1769,6 +1788,7 @@ export const SettingsWindow: React.FC<{
                       if (!val) return;
                       await safeInvoke('save_secret', { namespace: 'search', id: eng.id, value: val });
                       setEngineApiKeys((p) => ({ ...p, [eng.id]: '' }));
+                      setEngineHasKey((p) => ({ ...p, [eng.id]: true }));
                       emitToast(t(lang, `${eng.nameZh} API Key 已加密保存`, `Saved ${eng.nameEn} API key`));
                     }}
                   >
@@ -1780,8 +1800,8 @@ export const SettingsWindow: React.FC<{
                   <input autoComplete="off"
                     value={t(lang, eng.hintZh ?? '', eng.hintEn ?? '')}
                     onChange={(e) =>
-                      setWebEngines((prev) =>
-                        prev.map((x) => (x.id === eng.id ? { ...x, hintZh: e.target.value, hintEn: e.target.value } : x)),
+                      syncWebEnginesToSettings(
+                        webEngines.map((x) => (x.id === eng.id ? { ...x, hintZh: e.target.value, hintEn: e.target.value } : x)),
                       )
                     }
                     style={{ ...inputStyle, flex: 1, height: 26, fontSize: 11.2 }}
@@ -1922,7 +1942,11 @@ export const SettingsWindow: React.FC<{
                 </div>
                 <textarea
                   value={engineDomScripts[eng.id] ?? ''}
-                  onChange={(e) => setEngineDomScripts((p) => ({ ...p, [eng.id]: e.target.value }))}
+                  onChange={(e) => {
+                    const nextScripts = { ...engineDomScripts, [eng.id]: e.target.value };
+                    setEngineDomScripts(nextScripts);
+                    syncWebEnginesToSettings(webEngines, nextScripts);
+                  }}
                   placeholder="function extract({ document, query }) { return { status: 'ok', results: [] }; }"
                   style={{
                     width: '100%',
@@ -2489,7 +2513,11 @@ export const SettingsWindow: React.FC<{
                     />
                     <SettingsDivider />
                     <SettingsRow
-                      title={t(lang, '独立 Whisper API Key', 'Dedicated API Key')}
+                      title={
+                        hasWhisperKey
+                          ? `${t(lang, '独立 Whisper API Key', 'Dedicated API Key')} · ● ${t(lang, '已存凭据库', 'Saved')}`
+                          : t(lang, '独立 Whisper API Key', 'Dedicated API Key')
+                      }
                       subtitle={t(lang, '加密存储于 Windows 凭据管理器（本地端点可留空）', 'Stored exclusively in Windows Credential Manager')}
                       right={
                         <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
@@ -2497,7 +2525,7 @@ export const SettingsWindow: React.FC<{
                             type={showWhisperKey ? 'text' : 'password'}
                             value={whisperKeyDraft}
                             onChange={(e) => setWhisperKeyDraft(e.target.value)}
-                            placeholder="sk-••••••••"
+                            placeholder={hasWhisperKey ? 'sk-••••••••' : 'sk-...'}
                             style={{ ...inputStyle, width: 112, fontFamily: 'var(--font-mono)' }}
                           />
                           <button
@@ -2516,6 +2544,7 @@ export const SettingsWindow: React.FC<{
                             onClick={async () => {
                               await safeInvoke('delete_secret', { namespace: 'voice', id: 'whisper' });
                               setWhisperKeyDraft('');
+                              setHasWhisperKey(false);
                               emitToast(t(lang, '已清除 Whisper 密钥', 'Deleted Whisper API key'));
                             }}
                           >
@@ -2526,6 +2555,7 @@ export const SettingsWindow: React.FC<{
                               if (!whisperKeyDraft.trim()) return;
                               await safeInvoke('save_secret', { namespace: 'voice', id: 'whisper', value: whisperKeyDraft.trim() });
                               setWhisperKeyDraft('');
+                              setHasWhisperKey(true);
                               emitToast(t(lang, 'Whisper API Key 已存入凭据管理器', 'Saved Whisper API key'));
                             }}
                           >
@@ -3088,23 +3118,45 @@ export const SettingsWindow: React.FC<{
               {[
                 {
                   title: t(lang, '屏幕录制与捕获 (DXGI / WGC)', 'Screen Recording (DXGI / WGC)'),
-                  sub: caps ? `Windows Build ${caps.osBuild} · ${caps.supportsCaptureExclusion ? 'WDA_EXCLUDEFROMCAPTURE' : 'Win10 1903 Fallback'}` : t(lang, '截图、录屏、内录音频与抓窗口问 AI', 'Screenshots, recording, system audio & active window AI'),
+                  sub: caps
+                    ? `Windows Build ${caps.osBuild} · ${caps.supportsCaptureExclusion ? 'WDA_EXCLUDEFROMCAPTURE' : 'Win10 1903 Fallback'} · ${caps.hasHwVideoEncoder !== false ? 'Media Foundation H.264/HEVC' : 'Software Fallback'} · ${caps.webview2Available !== false ? 'WebView2 OK' : 'WebView2 Missing'}`
+                    : t(lang, '截图、录屏、内录音频与抓窗口问 AI', 'Screenshots, recording, system audio & active window AI'),
+                  status: !caps || (caps.supportsCaptureExclusion && caps.hasHwVideoEncoder !== false) ? 'ok' : 'warn',
+                  badge: !caps || (caps.supportsCaptureExclusion && caps.hasHwVideoEncoder !== false)
+                    ? t(lang, '已就绪', 'Ready')
+                    : t(lang, '兼容模式', 'Compat'),
                 },
                 {
                   title: t(lang, '自动粘贴与非激活浮窗', 'Direct Paste & Non-Activating Panel'),
                   sub: caps?.isElevated
                     ? t(lang, '当前以管理员运行（可直接粘贴至提权窗口）', 'Running elevated (can paste into admin windows)')
                     : t(lang, '剪贴板单击直贴到前一个应用（提权窗口优雅降级）', 'Single-click direct paste into prior app (UIPI fallback)'),
+                  status: 'ok',
+                  badge: caps?.isElevated ? t(lang, '管理员模式', 'Elevated') : t(lang, '已就绪', 'Ready'),
                 },
                 {
                   title: t(lang, '麦克风与系统内录 (WASAPI)', 'Microphone & System Audio'),
-                  sub: micDevices.length > 0
-                    ? t(lang, `已检测到 ${micDevices.length} 台活动麦克风 · 免虚拟声卡内录就绪`, `${micDevices.length} active mic(s) detected · loopback ready`)
-                    : t(lang, 'AI 语音输入与录屏免虚拟声卡内录解说', 'AI voice dictation & driverless loopback narration'),
+                  sub:
+                    caps?.micPermissionGranted === false
+                      ? t(lang, 'Windows 系统隐私设置已关闭麦克风权限，请点击下方按钮开启', 'Windows microphone privacy access is disabled')
+                      : micDevices.length > 0
+                        ? t(lang, `已检测到 ${micDevices.length} 台活动麦克风 · 免虚拟声卡内录就绪`, `${micDevices.length} active mic(s) detected · loopback ready`)
+                        : t(lang, '未检测到可用麦克风设备（系统内录仍可用）', 'No active microphone detected (system loopback available)'),
+                  status: caps?.micPermissionGranted === false ? 'danger' : micDevices.length > 0 || !caps ? 'ok' : 'warn',
+                  badge:
+                    caps?.micPermissionGranted === false
+                      ? t(lang, '未授权', 'Denied')
+                      : micDevices.length > 0 || !caps
+                        ? t(lang, '已授权', 'Granted')
+                        : t(lang, '无设备', 'No Mic'),
                 },
                 {
                   title: t(lang, '离线 OCR 与凭据管理器', 'Offline OCR & Credential Store'),
-                  sub: ocrLangs.length > 0 ? ocrLangs.join(', ') : t(lang, 'Windows.Media.Ocr + DPAPI 加密托管', 'Windows.Media.Ocr + DPAPI encrypted secrets'),
+                  sub: ocrLangs.length > 0
+                    ? `${ocrLangs.join(', ')} · DPAPI Credential Manager`
+                    : t(lang, '未检测到已安装 Windows OCR 语言包（请在系统语言设置中添加）', 'No Windows.Media.Ocr language packs detected'),
+                  status: !caps || ocrLangs.length > 0 ? 'ok' : 'warn',
+                  badge: !caps || ocrLangs.length > 0 ? t(lang, '已就绪', 'Ready') : t(lang, '缺少语言包', 'No Lang Pack'),
                 },
               ].map((item, idx) => (
                 <React.Fragment key={item.title}>
@@ -3112,7 +3164,23 @@ export const SettingsWindow: React.FC<{
                   <SettingsRow
                     title={item.title}
                     subtitle={item.sub}
-                    right={<span style={{ fontSize: 12, fontWeight: 600, color: 'var(--sm-status-success)', whiteSpace: 'nowrap' }}>● {t(lang, '已授权', 'Granted')}</span>}
+                    right={
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color:
+                            item.status === 'danger'
+                              ? 'var(--sm-status-danger)'
+                              : item.status === 'warn'
+                                ? 'var(--sm-status-warning)'
+                                : 'var(--sm-status-success)',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        ● {item.badge}
+                      </span>
+                    }
                   />
                 </React.Fragment>
               ))}

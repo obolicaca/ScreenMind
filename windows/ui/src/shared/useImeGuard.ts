@@ -5,11 +5,13 @@ import type React from 'react';
  * Pure predicate guarding Enter / Escape / Slash shortcuts during active Chinese/Japanese/Korean
  * IME composition (`isComposing` or legacy Win32 `keyCode === 229`).
  */
+export type AnyKeyboardEvent = React.KeyboardEvent | KeyboardEvent;
+
 export function isImeComposingEvent(
-  e: Pick<React.KeyboardEvent, 'nativeEvent' | 'keyCode'>,
+  e: Pick<React.KeyboardEvent, 'nativeEvent' | 'keyCode'> | KeyboardEvent,
   recentlyComposed = false,
 ): boolean {
-  const native = e.nativeEvent as KeyboardEvent | undefined;
+  const native = ('nativeEvent' in e ? e.nativeEvent : e) as KeyboardEvent | undefined;
   return Boolean(native?.isComposing || e.keyCode === 229 || native?.keyCode === 229 || recentlyComposed);
 }
 
@@ -30,7 +32,7 @@ export function useImeGuard() {
     justEndedAtRef.current = Date.now();
   }, []);
 
-  const isComposing = useCallback((e: React.KeyboardEvent) => {
+  const isComposing = useCallback((e: AnyKeyboardEvent) => {
     const recentlyEnded = Date.now() - justEndedAtRef.current < 35;
     return composingRef.current || isImeComposingEvent(e, recentlyEnded);
   }, []);

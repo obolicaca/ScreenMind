@@ -80,8 +80,17 @@ export const CaptureWorkbenchWindow: React.FC<{
   lang: AppLanguageId;
   theme?: AppThemeId;
   logo?: AppLogoStyleId;
+  exportSaveMode?: 'default_directory' | 'ask_every_time';
+  maskStyle?: 'frosted_gaussian' | 'pixel_mosaic';
   onSendToOcr?: (imagePath: string) => void;
-}> = ({ lang, theme = 'mist_frosted', logo = 's_flow_flame', onSendToOcr }) => {
+}> = ({
+  lang,
+  theme = 'mist_frosted',
+  logo = 's_flow_flame',
+  exportSaveMode = 'default_directory',
+  maskStyle = 'frosted_gaussian',
+  onSendToOcr,
+}) => {
   const [stage, setStage] = useState<StudioStage>('studio_edit');
   const [windowPinned, setWindowPinned] = useState(false);
   const [scrollDirection, setScrollDirection] = useState<'vertical' | 'horizontal'>('vertical');
@@ -94,13 +103,17 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [sourceContext, setSourceContext] = useState<LongImageContext | null>(null);
   const [defaultDir, setDefaultDir] = useState('%USERPROFILE%\\Pictures\\ScreenMind');
 
-  // Edit studio state (shared AnnotationEngine)
-  const [tool, setTool] = useState<AnnotationToolId>('shape');
+  // Edit studio state (shared AnnotationEngine; nullable tool enables left-drag pan when no tool is selected)
+  const [tool, setTool] = useState<AnnotationToolId | null>('shape');
   const [color, setColor] = useState('#E30000');
   const [strokeWidth, setStrokeWidth] = useState(4);
+  const [textFontSize, setTextFontSize] = useState(16);
+  const [blurRadius, setBlurRadius] = useState(16);
+  const [eraserSize, setEraserSize] = useState(18);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
+  const [flipV, setFlipV] = useState(false);
   const [cropMode, setCropMode] = useState(false);
   const [cropBox, setCropBox] = useState<CropNorm>({ left: 0.08, top: 0.08, right: 0.92, bottom: 0.92 });
   const [cropDrag, setCropDrag] = useState<{
@@ -109,6 +122,7 @@ export const CaptureWorkbenchWindow: React.FC<{
     oy: number;
     init: CropNorm;
   } | null>(null);
+  const [panDrag, setPanDrag] = useState<{ ox: number; oy: number; sl: number; st: number } | null>(null);
 
   const [capture, setCapture] = useState<CaptureResult | null>(null);
   const [annotations, setAnnotations] = useState<VectorAnnotation[]>([]);
@@ -130,8 +144,11 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [splitPieces, setSplitPieces] = useState<number>(3);
   const [yCuts, setYCuts] = useState<number[]>([333, 666]);
   const [xCuts, setXCuts] = useState<number[]>([]);
+  const [splitUndoStack, setSplitUndoStack] = useState<{ yCuts: number[]; xCuts: number[] }[]>([]);
+  const [splitRedoStack, setSplitRedoStack] = useState<{ yCuts: number[]; xCuts: number[] }[]>([]);
   const [draggingCut, setDraggingCut] = useState<{ axis: 'y' | 'x'; index: number } | null>(null);
 
+  const editScrollRef = useRef<HTMLDivElement | null>(null);
   const editImgRef = useRef<HTMLImageElement | null>(null);
   const editBoxRef = useRef<HTMLDivElement | null>(null);
   const editCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -155,6 +172,15 @@ export const CaptureWorkbenchWindow: React.FC<{
   const totalH = capture?.height || 5420;
   const numericZoom = zoom === 'fit' ? 1.0 : zoom;
   const imgUrl = capture?.path && isTauriRuntime() ? convertFileSrc(capture.path) : null;
+  const rot90 = ((rotation % 360) + 360) % 180 === 90;
+  const effW = rot90 ? totalH : totalW;
+  const effH = rot90 ? totalW : totalH;
+  const editFitScale = Math.min(540 / Math.max(1, effW), 340 / Math.max(1, effH));
+  const editDisplayW = Math.max(140, Math.round(effW * editFitScale * numericZoom));
+  const editDisplayH = Math.max(120, Math.round(effH * editFitScale * numericZoom));
+  const splitFitScale = Math.min(340 / Math.max(1, totalW), 360 / Math.max(1, totalH));
+  const splitDisplayW = Math.max(140, Math.round(totalW * splitFitScale));
+  const splitDisplayH = Math.max(160, Math.round(totalH * splitFitScale));
 
   const loadContext = async (ctx: LongImageContext) => {
     setSourceContext(ctx);
@@ -172,6 +198,7 @@ export const CaptureWorkbenchWindow: React.FC<{
       setRedoStack([]);
       setRotation(0);
       setFlipH(false);
+      setFlipV(false);
       setStage('studio_edit');
     } else if (ctx.startScroll) {
       setStage('capturing');
@@ -209,6 +236,86 @@ export const CaptureWorkbenchWindow: React.FC<{
       if (unlistenScroll) unlistenScroll();
     };
   }, []);
+
+  // Window-level Escape priority handling (exit text edit -> exit crop -> close export -> hide studio)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || ime.isComposing(e)) return;
+      if (editingTextId) {
+        e.preventDefault();
+        setEditingTextId(null);
+      } else if (cropMode) {
+        e.preventDefault();
+        setCropMode(false);
+      } else if (exportOpen) {
+        e.preventDefault();
+        setExportOpen(false);
+      } else if (isTauriRuntime()) {
+        e.preventDefault();
+        getCurrentWindow().hide().catch(() => {});
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingTextId, cropMode, exportOpen, ime]);
+
+  // Window-level split cut-line dragging with neighbor clamping (prevents mid-drag index jump)
+  useEffect(() => {
+    if (!draggingCut) return;
+    const onMove = (e: MouseEvent) => {
+      const box = splitBoxRef.current;
+      if (!box) return;
+      const rect = box.getBoundingClientRect();
+      if (draggingCut.axis === 'y') {
+        const pct = Math.max(0.02, Math.min(0.98, (e.clientY - rect.top) / Math.max(1, rect.height)));
+        const rawPx = Math.round(pct * totalH);
+        setYCuts((prev) => {
+          const idx = draggingCut.index;
+          if (idx < 0 || idx >= prev.length) return prev;
+          const lo = idx > 0 ? prev[idx - 1] + 16 : 16;
+          const hi = idx < prev.length - 1 ? prev[idx + 1] - 16 : Math.max(lo, totalH - 16);
+          const clamped = Math.max(lo, Math.min(hi, rawPx));
+          return prev.map((v, i) => (i === idx ? clamped : v));
+        });
+      } else {
+        const pct = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const rawPx = Math.round(pct * totalW);
+        setXCuts((prev) => {
+          const idx = draggingCut.index;
+          if (idx < 0 || idx >= prev.length) return prev;
+          const lo = idx > 0 ? prev[idx - 1] + 16 : 16;
+          const hi = idx < prev.length - 1 ? prev[idx + 1] - 16 : Math.max(lo, totalW - 16);
+          const clamped = Math.max(lo, Math.min(hi, rawPx));
+          return prev.map((v, i) => (i === idx ? clamped : v));
+        });
+      }
+    };
+    const onUp = () => setDraggingCut(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingCut, totalW, totalH]);
+
+  const handleSplitUndo = () => {
+    if (splitUndoStack.length === 0) return;
+    const prev = splitUndoStack[splitUndoStack.length - 1];
+    setSplitRedoStack((r) => [...r, { yCuts, xCuts }]);
+    setSplitUndoStack((u) => u.slice(0, -1));
+    setYCuts(prev.yCuts);
+    setXCuts(prev.xCuts);
+  };
+
+  const handleSplitRedo = () => {
+    if (splitRedoStack.length === 0) return;
+    const next = splitRedoStack[splitRedoStack.length - 1];
+    setSplitUndoStack((u) => [...u.slice(-29), { yCuts, xCuts }]);
+    setSplitRedoStack((r) => r.slice(0, -1));
+    setYCuts(next.yCuts);
+    setXCuts(next.xCuts);
+  };
 
   // Recompute real Smart Seam / Equal / Exact / Grid cuts from backend
   useEffect(() => {
@@ -318,6 +425,11 @@ export const CaptureWorkbenchWindow: React.FC<{
   };
 
   const handleCaptureScreen = async () => {
+    if (isTauriRuntime()) {
+      await getCurrentWindow().hide().catch(() => {});
+      await safeInvoke('open_selection_overlay', { mode: 'capture' });
+      return;
+    }
     const res = await safeInvoke<CaptureResult>('capture_virtual_screen');
     if (res) {
       setCapture(res);
@@ -326,6 +438,7 @@ export const CaptureWorkbenchWindow: React.FC<{
       setRedoStack([]);
       setRotation(0);
       setFlipH(false);
+      setFlipV(false);
       emitToast(`${t(lang, '已捕获画面', 'Captured')} ${res.width}×${res.height}`);
     }
   };
@@ -356,7 +469,7 @@ export const CaptureWorkbenchWindow: React.FC<{
     setEditingTextId(null);
     const img = editImgRef.current;
     const box = editBoxRef.current;
-    const hasEdits = annotations.length > 0 || rotation !== 0 || flipH;
+    const hasEdits = annotations.length > 0 || rotation !== 0 || flipH || flipV;
     if (img && img.complete && img.naturalWidth > 0 && hasEdits) {
       const dataUrl = compositeImageWithAnnotationsToDataUrl(
         img,
@@ -364,7 +477,7 @@ export const CaptureWorkbenchWindow: React.FC<{
         box?.clientWidth || img.naturalWidth,
         box?.clientHeight || img.naturalHeight,
         annotations,
-        { rotation, flipH },
+        { rotation, flipH, flipV },
       );
       if (dataUrl) {
         const saved = await safeInvoke<string>('save_base64_png_temp', { pngBase64: dataUrl });
@@ -375,31 +488,75 @@ export const CaptureWorkbenchWindow: React.FC<{
     return null;
   };
 
+  const switchToSplitTab = async () => {
+    const hasEdits = annotations.length > 0 || rotation !== 0 || flipH || flipV;
+    if (hasEdits) {
+      const baked = await compositeEditedImage();
+      if (baked?.path) {
+        const dims = await safeInvoke<[number, number]>('get_image_dimensions', { path: baked.path });
+        setCapture((prev) => ({
+          path: baked.path,
+          originX: prev?.originX || 0,
+          originY: prev?.originY || 0,
+          width: dims?.[0] || effW,
+          height: dims?.[1] || effH,
+        }));
+        setAnnotations([]);
+        setRotation(0);
+        setFlipH(false);
+        setFlipV(false);
+      }
+    }
+    setStage('studio_split');
+  };
+
   const applyRealCrop = async () => {
     const img = editImgRef.current;
+    const box = editBoxRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
-      const sx = Math.round(cropBox.left * img.naturalWidth);
-      const sy = Math.round(cropBox.top * img.naturalHeight);
-      const sw = Math.max(16, Math.round((cropBox.right - cropBox.left) * img.naturalWidth));
-      const sh = Math.max(16, Math.round((cropBox.bottom - cropBox.top) * img.naturalHeight));
-      const dataUrl = compositeImageWithAnnotationsToDataUrl(
+      // First bake existing annotations + rotation + flipH + flipV onto full physical canvas, then crop!
+      const bakedUrl = compositeImageWithAnnotationsToDataUrl(
         img,
-        { sx, sy, sw, sh },
-        sw,
-        sh,
-        [],
-        { rotation, flipH },
+        { sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight },
+        box?.clientWidth || img.naturalWidth,
+        box?.clientHeight || img.naturalHeight,
+        annotations,
+        { rotation, flipH, flipV },
       );
-      if (dataUrl) {
-        const saved = await safeInvoke<string>('save_base64_png_temp', { pngBase64: dataUrl });
-        if (saved) {
-          setCapture({ path: saved, originX: 0, originY: 0, width: sw, height: sh });
-          setRotation(0);
-          setFlipH(false);
-          setAnnotations([]);
-          setCropMode(false);
-          emitToast(t(lang, `已裁剪为 ${sw} × ${sh}`, `Cropped to ${sw} × ${sh}`));
-          return;
+      if (bakedUrl) {
+        const bakedImg = await new Promise<HTMLImageElement | null>((resolve) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => resolve(null);
+          el.src = bakedUrl;
+        });
+        if (bakedImg && bakedImg.naturalWidth > 0) {
+          const sx = Math.round(cropBox.left * bakedImg.naturalWidth);
+          const sy = Math.round(cropBox.top * bakedImg.naturalHeight);
+          const sw = Math.max(16, Math.round((cropBox.right - cropBox.left) * bakedImg.naturalWidth));
+          const sh = Math.max(16, Math.round((cropBox.bottom - cropBox.top) * bakedImg.naturalHeight));
+          const croppedUrl = compositeImageWithAnnotationsToDataUrl(
+            bakedImg,
+            { sx, sy, sw, sh },
+            sw,
+            sh,
+            [],
+          );
+          if (croppedUrl) {
+            const saved = await safeInvoke<string>('save_base64_png_temp', { pngBase64: croppedUrl });
+            if (saved) {
+              setCapture({ path: saved, originX: 0, originY: 0, width: sw, height: sh });
+              setRotation(0);
+              setFlipH(false);
+              setFlipV(false);
+              setAnnotations([]);
+              setUndoStack([]);
+              setRedoStack([]);
+              setCropMode(false);
+              emitToast(t(lang, `已裁剪为 ${sw} × ${sh}`, `Cropped to ${sw} × ${sh}`));
+              return;
+            }
+          }
         }
       }
     }
@@ -450,20 +607,33 @@ export const CaptureWorkbenchWindow: React.FC<{
         sourceId: sourceContext.sourceId || null,
       });
     }
-    await safeInvoke('ingest_capture_to_clipboard', {
-      imagePath: out.path,
-      ocrText: null,
-      copyImageToSystem: true,
-    });
+    if (sourceContext?.sourceKind === 'clipboard') {
+      // Clipboard row was updated in-place by apply_long_image_writeback; copy bitmap without duplicating history row
+      await safeInvoke('write_image_to_clipboard', {
+        path: out.path,
+        alsoIngestHistory: false,
+        sourceName: 'ScreenMind Studio',
+      });
+    } else {
+      await safeInvoke('ingest_capture_to_clipboard', {
+        imagePath: out.path,
+        ocrText: null,
+        copyImageToSystem: true,
+      });
+    }
     setCapture((prev) => (prev ? { ...prev, path: out.path } : prev));
     setAnnotations([]);
     setRotation(0);
     setFlipH(false);
+    setFlipV(false);
     emitToast(
       sourceContext?.sourceKind
         ? t(lang, '已完成编辑并同步回写来源视图与剪贴板', 'Applied edit and synced back to source')
         : t(lang, '已完成编辑并复制至剪贴板', 'Completed edit and copied to clipboard'),
     );
+    if (sourceContext?.sourceKind && isTauriRuntime()) {
+      getCurrentWindow().hide().catch(() => {});
+    }
   };
 
   const handleExportOutput = async (fmt: string, mode: 'quick' | 'save_as') => {
@@ -473,15 +643,13 @@ export const CaptureWorkbenchWindow: React.FC<{
       return;
     }
     const saved = await safeInvoke<string | null>('export_payload', {
-      req: {
-        category: 'screenshot',
-        format: fmt === 'jpg' ? 'jpg' : 'png',
-        mode,
-        sourcePath: out.pngDataUrl ? null : out.path,
-        textContent: null,
-        pngBase64: out.pngDataUrl,
-        suggestedName: null,
-      },
+      category: 'screenshot',
+      format: fmt === 'jpg' ? 'jpg' : 'png',
+      mode,
+      sourcePath: out.pngDataUrl ? null : out.path,
+      textContent: null,
+      pngBase64: out.pngDataUrl,
+      suggestedName: null,
     });
     if (saved) emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
   };
@@ -500,12 +668,27 @@ export const CaptureWorkbenchWindow: React.FC<{
   };
 
   const beginEditDraw = (lx: number, ly: number) => {
-    if (cropMode) return;
+    if (cropMode || !tool) return;
     if (tool === 'eraser') {
-      const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, lx, ly, 12));
+      const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, lx, ly, Math.max(10, eraserSize / 2)));
       if (hitIdx >= 0) {
         const idx = annotations.length - 1 - hitIdx;
         pushHistory(annotations.filter((_, i) => i !== idx));
+      } else {
+        setDragOrigin({ x: lx, y: ly });
+        setDraftAnn({
+          id: `lann-${Date.now()}`,
+          tool: 'eraserStroke',
+          x: lx,
+          y: ly,
+          w: 0,
+          h: 0,
+          points: [{ x: lx, y: ly }],
+          color,
+          strokeWidth,
+          opacity: 100,
+          eraserSize,
+        });
       }
       return;
     }
@@ -513,7 +696,7 @@ export const CaptureWorkbenchWindow: React.FC<{
       const id = `lann-${Date.now()}`;
       pushHistory([
         ...annotations,
-        { id, tool: 'text', x: lx, y: ly, w: 140, h: 28, color, strokeWidth, opacity: 100, text: '', fontSize: 16, bold: true },
+        { id, tool: 'text', x: lx, y: ly, w: 140, h: 28, color, strokeWidth, opacity: 100, text: '', fontSize: textFontSize, bold: true },
       ]);
       setEditingTextId(id);
       return;
@@ -533,7 +716,7 @@ export const CaptureWorkbenchWindow: React.FC<{
     } else if (tool === 'lineArrow') {
       setDraftAnn({ id, tool: 'lineArrow', x: lx, y: ly, x2: lx, y2: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, lineKind: 'arrow' });
     } else if (tool === 'gaussianBlur') {
-      setDraftAnn({ id, tool: 'gaussianBlur', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, blurRadius: 16, blurShape: 'rect', maskStyle: 'frosted_gaussian' });
+      setDraftAnn({ id, tool: 'gaussianBlur', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, blurRadius, blurShape: 'rect', maskStyle });
     } else {
       setDraftAnn({ id, tool: 'shape', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, shapeKind: 'rect', shapeFill: 'outline' });
     }
@@ -541,7 +724,7 @@ export const CaptureWorkbenchWindow: React.FC<{
 
   const moveEditDraw = (lx: number, ly: number, shiftKey: boolean) => {
     if (!dragOrigin || !draftAnn) return;
-    if (draftAnn.tool === 'pen' || draftAnn.tool === 'highlighter') {
+    if (draftAnn.tool === 'pen' || draftAnn.tool === 'highlighter' || draftAnn.tool === 'eraserStroke') {
       setDraftAnn({ ...draftAnn, points: [...(draftAnn.points || []), { x: lx, y: ly }] });
     } else if (draftAnn.tool === 'lineArrow') {
       const end = snapLineEndpoint(dragOrigin.x, dragOrigin.y, lx, ly, shiftKey);
@@ -654,7 +837,7 @@ export const CaptureWorkbenchWindow: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => setStage('studio_split')}
+            onClick={() => void switchToSplitTab()}
             style={{
               height: 26,
               padding: '0 12px',
@@ -679,9 +862,11 @@ export const CaptureWorkbenchWindow: React.FC<{
             {totalW} × {totalH}
           </span>
           <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-          <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} aria-label={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} onClick={handleCaptureScreen}>
-            <SfIcon name="arrow.up.and.down.text.horizontal" pt={12.5} />
-          </button>
+          {sourceContext?.sourceKind !== 'ocr' && sourceContext?.sourceKind !== 'clipboard' && (
+            <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} aria-label={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} onClick={handleCaptureScreen}>
+              <SfIcon name="arrow.up.and.down.text.horizontal" pt={12.5} />
+            </button>
+          )}
           <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '偏好设置', 'Settings')} aria-label={t(lang, '偏好设置', 'Settings')} onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
             <SfIcon name="gearshape" pt={12.5} />
           </button>
@@ -920,23 +1105,50 @@ export const CaptureWorkbenchWindow: React.FC<{
             onWheel={(e) => {
               const step = wheelFilterRef.current.feed(e.deltaY);
               if (step === 0) return;
-              if (e.ctrlKey) {
+              if (e.ctrlKey || tool === null) {
                 setZoom((z) => {
                   const cur = z === 'fit' ? 1.0 : z;
                   return Math.max(0.25, Math.min(3, Number((cur + step * 0.1).toFixed(2))));
                 });
+              } else if (tool === 'text') {
+                setTextFontSize((s) => Math.max(12, Math.min(64, s + step * 2)));
+              } else if (tool === 'gaussianBlur') {
+                setBlurRadius((r) => Math.max(6, Math.min(36, r + step * 2)));
+              } else if (tool === 'eraser') {
+                setEraserSize((s) => Math.max(8, Math.min(48, s + step * 3)));
               } else {
                 setStrokeWidth((w) => Math.max(1, Math.min(20, w + step)));
               }
             }}
             style={{ flex: 1, minHeight: 0, padding: '16px 14px 12px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
           >
-            <div style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0, overflow: 'auto' }}>
+            <div
+              ref={editScrollRef}
+              onMouseMove={(e) => {
+                if (panDrag && editScrollRef.current) {
+                  editScrollRef.current.scrollLeft = panDrag.sl - (e.clientX - panDrag.ox);
+                  editScrollRef.current.scrollTop = panDrag.st - (e.clientY - panDrag.oy);
+                }
+              }}
+              onMouseUp={() => {
+                if (panDrag) setPanDrag(null);
+              }}
+              style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0, overflow: 'auto' }}
+            >
               <div
                 ref={editBoxRef}
                 onMouseDown={(e) => {
                   if (cropMode) return;
                   if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
+                  if (tool === null && editScrollRef.current) {
+                    setPanDrag({
+                      ox: e.clientX,
+                      oy: e.clientY,
+                      sl: editScrollRef.current.scrollLeft,
+                      st: editScrollRef.current.scrollTop,
+                    });
+                    return;
+                  }
                   const rect = e.currentTarget.getBoundingClientRect();
                   beginEditDraw(e.clientX - rect.left, e.clientY - rect.top);
                 }}
@@ -975,18 +1187,19 @@ export const CaptureWorkbenchWindow: React.FC<{
                 }}
                 onMouseUp={() => {
                   if (cropDrag) setCropDrag(null);
+                  if (panDrag) setPanDrag(null);
                   if (dragOrigin) endEditDraw();
                 }}
                 style={{
                   position: 'relative',
-                  width: Math.round(480 * numericZoom),
-                  maxWidth: '100%',
-                  height: Math.round(330 * numericZoom),
+                  width: editDisplayW,
+                  height: editDisplayH,
+                  flexShrink: 0,
                   borderRadius: 6,
                   border: '1px solid var(--sm-border-strong)',
                   background: 'var(--sm-bg-window)',
                   overflow: 'hidden',
-                  cursor: cropMode ? 'default' : 'crosshair',
+                  cursor: cropMode ? 'default' : tool === null ? (panDrag ? 'grabbing' : 'grab') : 'crosshair',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -1001,10 +1214,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                     crossOrigin="anonymous"
                     draggable={false}
                     style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'contain',
-                      transform: `rotate(${rotation}deg) scaleX(${flipH ? -1 : 1})`,
+                      width: rot90 ? editDisplayH : '100%',
+                      height: rot90 ? editDisplayW : '100%',
+                      objectFit: 'fill',
+                      transform: `rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
                     }}
                   />
                 ) : (
@@ -1123,6 +1336,9 @@ export const CaptureWorkbenchWindow: React.FC<{
               <button type="button" className={`sm-btn-26 ${flipH ? 'is-active' : ''}`} data-sm-tip="Flip Horizontal" aria-label="Flip Horizontal" onClick={() => setFlipH((f) => !f)}>
                 <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
               </button>
+              <button type="button" className={`sm-btn-26 ${flipV ? 'is-active' : ''}`} data-sm-tip="Flip Vertical" aria-label="Flip Vertical" onClick={() => setFlipV((f) => !f)}>
+                <SfIcon name="arrow.up.and.down.righttriangle.up.righttriangle.down" pt={12} />
+              </button>
               <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
               <button type="button" className="sm-btn-26" data-sm-tip="Zoom Out" aria-label="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
                 <SfIcon name="minus.magnifyingglass" pt={12} />
@@ -1183,7 +1399,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                   type="button"
                   aria-label={t(lang, item.zh, item.en)}
                   className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
-                  onClick={() => setTool(item.id)}
+                  onClick={() => setTool((cur) => (cur === item.id ? null : item.id))}
                   data-sm-tip={t(lang, item.zh, item.en)}
                 >
                   {item.glyph ? (
@@ -1214,7 +1430,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <SfIcon name="sparkles" pt={12.5} />
               </button>
               <span className="sm-vdiv-18" />
-              <button type="button" className="sm-tile-28" onClick={() => { setAnnotations([]); setRotation(0); setFlipH(false); }} data-sm-tip="Cancel" aria-label="Cancel">
+              <button type="button" className="sm-tile-28" onClick={() => { setAnnotations([]); setRotation(0); setFlipH(false); setFlipV(false); }} data-sm-tip="Cancel" aria-label="Cancel">
                 <SfIcon name="xmark" pt={12.5} />
               </button>
               <span style={{ position: 'relative', display: 'inline-flex' }}>
@@ -1226,6 +1442,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                   lang={lang}
                   defaultDir={defaultDir}
                   placement="top"
+                  initialMode={exportSaveMode === 'ask_every_time' ? 'save_as' : 'quick'}
                   onClose={() => setExportOpen(false)}
                   onExport={(fmt, mode) => void handleExportOutput(fmt, mode)}
                 />
@@ -1271,28 +1488,15 @@ export const CaptureWorkbenchWindow: React.FC<{
                   </div>
                   <div
                     style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflowY: 'auto' }}
-                    onMouseMove={(e) => {
-                      if (!draggingCut || !splitBoxRef.current) return;
-                      const rect = splitBoxRef.current.getBoundingClientRect();
-                      if (draggingCut.axis === 'y') {
-                        const pct = Math.max(0.03, Math.min(0.97, (e.clientY - rect.top) / Math.max(1, rect.height)));
-                        const px = Math.round(pct * totalH);
-                        setYCuts((prev) => prev.map((v, i) => (i === draggingCut.index ? px : v)).sort((a, b) => a - b));
-                      } else {
-                        const pct = Math.max(0.03, Math.min(0.97, (e.clientX - rect.left) / Math.max(1, rect.width)));
-                        const px = Math.round(pct * totalW);
-                        setXCuts((prev) => prev.map((v, i) => (i === draggingCut.index ? px : v)).sort((a, b) => a - b));
-                      }
-                    }}
-                    onMouseUp={() => setDraggingCut(null)}
                   >
                     <div
                       ref={splitBoxRef}
                       data-testid={splitDir === 'grid' ? 'split-grid-preview' : 'split-preview'}
                       style={{
                         position: 'relative',
-                        width: 260,
-                        height: 340,
+                        width: splitDisplayW,
+                        height: splitDisplayH,
+                        flexShrink: 0,
                         borderRadius: 6,
                         background: 'var(--sm-card-surface)',
                         border: '1px solid var(--sm-border-card)',
@@ -1304,7 +1508,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                           src={imgUrl}
                           alt="split-base"
                           draggable={false}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.72 }}
+                          style={{ width: '100%', height: '100%', objectFit: 'fill', opacity: 0.82 }}
                         />
                       )}
                       {/* Tile index badges */}
@@ -1352,6 +1556,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                           key={`ycut-${i}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
+                            setSplitUndoStack((u) => [...u.slice(-29), { yCuts, xCuts }]);
+                            setSplitRedoStack([]);
                             setDraggingCut({ axis: 'y', index: i });
                           }}
                           style={{
@@ -1377,6 +1583,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                           key={`xcut-${i}`}
                           onMouseDown={(e) => {
                             e.stopPropagation();
+                            setSplitUndoStack((u) => [...u.slice(-29), { yCuts, xCuts }]);
+                            setSplitRedoStack([]);
                             setDraggingCut({ axis: 'x', index: i });
                           }}
                           style={{
@@ -1404,10 +1612,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                   </div>
                   {/* 4-Button Floating Bottom Split Capsule */}
                   <div className="sm-floating-bar" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
-                    <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.max(1, p - 1))}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.min(32, p + 1))}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" onClick={() => setZoom('fit')}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" onClick={() => { setSplitPieces(3); setGridRows(2); setGridCols(2); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" disabled={splitUndoStack.length === 0} style={{ opacity: splitUndoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '撤销分割调整', 'Undo Split')} aria-label="Undo Split" onClick={handleSplitUndo}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" disabled={splitRedoStack.length === 0} style={{ opacity: splitRedoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '重做分割调整', 'Redo Split')} aria-label="Redo Split" onClick={handleSplitRedo}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '适配预览', 'Fit Preview')} aria-label="Fit Preview" onClick={() => setZoom('fit')}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '重置分割', 'Reset Split')} aria-label="Reset Split" onClick={() => { setSplitUndoStack((u) => [...u.slice(-29), { yCuts, xCuts }]); setSplitPieces(3); setGridRows(2); setGridCols(2); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
                   </div>
                 </div>
               </div>
@@ -1459,10 +1667,26 @@ export const CaptureWorkbenchWindow: React.FC<{
                     {splitMode === 'exact' && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                         <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                          <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'px' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('px')}>
+                          <button
+                            type="button"
+                            className={`sm-seg-clean-btn ${exactUnit === 'px' ? 'is-active' : ''}`}
+                            style={{ flex: 1, height: 26, borderRadius: 6 }}
+                            onClick={() => {
+                              setExactUnit('px');
+                              setExactStep((v) => (v <= 100 ? 1080 : v));
+                            }}
+                          >
                             {t(lang, '像素 (px)', 'Pixels (px)')}
                           </button>
-                          <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'percent' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('percent')}>
+                          <button
+                            type="button"
+                            className={`sm-seg-clean-btn ${exactUnit === 'percent' ? 'is-active' : ''}`}
+                            style={{ flex: 1, height: 26, borderRadius: 6 }}
+                            onClick={() => {
+                              setExactUnit('percent');
+                              setExactStep((v) => (v > 100 ? 33 : v));
+                            }}
+                          >
                             {t(lang, '百分比 (%)', 'Percent (%)')}
                           </button>
                         </div>
@@ -1476,10 +1700,12 @@ export const CaptureWorkbenchWindow: React.FC<{
                         />
                       </div>
                     )}
-                    <div>
-                      <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
-                      <ThemedNumberInput min={1} max={32} height={32} ariaLabel="split-pieces" value={splitPieces} onChange={setSplitPieces} />
-                    </div>
+                    {splitMode !== 'exact' && (
+                      <div>
+                        <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
+                        <ThemedNumberInput min={1} max={32} height={32} ariaLabel="split-pieces" value={splitPieces} onChange={setSplitPieces} />
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -1517,7 +1743,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                       yCuts,
                       xCuts,
                       overlapPx,
-                      mode: 'quick',
+                      mode: exportSaveMode === 'ask_every_time' ? 'save_as' : 'quick',
                     });
                     if (saved) {
                       emitToast(t(lang, `已导出 ${effectiveTiles} 页 PDF：${saved}`, `Exported ${effectiveTiles}-page PDF: ${saved}`));

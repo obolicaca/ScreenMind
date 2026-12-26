@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { formatMarkdownTableToTsv, SLASH_COMMANDS, t } from '../shared/i18n';
@@ -22,13 +22,21 @@ import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types'
 import { useImeGuard } from '../shared/useImeGuard';
 import { SettingsWindow, type SettingsState } from './SettingsWindow';
 
+interface ToolTraceItem {
+  name: string;
+  status: 'done' | 'pending_approval' | 'denied';
+  latencyMs?: number;
+  output?: string;
+  argsJson?: string;
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   reasoning?: string;
   reasoningSecs?: number;
-  toolTrace?: { name: string; status: 'done' | 'pending_approval'; latencyMs?: number; output?: string; argsJson?: string };
+  toolTraces?: ToolTraceItem[];
   citations?: { idx: number; title: string; url: string }[];
   timestamp: string;
   modelId?: string;
@@ -37,6 +45,58 @@ interface ChatMessage {
   cachedTokens?: number;
   elapsedSecs?: number;
   tps?: number;
+  isError?: boolean;
+}
+
+const TEXT_CODE_EXT_RE =
+  /\.(txt|md|markdown|json|jsonc|yaml|yml|toml|ini|cfg|conf|env|xml|html|htm|css|scss|less|js|jsx|mjs|cjs|ts|tsx|py|rs|go|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|rb|php|sh|bash|zsh|ps1|bat|cmd|sql|graphql|proto|dockerfile|makefile|csv|tsv|log|vue|svelte)$/i;
+
+function stripMarkdownToPlain(md: string): string {
+  return md
+    .replace(/```[\w-]*\n?([\s\S]*?)```/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/^\s*[-*+]\s+/gm, '• ')
+    .replace(/^>\s?/gm, '')
+    .trim();
+}
+
+function providerIdToLabel(pid: string): string {
+  switch (pid) {
+    case 'claude':
+      return 'Anthropic';
+    case 'openAI':
+      return 'OpenAI';
+    case 'gemini':
+      return 'Gemini';
+    case 'ollama':
+      return 'Ollama';
+    case 'lmStudio':
+      return 'LM Studio';
+    default:
+      return 'OpenAI-Compat';
+  }
+}
+
+function providerLabelToId(label: string): string {
+  switch (label) {
+    case 'Anthropic':
+      return 'claude';
+    case 'OpenAI':
+      return 'openAI';
+    case 'Gemini':
+      return 'gemini';
+    case 'Ollama':
+      return 'ollama';
+    case 'LM Studio':
+      return 'lmStudio';
+    default:
+      return 'openAICompatible';
+  }
 }
 
 interface QuickPromptEntry {
@@ -49,13 +109,14 @@ interface QuickPromptEntry {
 }
 
 const SELECTION_SEARCH_ENGINES = [
-  { id: 'google', label: 'Google', url: 'https://www.google.com/search?q=' },
-  { id: 'bing', label: 'Bing', url: 'https://www.bing.com/search?q=' },
-  { id: 'baidu', label: '百度', url: 'https://www.baidu.com/s?wd=' },
-  { id: 'github', label: 'GitHub', url: 'https://github.com/search?q=' },
-  { id: 'zhihu', label: '知乎', url: 'https://www.zhihu.com/search?q=' },
-  { id: 'stackoverflow', label: 'Stack Overflow', url: 'https://stackoverflow.com/search?q=' },
-  { id: 'duckduckgo', label: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=' },
+  { id: 'google', label: 'Google', urlTemplate: 'https://www.google.com/search?q={query}' },
+  { id: 'bing', label: 'Bing', urlTemplate: 'https://www.bing.com/search?q={query}' },
+  { id: 'baidu', label: '百度', urlTemplate: 'https://www.baidu.com/s?wd={query}' },
+  { id: 'github', label: 'GitHub', urlTemplate: 'https://github.com/search?q={query}' },
+  { id: 'zhihu', label: '知乎', urlTemplate: 'https://www.zhihu.com/search?q={query}' },
+  { id: 'wikipedia', label: 'Wikipedia', urlTemplate: 'https://zh.wikipedia.org/w/index.php?search={query}' },
+  { id: 'stackoverflow', label: 'Stack Overflow', urlTemplate: 'https://stackoverflow.com/search?q={query}' },
+  { id: 'duckduckgo', label: 'DuckDuckGo', urlTemplate: 'https://duckduckgo.com/?q={query}' },
 ];
 
 function renderSimpleMarkdown(md: string, lang: AppLanguageId): React.ReactNode {
@@ -228,22 +289,26 @@ export const OCRAISplitWindow: React.FC<{
   const [findMatchIdx, setFindMatchIdx] = useState(0);
   const [speakingText, setSpeakingText] = useState(false);
   const [vlmRunning, setVlmRunning] = useState(false);
+  const [ocrEngineLabel, setOcrEngineLabel] = useState('Windows.Media.Ocr');
   const [ocrDefaultDir, setOcrDefaultDir] = useState('%USERPROFILE%\\Documents\\ScreenMind');
-  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [splitRatio, setSplitRatio] = useState(settingsState?.splitWindowRatio ?? 0.5);
   const [draggingSplit, setDraggingSplit] = useState(false);
   const [ocrExportOpen, setOcrExportOpen] = useState(false);
   const [ocrMenuPos, setOcrMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [selectionEngines, setSelectionEngines] = useState(SELECTION_SEARCH_ENGINES);
   const ocrTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const splitBodyRef = useRef<HTMLDivElement | null>(null);
   const activeConvIdRef = useRef<string>(`conv-${Date.now()}`);
   const pendingReaskMsgIdRef = useRef<string | null>(null);
+  const prevStreamingRef = useRef(false);
   const [reaskTargetMsgId, setReaskTargetMsgId] = useState<string | null>(null);
 
-  // Right AI state + ALL 10 secondary popovers
+  // Right AI state + ALL 10 secondary popovers (+ left clipboard loader)
   const [activePopover, setActivePopover] = useState<
-    'none' | 'model' | 'web' | 'mcp' | 'persona' | 'quickprompts' | 'history' | 'clipref' | 'selsearch' | 'usage'
+    'none' | 'model' | 'web' | 'mcp' | 'persona' | 'quickprompts' | 'history' | 'clipref' | 'ocrclip' | 'selsearch' | 'usage'
   >('none');
+  const [activeProviderOverride, setActiveProviderOverride] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState(settingsState?.aiModel || 'claude-sonnet-4');
   const [modelSearch, setModelSearch] = useState('');
   const [modelProviderFilter, setModelProviderFilter] = useState('all');
@@ -264,11 +329,15 @@ export const OCRAISplitWindow: React.FC<{
     baidu: true,
     tavily: false,
   });
-  const [mcpServers, setMcpServers] = useState([
-    { id: 'github-mcp', name: 'github-mcp', transport: 'STREAMABLE-HTTP', tools: 14, enabled: true, needsAuth: false, url: '' },
-    { id: 'filesystem', name: 'filesystem', transport: 'STDIO', tools: 9, enabled: true, needsAuth: false, url: '' },
-    { id: 'notion-mcp', name: 'notion-mcp', transport: 'SSE', tools: 0, enabled: false, needsAuth: true, url: '' },
-  ]);
+  const [mcpServers, setMcpServers] = useState(
+    isTauriRuntime()
+      ? ([] as { id: string; name: string; transport: string; tools: number; enabled: boolean; needsAuth: boolean; url: string }[])
+      : [
+          { id: 'github-mcp', name: 'github-mcp', transport: 'STREAMABLE-HTTP', tools: 14, enabled: true, needsAuth: false, url: '' },
+          { id: 'filesystem', name: 'filesystem', transport: 'STDIO', tools: 9, enabled: true, needsAuth: false, url: '' },
+          { id: 'notion-mcp', name: 'notion-mcp', transport: 'SSE', tools: 0, enabled: false, needsAuth: true, url: '' },
+        ],
+  );
   const [persona, setPersona] = useState<'default' | 'code' | 'concise' | 'translate' | 'custom'>('default');
   const [customPersonaPrompt, setCustomPersonaPrompt] = useState('');
   const [customPrompts, setCustomPrompts] = useState<QuickPromptEntry[]>(
@@ -278,10 +347,14 @@ export const OCRAISplitWindow: React.FC<{
   const [newPromptName, setNewPromptName] = useState('');
   const [newPromptBody, setNewPromptBody] = useState('');
   const [historySearch, setHistorySearch] = useState('');
-  const [historySessions, setHistorySessions] = useState([
-    { id: 'h-1', title: t(lang, '当前 OCR 会话', 'Current OCR Session'), model: 'claude-sonnet-4', pinned: true },
-    { id: 'h-2', title: t(lang, '1:1 像素审计清单', '1:1 Pixel Audit'), model: 'gpt-4.1-mini', pinned: false },
-  ]);
+  const [historySessions, setHistorySessions] = useState(
+    isTauriRuntime()
+      ? ([] as { id: string; title: string; model: string; pinned: boolean }[])
+      : [
+          { id: 'h-1', title: t(lang, '当前 OCR 会话', 'Current OCR Session'), model: 'claude-sonnet-4', pinned: true },
+          { id: 'h-2', title: t(lang, '1:1 像素审计清单', '1:1 Pixel Audit'), model: 'gpt-4.1-mini', pinned: false },
+        ],
+  );
   const [recentClipItems, setRecentClipItems] = useState<
     { id: string; contentType: string; textContent?: string | null; ocrText?: string | null; mediaPath?: string | null; thumbPath?: string | null; sourceAppName: string; metaSummary: string }[]
   >([]);
@@ -293,7 +366,9 @@ export const OCRAISplitWindow: React.FC<{
   >([]);
   const [chipLightboxSrc, setChipLightboxSrc] = useState<string | null>(null);
   const [recordingVoice, setRecordingVoice] = useState(false);
+  const [voiceRms, setVoiceRms] = useState(0);
   const [showSlash, setShowSlash] = useState(false);
+  const [slashHighlightIdx, setSlashHighlightIdx] = useState(0);
   const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [expandedReasoningId, setExpandedReasoningId] = useState<string | null>(null);
@@ -369,8 +444,10 @@ export const OCRAISplitWindow: React.FC<{
       'list_ai_conversations',
       { query: q || null },
     ).then((list) => {
-      if (list && list.length > 0) {
-        setHistorySessions(list.map((c) => ({ id: c.id, title: c.title, model: c.modelName, pinned: c.isPinned })));
+      if (list) {
+        if (isTauriRuntime() || list.length > 0) {
+          setHistorySessions(list.map((c) => ({ id: c.id, title: c.title, model: c.modelName, pinned: c.isPinned })));
+        }
       }
     });
   };
@@ -391,28 +468,55 @@ export const OCRAISplitWindow: React.FC<{
   }, [settingsState?.aiModel]);
 
   useEffect(() => {
+    if (typeof settingsState?.splitWindowRatio === 'number') {
+      setSplitRatio(Math.max(0.32, Math.min(0.68, settingsState.splitWindowRatio)));
+    }
+  }, [settingsState?.splitWindowRatio]);
+
+  useEffect(() => {
+    if (settingsState?.unifiedSearchEngines && settingsState.unifiedSearchEngines.length > 0) {
+      const map: Record<string, boolean> = {};
+      for (const e of settingsState.unifiedSearchEngines) {
+        map[e.id] = e.enabled;
+      }
+      setWebEngineToggles(map);
+    }
+  }, [settingsState?.unifiedSearchEngines]);
+
+  useEffect(() => {
     safeInvoke<string>('resolve_export_directory', { category: 'ocrText' }).then((p) => {
       if (p) setOcrDefaultDir(p);
+    });
+    safeInvoke<{ id: string; name: string; urlTemplate: string }[]>('list_selection_search_engines').then((list) => {
+      if (list && list.length > 0) {
+        setSelectionEngines(list.map((e) => ({ id: e.id, label: e.name, urlTemplate: e.urlTemplate })));
+      }
     });
     refreshSqlConversations();
     safeInvoke<{ id: string; name: string; icon: string; promptBody: string }[]>('list_ai_prompts').then((rows) => {
       if (rows && rows.length > 0) {
         setCustomPrompts(
-          rows.map((r) => ({
-            id: r.id,
-            cmd: `/${r.id}`,
-            sfIcon: r.icon || 'bolt',
-            labelZh: r.name,
-            labelEn: r.name,
-            body: r.promptBody,
-          })),
+          rows.map((r) => {
+            const matchedBuiltin = SLASH_COMMANDS.find((c) => c.labelZh === r.name || c.cmd === `/${r.id}`);
+            const slug = matchedBuiltin
+              ? matchedBuiltin.cmd
+              : `/${r.id.replace(/^builtin-/, '').replace(/^qp-/, '').toLowerCase()}`;
+            return {
+              id: r.id,
+              cmd: slug,
+              sfIcon: matchedBuiltin?.sfIcon || r.icon || 'bolt',
+              labelZh: r.name,
+              labelEn: matchedBuiltin?.labelEn || r.name,
+              body: r.promptBody,
+            };
+          }),
         );
       }
     });
     safeInvoke<{ id: string; name: string; transport: string; endpointOrCommand: string; enabled: boolean; status: string; tools: unknown[] }[]>(
       'list_mcp_servers',
     ).then((srvs) => {
-      if (srvs && srvs.length > 0) {
+      if (srvs && (isTauriRuntime() || srvs.length > 0)) {
         setMcpServers(
           srvs.map((s) => ({
             id: s.id,
@@ -429,19 +533,80 @@ export const OCRAISplitWindow: React.FC<{
   }, []);
 
   useEffect(() => {
-    if (activePopover === 'clipref') refreshRecentClipboard(clipRefFilter);
+    if (activePopover === 'clipref' || activePopover === 'ocrclip') refreshRecentClipboard(activePopover === 'ocrclip' ? 'all' : clipRefFilter);
   }, [activePopover, clipRefFilter]);
 
   useEffect(() => {
     if (activePopover === 'history') refreshSqlConversations(historySearch);
   }, [activePopover, historySearch]);
 
+  // Poll live WASAPI RMS amplitude while voice input is active
+  useEffect(() => {
+    if (!recordingVoice) {
+      setVoiceRms(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      safeInvoke<number>('get_voice_rms').then((rms) => {
+        if (typeof rms === 'number') setVoiceRms(rms);
+      });
+    }, 90);
+    return () => window.clearInterval(timer);
+  }, [recordingVoice]);
+
+  // Smart auto-scroll to latest message when user hasn't manually scrolled up
+  useEffect(() => {
+    if (!showScrollToBottom && chatScrollRef.current) {
+      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+    }
+  }, [messages, pendingApproval, showScrollToBottom]);
+
+  // FIFO auto-drain of queued prompts once streaming finishes
+  useEffect(() => {
+    const justFinished = prevStreamingRef.current && !isStreaming;
+    prevStreamingRef.current = isStreaming;
+    if (justFinished && queuedPrompts.length > 0) {
+      const next = queuedPrompts[0];
+      setQueuedPrompts((q) => q.slice(1));
+      window.setTimeout(() => void handleSend(next), 30);
+    }
+  }, [isStreaming, queuedPrompts]);
+
+  // Resize window width cleanly (1080px <-> 460px) when collapsing/expanding the right pane
+  const toggleRightPane = () => {
+    setRightOpen((prev) => {
+      const next = !prev;
+      if (isTauriRuntime()) {
+        const win = getCurrentWindow();
+        win
+          .innerSize()
+          .then((sz) => win.scaleFactor().then((sf) => ({ h: Math.round(sz.height / (sf || 1)) })))
+          .then(({ h }) => win.setSize(new LogicalSize(next ? 1080 : 460, Math.max(520, h))))
+          .catch(() => {});
+      }
+      return next;
+    });
+  };
+
   useEffect(() => {
     const applySplitPayload = (ctx: {
       imagePath?: string | null;
       ocrText?: string;
       prompt?: string | null;
-      messages?: { role: string; text: string }[];
+      messages?: {
+        role: string;
+        text: string;
+        reasoning?: string | null;
+        reasoningSecs?: number | null;
+        modelId?: string | null;
+        toolTraces?: ToolTraceItem[] | null;
+        citations?: { idx: number; title: string; url: string }[] | null;
+        tokensIn?: number | null;
+        tokensOut?: number | null;
+        cachedTokens?: number | null;
+        elapsedSecs?: number | null;
+        tps?: number | null;
+      }[];
       focusAi?: boolean | null;
     }) => {
       if (ctx.imagePath) {
@@ -457,8 +622,17 @@ export const OCRAISplitWindow: React.FC<{
             id: `ho-${Date.now()}-${idx}`,
             role: m.role === 'user' ? 'user' : 'assistant',
             text: m.text,
+            reasoning: m.reasoning || undefined,
+            reasoningSecs: m.reasoningSecs ?? undefined,
+            toolTraces: m.toolTraces && m.toolTraces.length > 0 ? m.toolTraces : undefined,
+            citations: m.citations && m.citations.length > 0 ? m.citations : undefined,
+            tokensIn: m.tokensIn ?? undefined,
+            tokensOut: m.tokensOut ?? undefined,
+            cachedTokens: m.cachedTokens ?? undefined,
+            elapsedSecs: m.elapsedSecs ?? undefined,
+            tps: m.tps ?? undefined,
             timestamp: now,
-            modelId: selectedModel,
+            modelId: m.modelId || selectedModel,
           })),
         );
       }
@@ -469,13 +643,7 @@ export const OCRAISplitWindow: React.FC<{
       }
     };
 
-    safeInvoke<{
-      imagePath?: string | null;
-      ocrText?: string;
-      prompt?: string | null;
-      messages?: { role: string; text: string }[];
-      focusAi?: boolean | null;
-    }>('get_last_split_payload').then((initial) => {
+    safeInvoke<Parameters<typeof applySplitPayload>[0]>('get_last_split_payload').then((initial) => {
       if (initial) applySplitPayload(initial);
     });
     let unlistenSplit: (() => void) | undefined;
@@ -483,6 +651,7 @@ export const OCRAISplitWindow: React.FC<{
     let unlistenVlm: (() => void) | undefined;
     let unlistenTrans: (() => void) | undefined;
     let unlistenAgent: (() => void) | undefined;
+    let unlistenVoiceAuto: (() => void) | undefined;
 
     safeListen<Parameters<typeof applySplitPayload>[0]>('screenmind://open-split-with-context', applySplitPayload).then(
       (fn) => {
@@ -490,7 +659,15 @@ export const OCRAISplitWindow: React.FC<{
       },
     );
     safeListen<string>('screenmind://ocr-image-updated', (newPath) => {
-      if (newPath) setCapturedImagePath(newPath);
+      if (!newPath) return;
+      setCapturedImagePath(newPath);
+      void safeInvoke<{ text: string; engineUsed?: string }>('run_ocr_on_file', { path: newPath }).then((res) => {
+        if (res?.text) {
+          setOcrText(res.text);
+          if (res.engineUsed) setOcrEngineLabel(res.engineUsed);
+          emitToast(t(lang, '已更新原图并重新识别 OCR', 'Updated image and re-ran OCR'));
+        }
+      });
     }).then((fn) => {
       unlistenOcrImg = fn;
     });
@@ -509,6 +686,7 @@ export const OCRAISplitWindow: React.FC<{
     safeListen<{
       streamId?: string;
       kind?: string;
+      text?: string;
       textDelta?: string;
       reasoningDelta?: string;
       approvalId?: string;
@@ -527,19 +705,30 @@ export const OCRAISplitWindow: React.FC<{
         });
         return;
       }
+      if (ev.kind === 'replace_text' && typeof ev.text === 'string') {
+        setMessages((prev) => {
+          if (prev.length === 0 || prev[prev.length - 1].role !== 'assistant') return prev;
+          const next = [...prev];
+          next[next.length - 1] = { ...next[next.length - 1], text: ev.text! };
+          return next;
+        });
+        return;
+      }
       if (ev.kind === 'tool_trace' && ev.trace) {
         setMessages((prev) => {
           if (prev.length === 0 || prev[prev.length - 1].role !== 'assistant') return prev;
           const next = [...prev];
+          const last = next[next.length - 1];
+          const traceItem: ToolTraceItem = {
+            name: ev.trace!.name,
+            status: ev.trace!.status === 'denied' ? 'denied' : 'done',
+            latencyMs: ev.trace!.latencyMs,
+            output: ev.trace!.output,
+            argsJson: ev.trace!.argsJson,
+          };
           next[next.length - 1] = {
-            ...next[next.length - 1],
-            toolTrace: {
-              name: ev.trace!.name,
-              status: 'done',
-              latencyMs: ev.trace!.latencyMs,
-              output: ev.trace!.output,
-              argsJson: ev.trace!.argsJson,
-            },
+            ...last,
+            toolTraces: [...(last.toolTraces || []), traceItem],
           };
           return next;
         });
@@ -549,10 +738,12 @@ export const OCRAISplitWindow: React.FC<{
         setMessages((prev) => {
           const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
           if (prev.length === 0 || prev[prev.length - 1].role !== 'assistant') {
+            const newId = `a-${Date.now()}`;
+            if (ev.reasoningDelta) setExpandedReasoningId(newId);
             return [
               ...prev,
               {
-                id: `a-${Date.now()}`,
+                id: newId,
                 role: 'assistant',
                 text: ev.textDelta || '',
                 reasoning: ev.reasoningDelta || undefined,
@@ -563,6 +754,12 @@ export const OCRAISplitWindow: React.FC<{
           }
           const next = [...prev];
           const last = next[next.length - 1];
+          // Auto-expand reasoning while thinking, auto-collapse once final answer text starts streaming
+          if (ev.reasoningDelta && !last.text) {
+            setExpandedReasoningId(last.id);
+          } else if (ev.textDelta && !last.text && last.reasoning) {
+            setExpandedReasoningId((cur) => (cur === last.id ? null : cur));
+          }
           next[next.length - 1] = {
             ...last,
             text: last.text + (ev.textDelta || ''),
@@ -575,62 +772,59 @@ export const OCRAISplitWindow: React.FC<{
       unlistenAgent = fn;
     });
 
+    safeListen<boolean>('screenmind://voice-auto-stopped', () => {
+      setRecordingVoice((cur) => {
+        if (!cur) return false;
+        void safeInvoke<string>('stop_voice_and_transcribe').then((text) => {
+          if (text) {
+            if (settingsState?.voiceAutoSend) void handleSend(text);
+            else setComposer((prev) => (prev ? `${prev} ${text}` : text));
+          }
+        });
+        return false;
+      });
+    }).then((fn) => {
+      unlistenVoiceAuto = fn;
+    });
+
     return () => {
       if (unlistenSplit) unlistenSplit();
       if (unlistenOcrImg) unlistenOcrImg();
       if (unlistenVlm) unlistenVlm();
       if (unlistenTrans) unlistenTrans();
       if (unlistenAgent) unlistenAgent();
+      if (unlistenVoiceAuto) unlistenVoiceAuto();
     };
   }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (ime.isComposing(e)) return;
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (moreMsgId) { e.preventDefault(); setMoreMsgId(null); }
+        else if (usageMsgId) { e.preventDefault(); setUsageMsgId(null); }
+        else if (ocrMenuPos) { e.preventDefault(); setOcrMenuPos(null); }
+        else if (ocrExportOpen) { e.preventDefault(); setOcrExportOpen(false); }
+        else if (activePopover !== 'none') { e.preventDefault(); setActivePopover('none'); }
+        else if (showSlash) { e.preventDefault(); setShowSlash(false); }
+        else if (showFind) { e.preventDefault(); setShowFind(false); }
+        else if (lightboxOpen || chipLightboxSrc) { e.preventDefault(); setLightboxOpen(false); setChipLightboxSrc(null); }
+        return;
+      }
       if (e.ctrlKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setShowFind((v) => !v);
       } else if (e.ctrlKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
-        setRightOpen((v) => !v);
+        toggleRightPane();
       } else if (e.ctrlKey && e.key === ',') {
         e.preventDefault();
-        safeInvoke('open_settings_window', { tab: 'models' });
+        openInlineOrStandaloneSettings('models');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    safeListen<{ textDelta?: string; done?: boolean }>('ai-stream-delta', (delta) => {
-      if (!delta.textDelta) return;
-      setMessages((prev) => {
-        if (prev.length === 0 || prev[prev.length - 1].role !== 'assistant') {
-          return [
-            ...prev,
-            {
-              id: `a-${Date.now()}`,
-              role: 'assistant',
-              text: delta.textDelta!,
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            },
-          ];
-        }
-        const next = [...prev];
-        next[next.length - 1] = {
-          ...next[next.length - 1],
-          text: next[next.length - 1].text + delta.textDelta!,
-        };
-        return next;
-      });
-    }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      if (unlisten) unlisten();
-    };
-  }, []);
+  }, [moreMsgId, usageMsgId, ocrMenuPos, ocrExportOpen, activePopover, showSlash, showFind, lightboxOpen, chipLightboxSrc, ime]);
 
   const handleToggleVoice = async () => {
     if (!recordingVoice) {
@@ -641,18 +835,27 @@ export const OCRAISplitWindow: React.FC<{
       setRecordingVoice(true);
     } else {
       setRecordingVoice(false);
-      const text = await safeInvoke<string>('stop_voice_and_transcribe');
-      if (text) {
-        if (settingsState?.voiceAutoSend) {
-          void handleSend(text);
-        } else {
-          setComposer((prev) => (prev ? `${prev} ${text}` : text));
+      try {
+        const text = await safeInvoke<string>('stop_voice_and_transcribe');
+        if (text) {
+          if (settingsState?.voiceAutoSend) {
+            void handleSend(text);
+          } else {
+            setComposer((prev) => (prev ? `${prev} ${text}` : text));
+          }
         }
+      } catch (e) {
+        emitToast(`${t(lang, '语音转写失败：', 'Voice transcription failed: ')}${String(e)}`);
       }
     }
   };
 
   const handleTranslate = async () => {
+    if (translating) {
+      await safeInvoke('cancel_ai_stream', { streamId: 'translate' });
+      setTranslating(false);
+      return;
+    }
     setTranslating(true);
     setTranslatedText('');
     const styleLabel =
@@ -661,13 +864,18 @@ export const OCRAISplitWindow: React.FC<{
         : translateStyle === 'natural'
           ? 'natural'
           : 'academic';
+    const effPid = activeProviderOverride || settingsState?.aiProvider || null;
+    const effBaseUrl = effPid
+      ? settingsState?.providerBaseUrls?.[effPid] || (effPid === settingsState?.aiProvider ? settingsState?.aiBaseUrl : null) || null
+      : settingsState?.aiBaseUrl || null;
     try {
       const res = await safeInvoke<string>('ai_translate_text', {
         text: ocrText,
+        sourceLanguage: sourceLang,
         targetLanguage: targetLang,
         style: styleLabel,
-        providerId: settingsState?.aiProvider || null,
-        baseUrl: settingsState?.aiBaseUrl || null,
+        providerId: effPid,
+        baseUrl: effBaseUrl,
         model: selectedModel || null,
       });
       setTranslating(false);
@@ -689,7 +897,8 @@ export const OCRAISplitWindow: React.FC<{
       emitToast(t(lang, '请先截屏获取原图再启用 VLM 增强', 'Capture an image first to run VLM enhancement'));
       return;
     }
-    setOcrHistory((h) => [...h.slice(-19), ocrText]);
+    const priorText = ocrText;
+    setOcrHistory((h) => [...h.slice(-19), priorText]);
     setOcrRedoHistory([]);
     setVlmRunning(true);
     setOcrText('');
@@ -699,12 +908,16 @@ export const OCRAISplitWindow: React.FC<{
         modelOverride: settingsState?.vlmModel || null,
       });
       setVlmRunning(false);
-      if (enhanced) {
+      if (enhanced && enhanced.trim()) {
         setOcrText(enhanced);
+        setOcrEngineLabel(`VLM (${settingsState?.vlmModel || selectedModel})`);
         emitToast(t(lang, 'VLM 视觉模型增强识别完成', 'VLM vision enhancement completed'));
+      } else {
+        setOcrText(priorText);
       }
     } catch (e) {
       setVlmRunning(false);
+      setOcrText(priorText);
       emitToast(`${t(lang, 'VLM 增强失败：', 'VLM failed: ')}${String(e)}`);
     }
   };
@@ -759,9 +972,16 @@ export const OCRAISplitWindow: React.FC<{
         { id: placeholderId, role: 'assistant', text: '', timestamp: now, modelId: effectiveModel },
       ]);
       try {
+        const effPid = activeProviderOverride || settingsState?.aiProvider || null;
+        const effBaseUrl = effPid
+          ? settingsState?.providerBaseUrls?.[effPid] ||
+            (effPid === settingsState?.aiProvider ? settingsState?.aiBaseUrl : null) ||
+            null
+          : settingsState?.aiBaseUrl || null;
         const res = await safeInvoke<{
           text: string;
           reasoning: string;
+          reasoningSecs: number;
           modelId: string;
           toolTraces: { name: string; status: string; latencyMs: number; argsJson: string; output: string }[];
           citations: { idx: number; title: string; url: string }[];
@@ -771,8 +991,8 @@ export const OCRAISplitWindow: React.FC<{
         }>('ai_agent_chat', {
           req: {
             streamId: 'split',
-            providerId: settingsState?.aiProvider || null,
-            baseUrl: settingsState?.aiBaseUrl || null,
+            providerId: effPid,
+            baseUrl: effBaseUrl,
             model: effectiveModel || null,
             messages: nextMsgs.map((m) => ({ role: m.role, content: m.text, images: [] })),
             imagePaths: allImagePaths,
@@ -783,20 +1003,22 @@ export const OCRAISplitWindow: React.FC<{
           },
         });
         setIsStreaming(false);
+        setPendingApproval(null);
         if (res) {
           const finalMsg: ChatMessage = {
             id: placeholderId,
             role: 'assistant',
             text: res.text,
             reasoning: res.reasoning || undefined,
-            toolTrace: res.toolTraces?.[0]
-              ? {
-                  name: res.toolTraces[0].name,
-                  status: 'done',
-                  latencyMs: res.toolTraces[0].latencyMs,
-                  output: res.toolTraces[0].output,
-                  argsJson: res.toolTraces[0].argsJson,
-                }
+            reasoningSecs: res.reasoningSecs ? Number(res.reasoningSecs.toFixed(1)) : undefined,
+            toolTraces: res.toolTraces?.length
+              ? res.toolTraces.map((tr) => ({
+                  name: tr.name,
+                  status: tr.status === 'denied' ? 'denied' : 'done',
+                  latencyMs: tr.latencyMs,
+                  output: tr.output,
+                  argsJson: tr.argsJson,
+                }))
               : undefined,
             citations: res.citations?.length ? res.citations : undefined,
             timestamp: now,
@@ -814,9 +1036,17 @@ export const OCRAISplitWindow: React.FC<{
         }
       } catch (e) {
         setIsStreaming(false);
+        setPendingApproval(null);
         setMessages([
           ...nextMsgs,
-          { id: placeholderId, role: 'assistant', text: `${t(lang, '请求失败：', 'Request failed: ')}${String(e)}`, timestamp: now, modelId: effectiveModel },
+          {
+            id: placeholderId,
+            role: 'assistant',
+            text: `${t(lang, '请求失败：', 'Request failed: ')}${String(e)}`,
+            timestamp: now,
+            modelId: effectiveModel,
+            isError: true,
+          },
         ]);
         return;
       }
@@ -838,13 +1068,15 @@ export const OCRAISplitWindow: React.FC<{
         role: 'assistant',
         reasoning: t(lang, '已结合左侧 OCR 上下文与当前角色组织回答。', 'Synthesized OCR context and active persona.'),
         reasoningSecs: 1.4,
-        toolTrace: webSearchOn
-          ? {
-              name: 'web_search / bing',
-              status: 'done',
-              latencyMs: 148,
-              output: JSON.stringify({ query: trimmed.slice(0, 40), engine: 'Bing (Zero-Key)', hits: 3 }, null, 2),
-            }
+        toolTraces: webSearchOn
+          ? [
+              {
+                name: 'web_search / bing',
+                status: 'done',
+                latencyMs: 148,
+                output: JSON.stringify({ query: trimmed.slice(0, 40), engine: 'Bing (Zero-Key)', hits: 3 }, null, 2),
+              },
+            ]
           : undefined,
         text: t(
           lang,
@@ -908,14 +1140,33 @@ export const OCRAISplitWindow: React.FC<{
     }
   };
 
-  const mergeLineBreaks = () => {
-    updateOcrWithHistory(ocrText.replace(/([^\n。！？.!?])\n([^\n])/g, '$1 $2'));
+  const mergeLineBreaks = async () => {
+    const merged =
+      (await safeInvoke<string>('merge_ocr_line_breaks', { text: ocrText })) ??
+      ocrText.replace(/([^\n。！？.!?])\n([^\n])/g, '$1 $2');
+    updateOcrWithHistory(merged);
     emitToast(t(lang, '已智能合并段落断行', 'Merged paragraph line breaks'));
   };
 
-  const cleanWhitespace = () => {
-    updateOcrWithHistory(ocrText.replace(/[ \t]{2,}/g, ' ').trim());
+  const cleanWhitespace = async () => {
+    const cleaned =
+      (await safeInvoke<string>('clean_ocr_whitespace', { text: ocrText })) ??
+      ocrText.replace(/[ \t]{2,}/g, ' ').trim();
+    updateOcrWithHistory(cleaned);
     emitToast(t(lang, '已清理多余空格', 'Cleaned extra whitespace'));
+  };
+
+  const getActiveOcrSelection = () => {
+    const ta = ocrTextareaRef.current;
+    if (ta && ta.selectionEnd > ta.selectionStart) {
+      return {
+        text: ocrText.slice(ta.selectionStart, ta.selectionEnd),
+        start: ta.selectionStart,
+        end: ta.selectionEnd,
+        hasSelection: true,
+      };
+    }
+    return { text: ocrText, start: 0, end: ocrText.length, hasSelection: false };
   };
 
   const findCount = useMemo(() => {
@@ -927,10 +1178,30 @@ export const OCRAISplitWindow: React.FC<{
   const activeMcpCount = mcpServers.filter((s) => s.enabled).length;
   const imgUrl = capturedImagePath && isTauriRuntime() ? convertFileSrc(capturedImagePath) : null;
 
-  // Complete 12 Actions + 3 Separators OCR Context Menu (100% real actions)
+  // Complete 12 Actions + 3 Separators OCR Context Menu (selection-aware Cut/Copy/Paste)
   const ocrContextItems: ContextMenuEntry[] = [
-    { id: 'cut', label: t(lang, '剪切', 'Cut'), shortcut: 'Ctrl+X', onSelect: () => { void safeInvoke('write_text_to_clipboard', { text: ocrText }); navigator.clipboard?.writeText(ocrText).catch(() => {}); updateOcrWithHistory(''); } },
-    { id: 'copy', label: t(lang, '复制', 'Copy'), shortcut: 'Ctrl+C', onSelect: () => { void safeInvoke('write_text_to_clipboard', { text: ocrText }); navigator.clipboard?.writeText(ocrText).catch(() => {}); emitToast(t(lang, '已复制', 'Copied')); } },
+    {
+      id: 'cut',
+      label: t(lang, '剪切', 'Cut'),
+      shortcut: 'Ctrl+X',
+      onSelect: () => {
+        const s = getActiveOcrSelection();
+        void safeInvoke('write_text_to_clipboard', { text: s.text });
+        navigator.clipboard?.writeText(s.text).catch(() => {});
+        updateOcrWithHistory(ocrText.slice(0, s.start) + ocrText.slice(s.end));
+      },
+    },
+    {
+      id: 'copy',
+      label: t(lang, '复制', 'Copy'),
+      shortcut: 'Ctrl+C',
+      onSelect: () => {
+        const s = getActiveOcrSelection();
+        void safeInvoke('write_text_to_clipboard', { text: s.text });
+        navigator.clipboard?.writeText(s.text).catch(() => {});
+        emitToast(t(lang, '已复制', 'Copied'));
+      },
+    },
     { id: 'copy-all', label: t(lang, '复制全部文本', 'Copy All Text'), onSelect: () => { void safeInvoke('write_text_to_clipboard', { text: ocrText }); navigator.clipboard?.writeText(ocrText).catch(() => {}); emitToast(t(lang, '已复制全部 OCR 文本', 'Copied all OCR text')); } },
     {
       id: 'paste',
@@ -939,7 +1210,12 @@ export const OCRAISplitWindow: React.FC<{
       onSelect: async () => {
         try {
           const clip = await navigator.clipboard?.readText();
-          if (clip) updateOcrWithHistory(ocrText + clip);
+          if (clip) {
+            const ta = ocrTextareaRef.current;
+            const st = ta ? ta.selectionStart : ocrText.length;
+            const en = ta ? ta.selectionEnd : ocrText.length;
+            updateOcrWithHistory(ocrText.slice(0, st) + clip + ocrText.slice(en));
+          }
         } catch {
           ocrTextareaRef.current?.focus();
         }
@@ -950,8 +1226,8 @@ export const OCRAISplitWindow: React.FC<{
     { id: 'undo', label: t(lang, '撤销', 'Undo'), shortcut: 'Ctrl+Z', onSelect: undoOcr },
     { id: 'redo', label: t(lang, '重做', 'Redo'), shortcut: 'Ctrl+Shift+Z', onSelect: redoOcr },
     { type: 'sep' },
-    { id: 'merge', label: t(lang, '智能合并段落断行', 'Merge Paragraph Line Breaks'), onSelect: mergeLineBreaks },
-    { id: 'clean', label: t(lang, '清理多余空格', 'Clean Extra Whitespace'), onSelect: cleanWhitespace },
+    { id: 'merge', label: t(lang, '智能合并段落断行', 'Merge Paragraph Line Breaks'), onSelect: () => void mergeLineBreaks() },
+    { id: 'clean', label: t(lang, '清理多余空格', 'Clean Extra Whitespace'), onSelect: () => void cleanWhitespace() },
     { id: 'speak', label: speakingText ? t(lang, '停止系统语音朗读', 'Stop Speaking') : t(lang, '系统语音朗读', 'Speak Text'), onSelect: () => speakToggle(ocrText) },
     { type: 'sep' },
     { id: 'to-translate', label: t(lang, '送去右侧翻译对照', 'Send to Right Translation'), onSelect: () => { setRightOpen(true); setRightMode('translate'); void handleTranslate(); } },
@@ -1063,7 +1339,7 @@ export const OCRAISplitWindow: React.FC<{
               type="button"
               aria-label="Toggle Right Pane"
               className={`sm-tile-28-r7 ${rightOpen ? 'is-soft-active' : ''}`}
-              onClick={() => setRightOpen((v) => !v)}
+              onClick={toggleRightPane}
             >
               <SfIcon name="sidebar.right" pt={13} />
             </button>
@@ -1104,8 +1380,18 @@ export const OCRAISplitWindow: React.FC<{
           const ratio = Math.max(0.32, Math.min(0.68, (e.clientX - rect.left) / Math.max(1, rect.width)));
           setSplitRatio(ratio);
         }}
-        onMouseUp={() => setDraggingSplit(false)}
-        onMouseLeave={() => setDraggingSplit(false)}
+        onMouseUp={() => {
+          if (draggingSplit) {
+            setDraggingSplit(false);
+            onChangeSettings?.({ splitWindowRatio: Number(splitRatio.toFixed(3)) });
+          }
+        }}
+        onMouseLeave={() => {
+          if (draggingSplit) {
+            setDraggingSplit(false);
+            onChangeSettings?.({ splitWindowRatio: Number(splitRatio.toFixed(3)) });
+          }
+        }}
         style={{ flex: 1, display: 'flex', minHeight: 0 }}
       >
         {/* Left OCR Pane */}
@@ -1132,10 +1418,10 @@ export const OCRAISplitWindow: React.FC<{
               <SfIcon name="chevron.left.forwardslash.chevron.right" pt={12.5} />
             </button>
             <span className="sm-vdiv" />
-            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '合并段落断行', 'Merge Lines')} aria-label={t(lang, '合并段落断行', 'Merge Lines')} onClick={mergeLineBreaks}>
+            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '合并段落断行', 'Merge Lines')} aria-label={t(lang, '合并段落断行', 'Merge Lines')} onClick={() => void mergeLineBreaks()}>
               <SfIcon name="text.line.first.and.arrowtriangle.forward" pt={12.5} />
             </button>
-            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '清理多余空格', 'Clean Spaces')} aria-label={t(lang, '清理多余空格', 'Clean Spaces')} onClick={cleanWhitespace}>
+            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '清理多余空格', 'Clean Spaces')} aria-label={t(lang, '清理多余空格', 'Clean Spaces')} onClick={() => void cleanWhitespace()}>
               <SfIcon name="wand.and.rays" pt={12.5} />
             </button>
             <button
@@ -1170,37 +1456,42 @@ export const OCRAISplitWindow: React.FC<{
                 <SfIcon name="magnifyingglass" pt={12.5} />
               </button>
               <CompactPopover open={activePopover === 'selsearch'} onClose={() => setActivePopover('none')} width={224} align="left">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--sm-text-secondary)', padding: '2px 6px 5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  <SfIcon name="magnifyingglass" pt={11} />
-                  <span>{t(lang, `搜索：「${ocrText.slice(0, 12) || 'ScreenMind'}」`, `Search: "${ocrText.slice(0, 12) || 'ScreenMind'}"`)}</span>
-                </div>
-                <div className="sm-hdiv" style={{ marginBottom: 4 }} />
-                {SELECTION_SEARCH_ENGINES.map((eng) => (
-                  <button
-                    key={eng.id}
-                    type="button"
-                    className="sm-pop-row"
-                    style={{ fontSize: 11.4, padding: '4.5px 7px' }}
-                    onClick={async () => {
-                      const ta = ocrTextareaRef.current;
-                      const selText =
-                        ta && ta.selectionEnd > ta.selectionStart
-                          ? ocrText.slice(ta.selectionStart, ta.selectionEnd).trim()
-                          : ocrText.slice(0, 120).trim();
-                      const url = `${eng.url}${encodeURIComponent(selText || 'ScreenMind')}`;
-                      if (isTauriRuntime()) {
-                        await safeInvoke('open_external_url', { url });
-                      } else {
-                        window.open(url, '_blank', 'noopener,noreferrer');
-                      }
-                      setActivePopover('none');
-                      emitToast(t(lang, `已用 ${eng.label} 检索`, `Searched with ${eng.label}`));
-                    }}
-                  >
-                    <span>{eng.label}</span>
-                    <span style={{ color: 'var(--sm-text-tertiary)' }}><SfIcon name="arrow.up.right" pt={10} /></span>
-                  </button>
-                ))}
+                {(() => {
+                  const previewSel = getActiveOcrSelection().text.trim().slice(0, 14) || 'ScreenMind';
+                  return (
+                    <>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--sm-text-secondary)', padding: '2px 6px 5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <SfIcon name="magnifyingglass" pt={11} />
+                        <span>{t(lang, `搜索：「${previewSel}」`, `Search: "${previewSel}"`)}</span>
+                      </div>
+                      <div className="sm-hdiv" style={{ marginBottom: 4 }} />
+                      {selectionEngines.map((eng) => (
+                        <button
+                          key={eng.id}
+                          type="button"
+                          className="sm-pop-row"
+                          style={{ fontSize: 11.4, padding: '4.5px 7px' }}
+                          onClick={async () => {
+                            const selText = getActiveOcrSelection().text.slice(0, 120).trim() || 'ScreenMind';
+                            const url = eng.urlTemplate.includes('{query}')
+                              ? eng.urlTemplate.replace('{query}', encodeURIComponent(selText))
+                              : `${eng.urlTemplate}${encodeURIComponent(selText)}`;
+                            if (isTauriRuntime()) {
+                              await safeInvoke('open_external_url', { url });
+                            } else {
+                              window.open(url, '_blank', 'noopener,noreferrer');
+                            }
+                            setActivePopover('none');
+                            emitToast(t(lang, `已用 ${eng.label} 检索`, `Searched with ${eng.label}`));
+                          }}
+                        >
+                          <span>{eng.label}</span>
+                          <span style={{ color: 'var(--sm-text-tertiary)' }}><SfIcon name="arrow.up.right" pt={10} /></span>
+                        </button>
+                      ))}
+                    </>
+                  );
+                })()}
               </CompactPopover>
             </span>
             <button
@@ -1261,33 +1552,91 @@ export const OCRAISplitWindow: React.FC<{
                 onExport={async (fmt, mode) => {
                   const isImg = fmt === 'png' && capturedImagePath;
                   const saved = await safeInvoke<string | null>('export_payload', {
-                    req: {
-                      category: isImg ? 'screenshot' : 'ocrText',
-                      format: fmt,
-                      mode,
-                      sourcePath: isImg ? capturedImagePath : null,
-                      textContent: isImg ? null : ocrText,
-                      pngBase64: null,
-                      suggestedName: null,
-                    },
+                    category: isImg ? 'screenshot' : 'ocrText',
+                    format: fmt,
+                    mode,
+                    sourcePath: isImg ? capturedImagePath : null,
+                    textContent: isImg ? null : ocrText,
+                    pngBase64: null,
+                    suggestedName: null,
                   });
                   if (saved) emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
                 }}
               />
             </span>
-            <button
-              type="button"
-              className="sm-btn-24"
-              data-sm-tip={t(lang, '打开超级剪贴板', 'Open Clipboard')} aria-label={t(lang, '打开超级剪贴板', 'Open Clipboard')}
-              onClick={() => safeInvoke('toggle_clipboard_panel')}
-            >
-              <SfIcon name="clipboard" pt={12.5} />
-            </button>
+            <span style={{ position: 'relative', display: 'inline-flex' }}>
+              <button
+                type="button"
+                className={`sm-btn-24 ${activePopover === 'ocrclip' ? 'is-active' : ''}`}
+                data-sm-tip={t(lang, '从剪贴板加载至 OCR', 'Load Clipboard into OCR')}
+                aria-label={t(lang, '打开超级剪贴板', 'Open Clipboard')}
+                onClick={() => setActivePopover(activePopover === 'ocrclip' ? 'none' : 'ocrclip')}
+              >
+                <SfIcon name="clipboard" pt={12.5} />
+              </button>
+              <CompactPopover open={activePopover === 'ocrclip'} onClose={() => setActivePopover('none')} width={300} align="right" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '2px 4px' }}>
+                  <strong style={{ fontSize: 11.6 }}>{t(lang, '从剪贴板加载至左栏', 'Load from Clipboard')}</strong>
+                  <button type="button" onClick={() => { setActivePopover('none'); void safeInvoke('toggle_clipboard_panel'); }} style={{ border: 0, background: 'none', color: 'var(--sm-accent-ink)', fontSize: 10.6, cursor: 'pointer', padding: 0 }}>
+                    {t(lang, '超级剪贴板 ↗', 'Full Panel ↗')}
+                  </button>
+                </div>
+                <div className="sm-hdiv" />
+                <div style={{ maxHeight: 190, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  {recentClipItems.length === 0 ? (
+                    <div style={{ padding: '10px 4px', textAlign: 'center', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
+                      {t(lang, '暂无剪贴板记录', 'No clipboard history')}
+                    </div>
+                  ) : (
+                    recentClipItems.slice(0, 8).map((ci) => (
+                      <button
+                        key={ci.id}
+                        type="button"
+                        className="sm-pop-row"
+                        onClick={async () => {
+                          setActivePopover('none');
+                          if (ci.contentType === 'image' && ci.mediaPath) {
+                            setCapturedImagePath(ci.mediaPath);
+                            setShowOriginalImage(true);
+                            if (ci.ocrText) {
+                              updateOcrWithHistory(ci.ocrText);
+                            } else {
+                              const res = await safeInvoke<{ text: string; engineUsed?: string }>('run_ocr_on_file', { path: ci.mediaPath });
+                              if (res?.text) {
+                                updateOcrWithHistory(res.text);
+                                if (res.engineUsed) setOcrEngineLabel(res.engineUsed);
+                              }
+                            }
+                          } else if (ci.textContent || ci.ocrText) {
+                            updateOcrWithHistory(ci.textContent || ci.ocrText || '');
+                          }
+                        }}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11.2 }}>
+                          {ci.contentType === 'image' ? `[图片] ${ci.ocrText || ci.sourceAppName}` : ci.textContent || ci.metaSummary}
+                        </span>
+                        <span style={{ fontSize: 10, color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>{ci.sourceAppName}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </CompactPopover>
+            </span>
             <div style={{ flex: 1 }} />
-            <DarkTooltip text={vlmRunning ? t(lang, '停止 VLM 增强', 'Stop VLM') : t(lang, '视觉模型 (VLM) 增强识别', 'VLM Vision Enhance')} align="right">
+            <DarkTooltip
+              text={
+                vlmRunning
+                  ? t(lang, '停止 VLM 增强', 'Stop VLM')
+                  : !capturedImagePath
+                    ? t(lang, '需先截屏获取原图才能启用 VLM 增强', 'Capture an image first to enable VLM')
+                    : t(lang, '视觉模型 (VLM) 增强识别', 'VLM Vision Enhance')
+              }
+              align="right"
+            >
               <button
                 type="button"
                 aria-label={t(lang, 'AI 增强', 'VLM Enhance')}
+                disabled={!capturedImagePath && !vlmRunning}
                 onClick={() => void handleVlmEnhanceOcr()}
                 style={{
                   width: 28,
@@ -1296,11 +1645,12 @@ export const OCRAISplitWindow: React.FC<{
                   border: 0,
                   background: 'var(--sm-accent)',
                   color: 'var(--sm-accent-fg)',
+                  opacity: !capturedImagePath && !vlmRunning ? 0.45 : 1,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   flexShrink: 0,
-                  cursor: 'pointer',
+                  cursor: !capturedImagePath && !vlmRunning ? 'not-allowed' : 'pointer',
                 }}
               >
                 <SfIcon name={vlmRunning ? 'stop.fill' : 'sparkles'} pt={12.5} />
@@ -1314,9 +1664,11 @@ export const OCRAISplitWindow: React.FC<{
               <SfIcon name="magnifyingglass" pt={12} />
               <input autoComplete="off"
                 autoFocus
+                {...ime.compositionProps}
                 value={findQuery}
                 onChange={(e) => { setFindQuery(e.target.value); setFindMatchIdx(0); }}
                 onKeyDown={(e) => {
+                  if (ime.isComposing(e)) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     jumpFindMatch(e.shiftKey ? -1 : 1);
@@ -1451,18 +1803,14 @@ export const OCRAISplitWindow: React.FC<{
               }}
             >
               <span>
-                Windows.Media.Ocr · {t(lang, '离线', 'Offline')} · {ocrText.length} {t(lang, '字符', 'chars')} · {ocrText.split('\n').length} {t(lang, '行', 'lines')}
+                {ocrEngineLabel} · {t(lang, '离线', 'Offline')} · {ocrText.length} {t(lang, '字符', 'chars')} · {ocrText.split('\n').length} {t(lang, '行', 'lines')}
               </span>
               <button
                 type="button"
                 aria-label="Undo OCR"
-                onClick={() => {
-                  if (ocrHistory.length) {
-                    setOcrText(ocrHistory[ocrHistory.length - 1]);
-                    setOcrHistory((h) => h.slice(0, -1));
-                  }
-                }}
-                style={{ border: 0, background: 'none', color: 'inherit', display: 'inline-flex', cursor: 'pointer', padding: 0 }}
+                disabled={ocrHistory.length === 0}
+                onClick={undoOcr}
+                style={{ border: 0, background: 'none', color: 'inherit', opacity: ocrHistory.length === 0 ? 0.38 : 1, display: 'inline-flex', cursor: ocrHistory.length === 0 ? 'default' : 'pointer', padding: 0 }}
               >
                 <SfIcon name="arrow.uturn.backward" pt={11} />
               </button>
@@ -1538,11 +1886,15 @@ export const OCRAISplitWindow: React.FC<{
                   <ThemedSelect
                     ariaLabel={t(lang, '目标语言', 'Target Language')}
                     value={targetLang}
-                    onChange={setTargetLang}
+                    onChange={(v) => {
+                      setTargetLang(v);
+                      onChangeSettings?.({ translateTarget: v });
+                    }}
                     width={88}
                     height={24}
                     options={[
                       { value: '简体中文', label: '简体中文' },
+                      { value: '繁體中文', label: '繁體中文' },
                       { value: 'English', label: 'English' },
                       { value: '日本語', label: '日本語' },
                       { value: '한국어', label: '한국어' },
@@ -1569,15 +1921,22 @@ export const OCRAISplitWindow: React.FC<{
                   <button
                     type="button"
                     className="sm-btn-24"
-                    onClick={() => { navigator.clipboard?.writeText(translatedText); emitToast(t(lang, '已复制译文', 'Copied translation')); }}
+                    disabled={!translatedText}
+                    style={{ opacity: translatedText ? 1 : 0.4 }}
+                    onClick={() => {
+                      void safeInvoke('write_text_to_clipboard', { text: translatedText });
+                      navigator.clipboard?.writeText(translatedText).catch(() => {});
+                      emitToast(t(lang, '已复制译文', 'Copied translation'));
+                    }}
                     data-sm-tip={t(lang, '复制译文', 'Copy Translation')} aria-label={t(lang, '复制译文', 'Copy Translation')}
                   >
                     <CustomIcon name="copy_squares" size={13} />
                   </button>
                   <button
                     type="button"
-                    onClick={handleTranslate}
-                    data-sm-tip={t(lang, '立即翻译', 'Translate Now')} aria-label={t(lang, '立即翻译', 'Translate Now')}
+                    onClick={() => void handleTranslate()}
+                    data-sm-tip={translating ? t(lang, '停止翻译', 'Stop Translation') : t(lang, '立即翻译', 'Translate Now')}
+                    aria-label={translating ? t(lang, '停止翻译', 'Stop Translation') : t(lang, '立即翻译', 'Translate Now')}
                     style={{
                       width: 26,
                       height: 26,
@@ -1591,15 +1950,16 @@ export const OCRAISplitWindow: React.FC<{
                       cursor: 'pointer',
                     }}
                   >
-                    <SfIcon name="arrow.clockwise" pt={11.8} />
+                    <SfIcon name={translating ? 'stop.fill' : 'arrow.clockwise'} pt={translating ? 10 : 11.8} />
                   </button>
                 </div>
 
                 <div className="sm-read-sheet" style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflow: 'hidden' }}>
                   <div style={{ flex: 1, padding: 14, fontSize: 13.5, lineHeight: 1.6, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
-                    {translating
-                      ? t(lang, '正在流式翻译…', 'Translating…')
-                      : translatedText || t(lang, '点击右上角刷新按钮将左侧原文 1:1 精译为目标语言。', 'Click refresh above to translate left OCR text side by side.')}
+                    {translatedText ||
+                      (translating
+                        ? t(lang, '正在流式翻译…', 'Translating…')
+                        : t(lang, '点击右上角刷新按钮将左侧原文 1:1 精译为目标语言。', 'Click refresh above to translate left OCR text side by side.'))}
                   </div>
                   <div
                     className="tabular"
@@ -1710,15 +2070,17 @@ export const OCRAISplitWindow: React.FC<{
                                   style={{ border: '1px solid var(--sm-border-subtle)' }}
                                   data-sm-tip={t(lang, '刷新模型列表', 'Refresh Models')} aria-label={t(lang, '刷新模型列表', 'Refresh Models')}
                                   onClick={async () => {
+                                    const pid = activeProviderOverride || settingsState?.aiProvider || 'openAICompatible';
                                     const fetched = await safeInvoke<string[]>('list_ai_models', {
-                                      providerId: settingsState?.aiProvider || 'openAICompatible',
-                                      baseUrl: settingsState?.aiBaseUrl || '',
+                                      providerId: pid,
+                                      baseUrl: settingsState?.providerBaseUrls?.[pid] || settingsState?.aiBaseUrl || '',
                                     });
                                     if (fetched && fetched.length > 0) {
+                                      const normalizedLabel = providerIdToLabel(pid);
                                       setModels(
                                         fetched.map((id) => ({
                                           id,
-                                          provider: settingsState?.aiProvider || 'Custom',
+                                          provider: normalizedLabel,
                                           vision: /vl|vision|4o|4\.1|claude|gemini/i.test(id),
                                           reasoning: /r1|o1|o3|o4|reason|think|sonnet|2\.5/i.test(id),
                                         })),
@@ -1759,6 +2121,7 @@ export const OCRAISplitWindow: React.FC<{
                                       style={{ fontWeight: selectedModel === m.id ? 600 : 400 }}
                                       onClick={() => {
                                         setSelectedModel(m.id);
+                                        setActiveProviderOverride(providerLabelToId(m.provider));
                                         setActivePopover('none');
                                         if (reaskTargetMsgId) {
                                           const idx = messages.findIndex((msg) => msg.id === reaskTargetMsgId);
@@ -1840,19 +2203,37 @@ export const OCRAISplitWindow: React.FC<{
                           {t(lang, '管理引擎…', 'Manage…')}
                         </button>
                       </div>
-                      {[
-                        { id: 'bing', label: 'Bing', pref: true, tag: t(lang, '免 Key', 'No Key') },
-                        { id: 'google', label: 'Google', pref: false, tag: t(lang, '免 Key', 'No Key') },
-                        { id: 'baidu', label: t(lang, '百度', 'Baidu'), pref: false, tag: t(lang, '免 Key', 'No Key') },
-                        { id: 'tavily', label: 'Tavily AI Search', pref: false, tag: 'API' },
-                      ].map((e) => {
+                      {(settingsState?.unifiedSearchEngines?.length
+                        ? settingsState.unifiedSearchEngines.slice(0, 6).map((e, idx) => ({
+                            id: e.id,
+                            label: lang === 'zh-Hans' ? e.nameZh : e.nameEn,
+                            pref: idx === 0,
+                            tag: e.kind === 'free' ? t(lang, '免 Key', 'No Key') : e.kind === 'selfhost' ? 'Self-Host' : e.kind === 'mcp' ? 'MCP' : 'API',
+                          }))
+                        : [
+                            { id: 'bing', label: 'Bing', pref: true, tag: t(lang, '免 Key', 'No Key') },
+                            { id: 'google', label: 'Google', pref: false, tag: t(lang, '免 Key', 'No Key') },
+                            { id: 'baidu', label: t(lang, '百度', 'Baidu'), pref: false, tag: t(lang, '免 Key', 'No Key') },
+                            { id: 'tavily', label: 'Tavily AI Search', pref: false, tag: 'API' },
+                          ]
+                      ).map((e) => {
                         const on = Boolean(webEngineToggles[e.id]);
                         return (
                           <button
                             key={e.id}
                             type="button"
                             className="sm-pop-row"
-                            onClick={() => setWebEngineToggles((prev) => ({ ...prev, [e.id]: !prev[e.id] }))}
+                            onClick={() => {
+                              const nextOn = !on;
+                              setWebEngineToggles((prev) => ({ ...prev, [e.id]: nextOn }));
+                              if (settingsState?.unifiedSearchEngines && onChangeSettings) {
+                                onChangeSettings({
+                                  unifiedSearchEngines: settingsState.unifiedSearchEngines.map((u) =>
+                                    u.id === e.id ? { ...u, enabled: nextOn } : u,
+                                  ),
+                                });
+                              }
+                            }}
                           >
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                               <span style={{ color: on ? 'var(--sm-accent)' : 'var(--sm-text-tertiary)', display: 'inline-flex' }}>
@@ -2243,7 +2624,7 @@ export const OCRAISplitWindow: React.FC<{
                                     .map((r) => `## ${r.role === 'user' ? 'User' : 'Assistant'}\n\n${r.content}`)
                                     .join('\n\n---\n\n');
                                   const saved = await safeInvoke<string | null>('export_payload', {
-                                    req: { category: 'ocrText', format: 'md', mode: 'save_as', sourcePath: null, textContent: md, pngBase64: null, suggestedName: `${s.title}.md` },
+                                    category: 'ocrText', format: 'md', mode: 'save_as', sourcePath: null, textContent: md, pngBase64: null, suggestedName: `${s.title}.md`,
                                   });
                                   if (saved) emitToast(t(lang, `已导出会话至 ${saved}`, `Exported to ${saved}`));
                                 }}
@@ -2271,10 +2652,13 @@ export const OCRAISplitWindow: React.FC<{
                   <button
                     type="button"
                     className="sm-btn-24"
+                    disabled={!latestAssistantMsg}
+                    style={{ opacity: latestAssistantMsg ? 1 : 0.4 }}
                     data-sm-tip={t(lang, '复制最新回复', 'Copy Latest')} aria-label={t(lang, '复制最新回复', 'Copy Latest')}
                     onClick={() => {
                       if (latestAssistantMsg) {
-                        navigator.clipboard?.writeText(latestAssistantMsg.text);
+                        void safeInvoke('write_text_to_clipboard', { text: latestAssistantMsg.text });
+                        navigator.clipboard?.writeText(latestAssistantMsg.text).catch(() => {});
                         emitToast(t(lang, '已复制最新回复', 'Copied latest reply'));
                       }
                     }}
@@ -2284,15 +2668,35 @@ export const OCRAISplitWindow: React.FC<{
                   <button
                     type="button"
                     className="sm-btn-24"
+                    disabled={messages.length === 0 || isStreaming}
+                    style={{ opacity: messages.length === 0 || isStreaming ? 0.4 : 1 }}
                     data-sm-tip={t(lang, '重新生成', 'Regenerate')} aria-label={t(lang, '重新生成', 'Regenerate')}
                     onClick={() => {
                       const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-                      if (lastUser) handleSend(lastUser.text);
+                      if (lastUser) {
+                        const uIdx = messages.findIndex((x) => x.id === lastUser.id);
+                        void handleSend(lastUser.text, { baseMessages: messages.slice(0, uIdx) });
+                      }
                     }}
                   >
                     <SfIcon name="arrow.clockwise" pt={12.5} />
                   </button>
-                  <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '清空对话', 'Clear')} aria-label={t(lang, '清空对话', 'Clear')} onClick={() => { setMessages([]); setPendingApproval(null); }}>
+                  <button
+                    type="button"
+                    className="sm-btn-24"
+                    disabled={messages.length === 0 && !pendingApproval}
+                    style={{ opacity: messages.length === 0 && !pendingApproval ? 0.4 : 1 }}
+                    data-sm-tip={t(lang, '清空对话', 'Clear')} aria-label={t(lang, '清空对话', 'Clear')}
+                    onClick={() => {
+                      if (isStreaming) {
+                        void safeInvoke('cancel_ai_stream', { streamId: 'split' });
+                        setIsStreaming(false);
+                      }
+                      activeConvIdRef.current = `conv-${Date.now()}`;
+                      setMessages([]);
+                      setPendingApproval(null);
+                    }}
+                  >
                     <SfIcon name="trash" pt={12.5} />
                   </button>
                 </div>
@@ -2386,7 +2790,15 @@ export const OCRAISplitWindow: React.FC<{
                             <span style={{ position: 'relative', display: 'inline-flex' }}>
                               <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '更多', 'More')} aria-label={t(lang, '更多', 'More')} onClick={() => setMoreMsgId(moreMsgId === m.id ? null : m.id)}><CustomIcon name="more_dots" size={13.5} /></button>
                               <CompactPopover open={moreMsgId === m.id} onClose={() => setMoreMsgId(null)} width={168} placement="top" align="right" style={{ padding: 5 }}>
-                                <button type="button" className="sm-pop-row" onClick={() => { handleSend(m.text); setMoreMsgId(null); }}>
+                                <button
+                                  type="button"
+                                  className="sm-pop-row"
+                                  onClick={() => {
+                                    const uIdx = messages.findIndex((x) => x.id === m.id);
+                                    setMoreMsgId(null);
+                                    void handleSend(m.text, { baseMessages: uIdx >= 0 ? messages.slice(0, uIdx) : messages });
+                                  }}
+                                >
                                   <span>{t(lang, '重新发送', 'Resend')}</span>
                                   <SfIcon name="arrow.clockwise" pt={10.5} />
                                 </button>
@@ -2435,47 +2847,77 @@ export const OCRAISplitWindow: React.FC<{
                                 >
                                   <SfIcon name={expandedReasoningId === m.id ? 'chevron.down' : 'chevron.right'} pt={9.5} />
                                   <SfIcon name="brain" pt={11} />
-                                  <span className="tabular">{t(lang, `已思考 ${m.reasoningSecs ?? 1.4}s（${m.reasoning.length} 字）`, `Thought for ${m.reasoningSecs ?? 1.4}s`)}</span>
+                                  <span className="tabular">
+                                    {m.reasoningSecs
+                                      ? t(lang, `已思考 ${m.reasoningSecs.toFixed(1)}s（${m.reasoning.length} 字）`, `Thought for ${m.reasoningSecs.toFixed(1)}s`)
+                                      : t(lang, `思考过程（${m.reasoning.length} 字）`, `Reasoning (${m.reasoning.length} chars)`)}
+                                  </span>
                                 </button>
                                 {expandedReasoningId === m.id && (
                                   <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', padding: '6px 9px 2px' }}>{m.reasoning}</div>
                                 )}
                               </div>
                             )}
-                            {m.toolTrace && (
-                              <div style={{ borderRadius: 7.5, background: 'var(--sm-code-bg)', border: '1px solid var(--sm-border-subtle)', overflow: 'hidden' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedToolId(expandedToolId === m.id ? null : m.id)}
-                                  style={{ width: '100%', padding: '5px 8px', border: 0, background: 'none', color: 'inherit', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}
-                                >
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                                    <SfIcon name={expandedToolId === m.id ? 'chevron.down' : 'chevron.right'} pt={9} />
-                                    <strong style={{ color: 'var(--sm-status-success)' }}>✓</strong>
-                                    <span style={{ fontFamily: 'var(--font-mono)' }}>{m.toolTrace.name}</span>
-                                  </span>
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                    {m.toolTrace.latencyMs && <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-tertiary)' }}>{m.toolTrace.latencyMs}ms</span>}
-                                    <span className="sm-badge sm-badge-ok">{t(lang, '已完成', 'Done')}</span>
-                                  </span>
-                                </button>
-                                {expandedToolId === m.id && m.toolTrace.output && (
-                                  <div style={{ padding: '6px 8px', borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 5 }}>
-                                    <pre style={{ margin: 0, fontFamily: 'var(--font-mono)', fontSize: 10.4, color: 'var(--sm-text-secondary)', overflowX: 'auto' }}>{m.toolTrace.output}</pre>
-                                    <button
-                                      type="button"
-                                      onClick={() => { navigator.clipboard?.writeText(m.toolTrace?.output || ''); emitToast(t(lang, '已复制工具输出', 'Copied tool output')); }}
-                                      style={{ alignSelf: 'flex-end', border: 0, background: 'none', color: 'var(--sm-accent-ink)', fontSize: 10.5, fontWeight: 500, cursor: 'pointer', padding: 0 }}
-                                    >
-                                      {t(lang, '复制结果', 'Copy Output')}
-                                    </button>
-                                  </div>
-                                )}
+                            {m.toolTraces && m.toolTraces.length > 0 && (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                {m.toolTraces.map((tr, trIdx) => {
+                                  const trKey = `${m.id}-${trIdx}`;
+                                  return (
+                                    <div key={trKey} style={{ borderRadius: 7.5, background: 'var(--sm-code-bg)', border: '1px solid var(--sm-border-subtle)', overflow: 'hidden' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedToolId(expandedToolId === trKey ? null : trKey)}
+                                        style={{ width: '100%', padding: '5px 8px', border: 0, background: 'none', color: 'inherit', fontSize: 11, display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer' }}
+                                      >
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                          <SfIcon name={expandedToolId === trKey ? 'chevron.down' : 'chevron.right'} pt={9} />
+                                          <strong style={{ color: tr.status === 'denied' ? 'var(--sm-status-danger)' : 'var(--sm-status-success)' }}>
+                                            {tr.status === 'denied' ? '✕' : '✓'}
+                                          </strong>
+                                          <span style={{ fontFamily: 'var(--font-mono)' }}>{tr.name}</span>
+                                        </span>
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                                          {typeof tr.latencyMs === 'number' && <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-tertiary)' }}>{tr.latencyMs}ms</span>}
+                                          <span className={`sm-badge ${tr.status === 'denied' ? 'sm-badge-err' : 'sm-badge-ok'}`}>
+                                            {tr.status === 'denied' ? t(lang, '已拒绝', 'Denied') : t(lang, '已完成', 'Done')}
+                                          </span>
+                                        </span>
+                                      </button>
+                                      {expandedToolId === trKey && tr.output && (
+                                        <div style={{ padding: '6px 8px', borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                          <pre style={{ margin: 0, fontFamily: 'var(--font-mono)', fontSize: 10.4, color: 'var(--sm-text-secondary)', overflowX: 'auto' }}>{tr.output}</pre>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              void safeInvoke('write_text_to_clipboard', { text: tr.output || '' });
+                                              navigator.clipboard?.writeText(tr.output || '').catch(() => {});
+                                              emitToast(t(lang, '已复制工具输出', 'Copied tool output'));
+                                            }}
+                                            style={{ alignSelf: 'flex-end', border: 0, background: 'none', color: 'var(--sm-accent-ink)', fontSize: 10.5, fontWeight: 500, cursor: 'pointer', padding: 0 }}
+                                          >
+                                            {t(lang, '复制结果', 'Copy Output')}
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
-                            <div style={{ fontSize: 13.2, lineHeight: 1.54, color: 'var(--sm-read-text)' }}>
-                              {renderSimpleMarkdown(m.text, lang)}
-                            </div>
+                            {m.isError ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '8px 10px', borderRadius: 8, background: 'color-mix(in srgb,var(--sm-status-danger) 10%,transparent)', border: '1px solid color-mix(in srgb,var(--sm-status-danger) 30%,transparent)' }}>
+                                <div style={{ fontSize: 12.2, color: 'var(--sm-status-danger)', whiteSpace: 'pre-wrap' }}>{m.text}</div>
+                                <div style={{ display: 'flex', gap: 8 }}>
+                                  <button type="button" className="sm-secondary-btn" style={{ height: 24, fontSize: 11 }} onClick={() => openInlineOrStandaloneSettings('models')}>
+                                    {t(lang, '打开大模型设置', 'Open Model Settings')}
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: 13.2, lineHeight: 1.54, color: 'var(--sm-read-text)' }}>
+                                {renderSimpleMarkdown(m.text, lang)}
+                              </div>
+                            )}
                             {m.citations && m.citations.length > 0 && (
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, paddingTop: 4, borderTop: '1px solid var(--sm-border-subtle)' }}>
                                 {m.citations.map((c) => (
@@ -2484,6 +2926,12 @@ export const OCRAISplitWindow: React.FC<{
                                     href={c.url}
                                     target="_blank"
                                     rel="noopener noreferrer"
+                                    onClick={(e) => {
+                                      if (isTauriRuntime()) {
+                                        e.preventDefault();
+                                        void safeInvoke('open_external_url', { url: c.url });
+                                      }
+                                    }}
                                     className="sm-badge sm-badge-muted"
                                     style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 3 }}
                                   >
@@ -2496,8 +2944,33 @@ export const OCRAISplitWindow: React.FC<{
 
                           {/* OUTSIDE 7-icon Assistant Action Bar (25×25, Portal Usage HUD & More Popover) */}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }} data-testid="assistant-outside-bar">
-                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '复制', 'Copy')} aria-label={t(lang, '复制', 'Copy')} onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制回复', 'Copied reply')); }}><CustomIcon name="copy_squares" size={13.5} /></button>
-                            <button type="button" className="sm-btn-25" data-sm-tip="Copy Markdown" aria-label="Copy Markdown" onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制 Markdown', 'Copied Markdown')); }}><CustomIcon name="copy_markdown" size={13.5} /></button>
+                            <button
+                              type="button"
+                              className="sm-btn-25"
+                              data-sm-tip={t(lang, '复制纯文本', 'Copy Plain Text')}
+                              aria-label={t(lang, '复制', 'Copy')}
+                              onClick={() => {
+                                const plain = stripMarkdownToPlain(m.text);
+                                void safeInvoke('write_text_to_clipboard', { text: plain });
+                                navigator.clipboard?.writeText(plain).catch(() => {});
+                                emitToast(t(lang, '已复制纯文本回复', 'Copied plain text reply'));
+                              }}
+                            >
+                              <CustomIcon name="copy_squares" size={13.5} />
+                            </button>
+                            <button
+                              type="button"
+                              className="sm-btn-25"
+                              data-sm-tip="Copy Markdown"
+                              aria-label="Copy Markdown"
+                              onClick={() => {
+                                void safeInvoke('write_text_to_clipboard', { text: m.text });
+                                navigator.clipboard?.writeText(m.text).catch(() => {});
+                                emitToast(t(lang, '已复制 Markdown', 'Copied Markdown'));
+                              }}
+                            >
+                              <CustomIcon name="copy_markdown" size={13.5} />
+                            </button>
                             <button
                               type="button"
                               className="sm-btn-25"
@@ -2534,16 +3007,32 @@ export const OCRAISplitWindow: React.FC<{
                                   </div>
                                   <div className="tabular" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, color: '#a1a1aa' }}>
                                     <span>{t(lang, '输入/输出', 'In / Out')}</span>
-                                    <span style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>{m.tokensIn ?? 614} / {m.tokensOut ?? 289}</span>
+                                    <span style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>
+                                      {typeof m.tokensIn === 'number' || typeof m.tokensOut === 'number'
+                                        ? `${m.tokensIn ?? 0} / ${m.tokensOut ?? 0}`
+                                        : '—'}
+                                    </span>
                                   </div>
                                   <div className="tabular" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, color: '#a1a1aa' }}>
                                     <span>{t(lang, '缓存', 'Cache')}</span>
-                                    <span style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>{t(lang, `2.4k 命中 · ${m.cachedTokens ?? 320} 未中`, `2.4k hit · ${m.cachedTokens ?? 320} miss`)}</span>
+                                    <span style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>
+                                      {typeof m.cachedTokens === 'number'
+                                        ? t(
+                                            lang,
+                                            `${m.cachedTokens} 命中 · ${Math.max(0, (m.tokensIn ?? 0) - m.cachedTokens)} 未中`,
+                                            `${m.cachedTokens} hit · ${Math.max(0, (m.tokensIn ?? 0) - m.cachedTokens)} miss`,
+                                          )
+                                        : '—'}
+                                    </span>
                                   </div>
                                   <div style={{ height: 1, background: 'rgba(255,255,255,0.13)', margin: '2px 0' }} />
                                   <div className="tabular" style={{ display: 'flex', justifyContent: 'space-between', gap: 12, color: '#a1a1aa' }}>
                                     <span>{t(lang, '耗时/速率', 'Time / Speed')}</span>
-                                    <span style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>{(m.elapsedSecs ?? 4.2).toFixed(1)}s · {(m.tps ?? 68.8).toFixed(1)} t/s</span>
+                                    <span style={{ color: '#fff', fontFamily: 'var(--font-mono)' }}>
+                                      {typeof m.elapsedSecs === 'number'
+                                        ? `${m.elapsedSecs.toFixed(1)}s · ${(m.tps ?? 0).toFixed(1)} t/s`
+                                        : '—'}
+                                    </span>
                                   </div>
                                 </div>
                               </CompactPopover>
@@ -2570,7 +3059,7 @@ export const OCRAISplitWindow: React.FC<{
                                   onClick={async () => {
                                     setMoreMsgId(null);
                                     const saved = await safeInvoke<string | null>('export_payload', {
-                                      req: { category: 'ocrText', format: 'md', mode: 'save_as', sourcePath: null, textContent: m.text, pngBase64: null, suggestedName: null },
+                                      category: 'ocrText', format: 'md', mode: 'save_as', sourcePath: null, textContent: m.text, pngBase64: null, suggestedName: null,
                                     });
                                     if (saved) emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
                                   }}
@@ -2701,37 +3190,51 @@ export const OCRAISplitWindow: React.FC<{
                 )}
                 </div>
 
-                {/* Slash Command Popover (Blueprint-1 316px with preview text) */}
-                {showSlash && (
-                  <div className="sm-popover" style={{ padding: 6, width: 316 }}>
-                    <div style={{ fontSize: 10.4, color: 'var(--sm-text-tertiary)', padding: '2px 6px 5px' }}>
-                      {t(lang, '斜杠快捷指令（↑↓ 选择，↵ 填充，Esc 关闭）', 'Slash Commands (↑↓ select, ↵ fill, Esc close)')}
-                    </div>
-                    {customPrompts.map((c, cIdx) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className={`sm-pop-row ${cIdx === 0 ? 'is-active' : ''}`}
-                        style={{ gap: 6 }}
-                        onClick={() => {
-                          setComposer(c.body);
-                          setShowSlash(false);
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap', flexShrink: 0 }}>
-                          <span style={{ color: cIdx === 0 ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', display: 'inline-flex' }}>
-                            <SfIcon name={c.sfIcon} pt={11.2} />
+                {/* Slash Command Popover (Blueprint-1 316px with live /prefix filtering & keyboard nav) */}
+                {showSlash && (() => {
+                  const slashQuery = composer.startsWith('/') ? composer.slice(1).toLowerCase() : '';
+                  const filteredSlash = customPrompts.filter(
+                    (c) =>
+                      !slashQuery ||
+                      c.cmd.toLowerCase().includes(slashQuery) ||
+                      c.labelZh.toLowerCase().includes(slashQuery) ||
+                      c.labelEn.toLowerCase().includes(slashQuery),
+                  );
+                  if (filteredSlash.length === 0) return null;
+                  const safeIdx = Math.min(slashHighlightIdx, filteredSlash.length - 1);
+                  return (
+                    <div data-testid="slash-command-popover" className="sm-popover" style={{ padding: 6, width: 316 }}>
+                      <div style={{ fontSize: 10.4, color: 'var(--sm-text-tertiary)', padding: '2px 6px 5px' }}>
+                        {t(lang, '斜杠快捷指令（↑↓ 选择，↵ 填充，Esc 关闭）', 'Slash Commands (↑↓ select, ↵ fill, Esc close)')}
+                      </div>
+                      {filteredSlash.map((c, cIdx) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className={`sm-pop-row ${cIdx === safeIdx ? 'is-active' : ''}`}
+                          style={{ gap: 6 }}
+                          onMouseEnter={() => setSlashHighlightIdx(cIdx)}
+                          onClick={() => {
+                            setComposer(c.body);
+                            setShowSlash(false);
+                            composerRef.current?.focus();
+                          }}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                            <span style={{ color: cIdx === safeIdx ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', display: 'inline-flex' }}>
+                              <SfIcon name={c.sfIcon} pt={11.2} />
+                            </span>
+                            <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-accent-ink)' }}>{c.cmd}</code>
+                            <span style={{ fontSize: 11.6, fontWeight: 500 }}>{t(lang, c.labelZh, c.labelEn)}</span>
                           </span>
-                          <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-accent-ink)' }}>{c.cmd}</code>
-                          <span style={{ fontSize: 11.6, fontWeight: 500 }}>{t(lang, c.labelZh, c.labelEn)}</span>
-                        </span>
-                        <span style={{ fontSize: 10.4, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {c.body.slice(0, 18)}…
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                          <span style={{ fontSize: 10.4, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {c.body.slice(0, 18)}…
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {/* Recessed QueuedTasksTrayView + Clean Composer (Active Voice 3-Bar Waveform + Stop CTA) */}
                 <div style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
@@ -2815,7 +3318,7 @@ export const OCRAISplitWindow: React.FC<{
                             ]);
                           };
                           reader.readAsDataURL(f);
-                        } else if (f.size <= 512 * 1024) {
+                        } else if (TEXT_CODE_EXT_RE.test(f.name) && f.size <= 512 * 1024) {
                           const txt = await f.text().catch(() => '');
                           if (txt) {
                             setAttachedChips((prev) => [
@@ -2823,6 +3326,8 @@ export const OCRAISplitWindow: React.FC<{
                               { id: `drop-${Date.now()}-${f.name}`, kind: 'file', label: f.name, textContent: txt.slice(0, 16000) },
                             ]);
                           }
+                        } else {
+                          emitToast(t(lang, `不支持或超过 512KB 的文件：${f.name}`, `Unsupported or >512KB file: ${f.name}`));
                         }
                       }
                     }}
@@ -2900,13 +3405,44 @@ export const OCRAISplitWindow: React.FC<{
                       onChange={(e) => {
                         const v = e.target.value;
                         setComposer(v);
-                        setShowSlash(v === '/');
+                        const slashOpen = v.startsWith('/') && !v.includes('\n') && !v.includes(' ');
+                        setShowSlash(slashOpen);
+                        setSlashHighlightIdx(0);
                       }}
                       onKeyDown={(e) => {
                         if (ime.isComposing(e)) return;
+                        if (showSlash) {
+                          const q = composer.slice(1).toLowerCase();
+                          const list = customPrompts.filter(
+                            (c) =>
+                              !q ||
+                              c.cmd.toLowerCase().includes(q) ||
+                              c.labelZh.toLowerCase().includes(q) ||
+                              c.labelEn.toLowerCase().includes(q),
+                          );
+                          if (list.length > 0) {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              setSlashHighlightIdx((i) => (i + 1) % list.length);
+                              return;
+                            }
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              setSlashHighlightIdx((i) => (i - 1 + list.length) % list.length);
+                              return;
+                            }
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              const pick = list[Math.min(slashHighlightIdx, list.length - 1)];
+                              if (pick) setComposer(pick.body);
+                              setShowSlash(false);
+                              return;
+                            }
+                          }
+                        }
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
-                          handleSend();
+                          void handleSend();
                         }
                       }}
                       placeholder={t(lang, '继续提问或输入 / 唤起指令…（↵ 发送，⇧↵ 换行）', 'Ask follow-up or type / for commands… (↵ Send, ⇧↵ Newline)')}
@@ -3044,9 +3580,9 @@ export const OCRAISplitWindow: React.FC<{
                       >
                         {recordingVoice ? (
                           <span data-testid="voice-waveform-bars" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, height: 14 }}>
-                            <i style={{ width: 2.2, height: 7, borderRadius: 2, background: 'currentColor' }} />
-                            <i style={{ width: 2.2, height: 13, borderRadius: 2, background: 'currentColor' }} />
-                            <i style={{ width: 2.2, height: 9, borderRadius: 2, background: 'currentColor' }} />
+                            <i style={{ width: 2.2, height: Math.max(4, Math.min(13, Math.round(5 + voiceRms * 16))), borderRadius: 2, background: 'currentColor', transition: 'height 80ms linear' }} />
+                            <i style={{ width: 2.2, height: Math.max(6, Math.min(14, Math.round(7 + voiceRms * 22))), borderRadius: 2, background: 'currentColor', transition: 'height 80ms linear' }} />
+                            <i style={{ width: 2.2, height: Math.max(4, Math.min(13, Math.round(5 + voiceRms * 18))), borderRadius: 2, background: 'currentColor', transition: 'height 80ms linear' }} />
                           </span>
                         ) : (
                           <SfIcon name="mic" pt={13} />
@@ -3122,6 +3658,17 @@ export const OCRAISplitWindow: React.FC<{
         lang={lang}
         theme={theme}
         logo={logo}
+        onCopy={async () => {
+          const path = capturedImagePath;
+          if (path) {
+            await safeInvoke('write_image_to_clipboard', {
+              path,
+              alsoIngestHistory: false,
+              sourceName: 'ScreenMind OCR',
+            });
+            emitToast(t(lang, '已复制原图至剪贴板', 'Copied original image to clipboard'));
+          }
+        }}
         onClose={() => {
           setLightboxOpen(false);
           setChipLightboxSrc(null);

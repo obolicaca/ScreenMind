@@ -347,40 +347,75 @@ pub fn capture_virtual_screen_png() -> Result<(Vec<u8>, i32, i32, u32, u32), Str
     Err("screen capture requires Windows".into())
 }
 
-/// Captures the current foreground window (excluding self if provided) as PNG bytes and title.
+/// Captures the current foreground window (automatically skipping ScreenMind's own process
+/// by walking Z-order when a ScreenMind window is focused) as PNG bytes and title.
 #[cfg(windows)]
 pub fn capture_frontmost_window_png() -> Result<(Vec<u8>, String), String> {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_HWNDNEXT,
+        WS_EX_TOOLWINDOW,
     };
-    let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.0.is_null() {
-        return Err("no foreground window".into());
-    }
-    let mut rect = RECT::default();
-    let hr = unsafe {
-        DwmGetWindowAttribute(
-            hwnd,
-            DWMWA_EXTENDED_FRAME_BOUNDS,
-            &mut rect as *mut _ as *mut _,
-            std::mem::size_of::<RECT>() as u32,
-        )
-    };
-    if hr.is_err() {
-        return Err("failed to query foreground window bounds".into());
-    }
-    let title = unsafe {
-        let len = GetWindowTextLengthW(hwnd);
-        if len > 0 {
-            let mut buf = vec![0u16; (len + 1) as usize];
-            let copied = GetWindowTextW(hwnd, &mut buf);
-            String::from_utf16_lossy(&buf[..copied as usize])
-        } else {
-            String::new()
+    let self_pid = std::process::id();
+    let mut hwnd: HWND = unsafe { GetForegroundWindow() };
+    let mut target: Option<(HWND, RECT, String)> = None;
+
+    // Walk Z-order from foreground window until we find the top visible non-ScreenMind window
+    let mut guard = 0;
+    while !hwnd.0.is_null() && guard < 128 {
+        guard += 1;
+        let eligible = unsafe {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == self_pid || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                false
+            } else {
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                let mut cloaked: u32 = 0;
+                let _ = DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_CLOAKED,
+                    &mut cloaked as *mut _ as *mut _,
+                    std::mem::size_of::<u32>() as u32,
+                );
+                (ex & WS_EX_TOOLWINDOW.0) == 0 && cloaked == 0
+            }
+        };
+        if eligible {
+            let mut rect = RECT::default();
+            let hr = unsafe {
+                DwmGetWindowAttribute(
+                    hwnd,
+                    DWMWA_EXTENDED_FRAME_BOUNDS,
+                    &mut rect as *mut _ as *mut _,
+                    std::mem::size_of::<RECT>() as u32,
+                )
+            };
+            if hr.is_ok() && (rect.right - rect.left) >= 80 && (rect.bottom - rect.top) >= 60 {
+                let title = unsafe {
+                    let len = GetWindowTextLengthW(hwnd);
+                    if len > 0 {
+                        let mut buf = vec![0u16; (len + 1) as usize];
+                        let copied = GetWindowTextW(hwnd, &mut buf);
+                        String::from_utf16_lossy(&buf[..copied as usize])
+                    } else {
+                        String::new()
+                    }
+                };
+                if !title.is_empty() && title != "Program Manager" {
+                    target = Some((hwnd, rect, title));
+                    break;
+                }
+            }
         }
-    };
+        hwnd = unsafe { GetWindow(hwnd, GW_HWNDNEXT).unwrap_or(HWND::default()) };
+    }
+
+    let (_hwnd, rect, title) = target.ok_or_else(|| "no eligible foreground window".to_string())?;
     let w = (rect.right - rect.left).max(1);
     let h = (rect.bottom - rect.top).max(1);
     let img = capture_region_rgba(rect.left, rect.top, w, h)?;

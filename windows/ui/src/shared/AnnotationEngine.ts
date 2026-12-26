@@ -331,6 +331,16 @@ function applyBlurOrMosaicAnnotation(
  * Uses a separate offscreen vector layer so partial-eraser (`eraserStroke`) ONLY erases
  * annotations and NEVER damages the underlying base screenshot pixels!
  */
+function hexLuminance(hex: string): number {
+  const clean = hex.replace('#', '').trim();
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  if (full.length !== 6) return 0;
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
 export function renderAnnotationsOntoCanvas(
   targetCtx: CanvasRenderingContext2D,
   canvasWidth: number,
@@ -343,16 +353,9 @@ export function renderAnnotationsOntoCanvas(
 ) {
   if (annotations.length === 0) return;
 
-  // 1. Render real blur/mosaic regions directly from base backdrop onto target first
-  if (baseBackdropCanvas) {
-    for (const ann of annotations) {
-      if (ann.tool === 'gaussianBlur') {
-        applyBlurOrMosaicAnnotation(targetCtx, baseBackdropCanvas, ann, scaleX, scaleY);
-      }
-    }
-  }
-
-  // 2. Render all vector annotations + partial eraser onto an isolated offscreen canvas
+  // Render ALL annotations (including blur/mosaic patches AND partial eraser strokes)
+  // onto one isolated offscreen layer in exact chronological Z-order so partial erasing
+  // cleanly removes blur/mosaic patches and restores the pristine base screenshot.
   const layer = document.createElement('canvas');
   layer.width = Math.max(1, canvasWidth);
   layer.height = Math.max(1, canvasHeight);
@@ -364,8 +367,12 @@ export function renderAnnotationsOntoCanvas(
 
   for (const ann of annotations) {
     if (ann.tool === 'gaussianBlur') {
-      // Fallback visual preview if no baseBackdropCanvas was supplied (e.g. transparent preview canvas)
-      if (!baseBackdropCanvas) {
+      if (baseBackdropCanvas) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        applyBlurOrMosaicAnnotation(ctx, baseBackdropCanvas, ann, scaleX, scaleY);
+        ctx.restore();
+      } else {
         ctx.save();
         ctx.fillStyle = ann.maskStyle === 'pixel_mosaic' ? 'rgba(148, 163, 184, 0.45)' : 'rgba(255, 255, 255, 0.34)';
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
@@ -459,13 +466,14 @@ export function renderAnnotationsOntoCanvas(
       drawSmoothPolyline(ctx, ann.points);
     } else if (ann.tool === 'stepCounter') {
       const r = stepBadgeRadius(ann.stepSize);
+      const isLightBg = hexLuminance(ann.color) > 0.65;
       ctx.beginPath();
       ctx.arc(ann.x, ann.y, r, 0, Math.PI * 2);
       ctx.fill();
       ctx.lineWidth = 1.6;
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = isLightBg ? 'rgba(29,29,31,0.35)' : 'rgba(255,255,255,0.9)';
       ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
+      ctx.fillStyle = isLightBg ? '#1D1D1F' : '#FFFFFF';
       ctx.font = `700 ${Math.round(r * 1.08)}px "Inter", "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';

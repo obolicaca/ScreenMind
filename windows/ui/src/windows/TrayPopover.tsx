@@ -26,12 +26,14 @@ export const TrayPopover: React.FC<{
   syncIcon: boolean;
   ready: boolean;
   pinCount: number;
+  pinsVisible?: boolean;
   clickThroughCount?: number;
   isRecording?: boolean;
   isRecordingPaused?: boolean;
   recordingElapsedSecs?: number;
   activeWindowTitle?: string;
   hotkeyConflictCount: number;
+  customHotkeys?: Record<string, string>;
   onOpenWindow: (win: string) => void;
   onOpenSettings: (tab?: string) => void;
   onTogglePauseRecording?: () => void;
@@ -45,12 +47,14 @@ export const TrayPopover: React.FC<{
   syncIcon,
   ready,
   pinCount,
+  pinsVisible = true,
   clickThroughCount = 0,
   isRecording = false,
   isRecordingPaused = false,
   recordingElapsedSecs = 0,
   activeWindowTitle,
   hotkeyConflictCount,
+  customHotkeys = {},
   onOpenWindow,
   onOpenSettings,
   onTogglePauseRecording,
@@ -62,11 +66,17 @@ export const TrayPopover: React.FC<{
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         safeInvoke('hide_tray_popover');
+      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key === ',') {
+        e.preventDefault();
+        onOpenSettings('appearance');
+      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') {
+        e.preventDefault();
+        onQuit?.();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [onOpenSettings, onQuit]);
 
   const iconTheme: AppThemeId = syncIcon ? theme : 'apple_monochrome';
   const tiles: { id: string; sfName: string; title: string; sub: string; key: string }[] = [
@@ -75,28 +85,28 @@ export const TrayPopover: React.FC<{
       sfName: 'crop',
       title: t(lang, '截图与贴图', 'Capture & Pin'),
       sub: t(lang, '选区 · 窗口吸附 · Pin', 'Area · Snap · Pin'),
-      key: 'Ctrl+Shift+A',
+      key: customHotkeys.captureArea || 'Ctrl+Shift+A',
     },
     {
       id: 'ocr',
       sfName: 'text.viewfinder',
       title: t(lang, 'OCR 与翻译', 'OCR & Translate'),
       sub: t(lang, '本地识字 · 双栏问答', 'Offline OCR · Split AI'),
-      key: 'Ctrl+Shift+O',
+      key: customHotkeys.ocrArea || 'Ctrl+Shift+O',
     },
     {
       id: 'recorder',
       sfName: 'record.circle',
       title: t(lang, '屏幕录制', 'Screen Record'),
       sub: t(lang, '区域 / 全屏 · 剪辑导出', 'Region · Trim · GIF/MP4'),
-      key: 'Ctrl+Shift+R',
+      key: customHotkeys.recordScreen || 'Ctrl+Shift+R',
     },
     {
       id: 'clipboard',
       sfName: 'clipboard',
       title: t(lang, '超级剪贴板', 'Super Clipboard'),
       sub: t(lang, '历史记忆 · 图内 OCR', 'FTS5 · Image OCR'),
-      key: 'Ctrl+Shift+V',
+      key: customHotkeys.clipboardHistory || 'Ctrl+Shift+V',
     },
   ];
 
@@ -344,7 +354,7 @@ export const TrayPopover: React.FC<{
           </div>
         </div>
         <span className="tabular" style={{ fontSize: 10.2, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>
-          Ctrl+Alt+A
+          {customHotkeys.askActiveWindow || 'Ctrl+Alt+A'}
         </span>
       </button>
 
@@ -352,7 +362,15 @@ export const TrayPopover: React.FC<{
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6, flexShrink: 0 }}>
         {(
           [
-            { id: 'pins', sfName: 'pin', label: t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`), active: pinCount > 0 },
+            {
+              id: 'pins',
+              sfName: pinCount > 0 && !pinsVisible ? 'pin.slash' : 'pin',
+              label:
+                pinCount > 0 && !pinsVisible
+                  ? t(lang, `已隐藏 (${pinCount})`, `Hidden (${pinCount})`)
+                  : t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`),
+              active: pinCount > 0 && pinsVisible,
+            },
             { id: 'repeat', sfName: 'arrow.counterclockwise', label: t(lang, '重复选区', 'Repeat'), active: false },
             { id: 'picker', sfName: 'eyedropper', label: t(lang, '屏幕取色', 'Color'), active: false },
           ]

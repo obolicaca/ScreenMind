@@ -248,10 +248,12 @@ fn loopback_capture_loop(
             while !stop_flag.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(20));
                 let is_paused = paused_flag.load(Ordering::Relaxed);
+                let mut got_packet = false;
                 while let Ok(pkt_len) = capture.GetNextPacketSize() {
                     if pkt_len == 0 {
                         break;
                     }
+                    got_packet = true;
                     let mut data_ptr = std::ptr::null_mut();
                     let mut num_frames = 0u32;
                     let mut flags = 0u32;
@@ -261,9 +263,14 @@ fn loopback_capture_loop(
                     {
                         break;
                     }
-                    if !is_paused && !data_ptr.is_null() && num_frames > 0 {
+                    // AUDCLNT_BUFFERFLAGS_SILENT = 0x2: fill exact silence frames to preserve A/V sync
+                    const AUDCLNT_BUFFERFLAGS_SILENT: u32 = 0x2;
+                    if !is_paused && num_frames > 0 {
                         let start_idx = out.len();
-                        if bits == 32 {
+                        if (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data_ptr.is_null() {
+                            out.resize(start_idx + (num_frames as usize) * 2, 0i16);
+                            rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+                        } else if bits == 32 {
                             let f32s = std::slice::from_raw_parts(
                                 data_ptr as *const f32,
                                 num_frames as usize * channels,
@@ -275,6 +282,8 @@ fn loopback_capture_loop(
                                 out.push(l);
                                 out.push(r);
                             }
+                            let rms = compute_pcm16_rms(&out[start_idx..]);
+                            rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                         } else if bits == 16 {
                             let i16s = std::slice::from_raw_parts(
                                 data_ptr as *const i16,
@@ -284,11 +293,18 @@ fn loopback_capture_loop(
                                 out.push(frame[0]);
                                 out.push(frame[1.min(channels - 1)]);
                             }
+                            let rms = compute_pcm16_rms(&out[start_idx..]);
+                            rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                         }
-                        let rms = compute_pcm16_rms(&out[start_idx..]);
-                        rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                     }
                     let _ = capture.ReleaseBuffer(num_frames);
+                }
+                // WASAPI loopback emits zero packets when no app plays audio; pad 20ms silence
+                // so system audio timeline stays 1:1 synchronized with video and mic tracks.
+                if !got_packet && !is_paused {
+                    let silent_frames = (src_rate as usize / 50).max(1);
+                    out.resize(out.len() + silent_frames * 2, 0i16);
+                    rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
                 }
             }
             let _ = client.Stop();
@@ -377,10 +393,12 @@ fn mic_stereo_capture_loop(
             while !stop_flag.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(20));
                 let is_paused = paused_flag.load(Ordering::Relaxed);
+                let mut got_packet = false;
                 while let Ok(pkt_len) = capture.GetNextPacketSize() {
                     if pkt_len == 0 {
                         break;
                     }
+                    got_packet = true;
                     let mut data_ptr = std::ptr::null_mut();
                     let mut num_frames = 0u32;
                     let mut flags = 0u32;
@@ -390,9 +408,14 @@ fn mic_stereo_capture_loop(
                     {
                         break;
                     }
-                    if !is_paused && !data_ptr.is_null() && num_frames > 0 {
+                    // AUDCLNT_BUFFERFLAGS_SILENT = 0x2: fill exact silence frames to preserve A/V sync
+                    const AUDCLNT_BUFFERFLAGS_SILENT: u32 = 0x2;
+                    if !is_paused && num_frames > 0 {
                         let start_idx = out.len();
-                        if bits == 32 {
+                        if (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data_ptr.is_null() {
+                            out.resize(start_idx + (num_frames as usize) * 2, 0i16);
+                            rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+                        } else if bits == 32 {
                             let f32s = std::slice::from_raw_parts(
                                 data_ptr as *const f32,
                                 num_frames as usize * channels,
@@ -404,6 +427,8 @@ fn mic_stereo_capture_loop(
                                 out.push(l);
                                 out.push(r);
                             }
+                            let rms = compute_pcm16_rms(&out[start_idx..]);
+                            rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                         } else if bits == 16 {
                             let i16s = std::slice::from_raw_parts(
                                 data_ptr as *const i16,
@@ -413,11 +438,18 @@ fn mic_stereo_capture_loop(
                                 out.push(frame[0]);
                                 out.push(frame[1.min(channels - 1)]);
                             }
+                            let rms = compute_pcm16_rms(&out[start_idx..]);
+                            rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                         }
-                        let rms = compute_pcm16_rms(&out[start_idx..]);
-                        rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                     }
                     let _ = capture.ReleaseBuffer(num_frames);
+                }
+                // WASAPI loopback emits zero packets when no app plays audio; pad 20ms silence
+                // so system audio timeline stays 1:1 synchronized with video and mic tracks.
+                if !got_packet && !is_paused {
+                    let silent_frames = (src_rate as usize / 50).max(1);
+                    out.resize(out.len() + silent_frames * 2, 0i16);
+                    rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
                 }
             }
             let _ = client.Stop();

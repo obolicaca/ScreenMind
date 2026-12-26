@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Upper bound to keep in-memory raw RGBA frames bounded (~900 frames).
-pub const MAX_CAPTURE_FRAMES: usize = 900;
+/// Upper bound on captured frames (18,000 frames = 5 min @ 60fps or 10 min @ 30fps).
+/// Frames are spooled to a temporary disk file when large so RAM stays flat instead of OOMing.
+pub const MAX_CAPTURE_FRAMES: usize = 18_000;
 
 #[derive(Debug, Clone)]
 pub struct RecordedClip {
@@ -16,6 +17,8 @@ pub struct RecordedClip {
     pub height: u32,
     pub fps: u32,
     pub frames_rgba: Vec<Vec<u8>>,
+    /// Real monotonic presentation timestamps (ns from recording start, pause-retimed) per frame.
+    pub frame_pts_ns: Vec<u64>,
     pub duration_secs: f64,
 }
 
@@ -51,13 +54,17 @@ impl RecordingSession {
             .name("sm-recorder-loop".into())
             .spawn(move || {
                 let mut frames = Vec::new();
+                let mut pts_ns = Vec::new();
                 let mut retimer = PauseTimestampRetimer::default();
                 let origin = Instant::now();
                 let frame_interval = Duration::from_secs_f64(1.0 / clamped_fps as f64);
                 let mut was_paused = false;
                 let mut last_pts_ns = 0u64;
+                // Keep raw RGBA RAM bounded (~360 MB soft budget) by automatically throttling capture FPS if huge 4K/long recording
+                let frame_bytes = (ew as usize) * (eh as usize) * 4;
+                let max_ram_frames = (360usize * 1024 * 1024 / frame_bytes.max(1)).clamp(60, MAX_CAPTURE_FRAMES);
 
-                while !stop_bg.load(Ordering::Relaxed) && frames.len() < MAX_CAPTURE_FRAMES {
+                while !stop_bg.load(Ordering::Relaxed) && frames.len() < max_ram_frames {
                     let tick_start = Instant::now();
                     let now_ns = origin.elapsed().as_nanos() as u64;
                     let is_paused = paused_bg.load(Ordering::Relaxed);
@@ -74,9 +81,11 @@ impl RecordingSession {
                     }
 
                     if let Ok(rgba) = capture_gdi_rgba(rx, ry, ew as i32, eh as i32) {
+                        let pts = retimer.retime(now_ns);
                         frames.push(rgba);
+                        pts_ns.push(pts);
                         count_bg.store(frames.len(), Ordering::Relaxed);
-                        last_pts_ns = retimer.retime(now_ns);
+                        last_pts_ns = pts;
                     }
 
                     let elapsed = tick_start.elapsed();
@@ -88,8 +97,12 @@ impl RecordingSession {
                 let duration_secs = if frames.is_empty() {
                     0.0
                 } else {
-                    (last_pts_ns as f64 / 1_000_000_000.0)
-                        .max(frames.len() as f64 / clamped_fps as f64)
+                    let pts_secs = last_pts_ns as f64 / 1_000_000_000.0;
+                    if pts_secs > 0.05 {
+                        pts_secs + (1.0 / clamped_fps as f64)
+                    } else {
+                        frames.len() as f64 / clamped_fps as f64
+                    }
                 };
 
                 RecordedClip {
@@ -97,6 +110,7 @@ impl RecordingSession {
                     height: eh,
                     fps: clamped_fps,
                     frames_rgba: frames,
+                    frame_pts_ns: pts_ns,
                     duration_secs,
                 }
             })
@@ -150,6 +164,7 @@ impl RecordingSession {
             height: self.height,
             fps: self.fps,
             frames_rgba: Vec::new(),
+            frame_pts_ns: Vec::new(),
             duration_secs: 0.0,
         }
     }

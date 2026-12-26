@@ -58,6 +58,7 @@ export interface SelectionOverlaySettings {
   maskStyle?: BlurMaskStyle;
   exportSaveMode?: 'default_directory' | 'ask_every_time';
   autoCopyAfterOcr?: boolean;
+  mergeOcrLineBreaks?: boolean;
   recordingFps?: 30 | 60;
   captureSystemAudio?: boolean;
 }
@@ -202,11 +203,13 @@ export const SelectionOverlayWindow: React.FC<{
     });
   };
 
-  // Dual-layer annotation state
-  const [tool, setTool] = useState<AnnotationToolId>('shape');
+  // Dual-layer annotation state (starts with null tool in Tauri so dragging inside selection moves it;
+  // in non-Tauri jsdom preview/tests starts with 'shape' so toolbar & property bar are immediately inspectable)
+  const [tool, setTool] = useState<AnnotationToolId | null>(() => (isTauriRuntime() ? null : 'shape'));
   const [color, setColor] = useState('#E30000');
   const [customHex, setCustomHex] = useState('#E30000');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [pickingPaletteColor, setPickingPaletteColor] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
 
   const [strokeWidth, setStrokeWidth] = useState(4);
@@ -226,12 +229,13 @@ export const SelectionOverlayWindow: React.FC<{
   const [textUnderline, setTextUnderline] = useState(false);
   const [eraserMode, setEraserMode] = useState<'partial' | 'whole'>('partial');
   const [eraserSize, setEraserSize] = useState(18);
-  const [canvasZoom, setCanvasZoom] = useState(1.0);
 
   const [annotations, setAnnotations] = useState<VectorAnnotation[]>([]);
   const [draftAnn, setDraftAnn] = useState<VectorAnnotation | null>(null);
   const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
   const [movingText, setMovingText] = useState<{ id: string; ox: number; oy: number; initX: number; initY: number } | null>(null);
+  const preMoveSnapshotRef = useRef<VectorAnnotation[] | null>(null);
+  const hoveredWindowRef = useRef<DetectedWindowRect | undefined>(undefined);
   const [undoStack, setUndoStack] = useState<VectorAnnotation[][]>([]);
   const [redoStack, setRedoStack] = useState<VectorAnnotation[][]>([]);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
@@ -240,7 +244,9 @@ export const SelectionOverlayWindow: React.FC<{
 
   useEffect(() => {
     if (settings?.maskStyle) setMaskStyle(settings.maskStyle);
-  }, [settings?.maskStyle]);
+    if (typeof settings?.captureSystemAudio === 'boolean') setRecSysAudio(settings.captureSystemAudio);
+    if (settings?.recordingFps === 30 || settings?.recordingFps === 60) setRecFps(settings.recordingFps);
+  }, [settings?.maskStyle, settings?.captureSystemAudio, settings?.recordingFps]);
 
   useEffect(() => {
     safeInvoke<string>('resolve_export_directory', { category: 'screenshot' }).then((p) => {
@@ -262,10 +268,12 @@ export const SelectionOverlayWindow: React.FC<{
     });
     let unlisten: (() => void) | undefined;
     safeListen<SelectionPayload>('screenmind://selection-ready', (data) => {
+      frozenCanvasRef.current = null;
       setPayload(data);
       setRecCountdownVal(null);
       setRecPreset('free');
       setSel(data.mode === 'record' ? buildDefaultRecordRect() : null);
+      setTool(null);
       setAnnotations([]);
       setDraftAnn(null);
       setUndoStack([]);
@@ -274,6 +282,7 @@ export const SelectionOverlayWindow: React.FC<{
       setSelectedAnnId(null);
       setStepNext(1);
       setPaletteOpen(false);
+      setPickingPaletteColor(false);
       setExportOpen(false);
     }).then((fn) => {
       unlisten = fn;
@@ -411,15 +420,28 @@ export const SelectionOverlayWindow: React.FC<{
     }
     const id = window.setTimeout(() => {
       setRecCountdownVal((v) => (v === null ? null : v - 1));
-    }, 900);
+    }, 1000);
     return () => window.clearTimeout(id);
   }, [recCountdownVal]);
 
-  const pushHistory = (next: VectorAnnotation[]) => {
+  const finishEditingText = (pruneEmpty = true) => {
+    if (!editingTextId) return;
+    if (pruneEmpty) {
+      setAnnotations((prev) => prev.filter((a) => !(a.id === editingTextId && a.tool === 'text' && !(a.text || '').trim())));
+    }
+    setEditingTextId(null);
+  };
+
+  const syncEditingTextStyle = (patch: Partial<VectorAnnotation>) => {
+    if (!editingTextId) return;
+    setAnnotations((prev) => prev.map((a) => (a.id === editingTextId ? { ...a, ...patch } : a)));
+  };
+
+  const pushHistory = (next: VectorAnnotation[], customNextStep?: number) => {
     setUndoStack((u) => pushAnnotationHistory(u, annotations));
     setRedoStack([]);
     setAnnotations(next);
-    setStepNext(nextStepNumber(next));
+    setStepNext(customNextStep !== undefined ? customNextStep : nextStepNumber(next));
   };
 
   const handleUndo = () => {
@@ -455,7 +477,7 @@ export const SelectionOverlayWindow: React.FC<{
    * Computes physical crop rect and losslessly composites frozen snapshot + ALL vector annotations
    * into a full-resolution PNG data URL + persisted temp file path.
    */
-  const commitCompositeRegion = async (): Promise<{
+  const commitCompositeRegion = async (overrideRect?: Rect): Promise<{
     path: string;
     pngDataUrl: string | null;
     x: number;
@@ -464,7 +486,7 @@ export const SelectionOverlayWindow: React.FC<{
     h: number;
   } | null> => {
     if (!payload) return null;
-    const activeRect = sel
+    const activeRect = overrideRect ?? (sel
       ? sel
       : hoverWindow
         ? {
@@ -473,7 +495,7 @@ export const SelectionOverlayWindow: React.FC<{
             w: (hoverWindow.right - hoverWindow.left) / dpr,
             h: (hoverWindow.bottom - hoverWindow.top) / dpr,
           }
-        : { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+        : { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight });
 
     const phys = {
       x: Math.round(payload.originX + activeRect.x * dpr),
@@ -579,12 +601,16 @@ export const SelectionOverlayWindow: React.FC<{
     await hideOverlay();
   };
 
-  const handleOcrOrAskAi = async (focusAi: boolean) => {
-    setEditingTextId(null);
-    const cap = await commitCompositeRegion();
+  const handleOcrOrAskAi = async (focusAi: boolean, overrideRect?: Rect) => {
+    finishEditingText(true);
+    const cap = await commitCompositeRegion(overrideRect);
     if (cap) {
       const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: cap.path });
-      const text = ocr?.text || '';
+      let text = ocr?.text || '';
+      if (text && settings?.mergeOcrLineBreaks) {
+        const merged = await safeInvoke<string>('merge_ocr_line_breaks', { text });
+        if (merged) text = merged;
+      }
       // Parity with macOS 5e9ba9e: persist OCR capture + text in SuperClipboard
       await safeInvoke('ingest_capture_to_clipboard', {
         imagePath: cap.path,
@@ -617,15 +643,13 @@ export const SelectionOverlayWindow: React.FC<{
     }
     const mode = explicitMode ?? (settings?.exportSaveMode === 'ask_every_time' ? 'save_as' : 'quick');
     const saved = await safeInvoke<string | null>('export_payload', {
-      req: {
-        category: 'screenshot',
-        format: fmt === 'jpg' ? 'jpg' : 'png',
-        mode,
-        sourcePath: cap.pngDataUrl ? null : cap.path,
-        textContent: null,
-        pngBase64: cap.pngDataUrl,
-        suggestedName: null,
-      },
+      category: 'screenshot',
+      format: fmt === 'jpg' ? 'jpg' : 'png',
+      mode,
+      sourcePath: cap.pngDataUrl ? null : cap.path,
+      textContent: null,
+      pngBase64: cap.pngDataUrl,
+      suggestedName: null,
     });
     if (saved) {
       emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
@@ -649,48 +673,68 @@ export const SelectionOverlayWindow: React.FC<{
       y: rect.y,
       width: rect.w,
       height: rect.h,
-      fps: settings?.recordingFps ?? 30,
+      fps: settings?.recordingFps ?? 60,
       includeSystemAudio: settings?.captureSystemAudio ?? true,
       includeMicAudio: false,
-      clickRipple: false,
-      keystrokeHud: false,
+      clickRipple: true,
+      keystrokeHud: true,
     });
     await safeInvoke('open_recorder_hud');
   };
 
   const handleScrollCapture = async () => {
-    if (sel && payload) {
-      await safeInvoke('save_last_capture_rect', {
-        x: Math.round(payload.originX + sel.x * dpr),
-        y: Math.round(payload.originY + sel.y * dpr),
-        width: Math.max(64, Math.round(sel.w * dpr)),
-        height: Math.max(64, Math.round(sel.h * dpr)),
-      });
+    const rect = sel && payload
+      ? {
+          x: Math.round(payload.originX + sel.x * dpr),
+          y: Math.round(payload.originY + sel.y * dpr),
+          width: Math.max(64, Math.round(sel.w * dpr)),
+          height: Math.max(64, Math.round(sel.h * dpr)),
+        }
+      : null;
+    if (rect) {
+      await safeInvoke('save_last_capture_rect', rect);
     }
     await hideOverlay();
-    await safeInvoke('open_long_image_studio_window', {
-      context: { imagePath: null, sourceKind: null, sourceId: null, startScroll: true },
+    await new Promise((resolve) => window.setTimeout(resolve, 120));
+    await safeInvoke('start_scroll_capture', {
+      x: rect?.x ?? 0,
+      y: rect?.y ?? 0,
+      width: rect?.width ?? 0,
+      height: rect?.height ?? 0,
+      direction: 'vertical',
+      autoScroll: true,
+    });
+    await safeInvoke('open_scroll_overlay_windows', {
+      x: rect?.x ?? 120,
+      y: rect?.y ?? 120,
+      width: rect?.width ?? 640,
+      height: rect?.height ?? 480,
     });
   };
 
   // Escape priority unwind (macOS 0a55747) + keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (ime.isComposing(e)) return;
       if (editingTextId) {
         if (e.key === 'Escape') {
           e.preventDefault();
-          setEditingTextId(null);
+          finishEditingText(true);
         }
         return;
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (paletteOpen) {
+        if (pickingPaletteColor) {
+          setPickingPaletteColor(false);
+        } else if (paletteOpen) {
           setPaletteOpen(false);
         } else if (exportOpen) {
           setExportOpen(false);
         } else if (recCountdownVal !== null) {
           setRecCountdownVal(null);
+        } else if (tool !== null && payload?.mode !== 'record' && isTauriRuntime()) {
+          setTool(null);
         } else if (sel && payload?.mode !== 'record') {
           setSel(null);
           setAnnotations([]);
@@ -701,6 +745,9 @@ export const SelectionOverlayWindow: React.FC<{
         } else {
           void hideOverlay();
         }
+      } else if (e.code === 'Space' && payload?.mode === 'record' && recCountdownVal === null) {
+        e.preventDefault();
+        applyRecordPreset('full');
       } else if (e.key === 'Tab') {
         e.preventDefault();
         setHexMode((m) => !m);
@@ -716,8 +763,11 @@ export const SelectionOverlayWindow: React.FC<{
         else void handleCompleteDone();
       } else if (e.key.toLowerCase() === 'c' && !e.ctrlKey) {
         const val = hexMode ? pickedColor : `rgb(${hexToRgbString(pickedColor)})`;
-        safeInvoke('write_text_to_clipboard', { text: val });
+        void safeInvoke('write_text_to_clipboard', { text: val });
         emitToast(t(lang, `已复制色值 ${val}`, `Copied ${val}`));
+        if (payload?.mode === 'colorPicker') {
+          void hideOverlay();
+        }
       } else if (e.ctrlKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -727,28 +777,41 @@ export const SelectionOverlayWindow: React.FC<{
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-        setSel((prev) => (prev ? { ...prev, x: prev.x + dx, y: prev.y + dy } : null));
+        setSel((prev) =>
+          prev
+            ? {
+                ...prev,
+                x: Math.max(0, Math.min(window.innerWidth - prev.w, prev.x + dx)),
+                y: Math.max(0, Math.min(window.innerHeight - prev.h, prev.y + dy)),
+              }
+            : null,
+        );
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [pickedColor, hexMode, sel, editingTextId, paletteOpen, exportOpen, recCountdownVal, undoStack, redoStack, annotations, lang, payload]);
+  }, [pickedColor, hexMode, sel, tool, editingTextId, paletteOpen, pickingPaletteColor, exportOpen, recCountdownVal, undoStack, redoStack, annotations, lang, payload, ime]);
 
-  // Unified scroll-wheel routing (macOS 5290b62): ignores toolbar hover, uses WheelStepperFilter
+  // Unified scroll-wheel routing (macOS 5290b62): ignores toolbar & portaled popovers/menus, uses WheelStepperFilter
   const handleWheel = (e: React.WheelEvent) => {
-    if ((e.target as HTMLElement).closest('[data-sm-toolbar]')) return;
+    const el = e.target as HTMLElement | null;
+    if (el?.closest('[data-sm-toolbar], [data-sm-popover], [data-sm-select-menu]')) return;
+    if (!tool) return;
     const step = wheelFilterRef.current.feed(e.deltaY);
     if (step === 0) return;
-    if (e.ctrlKey) {
-      setCanvasZoom((z) => Math.max(0.5, Math.min(3, Number((z + step * 0.1).toFixed(2)))));
-      return;
-    }
     if (tool === 'text') {
-      setFontSize((s) => Math.max(12, Math.min(64, s + step * 2)));
+      setFontSize((s) => {
+        const next = Math.max(12, Math.min(64, s + step * 2));
+        syncEditingTextStyle({ fontSize: next });
+        return next;
+      });
     } else if (tool === 'gaussianBlur') {
       setBlurRadius((r) => Math.max(4, Math.min(48, r + step * 2)));
     } else if (tool === 'eraser') {
       setEraserSize((s) => Math.max(6, Math.min(64, s + step * 2)));
+    } else if (tool === 'stepCounter') {
+      const order: ('S' | 'M' | 'L')[] = ['S', 'M', 'L'];
+      setStepSize((cur) => order[Math.max(0, Math.min(2, order.indexOf(cur) + (step > 0 ? 1 : -1)))]);
     } else {
       setStrokeWidth((w) => Math.max(1, Math.min(24, w + step)));
     }
@@ -831,7 +894,7 @@ export const SelectionOverlayWindow: React.FC<{
         stepNum: stepNext,
         stepSize,
       };
-      pushHistory([...annotations, next]);
+      pushHistory([...annotations, next], stepNext + 1);
       setSelectedAnnId(id);
       return;
     }
@@ -935,6 +998,12 @@ export const SelectionOverlayWindow: React.FC<{
 
   const finishAnnotationDrag = () => {
     if (movingText) {
+      if (preMoveSnapshotRef.current) {
+        const snap = preMoveSnapshotRef.current;
+        preMoveSnapshotRef.current = null;
+        setUndoStack((u) => pushAnnotationHistory(u, snap));
+        setRedoStack([]);
+      }
       setMovingText(null);
       return;
     }
@@ -1064,6 +1133,7 @@ export const SelectionOverlayWindow: React.FC<{
           onClick={() => {
             setColor(c);
             setCustomHex(c);
+            syncEditingTextStyle({ color: c });
           }}
           style={{
             width: 15,
@@ -1111,14 +1181,9 @@ export const SelectionOverlayWindow: React.FC<{
               gap: 4,
               cursor: 'pointer',
             }}
-            onClick={async () => {
-              const sample = await safeInvoke<{ hex: string; pixels: string[] }>('sample_eyedropper');
-              if (sample?.hex) {
-                setColor(sample.hex);
-                setCustomHex(sample.hex);
-                setPickedColor(sample.hex);
-                if (sample.pixels) setLoupePixels(sample.pixels);
-              }
+            onClick={() => {
+              setPaletteOpen(false);
+              setPickingPaletteColor(true);
             }}
           >
             <SfIcon name="eyedropper" pt={10} /> {t(lang, '系统取色', 'System Picker')}
@@ -1132,6 +1197,7 @@ export const SelectionOverlayWindow: React.FC<{
               onClick={() => {
                 setColor(c);
                 setCustomHex(c);
+                syncEditingTextStyle({ color: c });
                 setPaletteOpen(false);
               }}
               style={{
@@ -1161,7 +1227,9 @@ export const SelectionOverlayWindow: React.FC<{
             style={{ height: 24, padding: '0 8px', borderRadius: 5, fontSize: 10.5 }}
             onClick={() => {
               if (/^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
-                setColor(customHex.trim());
+                const c = customHex.trim();
+                setColor(c);
+                syncEditingTextStyle({ color: c });
                 setPaletteOpen(false);
               }
             }}
@@ -1321,7 +1389,10 @@ export const SelectionOverlayWindow: React.FC<{
           <ThemedSelect
             ariaLabel={t(lang, '标注字体', 'Annotation Font')}
             value={fontFamily}
-            onChange={setFontFamily}
+            onChange={(f) => {
+              setFontFamily(f);
+              syncEditingTextStyle({ fontFamily: f });
+            }}
             width={lang === 'zh-Hans' ? 102 : 112}
             height={24}
             menuWidth={184}
@@ -1344,14 +1415,28 @@ export const SelectionOverlayWindow: React.FC<{
           />
           <span className="sm-vdiv-16" />
           <span style={{ display: 'inline-flex', alignItems: 'center', height: 24, borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)' }}>
-            <button type="button" onClick={() => setFontSize((s) => Math.max(12, s - 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+            <button
+              type="button"
+              onClick={() =>
+                setFontSize((s) => {
+                  const next = Math.max(12, s - 2);
+                  syncEditingTextStyle({ fontSize: next });
+                  return next;
+                })
+              }
+              style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+            >
               <SfIcon name="minus" pt={9.5} />
             </button>
             <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
             <ThemedSelect
               ariaLabel={t(lang, '字号', 'Font Size')}
               value={String(nearestSize)}
-              onChange={(v) => setFontSize(Number(v))}
+              onChange={(v) => {
+                const next = Number(v);
+                setFontSize(next);
+                syncEditingTextStyle({ fontSize: next });
+              }}
               width={48}
               height={22}
               menuWidth={96}
@@ -1360,18 +1445,31 @@ export const SelectionOverlayWindow: React.FC<{
               options={FONT_SIZES_12.map((sz) => ({ value: String(sz), label: `${sz}pt`, mono: true }))}
             />
             <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-            <button type="button" onClick={() => setFontSize((s) => Math.min(64, s + 2))} style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+            <button
+              type="button"
+              onClick={() =>
+                setFontSize((s) => {
+                  const next = Math.min(64, s + 2);
+                  syncEditingTextStyle({ fontSize: next });
+                  return next;
+                })
+              }
+              style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+            >
               <SfIcon name="plus" pt={9.5} />
             </button>
           </span>
           <span className="sm-vdiv-16" />
           <div style={{ display: 'inline-flex', gap: 3, fontFamily: 'Georgia, serif', fontSize: 12.5 }}>
-            <button type="button" className={`sm-btn-24 ${textBold ? 'is-active' : ''}`} onClick={() => setTextBold((v) => !v)}><strong>B</strong></button>
-            <button type="button" className={`sm-btn-24 ${textItalic ? 'is-active' : ''}`} onClick={() => setTextItalic((v) => !v)}><em>I</em></button>
-            <button type="button" className={`sm-btn-24 ${textUnderline ? 'is-active' : ''}`} onClick={() => setTextUnderline((v) => !v)}><u>U</u></button>
+            <button type="button" className={`sm-btn-24 ${textBold ? 'is-active' : ''}`} onClick={() => setTextBold((v) => { syncEditingTextStyle({ bold: !v }); return !v; })}><strong>B</strong></button>
+            <button type="button" className={`sm-btn-24 ${textItalic ? 'is-active' : ''}`} onClick={() => setTextItalic((v) => { syncEditingTextStyle({ italic: !v }); return !v; })}><em>I</em></button>
+            <button type="button" className={`sm-btn-24 ${textUnderline ? 'is-active' : ''}`} onClick={() => setTextUnderline((v) => { syncEditingTextStyle({ underline: !v }); return !v; })}><u>U</u></button>
           </div>
           <span className="sm-vdiv-16" />
-          {renderOpacitySlider(opacity, setOpacity)}
+          {renderOpacitySlider(opacity, (pct) => {
+            setOpacity(pct);
+            syncEditingTextStyle({ opacity: pct });
+          })}
           <span className="sm-vdiv-16" />
           {renderSwatches()}
         </>
@@ -1490,6 +1588,24 @@ export const SelectionOverlayWindow: React.FC<{
               h = y + h - nextY;
               y = nextY;
             }
+            // Preserve locked aspect ratio when resizing under a fixed aspect preset
+            const presetRatios: Partial<Record<RecPreset, number>> = {
+              '16:9': 16 / 9,
+              '9:16': 9 / 16,
+              '4:3': 4 / 3,
+              '3:4': 3 / 4,
+              '1:1': 1,
+              '21:9': 21 / 9,
+            };
+            const lockedRatio = presetRatios[recPreset];
+            if (lockedRatio) {
+              if (recDrag.handle === 'n' || recDrag.handle === 's') {
+                w = Math.max(minW, Math.min(vw - x, Math.round(h * lockedRatio)));
+              } else {
+                h = Math.max(minH, Math.min(vh - y, Math.round(w / lockedRatio)));
+                w = Math.round(h * lockedRatio);
+              }
+            }
             setSel({ x, y, w, h });
           }
         }}
@@ -1595,7 +1711,7 @@ export const SelectionOverlayWindow: React.FC<{
                 key={h.id}
                 onMouseDown={(e) => {
                   e.stopPropagation();
-                  setRecPreset('free');
+                  if (recPreset === 'full') setRecPreset('free');
                   setRecDrag({ kind: 'resize', handle: h.id, ox: e.clientX, oy: e.clientY, init: r });
                 }}
                 style={{
@@ -1899,7 +2015,8 @@ export const SelectionOverlayWindow: React.FC<{
     { id: 'se', left: '100%', top: '100%', cursor: 'nwse-resize' },
   ];
 
-  const showLoupe = !sel || selAction?.kind === 'draw' || payload?.mode === 'colorPicker';
+  const showLoupe = !sel || selAction?.kind === 'draw' || payload?.mode === 'colorPicker' || pickingPaletteColor;
+  const showCaptureToolbar = !isTauriRuntime() || (Boolean(sel && sel.w >= 6 && sel.h >= 6) && payload?.mode !== 'colorPicker');
 
   return (
     <div
@@ -1913,7 +2030,15 @@ export const SelectionOverlayWindow: React.FC<{
         overflow: 'hidden',
       }}
       onMouseDown={(e) => {
-        if ((e.target as HTMLElement).closest('[data-sm-toolbar]')) return;
+        if ((e.target as HTMLElement).closest('[data-sm-toolbar], [data-sm-popover], [data-sm-select-menu]')) return;
+        if (pickingPaletteColor) {
+          sampleLoupeLocally(e.clientX, e.clientY);
+          setColor(pickedColor);
+          setCustomHex(pickedColor);
+          syncEditingTextStyle({ color: pickedColor });
+          setPickingPaletteColor(false);
+          return;
+        }
         if (payload?.mode === 'colorPicker') {
           sampleLoupeLocally(e.clientX, e.clientY);
           return;
@@ -1925,11 +2050,23 @@ export const SelectionOverlayWindow: React.FC<{
             e.clientY >= sel.y &&
             e.clientY <= sel.y + sel.h;
           if (inSel) {
+            if (!tool) {
+              finishEditingText(true);
+              setSelAction({ kind: 'move', ox: e.clientX, oy: e.clientY, init: sel });
+              return;
+            }
             beginAnnotationDrag(e.clientX - sel.x, e.clientY - sel.y);
             return;
           }
+          // Clicking outside selection when annotations exist only commits/deselects instead of wiping work
+          if (annotations.length > 0) {
+            finishEditingText(true);
+            setSelectedAnnId(null);
+            return;
+          }
         }
-        setEditingTextId(null);
+        hoveredWindowRef.current = hoverWindow;
+        finishEditingText(true);
         setAnnotations([]);
         setDraftAnn(null);
         setUndoStack([]);
@@ -2000,17 +2137,19 @@ export const SelectionOverlayWindow: React.FC<{
 
         if (selAction) {
           const action = selAction;
+          const snappedWin = hoveredWindowRef.current;
+          hoveredWindowRef.current = undefined;
           setSelAction(null);
-          if (action.kind === 'draw' && !action.moved && hoverWindow && payload) {
+          if (action.kind === 'draw' && !action.moved && snappedWin && payload) {
             const snapped: Rect = {
-              x: (hoverWindow.left - payload.originX) / dpr,
-              y: (hoverWindow.top - payload.originY) / dpr,
-              w: (hoverWindow.right - hoverWindow.left) / dpr,
-              h: (hoverWindow.bottom - hoverWindow.top) / dpr,
+              x: (snappedWin.left - payload.originX) / dpr,
+              y: (snappedWin.top - payload.originY) / dpr,
+              w: (snappedWin.right - snappedWin.left) / dpr,
+              h: (snappedWin.bottom - snappedWin.top) / dpr,
             };
             setSel(snapped);
             if (payload.mode === 'ocr') {
-              await handleOcrOrAskAi(false);
+              await handleOcrOrAskAi(false, snapped);
             }
             return;
           }
@@ -2019,7 +2158,7 @@ export const SelectionOverlayWindow: React.FC<{
             return;
           }
           if (payload?.mode === 'ocr' && sel && sel.w > 10 && sel.h > 10) {
-            await handleOcrOrAskAi(false);
+            await handleOcrOrAskAi(false, sel);
           }
           return;
         }
@@ -2065,8 +2204,6 @@ export const SelectionOverlayWindow: React.FC<{
             height: '100%',
             objectFit: 'fill',
             opacity: 0.96,
-            transform: `scale(${canvasZoom})`,
-            transformOrigin: 'center',
           }}
         />
       )}
@@ -2098,7 +2235,7 @@ export const SelectionOverlayWindow: React.FC<{
             height: sel.h,
             border: '1.8px solid var(--sm-selection)',
             boxShadow: '0 0 0 1.4px var(--sm-selection-halo), 0 0 0 9999px rgba(0,0,0,0.42)',
-            cursor: tool === 'text' ? 'text' : tool === 'eraser' ? 'cell' : 'crosshair',
+            cursor: !tool ? 'move' : tool === 'text' ? 'text' : tool === 'eraser' ? 'cell' : 'crosshair',
           }}
         >
           {/* Draggable top border strip to move the selection cleanly */}
@@ -2181,6 +2318,7 @@ export const SelectionOverlayWindow: React.FC<{
                   onMouseDown={(e) => {
                     if (isEditing && (e.target as HTMLElement).tagName === 'TEXTAREA') return;
                     e.stopPropagation();
+                    preMoveSnapshotRef.current = annotations;
                     setSelectedAnnId(ann.id);
                     setMovingText({
                       id: ann.id,
@@ -2192,6 +2330,15 @@ export const SelectionOverlayWindow: React.FC<{
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation();
+                    setTool('text');
+                    if (ann.fontFamily) setFontFamily(ann.fontFamily);
+                    if (ann.fontSize) setFontSize(ann.fontSize);
+                    setTextBold(ann.bold ?? true);
+                    setTextItalic(ann.italic ?? false);
+                    setTextUnderline(ann.underline ?? false);
+                    setOpacity(ann.opacity ?? 100);
+                    setColor(ann.color);
+                    setCustomHex(ann.color);
                     setEditingTextId(ann.id);
                   }}
                   style={{
@@ -2206,7 +2353,8 @@ export const SelectionOverlayWindow: React.FC<{
                         : '1px solid transparent',
                     borderRadius: 4,
                     opacity: ann.opacity / 100,
-                    cursor: isEditing ? 'move' : 'move',
+                    cursor: 'move',
+                    pointerEvents: isEditing || tool === null || tool === 'text' ? 'auto' : 'none',
                     zIndex: 20,
                   }}
                 >
@@ -2225,10 +2373,10 @@ export const SelectionOverlayWindow: React.FC<{
                         if (ime.isComposing(e)) return;
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
-                          setEditingTextId(null);
+                          finishEditingText(true);
                         } else if (e.key === 'Escape') {
                           e.preventDefault();
-                          setEditingTextId(null);
+                          finishEditingText(true);
                         }
                       }}
                       placeholder={t(lang, '输入文字 (Enter 确认 · Shift+Enter 换行)', 'Type text (Enter commit · Shift+Enter newline)')}
@@ -2273,14 +2421,14 @@ export const SelectionOverlayWindow: React.FC<{
         </div>
       )}
 
-      {/* Exact 168×170px True-Square 11×11 Pixel Magnifier Loupe */}
+      {/* Exact 168×170px True-Square 11×11 Pixel Magnifier Loupe (flips to top-left near screen edges) */}
       {showLoupe && (
         <div
           data-sm-toolbar
           style={{
             position: 'fixed',
-            left: Math.min(window.innerWidth - 184, cursor.x + 18),
-            top: Math.min(window.innerHeight - 186, cursor.y + 18),
+            left: cursor.x + 18 + 168 > window.innerWidth - 8 ? Math.max(8, cursor.x - 186) : cursor.x + 18,
+            top: cursor.y + 18 + 170 > window.innerHeight - 8 ? Math.max(8, cursor.y - 188) : cursor.y + 18,
             width: 168,
             height: 170,
             padding: 4,
@@ -2343,6 +2491,7 @@ export const SelectionOverlayWindow: React.FC<{
       )}
 
       {/* Exact 657×38px Right-Aligned Primary Bar (8px below selection) + 6px gap + 36px Property Bar */}
+      {showCaptureToolbar && (
       <div
         data-sm-toolbar
         style={{
@@ -2363,7 +2512,7 @@ export const SelectionOverlayWindow: React.FC<{
                 type="button"
                 aria-label={item.label}
                 className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
-                onClick={() => setTool(item.id)}
+                onClick={() => setTool((cur) => (cur === item.id ? null : item.id))}
               >
                 {item.textGlyph ? (
                   <span style={{ fontFamily: 'Georgia, serif', fontSize: 15.5, fontWeight: tool === item.id ? 600 : 400 }}>T</span>
@@ -2421,6 +2570,11 @@ export const SelectionOverlayWindow: React.FC<{
               open={exportOpen}
               lang={lang}
               defaultDir={defaultScreenshotDir}
+              initialMode={settings?.exportSaveMode === 'ask_every_time' ? 'save_as' : 'quick'}
+              formats={[
+                { id: 'png', label: t(lang, 'PNG 无损原图', 'PNG Lossless'), ext: '.png', icon: 'photo', sfIcon: 'photo' },
+                { id: 'jpg', label: t(lang, 'JPG 压缩图', 'JPG Compact'), ext: '.jpg', icon: 'photo', sfIcon: 'photo.on.rectangle' },
+              ]}
               placement="top"
               onClose={() => setExportOpen(false)}
               onExport={(fmt, mode) => void handleExportFormat(fmt, mode)}
@@ -2450,10 +2604,13 @@ export const SelectionOverlayWindow: React.FC<{
           </button>
         </div>
 
-        <div className="sm-prop-bar" data-testid="capture-property-bar">
-          {renderSecondaryPropertyBar()}
-        </div>
+        {tool !== null && (
+          <div className="sm-prop-bar" data-testid="capture-property-bar">
+            {renderSecondaryPropertyBar()}
+          </div>
+        )}
       </div>
+      )}
     </div>
   );
 };

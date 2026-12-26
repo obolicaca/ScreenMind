@@ -95,6 +95,10 @@ pub struct VoiceCaptureResult {
     pub wav_bytes: Vec<u8>,
     pub duration_secs: f32,
     pub sample_rate_hz: u32,
+    #[serde(default)]
+    pub auto_stopped: bool,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 /// Computes normalized RMS amplitude `[0.0, 1.0]` for PCM16 samples.
@@ -146,6 +150,15 @@ impl VoiceRecorder {
 
     /// Starts capturing a specific WASAPI microphone by `device_id` (falling back to default if `None`).
     pub fn start_with_device(silence_auto_stop_secs: f32, device_id: Option<String>) -> Self {
+        Self::start_with_device_and_callback(silence_auto_stop_secs, device_id, None)
+    }
+
+    /// Starts capturing with an optional callback invoked when silence auto-stop terminates recording.
+    pub fn start_with_device_and_callback(
+        silence_auto_stop_secs: f32,
+        device_id: Option<String>,
+        on_auto_stop: Option<Box<dyn FnOnce() + Send + 'static>>,
+    ) -> Self {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let stop_bg = Arc::clone(&stop_flag);
@@ -153,7 +166,15 @@ impl VoiceRecorder {
 
         let handle = thread::Builder::new()
             .name("sm-voice-wasapi".into())
-            .spawn(move || capture_mic_loop(stop_bg, rms_bg, silence_auto_stop_secs, device_id))
+            .spawn(move || {
+                let res = capture_mic_loop(stop_bg, rms_bg, silence_auto_stop_secs, device_id);
+                if res.auto_stopped {
+                    if let Some(cb) = on_auto_stop {
+                        cb();
+                    }
+                }
+                res
+            })
             .expect("spawn voice capture thread");
 
         Self {
@@ -178,6 +199,8 @@ impl VoiceRecorder {
             wav_bytes: encode_pcm16_wav(&[], 16_000),
             duration_secs: 0.0,
             sample_rate_hz: 16_000,
+            auto_stopped: false,
+            error: Some("语音采集线程意外中断".into()),
         }
     }
 }
@@ -213,6 +236,7 @@ fn capture_mic_loop(
         let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
         let mut samples_mono: Vec<i16> = Vec::new();
         let mut src_rate = 16_000u32;
+        let mut auto_stopped = false;
 
         let run = (|| -> Result<(), String> {
             let enumerator: IMMDeviceEnumerator =
@@ -302,6 +326,7 @@ fn capture_mic_loop(
                     && last_voice.elapsed().as_secs_f32() >= silence_auto_stop_secs
                     && samples_mono.len() > (src_rate as usize / 2)
                 {
+                    auto_stopped = true;
                     break;
                 }
             }
@@ -309,7 +334,7 @@ fn capture_mic_loop(
             Ok(())
         })();
 
-        let _ = run;
+        let capture_err = run.err();
         if com_ok {
             CoUninitialize();
         }
@@ -320,6 +345,8 @@ fn capture_mic_loop(
             wav_bytes,
             duration_secs,
             sample_rate_hz: 16_000,
+            auto_stopped,
+            error: capture_err,
         }
     }
 }
@@ -335,7 +362,68 @@ fn capture_mic_loop(
         wav_bytes: encode_pcm16_wav(&[], 16_000),
         duration_secs: 0.0,
         sample_rate_hz: 16_000,
+        auto_stopped: false,
+        error: Some("WASAPI microphone capture requires Windows".into()),
     }
+}
+
+/// Offline Windows native speech recognition via `System.Speech.Recognition.SpeechRecognitionEngine`
+/// against a captured 16kHz mono PCM16 WAV file.
+#[cfg(windows)]
+pub fn transcribe_windows_speech_wav(wav_bytes: &[u8], locale: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "sm_voice_{}.wav",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::write(&tmp_path, wav_bytes).map_err(|e| format!("写入语音临时文件失败: {e}"))?;
+    let safe_locale = locale
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect::<String>();
+    let safe_locale = if safe_locale.is_empty() {
+        "zh-CN".to_string()
+    } else {
+        safe_locale
+    };
+    let ps_script = format!(
+        "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; \
+         Add-Type -AssemblyName System.Speech; \
+         $installed = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers(); \
+         if (-not $installed -or $installed.Count -eq 0) {{ [Console]::Error.WriteLine('NO_SPEECH_PACK'); exit 2 }} \
+         $pick = $installed | Where-Object {{ $_.Culture.Name -ieq '{safe_locale}' }} | Select-Object -First 1; \
+         if (-not $pick) {{ $pick = $installed[0] }} \
+         $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine($pick); \
+         $engine.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); \
+         $engine.SetInputToWaveFile('{}'); \
+         $sb = New-Object System.Text.StringBuilder; \
+         while ($true) {{ $r = $engine.Recognize(); if ($null -eq $r) {{ break }} if ($r.Text) {{ [void]$sb.Append($r.Text); [void]$sb.Append(' ') }} }} \
+         $engine.Dispose(); \
+         Write-Output $sb.ToString().Trim()",
+        tmp_path.to_string_lossy().replace('\'', "''")
+    );
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let out = output.map_err(|e| format!("调用 Windows 语音识别失败: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        if err.contains("NO_SPEECH_PACK") {
+            return Err("未检测到 Windows 离线语音识别包，请在「系统设置 → 时间和语言 → 语音」安装语音包，或在「偏好设置 → 语音输入」切换至 OpenAI Whisper。".into());
+        }
+        return Err(format!("Windows 语音识别失败: {}", err.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(not(windows))]
+pub fn transcribe_windows_speech_wav(_wav_bytes: &[u8], _locale: &str) -> Result<String, String> {
+    Err("Windows Speech Recognition requires Windows".into())
 }
 
 /// Uploads a 16kHz PCM16 WAV buffer to an OpenAI Whisper-compatible `/audio/transcriptions` endpoint.
