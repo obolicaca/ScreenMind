@@ -8,18 +8,19 @@ export interface HotkeySpec {
   id: string;
   labelZh: string;
   labelEn: string;
+  macCombo: string;
   defaultCombo: string;
 }
 
 export const HOTKEY_SPECS: HotkeySpec[] = [
-  { id: 'captureArea', labelZh: '区域截图与贴图', labelEn: 'Capture & Pin', defaultCombo: 'Ctrl+Shift+A' },
-  { id: 'ocrArea', labelZh: 'OCR 识字与双栏 AI', labelEn: 'OCR & Split AI', defaultCombo: 'Ctrl+Shift+O' },
-  { id: 'recordScreen', labelZh: '区域 / 全屏录屏', labelEn: 'Screen Record', defaultCombo: 'Ctrl+Shift+R' },
-  { id: 'clipboardHistory', labelZh: '超级剪贴板', labelEn: 'Super Clipboard', defaultCombo: 'Ctrl+Shift+V' },
-  { id: 'askActiveWindow', labelZh: '抓当前窗口问 AI', labelEn: 'Ask AI on Window', defaultCombo: 'Ctrl+Alt+A' },
-  { id: 'togglePins', labelZh: '显示 / 隐藏全部贴图', labelEn: 'Toggle All Pins', defaultCombo: 'Ctrl+Alt+P' },
-  { id: 'repeatLastCapture', labelZh: '重复上次选区截图', labelEn: 'Repeat Last Capture', defaultCombo: 'Ctrl+Shift+Alt+A' },
-  { id: 'colorPicker', labelZh: '屏幕像素取色', labelEn: 'Color Picker', defaultCombo: 'Ctrl+Alt+C' },
+  { id: 'captureArea', labelZh: '截图选区与桌面贴图', labelEn: 'Area Capture & Pin', macCombo: '⇧⌘A', defaultCombo: 'Ctrl+Shift+A' },
+  { id: 'ocrArea', labelZh: '截图 OCR 与双栏翻译 / 问答', labelEn: 'OCR & Split AI / Translate', macCombo: '⇧⌘O', defaultCombo: 'Ctrl+Shift+O' },
+  { id: 'recordScreen', labelZh: '区域 / 全屏屏幕录制', labelEn: 'Screen Recording', macCombo: '⇧⌘R', defaultCombo: 'Ctrl+Shift+R' },
+  { id: 'clipboardHistory', labelZh: '唤出超级剪贴板', labelEn: 'Open Super Clipboard', macCombo: '⇧⌘V', defaultCombo: 'Ctrl+Shift+V' },
+  { id: 'askActiveWindow', labelZh: '抓取当前活动窗口并问 AI', labelEn: 'Ask AI Active Window', macCombo: '⌥⌘A', defaultCombo: 'Alt+Ctrl+A' },
+  { id: 'togglePins', labelZh: '显示 / 隐藏全部桌面贴图', labelEn: 'Toggle All Desktop Pins', macCombo: '⌥⌘P', defaultCombo: 'Alt+Ctrl+P' },
+  { id: 'repeatLastCapture', labelZh: '重复上次截图区域', labelEn: 'Repeat Last Capture', macCombo: '⌃⇧⌘A', defaultCombo: 'Ctrl+Alt+Shift+A' },
+  { id: 'colorPicker', labelZh: '屏幕取色器', labelEn: 'Screen Color Picker', macCombo: '⌃⌘C', defaultCombo: 'Ctrl+Alt+C' },
 ];
 
 export interface SettingsTabSpec {
@@ -56,12 +57,40 @@ export const BUILTIN_WEB_ENGINES = [
   { id: 'toutiao', name: '今日头条', kind: 'vertical', url: 'https://so.toutiao.com/search?keyword={query}' },
 ] as const;
 
+export interface UnifiedWebEngine {
+  id: string;
+  nameZh: string;
+  nameEn: string;
+  domain: string;
+  badgeZh: string;
+  badgeEn: string;
+  enabled: boolean;
+  preferred?: boolean;
+}
+
+export const UNIFIED_WEB_ENGINES: UnifiedWebEngine[] = [
+  { id: 'bing', nameZh: 'Bing', nameEn: 'Bing', domain: 'bing.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true, preferred: true },
+  { id: 'google', nameZh: 'Google', nameEn: 'Google', domain: 'google.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'baidu', nameZh: '百度', nameEn: 'Baidu', domain: 'baidu.com · 中文查询', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'duckduckgo', nameZh: 'DuckDuckGo', nameEn: 'DuckDuckGo', domain: 'html.duckduckgo.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'brave', nameZh: 'Brave', nameEn: 'Brave', domain: 'search.brave.com', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'so360', nameZh: '360 搜索', nameEn: '360 Search', domain: 'so.com · 中文补充回退', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'wechat', nameZh: '搜狗微信', nameEn: 'WeChat (Sogou)', domain: 'weixin.sogou.com · 公众号', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'zhihu', nameZh: '知乎', nameEn: 'Zhihu', domain: 'zhihu.com · 问答与专栏', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'toutiao', nameZh: '今日头条', nameEn: 'Toutiao', domain: 'so.toutiao.com · 资讯', badgeZh: '免 Key', badgeEn: 'No Key', enabled: true },
+  { id: 'tavily', nameZh: 'Tavily AI Search', nameEn: 'Tavily AI Search', domain: 'api.tavily.com', badgeZh: 'API', badgeEn: 'API', enabled: false },
+  { id: 'perplexity', nameZh: 'Perplexity Sonar', nameEn: 'Perplexity Sonar', domain: 'api.perplexity.ai', badgeZh: 'API', badgeEn: 'API', enabled: false },
+  { id: 'brave_api', nameZh: 'Brave Search API', nameEn: 'Brave Search API', domain: 'api.search.brave.com', badgeZh: 'API', badgeEn: 'API', enabled: false },
+  { id: 'searxng', nameZh: 'SearXNG', nameEn: 'SearXNG', domain: 'http://127.0.0.1:8080', badgeZh: '自托管', badgeEn: 'Self-Hosted', enabled: false },
+  { id: 'mcp_search', nameZh: 'MCP 搜索工具', nameEn: 'MCP Search', domain: 'mcp://enabled-servers', badgeZh: 'MCP', badgeEn: 'MCP', enabled: false },
+];
+
 export const PLAYBACK_RATES = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0] as const;
 
 export const SLASH_COMMANDS = [
-  { cmd: '/summarize', labelZh: '总结要点', labelEn: 'Summarize', body: '请基于提供的原文与画面内容，提炼核心要点与关键结论，使用清晰的条列结构输出。' },
-  { cmd: '/explain', labelZh: '解释代码', labelEn: 'Explain Code', body: '请逐段解释这段代码的核心逻辑、关键数据结构、潜在边界问题与可优化建议。' },
-  { cmd: '/diagnose', labelZh: '诊断报错', labelEn: 'Diagnose Error', body: '请分析当前报错信息或异常现象的根本原因，按优先级给出排查步骤与可直接执行的修复方案。' },
+  { cmd: '/sum', labelZh: '总结要点', labelEn: 'Summarize', body: '请基于提供的原文与画面内容，提炼核心要点与关键结论，使用清晰的条列结构输出。' },
+  { cmd: '/fix', labelZh: '诊断报错', labelEn: 'Diagnose Error', body: '请分析当前报错信息或异常现象的根本原因，按优先级给出排查步骤与可直接执行的修复方案。' },
+  { cmd: '/code', labelZh: '解释代码', labelEn: 'Explain Code', body: '请逐段解释这段代码的核心逻辑、关键数据结构、潜在边界问题与可优化建议。' },
   { cmd: '/table', labelZh: '提取表格', labelEn: 'Extract Table', body: '请将内容中的结构化字段、指标或对比信息准确提取为规范的 Markdown 表格。' },
 ] as const;
 

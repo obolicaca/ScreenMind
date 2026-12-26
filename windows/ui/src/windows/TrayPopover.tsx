@@ -1,20 +1,16 @@
 import React from 'react';
-import {
-  Clipboard,
-  Crop,
-  Monitor,
-  Pin,
-  Pipette,
-  RotateCcw,
-  ScanText,
-  Settings,
-  Video,
-} from 'lucide-react';
 import { BrandLogo } from '../shared/BrandLogo';
+import { SmIcon, type SmIconName } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
-/** Exact 1:1 port of macOS `MenuBarPopoverView.swift` (312pt Control Center popover). */
+function formatElapsed(secs: number): string {
+  const m = Math.floor(secs / 60);
+  const s = secs % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/** Exact 1:1 port of `screenmind-ui-blueprint.html` Section 02 / macOS `MenuBarPopoverView.swift` (312px Control Center). */
 export const TrayPopover: React.FC<{
   theme: AppThemeId;
   logo: AppLogoStyleId;
@@ -22,9 +18,17 @@ export const TrayPopover: React.FC<{
   syncIcon: boolean;
   ready: boolean;
   pinCount: number;
+  clickThroughCount?: number;
+  isRecording?: boolean;
+  isRecordingPaused?: boolean;
+  recordingElapsedSecs?: number;
+  activeWindowTitle?: string;
   hotkeyConflictCount: number;
   onOpenWindow: (win: string) => void;
   onOpenSettings: (tab?: string) => void;
+  onTogglePauseRecording?: () => void;
+  onStopRecording?: () => void;
+  onExitClickThrough?: () => void;
   onQuit?: () => void;
 }> = ({
   theme,
@@ -33,64 +37,71 @@ export const TrayPopover: React.FC<{
   syncIcon,
   ready,
   pinCount,
+  clickThroughCount = 0,
+  isRecording = false,
+  isRecordingPaused = false,
+  recordingElapsedSecs = 0,
+  activeWindowTitle,
   hotkeyConflictCount,
   onOpenWindow,
   onOpenSettings,
+  onTogglePauseRecording,
+  onStopRecording,
+  onExitClickThrough,
   onQuit,
 }) => {
   const iconTheme: AppThemeId = syncIcon ? theme : 'apple_monochrome';
-  const tiles = [
+  const tiles: { id: string; icon: SmIconName; title: string; sub: string; key: string }[] = [
     {
       id: 'capture',
-      icon: Crop,
+      icon: 'crop',
       title: t(lang, '截图与贴图', 'Capture & Pin'),
       sub: t(lang, '选区 · 窗口吸附 · Pin', 'Area · Snap · Pin'),
-      key: '⌃⇧A',
+      key: 'Ctrl+Shift+A',
     },
     {
       id: 'ocr',
-      icon: ScanText,
+      icon: 'ocr',
       title: t(lang, 'OCR 与翻译', 'OCR & Translate'),
       sub: t(lang, '本地识字 · 双栏问答', 'Offline OCR · Split AI'),
-      key: '⌃⇧O',
+      key: 'Ctrl+Shift+O',
     },
     {
       id: 'recorder',
-      icon: Video,
+      icon: 'record',
       title: t(lang, '屏幕录制', 'Screen Record'),
       sub: t(lang, '区域 / 全屏 · 剪辑导出', 'Region · Trim · GIF/MP4'),
-      key: '⌃⇧R',
+      key: 'Ctrl+Shift+R',
     },
     {
       id: 'clipboard',
-      icon: Clipboard,
+      icon: 'clipboard',
       title: t(lang, '超级剪贴板', 'Super Clipboard'),
       sub: t(lang, '历史记忆 · 图内 OCR', 'FTS5 · Image OCR'),
-      key: '⌃⇧V',
+      key: 'Ctrl+Shift+V',
     },
   ];
 
   return (
     <div
+      className="sm-win"
       style={{
         width: '100%',
         maxWidth: 312,
         padding: 11,
         borderRadius: 12,
-        background: 'var(--sm-bg-canvas)',
-        backdropFilter: 'var(--sm-backdrop)',
-        border: 'var(--sm-rim-width) solid var(--sm-border-outer)',
         display: 'flex',
         flexDirection: 'column',
         gap: 9,
-        textShadow: 'var(--sm-text-shadow)',
         boxSizing: 'border-box',
       }}
     >
-      {/* 1. Brand header + live permission pill */}
+      {/* 1. Brand header + 22px status pill */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <BrandLogo theme={iconTheme} style={logo} size={20} />
+          <div style={{ width: 20, height: 20, borderRadius: 5.5, overflow: 'hidden', lineHeight: 0 }}>
+            <BrandLogo theme={iconTheme} style={logo} size={20} />
+          </div>
           <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--sm-text-primary)' }}>
             ScreenMind
           </span>
@@ -134,66 +145,139 @@ export const TrayPopover: React.FC<{
         </button>
       </div>
 
-      {/* 2. 2×2 Core Workflow Tiles */}
+      {/* 1b. Live Active Recording Banner (r=9px) */}
+      {isRecording && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '7px 10px',
+            borderRadius: 9,
+            background: 'var(--sm-card-surface)',
+            border: '1px solid color-mix(in srgb, var(--sm-accent) 48%, transparent)',
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              background: isRecordingPaused ? 'var(--sm-status-warning)' : 'var(--sm-accent)',
+              flexShrink: 0,
+            }}
+          />
+          <div style={{ flex: 1, lineHeight: 1.25 }}>
+            <div style={{ fontSize: 11.5, fontWeight: 600 }}>
+              {isRecordingPaused ? t(lang, '录屏已暂停', 'Paused') : t(lang, '录屏中', 'Recording')}
+            </div>
+            <div style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)' }}>
+              {formatElapsed(recordingElapsedSecs)}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="sm-btn-24"
+            style={{ background: 'var(--sm-control-fill)' }}
+            aria-label={isRecordingPaused ? 'Resume' : 'Pause'}
+            onClick={() => onTogglePauseRecording?.()}
+          >
+            <SmIcon name={isRecordingPaused ? 'play' : 'pause'} size={11} />
+          </button>
+          <button
+            type="button"
+            onClick={() => onStopRecording?.()}
+            style={{
+              height: 24,
+              padding: '0 9px',
+              borderRadius: 6,
+              border: 0,
+              background: 'var(--sm-accent)',
+              color: 'var(--sm-accent-fg)',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            {t(lang, '停止', 'Stop')}
+          </button>
+        </div>
+      )}
+
+      {/* 2. 2×2 Core Workflow Tiles (gap=7px, icon 26×26 r=7px) */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
-        {tiles.map((tile) => {
-          const Icon = tile.icon;
-          return (
-            <button
-              key={tile.id}
-              type="button"
-              className="sm-popover-tile"
-              onClick={() => onOpenWindow(tile.id)}
-              style={{
-                padding: 9,
-                borderRadius: 10,
-                textAlign: 'left',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 5,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span
-                  className="sm-tile-icon"
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 6.5,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Icon size={12.5} strokeWidth={2} />
-                </span>
-                <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)' }}>
-                  {tile.key}
-                </span>
+        {tiles.map((tile) => (
+          <button
+            key={tile.id}
+            type="button"
+            className="sm-popover-tile"
+            onClick={() => onOpenWindow(tile.id)}
+            style={{
+              padding: '9px 10px',
+              borderRadius: 10,
+              textAlign: 'left',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+              <span
+                className="sm-tile-icon"
+                style={{
+                  width: 26,
+                  height: 26,
+                  borderRadius: 7,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <SmIcon name={tile.icon} size={14} />
+              </span>
+              <span
+                style={{
+                  fontSize: 9.5,
+                  fontFamily: 'var(--font-mono)',
+                  color: 'var(--sm-text-tertiary)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {tile.key}
+              </span>
+            </div>
+            <div>
+              <div style={{ fontSize: 12.2, fontWeight: 600, lineHeight: 1.25 }}>{tile.title}</div>
+              <div
+                style={{
+                  fontSize: 10.2,
+                  color: 'var(--sm-text-secondary)',
+                  marginTop: 2,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {tile.sub}
               </div>
-              <div style={{ marginTop: 1 }}>
-                <div style={{ fontSize: 12.2, fontWeight: 600, lineHeight: 1.25 }}>{tile.title}</div>
-                <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {tile.sub}
-                </div>
-              </div>
-            </button>
-          );
-        })}
+            </div>
+          </button>
+        ))}
       </div>
 
-      {/* 3. Signature Hero Strip: Ask AI on Active Window */}
+      {/* 3. Hero Strip: Ask AI on Active Window */}
       <button
         type="button"
         className="sm-popover-tile"
         onClick={() => onOpenWindow('active-ai')}
         style={{
-          padding: '8px 10px',
+          padding: '9px 11px',
           borderRadius: 10,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 9,
+          gap: 8,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
@@ -209,56 +293,97 @@ export const TrayPopover: React.FC<{
               flexShrink: 0,
             }}
           >
-            <Monitor size={13} strokeWidth={2} />
+            <SmIcon name="window" size={14} />
           </span>
           <div style={{ textAlign: 'left', minWidth: 0 }}>
             <div style={{ fontSize: 12.2, fontWeight: 600, lineHeight: 1.25 }}>
               {t(lang, '抓当前窗口问 AI', 'Ask AI on Window')}
             </div>
-            <div style={{ fontSize: 10.5, color: 'var(--sm-text-secondary)', marginTop: 1 }}>
-              {t(lang, '桌面', 'Desktop')}
+            <div
+              style={{
+                fontSize: 10.5,
+                color: 'var(--sm-text-secondary)',
+                marginTop: 1,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {activeWindowTitle || t(lang, '桌面', 'Desktop')}
             </div>
           </div>
         </div>
         <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>
-          ⌃⌥A
+          Alt+Ctrl+A
         </span>
       </button>
 
-      {/* 4. Three Atomic Utility Pills */}
+      {/* 4. Three Utility Pills (gap=6px) */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
-        {[
-          { id: 'pins', icon: Pin, label: t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`), active: pinCount > 0 },
-          { id: 'repeat', icon: RotateCcw, label: t(lang, '重复选区', 'Repeat'), active: false },
-          { id: 'picker', icon: Pipette, label: t(lang, '屏幕取色', 'Color'), active: false },
-        ].map((p) => {
-          const Icon = p.icon;
-          return (
-            <button
-              key={p.id}
-              type="button"
-              className="sm-popover-tile"
-              data-active={p.active ? 'true' : 'false'}
-              onClick={() => onOpenWindow(p.id)}
-              style={{
-                padding: '6px 4px',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: 3,
-                fontSize: 10.5,
-                fontWeight: 500,
-              }}
-            >
-              <Icon size={12} strokeWidth={1.9} />
-              <span>{p.label}</span>
-            </button>
-          );
-        })}
+        {(
+          [
+            { id: 'pins', icon: 'pin' as SmIconName, label: t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`), active: pinCount > 0 },
+            { id: 'repeat', icon: 'repeat' as SmIconName, label: t(lang, '重复选区', 'Repeat'), active: false },
+            { id: 'picker', icon: 'eyedropper' as SmIconName, label: t(lang, '屏幕取色', 'Color'), active: false },
+          ]
+        ).map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className="sm-popover-tile"
+            data-active={p.active ? 'true' : 'false'}
+            onClick={() => onOpenWindow(p.id)}
+            style={{
+              padding: '7px 4px',
+              borderRadius: 9,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 3,
+              fontSize: 10.8,
+              fontWeight: p.active ? 600 : 500,
+            }}
+          >
+            <SmIcon name={p.icon} size={13} />
+            <span>{p.label}</span>
+          </button>
+        ))}
       </div>
 
-      <div style={{ height: 1, background: 'var(--sm-border-subtle)' }} />
+      {/* 4b. Click-Through Pins Recovery Bar */}
+      {clickThroughCount > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 10px',
+            borderRadius: 8,
+            background: 'var(--sm-card-surface)',
+            border: '1px solid var(--sm-border-card)',
+            fontSize: 11,
+          }}
+        >
+          <span>{t(lang, `穿透贴图 (${clickThroughCount})`, `Click-Through (${clickThroughCount})`)}</span>
+          <button
+            type="button"
+            onClick={() => onExitClickThrough?.()}
+            style={{
+              border: 0,
+              background: 'none',
+              color: 'var(--sm-accent-ink)',
+              fontWeight: 600,
+              fontSize: 11,
+              cursor: 'pointer',
+              padding: 0,
+            }}
+          >
+            {t(lang, '退出穿透', 'Exit')}
+          </button>
+        </div>
+      )}
+
+      <div className="sm-hdiv" />
 
       {/* 5. Minimal Footer */}
       <div
@@ -288,11 +413,9 @@ export const TrayPopover: React.FC<{
             fontWeight: 500,
           }}
         >
-          <Settings size={12} />
+          <SmIcon name="gear" size={12} />
           <span>{t(lang, '偏好设置…', 'Settings…')}</span>
-          <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)' }}>
-            Ctrl+,
-          </span>
+          <span className="sm-kbd">Ctrl+,</span>
         </button>
         <button
           type="button"
@@ -311,9 +434,7 @@ export const TrayPopover: React.FC<{
           }}
         >
           <span>{t(lang, '退出', 'Quit')}</span>
-          <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-tertiary)' }}>
-            Ctrl+Q
-          </span>
+          <span className="sm-kbd">Ctrl+Q</span>
         </button>
       </div>
     </div>

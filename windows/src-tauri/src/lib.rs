@@ -5,7 +5,7 @@ pub mod win32_window;
 pub mod windows_pool;
 
 use hotkeys_win32::HotkeyService;
-use icon_renderer::render_theme_icon_rgba;
+use icon_renderer::{render_taskbar_icon_rgba, render_theme_icon_rgba};
 use screenmind_capture::{
     capture_win32::{
         capture_frontmost_window_png, capture_region_rgba, capture_virtual_screen_png,
@@ -74,10 +74,13 @@ pub struct AppState {
     pub hotkeys: HotkeyService,
     pub clipboard: ClipboardService,
     pub recording: Mutex<Option<RecordingSession>>,
+    pub recording_started_at: Mutex<Option<std::time::Instant>>,
+    pub recording_paused: AtomicBool,
     pub recording_audio: Mutex<Option<WasapiLoopbackCapture>>,
     pub voice: Mutex<Option<VoiceRecorder>>,
     pub search_broker: WebSearchBroker,
     pub pins: Mutex<Vec<String>>,
+    pub click_through_pins: Mutex<Vec<String>>,
     pub pins_visible: AtomicBool,
     pub last_capture_rect: Mutex<Option<(i32, i32, u32, u32)>>,
     pub tray: Mutex<Option<TrayIcon>>,
@@ -138,12 +141,67 @@ fn apply_dynamic_icons(app: &tauri::AppHandle, state: &AppState, settings: &AppS
     if let Some(tray) = state.tray.lock().unwrap().as_ref() {
         let _ = tray.set_icon(Some(tray_img));
     }
-    let rgba_64 = render_theme_icon_rgba(icon_theme, settings.logo_style, 64);
-    for label in ["main", "ocr-split", "recorder-studio", "clipboard-panel", "active-window-ai"] {
+    let rgba_64 = render_taskbar_icon_rgba(icon_theme, settings.logo_style, 64);
+    for label in [
+        "main",
+        "ocr-split",
+        "recorder-studio",
+        "long-image-studio",
+        "clipboard-panel",
+        "active-window-ai",
+    ] {
         if let Some(win) = app.get_webview_window(label) {
             let _ = win.set_icon(Image::new_owned(rgba_64.clone(), 64, 64));
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrayStatusSnapshot {
+    pub pin_count: usize,
+    pub click_through_count: usize,
+    pub is_recording: bool,
+    pub is_recording_paused: bool,
+    pub recording_elapsed_secs: u64,
+    pub active_window_title: String,
+}
+
+#[tauri::command]
+fn get_tray_status(state: State<'_, AppState>) -> TrayStatusSnapshot {
+    let pin_count = state.pins.lock().unwrap().len();
+    let click_through_count = state.click_through_pins.lock().unwrap().len();
+    let is_recording = state.recording.lock().unwrap().is_some();
+    let is_recording_paused = state.recording_paused.load(std::sync::atomic::Ordering::Relaxed);
+    let recording_elapsed_secs = state
+        .recording_started_at
+        .lock()
+        .unwrap()
+        .map(|t| t.elapsed().as_secs())
+        .unwrap_or(0);
+    let active_window_title = enumerate_visible_windows(std::process::id())
+        .into_iter()
+        .find(|w| !w.title.trim().is_empty() && !w.title.contains("ScreenMind"))
+        .map(|w| w.title)
+        .unwrap_or_else(|| "Desktop".into());
+    TrayStatusSnapshot {
+        pin_count,
+        click_through_count,
+        is_recording,
+        is_recording_paused,
+        recording_elapsed_secs,
+        active_window_title,
+    }
+}
+
+#[tauri::command]
+fn exit_all_click_through_pins(app: tauri::AppHandle) -> usize {
+    windows_pool::exit_all_click_through_pins(&app)
+}
+
+#[tauri::command]
+fn open_long_image_studio_window(app: tauri::AppHandle) -> Result<(), String> {
+    windows_pool::open_long_image_studio_window(&app)
 }
 
 #[tauri::command]
@@ -661,6 +719,8 @@ fn start_screen_recording(
     let session = RecordingSession::start_region(x, y, width, height, fps);
     let dims = session.dimensions();
     *slot = Some(session);
+    *state.recording_started_at.lock().unwrap() = Some(std::time::Instant::now());
+    state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
     if state.settings.lock().unwrap().capture_system_audio_by_default {
         *state.recording_audio.lock().unwrap() = Some(WasapiLoopbackCapture::start());
     }
@@ -671,6 +731,7 @@ fn start_screen_recording(
 fn pause_screen_recording(state: State<'_, AppState>) -> bool {
     if let Some(sess) = state.recording.lock().unwrap().as_ref() {
         sess.pause();
+        state.recording_paused.store(true, std::sync::atomic::Ordering::Relaxed);
         true
     } else {
         false
@@ -681,6 +742,7 @@ fn pause_screen_recording(state: State<'_, AppState>) -> bool {
 fn resume_screen_recording(state: State<'_, AppState>) -> bool {
     if let Some(sess) = state.recording.lock().unwrap().as_ref() {
         sess.resume();
+        state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
         true
     } else {
         false
@@ -700,6 +762,8 @@ async fn stop_and_export_recording(
         .unwrap()
         .take()
         .ok_or_else(|| "no active recording session".to_string())?;
+    *state.recording_started_at.lock().unwrap() = None;
+    state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
     let audio_cap = state.recording_audio.lock().unwrap().take();
     let profile = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
@@ -1094,10 +1158,13 @@ pub fn run() {
                 hotkeys,
                 clipboard,
                 recording: Mutex::new(None),
+                recording_started_at: Mutex::new(None),
+                recording_paused: AtomicBool::new(false),
                 recording_audio: Mutex::new(None),
                 voice: Mutex::new(None),
                 search_broker: WebSearchBroker::default(),
                 pins: Mutex::new(Vec::new()),
+                click_through_pins: Mutex::new(Vec::new()),
                 pins_visible: AtomicBool::new(true),
                 last_capture_rect: Mutex::new(None),
                 tray: Mutex::new(Some(tray)),
@@ -1109,7 +1176,7 @@ pub fn run() {
 
             if let Some(win) = app.get_webview_window("main") {
                 let win_icon_img = Image::new_owned(
-                    render_theme_icon_rgba(icon_theme, initial_settings.logo_style, 64),
+                    render_taskbar_icon_rgba(icon_theme, initial_settings.logo_style, 64),
                     64,
                     64,
                 );
@@ -1129,6 +1196,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_info,
+            get_tray_status,
+            exit_all_click_through_pins,
+            open_long_image_studio_window,
             get_settings,
             save_settings,
             get_hotkey_conflicts,

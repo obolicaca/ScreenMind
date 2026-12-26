@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { ToastHUD } from './shared/Primitives';
 import { safeInvoke, safeListen } from './shared/tauriBridge';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
+import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
 import { PinWindow } from './windows/PinWindow';
 import { RecorderHudWindow } from './windows/RecorderHudWindow';
@@ -10,8 +12,17 @@ import { SettingsWindow, type SettingsState } from './windows/SettingsWindow';
 import { SuperClipboardWindow } from './windows/SuperClipboardWindow';
 import { TrayPopover } from './windows/TrayPopover';
 
+interface TrayStatusSnapshot {
+  pinCount: number;
+  clickThroughCount: number;
+  isRecording: boolean;
+  isRecordingPaused: boolean;
+  recordingElapsedSecs: number;
+  activeWindowTitle: string;
+}
+
 const DEFAULT_SETTINGS: SettingsState = {
-  theme: 'apple_monochrome',
+  theme: 'mist_frosted',
   logo: 's_flow_flame',
   lang: 'zh-Hans',
   syncIconWithTheme: true,
@@ -38,7 +49,7 @@ const DEFAULT_SETTINGS: SettingsState = {
   completePinAndCopy: true,
   maskStyle: 'frosted_gaussian',
   pinSpaceInlineEdit: true,
-  clipboardInitialLayout: 'slim_list',
+  clipboardInitialLayout: 'split_preview',
   clipboardSingleClickPaste: true,
   clipboardBgImageOcr: true,
   clipboardSortOrder: 'added_time',
@@ -59,6 +70,14 @@ function parseSurfaceHash(): { surface: string; params: URLSearchParams } {
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<SettingsState>(DEFAULT_SETTINGS);
   const [hotkeyConflicts, setHotkeyConflicts] = useState<Record<string, string>>({});
+  const [trayStatus, setTrayStatus] = useState<TrayStatusSnapshot>({
+    pinCount: 0,
+    clickThroughCount: 0,
+    isRecording: false,
+    isRecordingPaused: false,
+    recordingElapsedSecs: 0,
+    activeWindowTitle: '',
+  });
   const { surface, params } = parseSurfaceHash();
 
   useEffect(() => {
@@ -124,6 +143,22 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (surface !== 'tray-popover') return;
+    const refresh = () => {
+      safeInvoke<TrayStatusSnapshot>('get_tray_status').then((st) => {
+        if (st) setTrayStatus(st);
+      });
+    };
+    refresh();
+    const timer = setInterval(refresh, 1000);
+    window.addEventListener('focus', refresh);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [surface]);
+
   const lang = settings.lang;
   const patchSettings = (patch: Partial<SettingsState>) =>
     setSettings((prev) => {
@@ -174,65 +209,83 @@ export const App: React.FC = () => {
       return next;
     });
 
-  // Dedicated native windows per surface — zero fake horizontal nav bar (1:1 macOS parity)
-  if (surface === 'tray-popover') {
-    return (
-      <TrayPopover
-        theme={settings.theme}
-        logo={settings.logo}
-        lang={lang}
-        syncIcon={settings.syncIconWithTheme}
-        ready={true}
-        pinCount={0}
-        hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
-        onOpenWindow={(w) => {
-          if (w === 'capture') safeInvoke('open_selection_overlay', { mode: 'capture' });
-          else if (w === 'ocr') safeInvoke('open_ocr_split_window', { payload: null });
-          else if (w === 'recorder') safeInvoke('open_recorder_studio_window');
-          else if (w === 'clipboard') safeInvoke('toggle_clipboard_panel');
-          else if (w === 'active-ai') safeInvoke('open_active_window_ai');
-          else if (w === 'pins') safeInvoke('toggle_all_pins');
-          else if (w === 'repeat') safeInvoke('trigger_repeat_last_capture');
-          else if (w === 'picker') safeInvoke('open_selection_overlay', { mode: 'colorPicker' });
-        }}
-        onOpenSettings={(tab) => safeInvoke('open_settings_window', { tab: tab || 'appearance' })}
-        onQuit={() => safeInvoke('quit_app')}
-      />
-    );
-  }
-  if (surface === 'selection-overlay') return <SelectionOverlayWindow lang={lang} />;
-  if (surface === 'ocr-split') return <OCRAISplitWindow lang={lang} />;
-  if (surface === 'recorder-studio') return <RecorderStudioWindow lang={lang} />;
-  if (surface === 'clipboard-panel') return <SuperClipboardWindow lang={lang} />;
-  if (surface === 'active-window-ai') {
-    return (
-      <ActiveWindowAI
-        lang={lang}
-        onExpandToSplit={() =>
-          safeInvoke('expand_active_ai_to_split', {
-            payload: { imagePath: null, ocrText: '', prompt: null, messages: [] },
-          })
-        }
-      />
-    );
-  }
-  if (surface === 'pin') {
-    return (
-      <PinWindow
-        lang={lang}
-        label={params.get('label') || 'pin'}
-        imagePath={params.get('path') || ''}
-      />
-    );
-  }
-  if (surface === 'recorder-hud') return <RecorderHudWindow lang={lang} />;
+  const renderSurface = () => {
+    if (surface === 'tray-popover') {
+      return (
+        <TrayPopover
+          theme={settings.theme}
+          logo={settings.logo}
+          lang={lang}
+          syncIcon={settings.syncIconWithTheme}
+          ready={true}
+          pinCount={trayStatus.pinCount}
+          clickThroughCount={trayStatus.clickThroughCount}
+          isRecording={trayStatus.isRecording}
+          isRecordingPaused={trayStatus.isRecordingPaused}
+          recordingElapsedSecs={trayStatus.recordingElapsedSecs}
+          activeWindowTitle={trayStatus.activeWindowTitle}
+          hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
+          onOpenWindow={(w) => {
+            if (w === 'capture') safeInvoke('open_selection_overlay', { mode: 'capture' });
+            else if (w === 'ocr') safeInvoke('open_ocr_split_window', { payload: null });
+            else if (w === 'recorder') safeInvoke('open_recorder_studio_window');
+            else if (w === 'clipboard') safeInvoke('toggle_clipboard_panel');
+            else if (w === 'active-ai') safeInvoke('open_active_window_ai');
+            else if (w === 'pins') safeInvoke('toggle_all_pins');
+            else if (w === 'repeat') safeInvoke('trigger_repeat_last_capture');
+            else if (w === 'picker') safeInvoke('open_selection_overlay', { mode: 'colorPicker' });
+          }}
+          onOpenSettings={(tab) => safeInvoke('open_settings_window', { tab: tab || 'appearance' })}
+          onTogglePauseRecording={() =>
+            safeInvoke(trayStatus.isRecordingPaused ? 'resume_screen_recording' : 'pause_screen_recording')
+          }
+          onStopRecording={() => safeInvoke('stop_and_export_recording', { format: 'mp4' })}
+          onExitClickThrough={() => safeInvoke('exit_all_click_through_pins')}
+          onQuit={() => safeInvoke('quit_app')}
+        />
+      );
+    }
+    if (surface === 'selection-overlay') return <SelectionOverlayWindow lang={lang} />;
+    if (surface === 'long-image-studio') return <CaptureWorkbenchWindow lang={lang} />;
+    if (surface === 'ocr-split') return <OCRAISplitWindow lang={lang} />;
+    if (surface === 'recorder-studio') return <RecorderStudioWindow lang={lang} />;
+    if (surface === 'clipboard-panel') return <SuperClipboardWindow lang={lang} />;
+    if (surface === 'active-window-ai') {
+      return (
+        <ActiveWindowAI
+          lang={lang}
+          onExpandToSplit={() =>
+            safeInvoke('expand_active_ai_to_split', {
+              payload: { imagePath: null, ocrText: '', prompt: null, messages: [] },
+            })
+          }
+        />
+      );
+    }
+    if (surface === 'pin') {
+      return (
+        <PinWindow
+          lang={lang}
+          label={params.get('label') || 'pin'}
+          imagePath={params.get('path') || ''}
+        />
+      );
+    }
+    if (surface === 'recorder-hud') return <RecorderHudWindow lang={lang} />;
 
-  // Default `main` window is the pure 760×540 macOS Preferences window.
+    return (
+      <SettingsWindow
+        state={settings}
+        hotkeyConflicts={hotkeyConflicts}
+        onChange={patchSettings}
+      />
+    );
+  };
+
   return (
-    <SettingsWindow
-      state={settings}
-      hotkeyConflicts={hotkeyConflicts}
-      onChange={patchSettings}
-    />
+    <>
+      {renderSurface()}
+      <ToastHUD />
+    </>
   );
 };

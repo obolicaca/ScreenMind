@@ -1,0 +1,95 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { BrandLogo, ICON_SPECS, MenuBarGlyph } from '../shared/BrandLogo';
+import { SmIcon } from '../shared/Icons';
+import { ContextMenu, DarkTooltip, ToastHUD, UnifiedExportPopover } from '../shared/Primitives';
+import { isImeComposingEvent } from '../shared/useImeGuard';
+import { TrayPopover } from '../windows/TrayPopover';
+
+describe('Phase 1 blueprint primitives & design system', () => {
+  it('enforces uniform 1.45px stroke width on SmIcon', () => {
+    const { container } = render(<SmIcon name="copy" size={15} />);
+    const svg = container.querySelector('svg');
+    expect(svg?.getAttribute('stroke-width')).toBe('1.45');
+  });
+
+  it('keeps liquid_crystal strictly borderless and renders MenuBarGlyph + HIG dock mode', () => {
+    expect(ICON_SPECS.liquid_crystal.rimWidth).toBe(0);
+    const { container: c1 } = render(<BrandLogo theme="liquid_crystal" style="s_flow_flame" size={52} higDock />);
+    expect(c1.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 80 80');
+    const { container: c2 } = render(<MenuBarGlyph style="capture_flame" size={16} />);
+    expect(c2.querySelector('path')?.getAttribute('fill-rule')).toBe('evenodd');
+  });
+
+  it('renders 218px UnifiedExportPopover with Quick Save / Save As toggle and exports selected format', () => {
+    const onExport = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <UnifiedExportPopover
+        open={true}
+        lang="zh-Hans"
+        defaultDir="~/Pictures/ScreenMind"
+        onExport={onExport}
+        onClose={onClose}
+      />,
+    );
+    expect(screen.getByText('一键保存')).toBeTruthy();
+    fireEvent.click(screen.getByText('另存为…'));
+    fireEvent.click(screen.getByText('无损原图'));
+    expect(onExport).toHaveBeenCalledWith('png', 'save_as');
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('renders ToastHUD, DarkTooltip, and ContextMenu cleanly', () => {
+    render(
+      <>
+        <ToastHUD message="已保存至默认截图目录" />
+        <DarkTooltip text="复制到剪贴板 (Ctrl+C)">
+          <button type="button">Copy</button>
+        </DarkTooltip>
+        <ContextMenu
+          open={true}
+          x={20}
+          y={20}
+          onClose={() => {}}
+          items={[{ id: 'copy', label: '复制', shortcut: 'Ctrl+C', onSelect: () => {} }]}
+        />
+      </>,
+    );
+    expect(screen.getByText('已保存至默认截图目录')).toBeTruthy();
+    expect(screen.getByRole('menuitem')).toBeTruthy();
+  });
+
+  it('blocks IME composition events (isComposing or keyCode 229)', () => {
+    expect(isImeComposingEvent({ nativeEvent: { isComposing: true } as KeyboardEvent, keyCode: 13 })).toBe(true);
+    expect(isImeComposingEvent({ nativeEvent: { isComposing: false } as KeyboardEvent, keyCode: 229 })).toBe(true);
+    expect(isImeComposingEvent({ nativeEvent: { isComposing: false } as KeyboardEvent, keyCode: 13 })).toBe(false);
+  });
+
+  it('renders TrayPopover live recording banner, click-through bar, and Windows shortcuts', () => {
+    const onExit = vi.fn();
+    render(
+      <TrayPopover
+        theme="mist_frosted"
+        logo="s_flow_flame"
+        lang="zh-Hans"
+        syncIcon={true}
+        ready={true}
+        pinCount={2}
+        clickThroughCount={1}
+        isRecording={true}
+        recordingElapsedSecs={42}
+        activeWindowTitle="VS Code · parser.rs"
+        hotkeyConflictCount={0}
+        onOpenWindow={() => {}}
+        onOpenSettings={() => {}}
+        onExitClickThrough={onExit}
+      />,
+    );
+    expect(screen.getByText('Ctrl+Shift+A')).toBeTruthy();
+    expect(screen.getByText('00:42')).toBeTruthy();
+    expect(screen.getByText('VS Code · parser.rs')).toBeTruthy();
+    fireEvent.click(screen.getByText('退出穿透'));
+    expect(onExit).toHaveBeenCalled();
+  });
+});

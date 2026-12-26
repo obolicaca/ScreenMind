@@ -139,7 +139,7 @@ pub fn apply_window_backdrop(hwnd_raw: isize, is_glass: bool, is_dark: bool) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMSBT_AUTO, DWMSBT_TRANSIENTWINDOW, DWMWCP_ROUND,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWCP_ROUND,
     };
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
@@ -161,7 +161,7 @@ pub fn apply_window_backdrop(hwnd_raw: isize, is_glass: bool, is_dark: bool) {
             let backdrop = if is_glass {
                 DWMSBT_TRANSIENTWINDOW
             } else {
-                DWMSBT_AUTO
+                DWMSBT_NONE
             };
             let _ = DwmSetWindowAttribute(
                 hwnd,

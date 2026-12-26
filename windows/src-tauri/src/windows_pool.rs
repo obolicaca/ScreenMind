@@ -133,8 +133,50 @@ pub fn show_tray_popover_near_corner(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
+    // Blueprint Taskbar/Tray Click Spec: restore any minimized business window first; else toggle 312px Control Center.
+    for label in ["ocr-split", "clipboard-panel", "active-window-ai", "recorder-studio", "long-image-studio", "main"] {
+        if let Some(win) = app.get_webview_window(label) {
+            if win.is_minimized().unwrap_or(false) {
+                let _ = win.unminimize();
+                let _ = win.show();
+                let _ = win.set_focus();
+                return Ok(());
+            }
+        }
+    }
     let ((cx, cy), _) = cursor_and_primary_work_area();
     open_or_position_tray_popover(app, cx, cy, true)
+}
+
+pub fn open_long_image_studio_window(app: &AppHandle) -> Result<(), String> {
+    hide_tray_popover(app);
+    let win = if let Some(existing) = app.get_webview_window("long-image-studio") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "long-image-studio",
+            WebviewUrl::App("index.html#surface=long-image-studio".into()),
+        )
+        .title("ScreenMind — 长图编辑与分割工作台")
+        .inner_size(920.0, 620.0)
+        .min_inner_size(760.0, 520.0)
+        .decorations(true)
+        .transparent(true)
+        .resizable(true)
+        .center()
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    #[cfg(windows)]
+    if let Some(state) = app.try_state::<AppState>() {
+        apply_theme_backdrop(&win, &state);
+    }
+    let _ = win.show();
+    let _ = win.unminimize();
+    let _ = win.set_focus();
+    Ok(())
 }
 
 fn open_or_position_tray_popover(
@@ -474,7 +516,36 @@ pub fn set_pin_click_through(app: &AppHandle, label: &str, enabled: bool) -> Res
     }
     #[cfg(not(windows))]
     let _ = (win, enabled);
+    if let Some(state) = app.try_state::<AppState>() {
+        let mut ct = state.click_through_pins.lock().unwrap();
+        if enabled {
+            if !ct.iter().any(|l| l == label) {
+                ct.push(label.to_string());
+            }
+        } else {
+            ct.retain(|l| l != label);
+        }
+    }
     Ok(())
+}
+
+pub fn exit_all_click_through_pins(app: &AppHandle) -> usize {
+    let Some(state) = app.try_state::<AppState>() else {
+        return 0;
+    };
+    let labels: Vec<String> = state.click_through_pins.lock().unwrap().drain(..).collect();
+    let mut cleared = 0;
+    for label in labels {
+        if let Some(win) = app.get_webview_window(&label) {
+            #[cfg(windows)]
+            if let Ok(hwnd) = win.hwnd() {
+                win32_window::set_click_through(hwnd.0 as isize, false);
+            }
+            let _ = win.emit("screenmind://pin-click-through-changed", false);
+            cleared += 1;
+        }
+    }
+    cleared
 }
 
 pub fn close_pin_window(app: &AppHandle, label: &str) -> Result<(), String> {
@@ -483,6 +554,7 @@ pub fn close_pin_window(app: &AppHandle, label: &str) -> Result<(), String> {
     }
     if let Some(state) = app.try_state::<AppState>() {
         state.pins.lock().unwrap().retain(|l| l != label);
+        state.click_through_pins.lock().unwrap().retain(|l| l != label);
     }
     Ok(())
 }

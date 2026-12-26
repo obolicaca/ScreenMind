@@ -182,6 +182,20 @@ fn blend(dst: (f32, f32, f32), src: (f32, f32, f32), a: f32) -> (f32, f32, f32) 
 
 /// Renders an RGBA8 square bitmap for the active theme and logo style.
 pub fn render_theme_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32) -> Vec<u8> {
+    render_icon_rgba_inner(theme, style, size, false)
+}
+
+/// Renders an RGBA8 square bitmap with 824/1024 (~80.5%) HIG squircle inset for Windows Taskbar `WM_SETICON`.
+pub fn render_taskbar_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32) -> Vec<u8> {
+    render_icon_rgba_inner(theme, style, size, true)
+}
+
+fn render_icon_rgba_inner(
+    theme: AppTheme,
+    style: AppLogoStyle,
+    size: u32,
+    hig_inset: bool,
+) -> Vec<u8> {
     let pal = icon_palette(theme);
     let outer = outer_flame_poly();
     let inner = inner_flame_poly();
@@ -195,8 +209,20 @@ pub fn render_theme_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32) -
             let (mut r_acc, mut g_acc, mut b_acc, mut a_acc) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for sy in 0..ss {
                 for sx in 0..ss {
-                    let gx = (px as f32 + (sx as f32 + 0.5) / ss as f32) * (64.0 / size as f32);
-                    let gy = (py as f32 + (sy as f32 + 0.5) / ss as f32) * (64.0 / size as f32);
+                    let (gx, gy) = if hig_inset {
+                        // 80x80 canvas with 64x64 squircle translated to (8, 7.5) ≈ 824/1024 HIG grid
+                        let cx = (px as f32 + (sx as f32 + 0.5) / ss as f32) * (80.0 / size as f32);
+                        let cy = (py as f32 + (sy as f32 + 0.5) / ss as f32) * (80.0 / size as f32);
+                        (cx - 8.0, cy - 7.5)
+                    } else {
+                        (
+                            (px as f32 + (sx as f32 + 0.5) / ss as f32) * (64.0 / size as f32),
+                            (py as f32 + (sy as f32 + 0.5) / ss as f32) * (64.0 / size as f32),
+                        )
+                    };
+                    if !(0.0..=64.0).contains(&gx) || !(0.0..=64.0).contains(&gy) {
+                        continue;
+                    }
                     let sd = squircle_sdf(gx, gy);
                     if sd > 0.5 {
                         continue;
@@ -271,6 +297,12 @@ mod tests {
                 let center_idx = ((16 * 32 + 16) * 4) as usize;
                 assert_eq!(rgba[center_idx + 3], 255);
                 assert_eq!(rgba[3], 0); // transparent rounded corner
+
+                let taskbar = render_taskbar_icon_rgba(theme, style, 64);
+                assert_eq!(taskbar.len(), 64 * 64 * 4);
+                let tb_center = ((32 * 64 + 32) * 4) as usize;
+                assert_eq!(taskbar[tb_center + 3], 255);
+                assert_eq!(taskbar[3], 0); // HIG outer padding transparent
             }
         }
     }
