@@ -66,7 +66,11 @@ enum HotkeyCmd {
 }
 
 impl HotkeyService {
-    pub fn start(app: AppHandle, initial_bindings: HashMap<HotkeyAction, KeyCombo>) -> Self {
+    pub fn start(
+        app: AppHandle,
+        initial_bindings: HashMap<HotkeyAction, KeyCombo>,
+        on_trigger: Arc<dyn Fn(HotkeyAction) + Send + Sync>,
+    ) -> Self {
         let conflicts = Arc::new(Mutex::new(Vec::new()));
         #[cfg(windows)]
         {
@@ -75,7 +79,7 @@ impl HotkeyService {
             let conflicts_clone = Arc::clone(&conflicts);
             let tid_clone = Arc::clone(&thread_id);
             std::thread::spawn(move || {
-                run_hotkey_loop(app, rx, conflicts_clone, tid_clone);
+                run_hotkey_loop(app, rx, conflicts_clone, tid_clone, on_trigger);
             });
             let svc = Self {
                 conflicts,
@@ -87,7 +91,7 @@ impl HotkeyService {
         }
         #[cfg(not(windows))]
         {
-            let _ = (app, initial_bindings);
+            let _ = (app, initial_bindings, on_trigger);
             Self { conflicts }
         }
     }
@@ -149,6 +153,7 @@ fn run_hotkey_loop(
     rx: mpsc::Receiver<HotkeyCmd>,
     shared_conflicts: Arc<Mutex<Vec<HotkeyConflict>>>,
     thread_id: Arc<Mutex<u32>>,
+    on_trigger: Arc<dyn Fn(HotkeyAction) + Send + Sync>,
 ) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -241,6 +246,7 @@ fn run_hotkey_loop(
             let id = msg.wParam.0 as i32;
             if let Some(action) = id_to_action.get(&id) {
                 let _ = app.emit("screenmind://hotkey-triggered", action.id());
+                on_trigger(*action);
             }
         } else if msg.message == WM_APP + 1 {
             if !process_cmds(&mut registered_ids, &mut id_to_action) {

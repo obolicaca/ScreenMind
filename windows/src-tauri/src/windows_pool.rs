@@ -1,0 +1,415 @@
+//! Native multi-HWND floating window pool for ScreenMind Windows:
+//! - `tray-popover` (312px smart-docked Control Center)
+//! - `selection-overlay` (PerMonitorV2 full-virtual-screen frozen capture + window snap)
+//! - `clipboard-panel` (480x600 `WS_EX_NOACTIVATE` click-to-paste floating panel)
+//! - `active-window-ai` (440x420 floating card from foreground window OCR)
+//! - `pin-<uuid>` (borderless always-on-top pins with click-through & Space inline edit)
+//! - `recorder-hud` (440x52 `WDA_EXCLUDEFROMCAPTURE` floating recording control bar)
+
+use crate::{save_capture_png, win32_window, AppState};
+use screenmind_capture::capture_win32::{
+    capture_frontmost_window_png, capture_virtual_screen_png, enumerate_visible_windows,
+};
+use screenmind_capture::DetectedWindow;
+use screenmind_core::layout::{tray_popover_position, ScreenRect};
+use screenmind_ocr::windows_ocr::recognize_png_bytes;
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionReadyPayload {
+    pub path: String,
+    pub origin_x: i32,
+    pub origin_y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub windows: Vec<DetectedWindow>,
+    pub mode: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveWindowReadyPayload {
+    pub path: String,
+    pub title: String,
+    pub ocr_text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitHandoffPayload {
+    pub image_path: Option<String>,
+    pub ocr_text: String,
+    pub prompt: Option<String>,
+    pub messages: Vec<SplitHandoffMessage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitHandoffMessage {
+    pub role: String,
+    pub text: String,
+}
+
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState) {
+    if let Ok(hwnd) = win.hwnd() {
+        let s = state.settings.lock().unwrap();
+        win32_window::apply_window_backdrop(
+            hwnd.0 as isize,
+            s.theme.is_glass(),
+            s.theme.is_dark_surface(),
+        );
+    }
+}
+
+#[cfg(windows)]
+fn cursor_and_primary_work_area() -> ((i32, i32), ScreenRect) {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    };
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(800);
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(600);
+        (
+            (pt.x, pt.y),
+            ScreenRect {
+                x: 0,
+                y: 0,
+                width: sw,
+                height: sh - 48,
+            },
+        )
+    }
+}
+
+#[cfg(not(windows))]
+fn cursor_and_primary_work_area() -> ((i32, i32), ScreenRect) {
+    (
+        (1000, 700),
+        ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1280,
+            height: 720,
+        },
+    )
+}
+
+pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("tray-popover") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            return Ok(());
+        }
+        let ((cx, cy), area) = cursor_and_primary_work_area();
+        let (px, py) = tray_popover_position(cx, cy, area, 312, 460, 8);
+        let _ = win.set_position(PhysicalPosition::new(px, py));
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let ((cx, cy), area) = cursor_and_primary_work_area();
+    let (px, py) = tray_popover_position(cx, cy, area, 312, 460, 8);
+    let win = WebviewWindowBuilder::new(
+        app,
+        "tray-popover",
+        WebviewUrl::App("index.html#surface=tray-popover".into()),
+    )
+    .title("ScreenMind Tray")
+    .inner_size(312.0, 460.0)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .visible(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+    let _ = win.set_position(PhysicalPosition::new(px, py));
+    #[cfg(windows)]
+    if let Some(state) = app.try_state::<AppState>() {
+        apply_theme_backdrop(&win, &state);
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+    Ok(())
+}
+
+pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionReadyPayload, String> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| "app state unavailable".to_string())?;
+    let (png, ox, oy, w, h) = capture_virtual_screen_png()?;
+    let path = save_capture_png(&state.app_data, &png)?;
+    let windows = enumerate_visible_windows(std::process::id());
+    let payload = SelectionReadyPayload {
+        path: path.to_string_lossy().to_string(),
+        origin_x: ox,
+        origin_y: oy,
+        width: w,
+        height: h,
+        windows,
+        mode: mode.to_string(),
+    };
+
+    let win = if let Some(existing) = app.get_webview_window("selection-overlay") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "selection-overlay",
+            WebviewUrl::App("index.html#surface=selection-overlay".into()),
+        )
+        .title("ScreenMind Capture")
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+
+    let _ = win.set_position(PhysicalPosition::new(ox, oy));
+    let _ = win.set_size(PhysicalSize::new(w, h));
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = app.emit("screenmind://selection-ready", &payload);
+    Ok(payload)
+}
+
+pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("clipboard-panel") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            return Ok(());
+        }
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win32_window::set_no_activate(hwnd.0 as isize, true);
+        }
+        let _ = win.show();
+        return Ok(());
+    }
+    let win = WebviewWindowBuilder::new(
+        app,
+        "clipboard-panel",
+        WebviewUrl::App("index.html#surface=clipboard-panel".into()),
+    )
+    .title("ScreenMind Clipboard")
+    .inner_size(480.0, 600.0)
+    .min_inner_size(420.0, 420.0)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(true)
+    .visible(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_window::set_no_activate(hwnd.0 as isize, true);
+        if let Some(state) = app.try_state::<AppState>() {
+            apply_theme_backdrop(&win, &state);
+        }
+    }
+    let _ = win.show();
+    Ok(())
+}
+
+pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload, String> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| "app state unavailable".to_string())?;
+    let (png, title) = capture_frontmost_window_png()?;
+    let path = save_capture_png(&state.app_data, &png)?;
+    let ocr_text = recognize_png_bytes(&png, None)
+        .map(|r| r.text)
+        .unwrap_or_default();
+    let payload = ActiveWindowReadyPayload {
+        path: path.to_string_lossy().to_string(),
+        title,
+        ocr_text,
+    };
+
+    let win = if let Some(existing) = app.get_webview_window("active-window-ai") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "active-window-ai",
+            WebviewUrl::App("index.html#surface=active-window-ai".into()),
+        )
+        .title("ScreenMind Active Window AI")
+        .inner_size(440.0, 420.0)
+        .min_inner_size(400.0, 340.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(false)
+        .resizable(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+
+    #[cfg(windows)]
+    apply_theme_backdrop(&win, &state);
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = app.emit("screenmind://active-window-ready", &payload);
+    Ok(payload)
+}
+
+pub fn create_pin_window(
+    app: &AppHandle,
+    image_path: String,
+    x: Option<i32>,
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+) -> Result<String, String> {
+    let label = format!("pin-{}", Uuid::new_v4().simple());
+    let encoded_path = percent_encode(&image_path);
+    let url = format!("index.html#surface=pin&label={label}&path={encoded_path}");
+    let w = (width.max(120)).min(1400) as f64;
+    let h = (height.max(80)).min(1000) as f64;
+    let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+        .title("ScreenMind Pin")
+        .inner_size(w, h)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    if let (Some(px), Some(py)) = (x, y) {
+        let _ = win.set_position(PhysicalPosition::new(px, py));
+    }
+    let _ = win.show();
+    if let Some(state) = app.try_state::<AppState>() {
+        state.pins.lock().unwrap().push(label.clone());
+        state.pins_visible.store(true, Ordering::Relaxed);
+    }
+    Ok(label)
+}
+
+pub fn toggle_all_pins(app: &AppHandle) -> bool {
+    let Some(state) = app.try_state::<AppState>() else {
+        return false;
+    };
+    let cur = state.pins_visible.load(Ordering::Relaxed);
+    let next = !cur;
+    let mut alive = Vec::new();
+    for label in state.pins.lock().unwrap().iter() {
+        if let Some(win) = app.get_webview_window(label) {
+            if next {
+                let _ = win.show();
+            } else {
+                let _ = win.hide();
+            }
+            alive.push(label.clone());
+        }
+    }
+    *state.pins.lock().unwrap() = alive;
+    state.pins_visible.store(next, Ordering::Relaxed);
+    next
+}
+
+pub fn set_pin_click_through(app: &AppHandle, label: &str, enabled: bool) -> Result<(), String> {
+    let win = app
+        .get_webview_window(label)
+        .ok_or_else(|| format!("pin window not found: {label}"))?;
+    #[cfg(windows)]
+    {
+        let hwnd = win.hwnd().map_err(|e| e.to_string())?;
+        win32_window::set_click_through(hwnd.0 as isize, enabled);
+    }
+    #[cfg(not(windows))]
+    let _ = (win, enabled);
+    Ok(())
+}
+
+pub fn close_pin_window(app: &AppHandle, label: &str) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window(label) {
+        let _ = win.close();
+    }
+    if let Some(state) = app.try_state::<AppState>() {
+        state.pins.lock().unwrap().retain(|l| l != label);
+    }
+    Ok(())
+}
+
+pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
+    let win = if let Some(existing) = app.get_webview_window("recorder-hud") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "recorder-hud",
+            WebviewUrl::App("index.html#surface=recorder-hud".into()),
+        )
+        .title("ScreenMind Recorder HUD")
+        .inner_size(440.0, 52.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
+        if let Some(state) = app.try_state::<AppState>() {
+            apply_theme_backdrop(&win, &state);
+        }
+    }
+    let _ = win.show();
+    Ok(())
+}
+
+pub fn close_recorder_hud(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("recorder-hud") {
+        let _ = win.hide();
+    }
+}
+
+pub fn expand_active_ai_to_split(app: &AppHandle, payload: SplitHandoffPayload) -> Result<(), String> {
+    if let Some(active) = app.get_webview_window("active-window-ai") {
+        let _ = active.hide();
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+    let _ = app.emit("screenmind://open-split-with-context", &payload);
+    Ok(())
+}

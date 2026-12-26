@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { BrandLogo } from './shared/BrandLogo';
 import { t } from './shared/i18n';
+import { safeInvoke, safeListen } from './shared/tauriBridge';
 import type { AppLanguageId } from './shared/types';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
+import { PinWindow } from './windows/PinWindow';
+import { RecorderHudWindow } from './windows/RecorderHudWindow';
 import { RecorderStudioWindow } from './windows/RecorderStudioWindow';
+import { SelectionOverlayWindow } from './windows/SelectionOverlayWindow';
 import { SettingsWindow, type SettingsState } from './windows/SettingsWindow';
 import { SuperClipboardWindow } from './windows/SuperClipboardWindow';
 import { TrayPopover } from './windows/TrayPopover';
@@ -52,19 +56,182 @@ const DEFAULT_SETTINGS: SettingsState = {
   exportSaveMode: 'default_directory',
 };
 
+function parseSurfaceHash(): { surface: string; params: URLSearchParams } {
+  const raw = typeof window !== 'undefined' ? window.location.hash.replace(/^#/, '') : '';
+  const params = new URLSearchParams(raw);
+  return { surface: params.get('surface') || 'main', params };
+}
+
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<SettingsState>(DEFAULT_SETTINGS);
   const [view, setView] = useState<ActiveView>('settings');
   const [settingsTab, setSettingsTab] = useState<string>('appearance');
+  const [hotkeyConflicts, setHotkeyConflicts] = useState<Record<string, string>>({});
+  const { surface, params } = parseSurfaceHash();
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme);
     document.documentElement.setAttribute('lang', settings.lang);
   }, [settings.theme, settings.lang]);
 
+  useEffect(() => {
+    safeInvoke<{
+      theme?: SettingsState['theme'];
+      logoStyle?: SettingsState['logo'];
+      language?: SettingsState['lang'];
+      syncIconWithTheme?: boolean;
+      launchAtLogin?: boolean;
+      defaultAiProviderId?: string;
+      customAiBaseUrl?: string;
+      defaultAiModelName?: string;
+    }>('get_settings').then((remote) => {
+      if (!remote) return;
+      setSettings((prev) => ({
+        ...prev,
+        theme: remote.theme ?? prev.theme,
+        logo: remote.logoStyle ?? prev.logo,
+        lang: remote.language ?? prev.lang,
+        syncIconWithTheme: remote.syncIconWithTheme ?? prev.syncIconWithTheme,
+        launchAtLogin: remote.launchAtLogin ?? prev.launchAtLogin,
+        aiProvider: remote.defaultAiProviderId ?? prev.aiProvider,
+        aiBaseUrl: remote.customAiBaseUrl ?? prev.aiBaseUrl,
+        aiModel: remote.defaultAiModelName ?? prev.aiModel,
+      }));
+    });
+
+    safeInvoke<{ action: string; status: string; combo: string }[]>('get_hotkey_conflicts').then(
+      (list) => {
+        if (!list) return;
+        const map: Record<string, string> = {};
+        for (const c of list) {
+          if (c.status !== 'registered') map[c.action] = `${c.combo} (${c.status})`;
+        }
+        setHotkeyConflicts(map);
+      },
+    );
+
+    let unlistenSettings: (() => void) | undefined;
+    let unlistenSplit: (() => void) | undefined;
+    safeListen<{
+      theme?: SettingsState['theme'];
+      logoStyle?: SettingsState['logo'];
+      language?: SettingsState['lang'];
+    }>('screenmind://settings-changed', (next) => {
+      setSettings((prev) => ({
+        ...prev,
+        theme: next.theme ?? prev.theme,
+        logo: next.logoStyle ?? prev.logo,
+        lang: next.language ?? prev.lang,
+      }));
+    }).then((fn) => {
+      unlistenSettings = fn;
+    });
+    safeListen('screenmind://open-split-with-context', () => {
+      if (surface === 'main') setView('ocr');
+    }).then((fn) => {
+      unlistenSplit = fn;
+    });
+    return () => {
+      if (unlistenSettings) unlistenSettings();
+      if (unlistenSplit) unlistenSplit();
+    };
+  }, [surface]);
+
   const lang: AppLanguageId = settings.lang;
   const patchSettings = (patch: Partial<SettingsState>) =>
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      safeInvoke('get_settings').then((remote) => {
+        if (!remote) return;
+        const merged = {
+          ...(remote as Record<string, unknown>),
+          theme: next.theme,
+          logoStyle: next.logo,
+          language: next.lang,
+          syncIconWithTheme: next.syncIconWithTheme,
+          launchAtLogin: next.launchAtLogin,
+          rememberWindowGeometry: next.rememberWindowGeometry,
+          defaultAiProviderId: next.aiProvider,
+          customAiBaseUrl: next.aiBaseUrl,
+          defaultAiModelName: next.aiModel,
+          enableAiStreaming: next.aiStreaming,
+          activeWindowAiOnlyFrontmost: next.activeWindowFrontmostOnly,
+          ocrEngine: next.ocrEngine,
+          autoCopyAfterOcr: next.autoCopyAfterOcr,
+          mergeOcrLineBreaksByDefault: next.mergeOcrLineBreaks,
+          confirmBeforeWriteMcpTool: next.confirmBeforeWriteMcp,
+          enableChineseVerticalSearchRouting: next.chineseVerticalRouting,
+          includeSearchCitations: next.includeCitations,
+          completeActionPinAndCopy: next.completePinAndCopy,
+          enablePinSpaceInlineEdit: next.pinSpaceInlineEdit,
+          clipboardSingleClickCopies: next.clipboardSingleClickPaste,
+          clipboardBackgroundImageOcr: next.clipboardBgImageOcr,
+          clipboardRetentionDays: next.clipboardRetentionDays,
+          clipboardMaxItems: next.clipboardMaxItems,
+          ignoredProcessNames: next.ignoredApps,
+          captureSystemAudioByDefault: next.captureSystemAudio,
+          defaultRecordingFps: next.recordingFps,
+          exportSaveMode: next.exportSaveMode,
+        };
+        safeInvoke<{ action: string; status: string; combo: string }[]>('save_settings', {
+          next: merged,
+        }).then((conflicts) => {
+          if (!conflicts) return;
+          const map: Record<string, string> = {};
+          for (const c of conflicts) {
+            if (c.status !== 'registered') map[c.action] = `${c.combo} (${c.status})`;
+          }
+          setHotkeyConflicts(map);
+        });
+      });
+      return next;
+    });
+
+  // Dedicated native floating HWND surfaces via hash route
+  if (surface === 'tray-popover') {
+    return (
+      <TrayPopover
+        theme={settings.theme}
+        logo={settings.logo}
+        lang={lang}
+        syncIcon={settings.syncIconWithTheme}
+        ready={true}
+        pinCount={0}
+        hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
+        onOpenWindow={(w) => {
+          if (w === 'capture') safeInvoke('open_selection_overlay', { mode: 'capture' });
+          else if (w === 'clipboard') safeInvoke('toggle_clipboard_panel');
+          else if (w === 'active-ai') safeInvoke('open_active_window_ai');
+          else safeInvoke('restore_main_window');
+        }}
+        onOpenSettings={() => safeInvoke('restore_main_window')}
+      />
+    );
+  }
+  if (surface === 'selection-overlay') return <SelectionOverlayWindow lang={lang} />;
+  if (surface === 'clipboard-panel') return <SuperClipboardWindow lang={lang} />;
+  if (surface === 'active-window-ai') {
+    return (
+      <ActiveWindowAI
+        lang={lang}
+        onExpandToSplit={() =>
+          safeInvoke('expand_active_ai_to_split', {
+            payload: { imagePath: null, ocrText: '', prompt: null, messages: [] },
+          })
+        }
+      />
+    );
+  }
+  if (surface === 'pin') {
+    return (
+      <PinWindow
+        lang={lang}
+        label={params.get('label') || 'pin'}
+        imagePath={params.get('path') || ''}
+      />
+    );
+  }
+  if (surface === 'recorder-hud') return <RecorderHudWindow lang={lang} />;
 
   const navItems: { id: ActiveView; zh: string; en: string }[] = [
     { id: 'tray', zh: '托盘', en: 'Tray' },
@@ -137,6 +304,7 @@ export const App: React.FC = () => {
           <SettingsWindow
             initialTab={settingsTab}
             state={settings}
+            hotkeyConflicts={hotkeyConflicts}
             onChange={patchSettings}
           />
         )}
@@ -148,9 +316,10 @@ export const App: React.FC = () => {
             syncIcon={settings.syncIconWithTheme}
             ready={true}
             pinCount={0}
-            hotkeyConflictCount={0}
+            hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
             onOpenWindow={(w) => {
-              if (w === 'ocr' || w === 'active-ai' || w === 'clipboard' || w === 'recorder') {
+              if (w === 'capture') setView('capture');
+              else if (w === 'ocr' || w === 'active-ai' || w === 'clipboard' || w === 'recorder') {
                 setView(w);
               }
             }}

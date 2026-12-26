@@ -1,6 +1,7 @@
 pub mod hotkeys_win32;
 pub mod icon_renderer;
 pub mod win32_window;
+pub mod windows_pool;
 
 use hotkeys_win32::HotkeyService;
 use icon_renderer::render_theme_icon_rgba;
@@ -40,6 +41,7 @@ use screenmind_storage::{AiPromptTemplate, ClipboardFilterKind, ClipboardRecord,
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::{
     image::Image,
@@ -49,6 +51,7 @@ use tauri::{
 };
 use uuid::Uuid;
 use win32_window::WindowsCapabilities;
+use windows_pool::{ActiveWindowReadyPayload, SelectionReadyPayload, SplitHandoffPayload};
 
 pub struct AppState {
     pub app_data: PathBuf,
@@ -60,6 +63,9 @@ pub struct AppState {
     pub hotkeys: HotkeyService,
     pub clipboard: ClipboardService,
     pub recording: Mutex<Option<RecordingSession>>,
+    pub pins: Mutex<Vec<String>>,
+    pub pins_visible: AtomicBool,
+    pub last_capture_rect: Mutex<Option<(i32, i32, u32, u32)>>,
     pub tray: Mutex<Option<TrayIcon>>,
     #[cfg(windows)]
     pub _job: Option<win32_window::ChildProcessJob>,
@@ -91,7 +97,7 @@ pub struct CaptureResult {
     pub title: Option<String>,
 }
 
-fn save_capture_png(app_data: &std::path::Path, png_bytes: &[u8]) -> Result<PathBuf, String> {
+pub(crate) fn save_capture_png(app_data: &std::path::Path, png_bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = app_data.join("media").join("captures");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}.png", Uuid::new_v4()));
@@ -174,7 +180,8 @@ fn save_settings(
         let _ = win32_window::set_launch_at_login(next.launch_at_login);
     }
     let conflicts = state.hotkeys.reregister_all(resolved_bindings(&next));
-    *state.settings.lock().unwrap() = next;
+    *state.settings.lock().unwrap() = next.clone();
+    let _ = app.emit("screenmind://settings-changed", &next);
     Ok(conflicts)
 }
 
@@ -664,6 +671,76 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
+// MARK: - Multi-HWND Floating Window Pool
+
+#[tauri::command]
+fn open_selection_overlay(
+    app: tauri::AppHandle,
+    mode: Option<String>,
+) -> Result<SelectionReadyPayload, String> {
+    windows_pool::open_selection_overlay(&app, mode.as_deref().unwrap_or("capture"))
+}
+
+#[tauri::command]
+fn toggle_clipboard_panel(app: tauri::AppHandle) -> Result<(), String> {
+    windows_pool::toggle_clipboard_panel(&app)
+}
+
+#[tauri::command]
+fn open_active_window_ai(app: tauri::AppHandle) -> Result<ActiveWindowReadyPayload, String> {
+    windows_pool::open_active_window_ai(&app)
+}
+
+#[tauri::command]
+fn create_pin_window(
+    app: tauri::AppHandle,
+    image_path: String,
+    x: Option<i32>,
+    y: Option<i32>,
+    width: u32,
+    height: u32,
+) -> Result<String, String> {
+    windows_pool::create_pin_window(&app, image_path, x, y, width, height)
+}
+
+#[tauri::command]
+fn toggle_all_pins(app: tauri::AppHandle) -> bool {
+    windows_pool::toggle_all_pins(&app)
+}
+
+#[tauri::command]
+fn set_pin_click_through(app: tauri::AppHandle, label: String, enabled: bool) -> Result<(), String> {
+    windows_pool::set_pin_click_through(&app, &label, enabled)
+}
+
+#[tauri::command]
+fn close_pin_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    windows_pool::close_pin_window(&app, &label)
+}
+
+#[tauri::command]
+fn open_recorder_hud(app: tauri::AppHandle) -> Result<(), String> {
+    windows_pool::open_recorder_hud(&app)
+}
+
+#[tauri::command]
+fn close_recorder_hud(app: tauri::AppHandle) {
+    windows_pool::close_recorder_hud(&app)
+}
+
+#[tauri::command]
+fn expand_active_ai_to_split(
+    app: tauri::AppHandle,
+    payload: SplitHandoffPayload,
+) -> Result<(), String> {
+    windows_pool::expand_active_ai_to_split(&app, payload)
+}
+
+#[tauri::command]
+fn save_last_capture_rect(state: State<'_, AppState>, x: i32, y: i32, width: u32, height: u32) {
+    *state.last_capture_rect.lock().unwrap() = Some((x, y, width, height));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_data = std::env::var_os("LOCALAPPDATA")
@@ -729,17 +806,67 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        if let Some(win) = tray.app_handle().get_webview_window("main") {
-                            let _ = win.show();
-                            let _ = win.unminimize();
-                            let _ = win.set_focus();
-                        }
+                        let _ = windows_pool::toggle_tray_popover(tray.app_handle());
                     }
                 })
                 .build(app)?;
 
-            let hotkeys =
-                HotkeyService::start(app.handle().clone(), resolved_bindings(&initial_settings));
+            let hk_handle = app.handle().clone();
+            let hotkeys = HotkeyService::start(
+                app.handle().clone(),
+                resolved_bindings(&initial_settings),
+                Arc::new(move |action| {
+                    let app_h = hk_handle.clone();
+                    match action {
+                        HotkeyAction::CaptureArea => {
+                            let _ = windows_pool::open_selection_overlay(&app_h, "capture");
+                        }
+                        HotkeyAction::OcrArea => {
+                            let _ = windows_pool::open_selection_overlay(&app_h, "ocr");
+                        }
+                        HotkeyAction::RecordScreen => {
+                            let _ = windows_pool::open_selection_overlay(&app_h, "record");
+                        }
+                        HotkeyAction::ClipboardHistory => {
+                            let _ = windows_pool::toggle_clipboard_panel(&app_h);
+                        }
+                        HotkeyAction::AskActiveWindow => {
+                            let _ = windows_pool::open_active_window_ai(&app_h);
+                        }
+                        HotkeyAction::TogglePins => {
+                            let _ = windows_pool::toggle_all_pins(&app_h);
+                        }
+                        HotkeyAction::RepeatLastCapture => {
+                            let rect = app_h
+                                .try_state::<AppState>()
+                                .and_then(|s| *s.last_capture_rect.lock().unwrap());
+                            if let Some((x, y, w, h)) = rect {
+                                if let Ok(img) = capture_region_rgba(x, y, w as i32, h as i32) {
+                                    if let Ok(png) = encode_rgba_to_png(&img.data, img.width, img.height) {
+                                        if let Some(st) = app_h.try_state::<AppState>() {
+                                            if let Ok(p) = save_capture_png(&st.app_data, &png) {
+                                                let _ = windows_pool::create_pin_window(
+                                                    &app_h,
+                                                    p.to_string_lossy().to_string(),
+                                                    Some(x),
+                                                    Some(y),
+                                                    w,
+                                                    h,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                let _ = windows_pool::open_selection_overlay(&app_h, "capture");
+                            }
+                        }
+                        HotkeyAction::ColorPicker => {
+                            let _ = windows_pool::open_selection_overlay(&app_h, "colorPicker");
+                        }
+                    }
+                }),
+            );
 
             let app_handle_cb = app.handle().clone();
             let clipboard = ClipboardService::start(
@@ -761,6 +888,9 @@ pub fn run() {
                 hotkeys,
                 clipboard,
                 recording: Mutex::new(None),
+                pins: Mutex::new(Vec::new()),
+                pins_visible: AtomicBool::new(true),
+                last_capture_rect: Mutex::new(None),
                 tray: Mutex::new(Some(tray)),
                 #[cfg(windows)]
                 _job: win32_window::ChildProcessJob::new().ok(),
@@ -830,6 +960,17 @@ pub fn run() {
             minimize_main_window,
             restore_main_window,
             quit_app,
+            open_selection_overlay,
+            toggle_clipboard_panel,
+            open_active_window_ai,
+            create_pin_window,
+            toggle_all_pins,
+            set_pin_click_through,
+            close_pin_window,
+            open_recorder_hud,
+            close_recorder_hud,
+            expand_active_ai_to_split,
+            save_last_capture_rect,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ScreenMind Windows");
