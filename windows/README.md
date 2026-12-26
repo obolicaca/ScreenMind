@@ -2,6 +2,7 @@
 
 ScreenMind 的 **Windows 独立工程目录**（目标系统：**Windows 10 1903+ (`Build 18362`) 与 Windows 11**，支持 `x64` 与可选 `ARM64`），基于 **Tauri 2（Rust 7-crate Cargo Workspace + React 19 / TypeScript + Vite）**。
 
+> **产品与技术规范（Spec）**：[SPEC.md](SPEC.md)  
 > **架构蓝图**：[docs/architecture/windows-architecture.md](../docs/architecture/windows-architecture.md)  
 > **架构决策**：[ADR-0006](../docs/adr/0006-windows-tauri2-rust-architecture.md)
 
