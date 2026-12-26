@@ -8,10 +8,29 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(windows)]
+fn open_clipboard_with_retry() -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::DataExchange::OpenClipboard;
+    for attempt in 0..5 {
+        if unsafe { OpenClipboard(HWND::default()) }.is_ok() {
+            return Ok(());
+        }
+        if attempt < 4 {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    Err("OpenClipboard failed after retries".into())
+}
 
 /// Sequence number recorded right after ScreenMind itself writes to the Windows clipboard,
 /// preventing `WM_CLIPBOARDUPDATE` from echoing duplicate records back into history.
@@ -67,30 +86,51 @@ pub fn png_bytes_to_cf_dib(png_bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), Stri
 
 /// Converts a 24-bit or 32-bit uncompressed Windows `CF_DIB` buffer back into RGBA PNG bytes.
 pub fn cf_dib_to_png_bytes(dib: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    const MAX_DIB_DIM: u32 = 16_384;
+    const MAX_DIB_BYTES: usize = 128 * 1024 * 1024;
     if dib.len() < 40 {
         return Err("CF_DIB too short".into());
     }
-    let header_size = u32::from_le_bytes(dib[0..4].try_into().unwrap()) as usize;
-    let w = i32::from_le_bytes(dib[4..8].try_into().unwrap()).unsigned_abs();
-    let h_raw = i32::from_le_bytes(dib[8..12].try_into().unwrap());
+    let header_size = u32::from_le_bytes(dib[0..4].try_into().map_err(|_| "bad header")?) as usize;
+    if header_size < 40 || header_size > dib.len() {
+        return Err(format!("invalid CF_DIB header size: {header_size}"));
+    }
+    let w = i32::from_le_bytes(dib[4..8].try_into().map_err(|_| "bad width")?).unsigned_abs();
+    let h_raw = i32::from_le_bytes(dib[8..12].try_into().map_err(|_| "bad height")?);
     let h = h_raw.unsigned_abs();
     let top_down = h_raw < 0;
-    let bpp = u16::from_le_bytes(dib[14..16].try_into().unwrap());
-    let compression = u32::from_le_bytes(dib[16..20].try_into().unwrap());
-    if w == 0 || h == 0 || (bpp != 24 && bpp != 32) {
+    let bpp = u16::from_le_bytes(dib[14..16].try_into().map_err(|_| "bad bpp")?);
+    let compression = u32::from_le_bytes(dib[16..20].try_into().map_err(|_| "bad comp")?);
+    if w == 0 || h == 0 || w > MAX_DIB_DIM || h > MAX_DIB_DIM || (bpp != 24 && bpp != 32) {
         return Err(format!("unsupported CF_DIB format: {w}x{h} {bpp}bpp"));
     }
-    let extra_masks = if compression == 3 && header_size == 40 { 12 } else { 0 };
-    let pixel_off = header_size + extra_masks;
+    let extra_masks: usize = if compression == 3 && header_size == 40 { 12 } else { 0 };
+    let pixel_off = header_size
+        .checked_add(extra_masks)
+        .ok_or_else(|| "CF_DIB offset overflow".to_string())?;
     if dib.len() < pixel_off {
         return Err("CF_DIB pixel offset out of range".into());
     }
     let pixels = &dib[pixel_off..];
-    let stride = (((w as usize * bpp as usize) + 31) / 32) * 4;
-    if pixels.len() < stride * h as usize {
-        return Err("CF_DIB pixel buffer truncated".into());
+    let stride = (w as usize)
+        .checked_mul(bpp as usize)
+        .and_then(|bits| bits.checked_add(31))
+        .map(|bits| (bits / 32) * 4)
+        .ok_or_else(|| "CF_DIB stride overflow".to_string())?;
+    let required_src = stride
+        .checked_mul(h as usize)
+        .ok_or_else(|| "CF_DIB buffer size overflow".to_string())?;
+    if required_src > MAX_DIB_BYTES || pixels.len() < required_src {
+        return Err("CF_DIB pixel buffer truncated or exceeds limit".into());
     }
-    let mut rgba = vec![255u8; (w as usize) * (h as usize) * 4];
+    let rgba_len = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "CF_DIB RGBA size overflow".to_string())?;
+    if rgba_len > MAX_DIB_BYTES {
+        return Err("CF_DIB decoded RGBA exceeds 128 MB limit".into());
+    }
+    let mut rgba = vec![255u8; rgba_len];
     for y in 0..h as usize {
         let src_y = if top_down { y } else { h as usize - 1 - y };
         let row = &pixels[src_y * stride..src_y * stride + stride];
@@ -231,19 +271,15 @@ pub enum ClipboardPayload {
 /// Writes UTF-16 text into the Windows clipboard cleanly.
 #[cfg(windows)]
 pub fn write_clipboard_text(text: &str) -> Result<(), String> {
-    use windows::Win32::Foundation::{HANDLE, HWND};
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-    };
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
     const CF_UNICODETEXT: u32 = 13;
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
     let bytes_len = wide.len() * 2;
+    open_clipboard_with_retry()?;
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return Err("OpenClipboard failed".into());
-        }
         let _ = EmptyClipboard();
         let hmem = match GlobalAlloc(GMEM_MOVEABLE, bytes_len) {
             Ok(h) => h,
@@ -254,6 +290,7 @@ pub fn write_clipboard_text(text: &str) -> Result<(), String> {
         };
         let ptr = GlobalLock(hmem) as *mut u16;
         if ptr.is_null() {
+            let _ = GlobalFree(hmem);
             let _ = CloseClipboard();
             return Err("GlobalLock returned null".into());
         }
@@ -262,6 +299,8 @@ pub fn write_clipboard_text(text: &str) -> Result<(), String> {
         let res = SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0));
         if res.is_ok() {
             mark_self_clipboard_write();
+        } else {
+            let _ = GlobalFree(hmem);
         }
         let _ = CloseClipboard();
         res.map(|_| ()).map_err(|e| e.to_string())
@@ -277,32 +316,31 @@ pub fn write_clipboard_text(_text: &str) -> Result<(), String> {
 /// and registered `"PNG"` (lossless alpha preservation), updating `SELF_WRITE_SEQ` to prevent loop echo.
 #[cfg(windows)]
 pub fn write_clipboard_image_png(png_bytes: &[u8]) -> Result<(), String> {
-    use windows::Win32::Foundation::{HANDLE, HWND};
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+        CloseClipboard, EmptyClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
     const CF_DIB: u32 = 8;
     let (dib, _, _) = png_bytes_to_cf_dib(png_bytes)?;
 
-    let alloc_copy = |bytes: &[u8]| -> Result<HANDLE, String> {
+    let alloc_copy = |bytes: &[u8]| -> Result<HGLOBAL, String> {
         unsafe {
             let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| e.to_string())?;
             let ptr = GlobalLock(hmem) as *mut u8;
             if ptr.is_null() {
+                let _ = GlobalFree(hmem);
                 return Err("GlobalLock returned null".into());
             }
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
             let _ = GlobalUnlock(hmem);
-            Ok(HANDLE(hmem.0))
+            Ok(hmem)
         }
     };
 
+    open_clipboard_with_retry()?;
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return Err("OpenClipboard failed".into());
-        }
         let _ = EmptyClipboard();
         let h_dib = match alloc_copy(&dib) {
             Ok(h) => h,
@@ -311,13 +349,18 @@ pub fn write_clipboard_image_png(png_bytes: &[u8]) -> Result<(), String> {
                 return Err(e);
             }
         };
-        let res_dib = SetClipboardData(CF_DIB, h_dib);
+        let res_dib = SetClipboardData(CF_DIB, HANDLE(h_dib.0));
+        if res_dib.is_err() {
+            let _ = GlobalFree(h_dib);
+        }
 
         let png_name: Vec<u16> = "PNG\0".encode_utf16().collect();
         let cf_png = RegisterClipboardFormatW(windows::core::PCWSTR(png_name.as_ptr()));
         if cf_png != 0 {
             if let Ok(h_png) = alloc_copy(png_bytes) {
-                let _ = SetClipboardData(cf_png, h_png);
+                if SetClipboardData(cf_png, HANDLE(h_png.0)).is_err() {
+                    let _ = GlobalFree(h_png);
+                }
             }
         }
         if res_dib.is_ok() {
@@ -337,10 +380,8 @@ pub fn write_clipboard_image_png(_png_bytes: &[u8]) -> Result<(), String> {
 /// so users can directly paste exported MP4/GIF/PNG files into Explorer, WeChat, or Feishu.
 #[cfg(windows)]
 pub fn write_clipboard_files(paths: &[String]) -> Result<(), String> {
-    use windows::Win32::Foundation::{HANDLE, HWND};
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-    };
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, SetClipboardData};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 
     const CF_HDROP: u32 = 15;
@@ -348,10 +389,8 @@ pub fn write_clipboard_files(paths: &[String]) -> Result<(), String> {
         return Err("no file paths provided".into());
     }
     let buf = build_hdrop_bytes(paths);
+    open_clipboard_with_retry()?;
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return Err("OpenClipboard failed".into());
-        }
         let _ = EmptyClipboard();
         let hmem = match GlobalAlloc(GMEM_MOVEABLE, buf.len()) {
             Ok(h) => h,
@@ -362,6 +401,7 @@ pub fn write_clipboard_files(paths: &[String]) -> Result<(), String> {
         };
         let ptr = GlobalLock(hmem) as *mut u8;
         if ptr.is_null() {
+            let _ = GlobalFree(hmem);
             let _ = CloseClipboard();
             return Err("GlobalLock returned null".into());
         }
@@ -370,6 +410,8 @@ pub fn write_clipboard_files(paths: &[String]) -> Result<(), String> {
         let res = SetClipboardData(CF_HDROP, HANDLE(hmem.0));
         if res.is_ok() {
             mark_self_clipboard_write();
+        } else {
+            let _ = GlobalFree(hmem);
         }
         let _ = CloseClipboard();
         res.map(|_| ()).map_err(|e| e.to_string())
@@ -385,10 +427,9 @@ pub fn write_clipboard_files(_paths: &[String]) -> Result<(), String> {
 /// and returns PNG bytes + dimensions `(png_bytes, width, height)`.
 #[cfg(windows)]
 pub fn read_clipboard_image_png() -> Result<Option<(Vec<u8>, u32, u32)>, String> {
-    use windows::Win32::Foundation::{HGLOBAL, HWND};
+    use windows::Win32::Foundation::HGLOBAL;
     use windows::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-        RegisterClipboardFormatW,
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
@@ -396,10 +437,8 @@ pub fn read_clipboard_image_png() -> Result<Option<(Vec<u8>, u32, u32)>, String>
     const CF_DIB: u32 = 8;
     const CF_HDROP: u32 = 15;
 
+    open_clipboard_with_retry()?;
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return Err("OpenClipboard failed".into());
-        }
         let png_name: Vec<u16> = "PNG\0".encode_utf16().collect();
         let cf_png = RegisterClipboardFormatW(windows::core::PCWSTR(png_name.as_ptr()));
         if cf_png != 0 && IsClipboardFormatAvailable(cf_png).is_ok() {
@@ -407,17 +446,22 @@ pub fn read_clipboard_image_png() -> Result<Option<(Vec<u8>, u32, u32)>, String>
                 let hglob = HGLOBAL(handle.0);
                 let sz = GlobalSize(hglob);
                 let ptr = GlobalLock(hglob) as *const u8;
-                if !ptr.is_null() && sz > 8 {
-                    let bytes = std::slice::from_raw_parts(ptr, sz).to_vec();
+                if !ptr.is_null() {
+                    let bytes_opt = if sz > 8 {
+                        Some(std::slice::from_raw_parts(ptr, sz).to_vec())
+                    } else {
+                        None
+                    };
                     let _ = GlobalUnlock(hglob);
-                    let _ = CloseClipboard();
-                    let dims = png::Decoder::new(std::io::Cursor::new(&bytes))
-                        .read_info()
-                        .map(|r| (r.info().width, r.info().height))
-                        .unwrap_or((0, 0));
-                    return Ok(Some((bytes, dims.0, dims.1)));
+                    if let Some(bytes) = bytes_opt {
+                        let _ = CloseClipboard();
+                        let dims = png::Decoder::new(std::io::Cursor::new(&bytes))
+                            .read_info()
+                            .map(|r| (r.info().width, r.info().height))
+                            .unwrap_or((0, 0));
+                        return Ok(Some((bytes, dims.0, dims.1)));
+                    }
                 }
-                let _ = GlobalUnlock(hglob);
             }
         }
         if IsClipboardFormatAvailable(CF_DIB).is_ok() {
@@ -425,13 +469,18 @@ pub fn read_clipboard_image_png() -> Result<Option<(Vec<u8>, u32, u32)>, String>
                 let hglob = HGLOBAL(handle.0);
                 let sz = GlobalSize(hglob);
                 let ptr = GlobalLock(hglob) as *const u8;
-                if !ptr.is_null() && sz >= 40 {
-                    let dib = std::slice::from_raw_parts(ptr, sz).to_vec();
+                if !ptr.is_null() {
+                    let dib_opt = if sz >= 40 {
+                        Some(std::slice::from_raw_parts(ptr, sz).to_vec())
+                    } else {
+                        None
+                    };
                     let _ = GlobalUnlock(hglob);
-                    let _ = CloseClipboard();
-                    return Ok(Some(cf_dib_to_png_bytes(&dib)?));
+                    if let Some(dib) = dib_opt {
+                        let _ = CloseClipboard();
+                        return Ok(Some(cf_dib_to_png_bytes(&dib)?));
+                    }
                 }
-                let _ = GlobalUnlock(hglob);
             }
         }
         if IsClipboardFormatAvailable(CF_HDROP).is_ok() {
@@ -698,7 +747,38 @@ fn resolve_exe_full_path(exe_name_or_path: &str) -> Option<String> {
     }
 }
 
-/// Extracts a 32x32 RGBA PNG icon from a Windows executable (`ExtractIconExW` + `GetDIBits`)
+#[cfg(windows)]
+fn prune_icon_cache_dir(icons_dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(icons_dir) else {
+        return;
+    };
+    let mut entries: Vec<(std::path::PathBuf, std::time::SystemTime)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if p.extension().and_then(|s| s.to_str()) == Some("png") {
+                let mtime = e
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                Some((p, mtime))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if entries.len() <= 200 {
+        return;
+    }
+    entries.sort_by_key(|(_, t)| *t);
+    let remove_count = entries.len().saturating_sub(150);
+    for (p, _) in entries.into_iter().take(remove_count) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+/// Extracts a 32x32 RGBA PNG icon from a Windows executable (`ExtractIconExW` + `DrawIconEx`
+/// onto a dedicated 32x32 DIB bitmap so >100% DPI 48x48/64x64 HICONs never overflow the buffer)
 /// and caches it under `cache_dir/app_icons/<hash>.png`.
 #[cfg(windows)]
 pub fn extract_exe_icon_png(exe_name_or_path: &str, cache_dir: &Path) -> Option<String> {
@@ -717,22 +797,18 @@ pub fn extract_exe_icon_png(exe_name_or_path: &str, cache_dir: &Path) -> Option<
     let wide: Vec<u16> = full_path.encode_utf16().chain(std::iter::once(0)).collect();
 
     use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER,
-        BI_RGB, DIB_RGB_COLORS,
+        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+        ReleaseDC, SelectObject, SetDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
     };
     use windows::Win32::UI::Shell::ExtractIconExW;
-    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, DrawIconEx, DI_NORMAL, HICON};
 
     unsafe {
         let mut hicon = HICON::default();
         let count = ExtractIconExW(PCWSTR(wide.as_ptr()), 0, Some(&mut hicon), None, 1);
         if count == 0 || hicon.0.is_null() {
-            return None;
-        }
-        let mut info = ICONINFO::default();
-        if GetIconInfo(hicon, &mut info).is_err() {
-            let _ = DestroyIcon(hicon);
             return None;
         }
         let w = 32usize;
@@ -741,7 +817,7 @@ pub fn extract_exe_icon_png(exe_name_or_path: &str, cache_dir: &Path) -> Option<
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: w as i32,
-                biHeight: -(h as i32), // top-down
+                biHeight: -(h as i32), // top-down 32bpp BGRA
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -749,25 +825,45 @@ pub fn extract_exe_icon_png(exe_name_or_path: &str, cache_dir: &Path) -> Option<
             },
             ..Default::default()
         };
+        let screen_dc = GetDC(HWND::default());
+        if screen_dc.0.is_null() {
+            let _ = DestroyIcon(hicon);
+            return None;
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.0.is_null() {
+            ReleaseDC(HWND::default(), screen_dc);
+            let _ = DestroyIcon(hicon);
+            return None;
+        }
+        let hbmp = CreateCompatibleBitmap(screen_dc, w as i32, h as i32);
+        if hbmp.0.is_null() {
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(HWND::default(), screen_dc);
+            let _ = DestroyIcon(hicon);
+            return None;
+        }
+
+        // Clear to transparent black, render HICON scaled cleanly to 32x32 via DrawIconEx,
+        // deselect bitmap before GetDIBits per Win32 GDI contract.
         let mut bgra = vec![0u8; w * h * 4];
-        let hdc = CreateCompatibleDC(None);
-        let ok = !info.hbmColor.0.is_null()
+        let _ = SetDIBits(mem_dc, hbmp, 0, h as u32, bgra.as_ptr() as *const _, &bmi, DIB_RGB_COLORS);
+        let old = SelectObject(mem_dc, hbmp);
+        let draw_ok = DrawIconEx(mem_dc, 0, 0, hicon, w as i32, h as i32, 0, None, DI_NORMAL).is_ok();
+        SelectObject(mem_dc, old);
+        let ok = draw_ok
             && GetDIBits(
-                hdc,
-                info.hbmColor,
+                mem_dc,
+                hbmp,
                 0,
                 h as u32,
                 Some(bgra.as_mut_ptr() as *mut _),
                 &mut bmi,
                 DIB_RGB_COLORS,
             ) > 0;
-        let _ = DeleteDC(hdc);
-        if !info.hbmColor.0.is_null() {
-            let _ = DeleteObject(info.hbmColor);
-        }
-        if !info.hbmMask.0.is_null() {
-            let _ = DeleteObject(info.hbmMask);
-        }
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(mem_dc);
+        ReleaseDC(HWND::default(), screen_dc);
         let _ = DestroyIcon(hicon);
         if !ok {
             return None;
@@ -788,8 +884,11 @@ pub fn extract_exe_icon_png(exe_name_or_path: &str, cache_dir: &Path) -> Option<
             rgba[i * 4 + 3] = a;
         }
         if !has_alpha {
+            // Non-alpha icon drawn onto black: make non-zero pixels opaque.
             for px in rgba.chunks_exact_mut(4) {
-                px[3] = 255;
+                if px[0] != 0 || px[1] != 0 || px[2] != 0 {
+                    px[3] = 255;
+                }
             }
         }
         let mut png_out = Vec::new();
@@ -802,6 +901,7 @@ pub fn extract_exe_icon_png(exe_name_or_path: &str, cache_dir: &Path) -> Option<
             }
         }
         std::fs::write(&dest, &png_out).ok()?;
+        prune_icon_cache_dir(&icons_dir);
         Some(dest.to_string_lossy().to_string())
     }
 }
@@ -871,10 +971,9 @@ fn foreground_app_info() -> (String, String) {
 
 #[cfg(windows)]
 fn read_clipboard_payload() -> Option<ClipboardPayload> {
-    use windows::Win32::Foundation::HWND;
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW,
-        IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+        IsClipboardFormatAvailable, RegisterClipboardFormatW,
     };
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 
@@ -883,10 +982,10 @@ fn read_clipboard_payload() -> Option<ClipboardPayload> {
     const CF_HDROP: u32 = 15;
     let (source_exe, source_name) = foreground_app_info();
 
+    if open_clipboard_with_retry().is_err() {
+        return None;
+    }
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
-            return None;
-        }
         let mut formats = Vec::new();
         let mut fmt = EnumClipboardFormats(0);
         while fmt != 0 {
@@ -912,24 +1011,29 @@ fn read_clipboard_payload() -> Option<ClipboardPayload> {
                 let hglob = windows::Win32::Foundation::HGLOBAL(handle.0);
                 let size = GlobalSize(hglob);
                 let ptr = GlobalLock(hglob) as *const u8;
-                if !ptr.is_null() && size > 8 {
-                    let bytes = std::slice::from_raw_parts(ptr, size).to_vec();
+                if !ptr.is_null() {
+                    let bytes_opt = if size > 8 {
+                        Some(std::slice::from_raw_parts(ptr, size).to_vec())
+                    } else {
+                        None
+                    };
                     let _ = GlobalUnlock(hglob);
-                    let _ = CloseClipboard();
-                    let dims = png::Decoder::new(std::io::Cursor::new(&bytes))
-                        .read_info()
-                        .map(|r| (r.info().width, r.info().height))
-                        .unwrap_or((0, 0));
-                    return Some(ClipboardPayload::ImagePng {
-                        png_bytes: bytes,
-                        width: dims.0,
-                        height: dims.1,
-                        formats,
-                        source_exe,
-                        source_name,
-                    });
+                    if let Some(bytes) = bytes_opt {
+                        let _ = CloseClipboard();
+                        let dims = png::Decoder::new(std::io::Cursor::new(&bytes))
+                            .read_info()
+                            .map(|r| (r.info().width, r.info().height))
+                            .unwrap_or((0, 0));
+                        return Some(ClipboardPayload::ImagePng {
+                            png_bytes: bytes,
+                            width: dims.0,
+                            height: dims.1,
+                            formats,
+                            source_exe,
+                            source_name,
+                        });
+                    }
                 }
-                let _ = GlobalUnlock(hglob);
             }
         }
 
@@ -938,22 +1042,26 @@ fn read_clipboard_payload() -> Option<ClipboardPayload> {
                 let hglob = windows::Win32::Foundation::HGLOBAL(handle.0);
                 let size = GlobalSize(hglob);
                 let ptr = GlobalLock(hglob) as *const u8;
-                if !ptr.is_null() && size >= 40 {
-                    let dib = std::slice::from_raw_parts(ptr, size).to_vec();
+                if !ptr.is_null() {
+                    let dib_opt = if size >= 40 {
+                        Some(std::slice::from_raw_parts(ptr, size).to_vec())
+                    } else {
+                        None
+                    };
                     let _ = GlobalUnlock(hglob);
-                    if let Ok((png_bytes, width, height)) = cf_dib_to_png_bytes(&dib) {
-                        let _ = CloseClipboard();
-                        return Some(ClipboardPayload::ImagePng {
-                            png_bytes,
-                            width,
-                            height,
-                            formats,
-                            source_exe,
-                            source_name,
-                        });
+                    if let Some(dib) = dib_opt {
+                        if let Ok((png_bytes, width, height)) = cf_dib_to_png_bytes(&dib) {
+                            let _ = CloseClipboard();
+                            return Some(ClipboardPayload::ImagePng {
+                                png_bytes,
+                                width,
+                                height,
+                                formats,
+                                source_exe,
+                                source_name,
+                            });
+                        }
                     }
-                } else {
-                    let _ = GlobalUnlock(hglob);
                 }
             }
         }
@@ -1007,7 +1115,6 @@ fn read_clipboard_payload() -> Option<ClipboardPayload> {
                     }
                     return None;
                 }
-                let _ = GlobalUnlock(hglob);
             }
         }
 
@@ -1021,10 +1128,14 @@ pub struct ClipboardService {
     bg_ocr_enabled: Arc<Mutex<bool>>,
     retention: Arc<Mutex<(u32, u32)>>,
     stop_flag: Arc<AtomicBool>,
+    prune_wake: Arc<(Mutex<bool>, Condvar)>,
     ocr_tx: Sender<(String, Vec<u8>)>,
     last_target_hwnd: Arc<Mutex<Option<isize>>>,
     #[cfg(windows)]
-    listener_hwnd: Arc<Mutex<Option<isize>>>,
+    listener_state: Arc<Mutex<(Option<isize>, bool)>>,
+    pruner_join: Mutex<Option<JoinHandle<()>>>,
+    #[cfg(windows)]
+    listener_join: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl ClipboardService {
@@ -1040,13 +1151,14 @@ impl ClipboardService {
         let ocr_arc = Arc::new(Mutex::new(bg_ocr_enabled));
         let retention_arc = Arc::new(Mutex::new((30u32, 1000u32)));
         let stop_flag = Arc::new(AtomicBool::new(false));
+        let prune_wake = Arc::new((Mutex::new(false), Condvar::new()));
         let last_target = Arc::new(Mutex::new(None::<isize>));
         let (ocr_tx, ocr_rx) = mpsc::channel::<(String, Vec<u8>)>();
 
         // Serial background OCR worker: images never block ingestion or UI.
         let store_ocr = store.clone();
         let cb_ocr = Arc::clone(&on_change);
-        thread::Builder::new()
+        let _ = thread::Builder::new()
             .name("sm-clipboard-ocr".into())
             .spawn(move || {
                 while let Ok((id, png_bytes)) = ocr_rx.recv() {
@@ -1057,44 +1169,50 @@ impl ClipboardService {
                         }
                     }
                 }
-            })
-            .ok();
+            });
 
-        // Background 6-hour retention pruning scheduler (protects pinned items + 30s orphan sweep).
+        // Background 6-hour retention pruning scheduler parked on a Condvar for instant shutdown.
         let store_prune = store.clone();
         let ret_clone = Arc::clone(&retention_arc);
-        let stop_prune = Arc::clone(&stop_flag);
-        thread::Builder::new()
+        let wake_clone = Arc::clone(&prune_wake);
+        let pruner_join = thread::Builder::new()
             .name("sm-clipboard-pruner".into())
             .spawn(move || {
-                const SIX_HOURS_SECS: u64 = 6 * 3600;
-                let mut elapsed = 0u64;
-                while !stop_prune.load(Ordering::Relaxed) {
-                    thread::sleep(Duration::from_secs(10));
-                    elapsed += 10;
-                    if elapsed >= SIX_HOURS_SECS {
-                        elapsed = 0;
-                        let (days, max_items) = *ret_clone.lock().unwrap();
+                const SIX_HOURS: Duration = Duration::from_secs(6 * 3600);
+                let (lock, cvar) = &*wake_clone;
+                let mut stopped = lock_unpoisoned(lock);
+                while !*stopped {
+                    let (guard, timeout_res) = cvar
+                        .wait_timeout(stopped, SIX_HOURS)
+                        .unwrap_or_else(|e| e.into_inner());
+                    stopped = guard;
+                    if *stopped {
+                        break;
+                    }
+                    if timeout_res.timed_out() {
+                        drop(stopped);
+                        let (days, max_items) = *lock_unpoisoned(&ret_clone);
                         let _ = store_prune.prune_clipboard(days, max_items);
                         let _ = store_prune.sweep_orphaned_clipboard_media(Duration::from_secs(30));
+                        stopped = lock_unpoisoned(lock);
                     }
                 }
             })
             .ok();
 
         #[cfg(windows)]
-        let listener_hwnd = Arc::new(Mutex::new(None::<isize>));
+        let listener_state = Arc::new(Mutex::new((None::<isize>, false)));
 
         #[cfg(windows)]
-        {
+        let listener_join = {
             let store_l = store.clone();
             let ignored_l = Arc::clone(&ignored_arc);
             let ocr_enabled_l = Arc::clone(&ocr_arc);
             let ocr_tx_l = ocr_tx.clone();
             let cb_l = Arc::clone(&on_change);
-            let hwnd_slot = Arc::clone(&listener_hwnd);
+            let state_slot = Arc::clone(&listener_state);
             let target_slot = Arc::clone(&last_target);
-            let _ = thread::Builder::new()
+            thread::Builder::new()
                 .name("sm-clipboard-listener".into())
                 .spawn(move || {
                     run_win32_clipboard_loop(
@@ -1103,41 +1221,46 @@ impl ClipboardService {
                         ocr_enabled_l,
                         ocr_tx_l,
                         cb_l,
-                        hwnd_slot,
+                        state_slot,
                         target_slot,
                     );
-                });
-        }
+                })
+                .ok()
+        };
 
         Self {
             ignored_apps: ignored_arc,
             bg_ocr_enabled: ocr_arc,
             retention: retention_arc,
             stop_flag,
+            prune_wake,
             ocr_tx,
             last_target_hwnd: last_target,
             #[cfg(windows)]
-            listener_hwnd,
+            listener_state,
+            pruner_join: Mutex::new(pruner_join),
+            #[cfg(windows)]
+            listener_join: Mutex::new(listener_join),
         }
     }
 
     pub fn update_config(&self, ignored_apps: Vec<String>, bg_ocr_enabled: bool) {
-        *self.ignored_apps.lock().unwrap() = ignored_apps;
-        *self.bg_ocr_enabled.lock().unwrap() = bg_ocr_enabled;
+        *lock_unpoisoned(&self.ignored_apps) = ignored_apps;
+        *lock_unpoisoned(&self.bg_ocr_enabled) = bg_ocr_enabled;
     }
 
     pub fn update_retention(&self, retention_days: u32, max_items: u32) {
-        *self.retention.lock().unwrap() = (retention_days, max_items);
+        *lock_unpoisoned(&self.retention) = (retention_days, max_items);
     }
 
     pub fn record_target_hwnd(&self, hwnd: isize) {
         if hwnd != 0 {
-            *self.last_target_hwnd.lock().unwrap() = Some(hwnd);
+            *lock_unpoisoned(&self.last_target_hwnd) = Some(hwnd);
         }
     }
 
     pub fn last_target_hwnd(&self) -> Option<isize> {
-        *self.last_target_hwnd.lock().unwrap()
+        *lock_unpoisoned(&self.last_target_hwnd)
     }
 
     pub fn enqueue_ocr(&self, item_id: String, png_bytes: Vec<u8>) {
@@ -1185,7 +1308,7 @@ impl ClipboardService {
             last_used_at: ts,
         };
         store.upsert_clipboard(&rec).map_err(|e| e.to_string())?;
-        if ocr_text.is_none() && *self.bg_ocr_enabled.lock().unwrap() {
+        if ocr_text.is_none() && *lock_unpoisoned(&self.bg_ocr_enabled) {
             self.enqueue_ocr(id.clone(), png_bytes.to_vec());
         }
         Ok(id)
@@ -1220,19 +1343,42 @@ impl ClipboardService {
         store.upsert_clipboard(&rec).map_err(|e| e.to_string())?;
         Ok(id)
     }
+
+    /// Gracefully stops the clipboard listener, WinEvent hook, and background retention pruner.
+    pub fn shutdown(&self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        {
+            let (lock, cvar) = &*self.prune_wake;
+            *lock_unpoisoned(lock) = true;
+            cvar.notify_all();
+        }
+        #[cfg(windows)]
+        {
+            let hwnd_opt = {
+                let mut guard = lock_unpoisoned(&self.listener_state);
+                guard.1 = true;
+                guard.0.take()
+            };
+            if let Some(raw) = hwnd_opt {
+                use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+                unsafe {
+                    let _ = PostMessageW(HWND(raw as *mut _), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            if let Some(h) = lock_unpoisoned(&self.listener_join).take() {
+                let _ = h.join();
+            }
+        }
+        if let Some(h) = lock_unpoisoned(&self.pruner_join).take() {
+            let _ = h.join();
+        }
+    }
 }
 
 impl Drop for ClipboardService {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::Relaxed);
-        #[cfg(windows)]
-        if let Some(raw) = *self.listener_hwnd.lock().unwrap() {
-            use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-            use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_QUIT};
-            unsafe {
-                let _ = PostMessageW(HWND(raw as *mut _), WM_QUIT, WPARAM(0), LPARAM(0));
-            }
-        }
+        self.shutdown();
     }
 }
 
@@ -1254,7 +1400,7 @@ thread_local! {
 #[cfg(windows)]
 fn ingest_payload(ctx: &ListenerCtx, payload: ClipboardPayload) {
     let ts = now_millis();
-    let ignored = ctx.ignored_apps.lock().unwrap().clone();
+    let ignored = lock_unpoisoned(&ctx.ignored_apps).clone();
     match payload {
         ClipboardPayload::Text {
             text,
@@ -1329,7 +1475,7 @@ fn ingest_payload(ctx: &ListenerCtx, payload: ClipboardPayload) {
             };
             if ctx.store.upsert_clipboard(&rec).is_ok() {
                 (ctx.on_change)(&id);
-                if *ctx.bg_ocr_enabled.lock().unwrap() {
+                if *lock_unpoisoned(&ctx.bg_ocr_enabled) {
                     let _ = ctx.ocr_tx.send((id, png_bytes));
                 }
             }
@@ -1387,7 +1533,7 @@ fn run_win32_clipboard_loop(
     bg_ocr_enabled: Arc<Mutex<bool>>,
     ocr_tx: Sender<(String, Vec<u8>)>,
     on_change: Arc<dyn Fn(&str) + Send + Sync>,
-    hwnd_slot: Arc<Mutex<Option<isize>>>,
+    state_slot: Arc<Mutex<(Option<isize>, bool)>>,
     target_slot: Arc<Mutex<Option<isize>>>,
 ) {
     use windows::core::PCWSTR;
@@ -1399,9 +1545,9 @@ fn run_win32_clipboard_loop(
     use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
-        GetWindowThreadProcessId, RegisterClassExW, TranslateMessage, EVENT_SYSTEM_FOREGROUND,
-        HWND_MESSAGE, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_CLIPBOARDUPDATE,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSEXW,
+        GetWindowThreadProcessId, PostQuitMessage, RegisterClassExW, TranslateMessage,
+        EVENT_SYSTEM_FOREGROUND, HWND_MESSAGE, MSG, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+        WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DESTROY, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSEXW,
     };
 
     unsafe extern "system" fn win_event_proc(
@@ -1413,18 +1559,20 @@ fn run_win32_clipboard_loop(
         _thread_id: u32,
         _event_time: u32,
     ) {
-        if event != EVENT_SYSTEM_FOREGROUND || hwnd.0.is_null() {
-            return;
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid != 0 && pid != std::process::id() {
-            TARGET_HWND_SLOT.with(|cell| {
-                if let Some(slot) = cell.borrow().as_ref() {
-                    *slot.lock().unwrap() = Some(hwnd.0 as isize);
-                }
-            });
-        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if event != EVENT_SYSTEM_FOREGROUND || hwnd.0.is_null() {
+                return;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != 0 && pid != std::process::id() {
+                TARGET_HWND_SLOT.with(|cell| {
+                    if let Some(slot) = cell.borrow().as_ref() {
+                        *lock_unpoisoned(slot) = Some(hwnd.0 as isize);
+                    }
+                });
+            }
+        }));
     }
 
     unsafe extern "system" fn wnd_proc(
@@ -1433,22 +1581,36 @@ fn run_win32_clipboard_loop(
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
-        if msg == WM_CLIPBOARDUPDATE {
-            use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
-            let cur_seq = GetClipboardSequenceNumber();
-            if cur_seq != 0 && cur_seq == SELF_WRITE_SEQ.load(Ordering::SeqCst) {
-                return LRESULT(0);
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match msg {
+            WM_CLIPBOARDUPDATE => {
+                use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+                let cur_seq = GetClipboardSequenceNumber();
+                if cur_seq != 0 && cur_seq == SELF_WRITE_SEQ.load(Ordering::SeqCst) {
+                    return Some(LRESULT(0));
+                }
+                if let Some(payload) = read_clipboard_payload() {
+                    LISTENER_CTX.with(|cell| {
+                        if let Some(ctx) = cell.borrow().as_ref() {
+                            ingest_payload(ctx, payload);
+                        }
+                    });
+                }
+                Some(LRESULT(0))
             }
-            if let Some(payload) = read_clipboard_payload() {
-                LISTENER_CTX.with(|cell| {
-                    if let Some(ctx) = cell.borrow().as_ref() {
-                        ingest_payload(ctx, payload);
-                    }
-                });
+            WM_CLOSE => {
+                let _ = DestroyWindow(hwnd);
+                Some(LRESULT(0))
             }
-            return LRESULT(0);
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                Some(LRESULT(0))
+            }
+            _ => None,
+        }));
+        match res {
+            Ok(Some(lres)) => lres,
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
-        DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
     LISTENER_CTX.with(|cell| {
@@ -1494,6 +1656,15 @@ fn run_win32_clipboard_loop(
         ) else {
             return;
         };
+        {
+            let mut guard = lock_unpoisoned(&state_slot);
+            if guard.1 {
+                drop(guard);
+                let _ = DestroyWindow(hwnd);
+                return;
+            }
+            guard.0 = Some(hwnd.0 as isize);
+        }
         let _ = AddClipboardFormatListener(hwnd);
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -1504,10 +1675,10 @@ fn run_win32_clipboard_loop(
             0,
             WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         );
-        *hwnd_slot.lock().unwrap() = Some(hwnd.0 as isize);
 
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, HWND::default(), 0, 0).into() {
+        // Win32 GetMessageW returns >0 for messages, 0 for WM_QUIT, and -1 on error.
+        while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -1516,7 +1687,14 @@ fn run_win32_clipboard_loop(
         }
         let _ = RemoveClipboardFormatListener(hwnd);
         let _ = DestroyWindow(hwnd);
+        lock_unpoisoned(&state_slot).0 = None;
     }
+    LISTENER_CTX.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+    TARGET_HWND_SLOT.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
 }
 
 #[cfg(test)]
@@ -1733,5 +1911,39 @@ mod tests {
         assert_eq!(u32::from_le_bytes(hdrop[0..4].try_into().unwrap()), 20);
         assert_eq!(u32::from_le_bytes(hdrop[16..20].try_into().unwrap()), 1);
         assert!(hdrop.ends_with(&[0, 0, 0, 0]));
+    }
+
+    #[test]
+    fn cf_dib_rejects_malformed_and_oversized_headers() {
+        assert!(cf_dib_to_png_bytes(&[0u8; 16]).is_err());
+        // Header claiming 100000 x 100000 32-bpp must be rejected cleanly
+        let mut huge = vec![0u8; 64];
+        huge[0..4].copy_from_slice(&40u32.to_le_bytes());
+        huge[4..8].copy_from_slice(&100_000i32.to_le_bytes());
+        huge[8..12].copy_from_slice(&100_000i32.to_le_bytes());
+        huge[12..14].copy_from_slice(&1u16.to_le_bytes());
+        huge[14..16].copy_from_slice(&32u16.to_le_bytes());
+        assert!(cf_dib_to_png_bytes(&huge).is_err());
+        // Header with biSize < 40 must be rejected
+        let mut bad_hdr = vec![0u8; 64];
+        bad_hdr[0..4].copy_from_slice(&12u32.to_le_bytes());
+        assert!(cf_dib_to_png_bytes(&bad_hdr).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn extract_exe_icon_png_safe_32x32_for_system_exe() {
+        let dir = std::env::temp_dir().join(format!("sm-icon-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = extract_exe_icon_png("explorer.exe", &dir);
+        if let Some(path) = out {
+            let bytes = std::fs::read(&path).unwrap();
+            let reader = png::Decoder::new(std::io::Cursor::new(&bytes))
+                .read_info()
+                .unwrap();
+            assert_eq!(reader.info().width, 32);
+            assert_eq!(reader.info().height, 32);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

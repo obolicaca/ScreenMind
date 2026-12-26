@@ -175,12 +175,12 @@ impl VoiceRecorder {
                 }
                 res
             })
-            .expect("spawn voice capture thread");
+            .ok();
 
         Self {
             stop_flag,
             rms_bits,
-            join: Some(handle),
+            join: handle,
         }
     }
 
@@ -264,6 +264,23 @@ fn capture_mic_loop(
             src_rate = fmt.nSamplesPerSec.max(8_000);
             let channels = fmt.nChannels.max(1) as usize;
             let bits = fmt.wBitsPerSample;
+            let is_float = {
+                const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+                const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+                const IEEE_FLOAT_SUBFORMAT: [u8; 16] = [
+                    0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+                    0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+                ];
+                if fmt.wFormatTag == WAVE_FORMAT_IEEE_FLOAT {
+                    true
+                } else if fmt.wFormatTag == WAVE_FORMAT_EXTENSIBLE && fmt.cbSize >= 22 {
+                    let raw = std::slice::from_raw_parts(mix_ptr as *const u8, 40);
+                    raw[24..40] == IEEE_FLOAT_SUBFORMAT
+                } else {
+                    false
+                }
+            };
+            let max_voice_samples = (src_rate as usize).saturating_mul(300); // cap at 5 minutes
 
             client
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10_000_000, 0, mix_ptr, None)
@@ -277,6 +294,7 @@ fn capture_mic_loop(
             client.Start().map_err(|e| e.to_string())?;
 
             let mut last_voice = Instant::now();
+            const AUDCLNT_BUFFERFLAGS_SILENT: u32 = 0x2;
             while !stop_flag.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_millis(20));
                 while let Ok(pkt_len) = capture.GetNextPacketSize() {
@@ -292,35 +310,67 @@ fn capture_mic_loop(
                     {
                         break;
                     }
-                    if !data_ptr.is_null() && num_frames > 0 {
+                    if num_frames > 0 && samples_mono.len() < max_voice_samples {
                         let start_len = samples_mono.len();
-                        if bits == 32 {
-                            let f32s = std::slice::from_raw_parts(
-                                data_ptr as *const f32,
-                                num_frames as usize * channels,
-                            );
-                            for frame in f32s.chunks_exact(channels) {
-                                let sum: f32 = frame.iter().copied().sum();
-                                let mono = (sum / channels as f32).clamp(-1.0, 1.0);
-                                samples_mono.push((mono * i16::MAX as f32).round() as i16);
+                        if (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data_ptr.is_null() {
+                            let new_len = (start_len + num_frames as usize).min(max_voice_samples);
+                            samples_mono.resize(new_len, 0i16);
+                            rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
+                        } else {
+                            if bits == 32 && is_float {
+                                let f32s = std::slice::from_raw_parts(
+                                    data_ptr as *const f32,
+                                    num_frames as usize * channels,
+                                );
+                                for frame in f32s.chunks_exact(channels) {
+                                    let sum: f32 = frame.iter().copied().sum();
+                                    let mono = (sum / channels as f32).clamp(-1.0, 1.0);
+                                    samples_mono.push((mono * i16::MAX as f32).round() as i16);
+                                }
+                            } else if bits == 32 {
+                                let i32s = std::slice::from_raw_parts(
+                                    data_ptr as *const i32,
+                                    num_frames as usize * channels,
+                                );
+                                for frame in i32s.chunks_exact(channels) {
+                                    let sum: i64 = frame.iter().map(|&v| (v >> 16) as i64).sum();
+                                    samples_mono.push((sum / channels as i64) as i16);
+                                }
+                            } else if bits == 24 {
+                                let bytes = std::slice::from_raw_parts(
+                                    data_ptr as *const u8,
+                                    num_frames as usize * channels * 3,
+                                );
+                                for frame in bytes.chunks_exact(channels * 3) {
+                                    let mut sum = 0i32;
+                                    for c in 0..channels {
+                                        let b = &frame[c * 3..c * 3 + 3];
+                                        sum += i16::from_le_bytes([b[1], b[2]]) as i32;
+                                    }
+                                    samples_mono.push((sum / channels as i32) as i16);
+                                }
+                            } else if bits == 16 {
+                                let i16s = std::slice::from_raw_parts(
+                                    data_ptr as *const i16,
+                                    num_frames as usize * channels,
+                                );
+                                for frame in i16s.chunks_exact(channels) {
+                                    let sum: i32 = frame.iter().map(|&v| v as i32).sum();
+                                    samples_mono.push((sum / channels as i32) as i16);
+                                }
                             }
-                        } else if bits == 16 {
-                            let i16s = std::slice::from_raw_parts(
-                                data_ptr as *const i16,
-                                num_frames as usize * channels,
-                            );
-                            for frame in i16s.chunks_exact(channels) {
-                                let sum: i32 = frame.iter().map(|&v| v as i32).sum();
-                                samples_mono.push((sum / channels as i32) as i16);
+                            let rms = compute_rms_level(&samples_mono[start_len..]);
+                            rms_bits.store(rms.to_bits(), Ordering::Relaxed);
+                            if rms > 0.02 {
+                                last_voice = Instant::now();
                             }
-                        }
-                        let rms = compute_rms_level(&samples_mono[start_len..]);
-                        rms_bits.store(rms.to_bits(), Ordering::Relaxed);
-                        if rms > 0.02 {
-                            last_voice = Instant::now();
                         }
                     }
                     let _ = capture.ReleaseBuffer(num_frames);
+                }
+                if samples_mono.len() >= max_voice_samples {
+                    auto_stopped = true;
+                    break;
                 }
                 if silence_auto_stop_secs > 0.0
                     && last_voice.elapsed().as_secs_f32() >= silence_auto_stop_secs
@@ -374,11 +424,18 @@ pub fn transcribe_windows_speech_wav(wav_bytes: &[u8], locale: &str) -> Result<S
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+    struct TempWavGuard(std::path::PathBuf);
+    impl Drop for TempWavGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
     let tmp_path = std::env::temp_dir().join(format!(
         "sm_voice_{}.wav",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::write(&tmp_path, wav_bytes).map_err(|e| format!("写入语音临时文件失败: {e}"))?;
+    let _wav_guard = TempWavGuard(tmp_path.clone());
     let safe_locale = locale
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -404,21 +461,48 @@ pub fn transcribe_windows_speech_wav(wav_bytes: &[u8], locale: &str) -> Result<S
          Write-Output $sb.ToString().Trim()",
         tmp_path.to_string_lossy().replace('\'', "''")
     );
-    let output = std::process::Command::new("powershell.exe")
+    let mut child = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &ps_script])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW)
-        .output();
-    let _ = std::fs::remove_file(&tmp_path);
+        .spawn()
+        .map_err(|e| format!("调用 Windows 语音识别失败: {e}"))?;
 
-    let out = output.map_err(|e| format!("调用 Windows 语音识别失败: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("Windows 语音识别超时 (20s)，请缩短录音或在设置中切换至 OpenAI Whisper。".into());
+                }
+                thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("等待 Windows 语音识别失败: {e}"));
+            }
+        }
+    };
+    let mut stdout_bytes = Vec::new();
+    let mut stderr_bytes = Vec::new();
+    if let Some(mut s) = child.stdout.take() {
+        let _ = std::io::Read::read_to_end(&mut s, &mut stdout_bytes);
+    }
+    if let Some(mut s) = child.stderr.take() {
+        let _ = std::io::Read::read_to_end(&mut s, &mut stderr_bytes);
+    }
+    if !status.success() {
+        let err = String::from_utf8_lossy(&stderr_bytes);
         if err.contains("NO_SPEECH_PACK") {
             return Err("未检测到 Windows 离线语音识别包，请在「系统设置 → 时间和语言 → 语音」安装语音包，或在「偏好设置 → 语音输入」切换至 OpenAI Whisper。".into());
         }
         return Err(format!("Windows 语音识别失败: {}", err.trim()));
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    Ok(String::from_utf8_lossy(&stdout_bytes).trim().to_string())
 }
 
 #[cfg(not(windows))]
@@ -450,13 +534,33 @@ pub async fn transcribe_whisper_wav(
     if let Some(lang) = language.filter(|s| !s.trim().is_empty()) {
         form = form.text("language", lang.to_string());
     }
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_default();
     let mut req = client.post(&url).multipart(form);
     if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
         req = req.bearer_auth(k.trim());
     }
-    let resp = req.send().await.map_err(|e| e.to_string())?;
-    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let resp = req.send().await.map_err(|e| {
+        if e.is_timeout() {
+            "Whisper 语音转写超时，请检查网络连接".to_string()
+        } else {
+            format!("Whisper 请求失败: {e}")
+        }
+    })?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            401 | 403 => "Whisper API Key 无效或无权限 (HTTP 401/403)".to_string(),
+            429 => "Whisper 请求过于频繁或额度不足 (HTTP 429)".to_string(),
+            code => format!("Whisper HTTP {code}: {}", body.chars().take(180).collect::<String>()),
+        });
+    }
+    let val: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("Whisper 响应 JSON 解析失败: {e}"))?;
     val.get("text")
         .and_then(|v| v.as_str())
         .map(str::to_string)

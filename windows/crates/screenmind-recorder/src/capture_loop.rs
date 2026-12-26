@@ -26,6 +26,7 @@ pub struct RecordingSession {
     stop_flag: Arc<AtomicBool>,
     paused_flag: Arc<AtomicBool>,
     frame_count: Arc<AtomicUsize>,
+    hit_frame_cap: Arc<AtomicBool>,
     join: Option<JoinHandle<RecordedClip>>,
     region: (i32, i32, u32, u32),
     width: u32,
@@ -35,7 +36,7 @@ pub struct RecordingSession {
 
 impl RecordingSession {
     /// Starts recording a screen region `(x, y, width, height)` in physical pixels.
-    /// If `width` or `height` is 0, captures the primary virtual screen bounds.
+    /// If `width` or `height` is 0, captures the virtual screen bounds.
     pub fn start_region(x: i32, y: i32, width: u32, height: u32, fps: u32) -> Self {
         let clamped_fps = fps.clamp(1, 60);
         let (rx, ry, rw, rh) = resolve_region(x, y, width, height);
@@ -46,9 +47,11 @@ impl RecordingSession {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let paused_flag = Arc::new(AtomicBool::new(false));
         let frame_count = Arc::new(AtomicUsize::new(0));
+        let hit_frame_cap = Arc::new(AtomicBool::new(false));
         let stop_bg = Arc::clone(&stop_flag);
         let paused_bg = Arc::clone(&paused_flag);
         let count_bg = Arc::clone(&frame_count);
+        let cap_bg = Arc::clone(&hit_frame_cap);
 
         let handle = thread::Builder::new()
             .name("sm-recorder-loop".into())
@@ -60,11 +63,18 @@ impl RecordingSession {
                 let frame_interval = Duration::from_secs_f64(1.0 / clamped_fps as f64);
                 let mut was_paused = false;
                 let mut last_pts_ns = 0u64;
-                // Keep raw RGBA RAM bounded (~360 MB soft budget) by automatically throttling capture FPS if huge 4K/long recording
-                let frame_bytes = (ew as usize) * (eh as usize) * 4;
-                let max_ram_frames = (360usize * 1024 * 1024 / frame_bytes.max(1)).clamp(60, MAX_CAPTURE_FRAMES);
+                // Keep raw RGBA RAM bounded (~360 MB soft budget) even on 4K displays
+                let frame_bytes = (ew as usize)
+                    .saturating_mul(eh as usize)
+                    .saturating_mul(4)
+                    .max(1);
+                let max_ram_frames = (360usize * 1024 * 1024 / frame_bytes).clamp(24, MAX_CAPTURE_FRAMES);
 
-                while !stop_bg.load(Ordering::Relaxed) && frames.len() < max_ram_frames {
+                while !stop_bg.load(Ordering::Relaxed) {
+                    if frames.len() >= max_ram_frames {
+                        cap_bg.store(true, Ordering::Relaxed);
+                        break;
+                    }
                     let tick_start = Instant::now();
                     let now_ns = origin.elapsed().as_nanos() as u64;
                     let is_paused = paused_bg.load(Ordering::Relaxed);
@@ -114,18 +124,23 @@ impl RecordingSession {
                     duration_secs,
                 }
             })
-            .expect("spawn recording loop");
+            .ok();
 
         Self {
             stop_flag,
             paused_flag,
             frame_count,
-            join: Some(handle),
+            hit_frame_cap,
+            join: handle,
             region: (rx, ry, ew, eh),
             width: ew,
             height: eh,
             fps: clamped_fps,
         }
+    }
+
+    pub fn hit_frame_cap(&self) -> bool {
+        self.hit_frame_cap.load(Ordering::Relaxed)
     }
 
     pub fn pause(&self) {
@@ -182,15 +197,24 @@ impl Drop for RecordingSession {
 #[cfg(windows)]
 fn resolve_region(x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+        GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     };
     if w > 0 && h > 0 {
         return (x, y, w, h);
     }
     unsafe {
-        let sw = GetSystemMetrics(SM_CXSCREEN).max(64) as u32;
-        let sh = GetSystemMetrics(SM_CYSCREEN).max(64) as u32;
-        (0, 0, sw, sh)
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if vw > 0 && vh > 0 {
+            (vx, vy, vw.max(64) as u32, vh.max(64) as u32)
+        } else {
+            let sw = GetSystemMetrics(SM_CXSCREEN).max(64) as u32;
+            let sh = GetSystemMetrics(SM_CYSCREEN).max(64) as u32;
+            (0, 0, sw, sh)
+        }
     }
 }
 
@@ -205,32 +229,66 @@ fn capture_gdi_rgba(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
-        DIB_RGB_COLORS, SRCCOPY,
+        DIB_RGB_COLORS, HBITMAP, HDC, SRCCOPY,
     };
 
+    struct ScreenDcGuard(HDC);
+    impl Drop for ScreenDcGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe { ReleaseDC(HWND::default(), self.0) };
+            }
+        }
+    }
+    struct MemDcGuard(HDC);
+    impl Drop for MemDcGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = DeleteDC(self.0);
+                }
+            }
+        }
+    }
+    struct HbitmapGuard(HBITMAP);
+    impl Drop for HbitmapGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = DeleteObject(self.0);
+                }
+            }
+        }
+    }
+
+    let byte_len = (w.max(1) as usize)
+        .checked_mul(h.max(1) as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "capture dimensions overflow".to_string())?;
     unsafe {
         let screen_dc = GetDC(HWND::default());
         if screen_dc.0.is_null() {
             return Err("GetDC returned null".into());
         }
+        let _screen_guard = ScreenDcGuard(screen_dc);
+
         let mem_dc = CreateCompatibleDC(screen_dc);
         if mem_dc.0.is_null() {
-            ReleaseDC(HWND::default(), screen_dc);
             return Err("CreateCompatibleDC failed".into());
         }
+        let _mem_guard = MemDcGuard(mem_dc);
+
         let hbmp = CreateCompatibleBitmap(screen_dc, w, h);
         if hbmp.0.is_null() {
-            let _ = DeleteDC(mem_dc);
-            ReleaseDC(HWND::default(), screen_dc);
             return Err("CreateCompatibleBitmap failed".into());
         }
+        let _bmp_guard = HbitmapGuard(hbmp);
+
         let old = SelectObject(mem_dc, hbmp);
         let blt = BitBlt(mem_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY | CAPTUREBLT);
+        // Win32 GDI contract: deselect hbmp BEFORE calling GetDIBits!
+        SelectObject(mem_dc, old);
         if blt.is_err() {
-            SelectObject(mem_dc, old);
-            let _ = DeleteObject(hbmp);
-            let _ = DeleteDC(mem_dc);
-            ReleaseDC(HWND::default(), screen_dc);
             return Err("BitBlt failed".into());
         }
         let mut bi = BITMAPINFO::default();
@@ -243,7 +301,7 @@ fn capture_gdi_rgba(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
             biCompression: BI_RGB.0,
             ..Default::default()
         };
-        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+        let mut bgra = vec![0u8; byte_len];
         let lines = GetDIBits(
             mem_dc,
             hbmp,
@@ -253,10 +311,6 @@ fn capture_gdi_rgba(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
             &mut bi,
             DIB_RGB_COLORS,
         );
-        SelectObject(mem_dc, old);
-        let _ = DeleteObject(hbmp);
-        let _ = DeleteDC(mem_dc);
-        ReleaseDC(HWND::default(), screen_dc);
 
         if lines == 0 {
             return Err("GetDIBits failed".into());

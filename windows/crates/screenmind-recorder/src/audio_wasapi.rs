@@ -6,6 +6,75 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 pub const DEFAULT_AUDIO_SAMPLE_RATE: u32 = 48_000;
+/// Cap raw audio capture buffer (~10 min @ 48kHz stereo = ~115 MB) so long recordings never OOM.
+const MAX_AUDIO_SAMPLES: usize = DEFAULT_AUDIO_SAMPLE_RATE as usize * 2 * 600;
+
+#[cfg(windows)]
+unsafe fn mix_format_is_ieee_float(mix_ptr: *const windows::Win32::Media::Audio::WAVEFORMATEX) -> bool {
+    const WAVE_FORMAT_IEEE_FLOAT: u16 = 3;
+    const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+    // KSDATAFORMAT_SUBTYPE_IEEE_FLOAT = {00000003-0000-0010-8000-00aa00389b71}
+    const IEEE_FLOAT_SUBFORMAT: [u8; 16] = [
+        0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+        0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
+    ];
+    let fmt = *mix_ptr;
+    if fmt.wFormatTag == WAVE_FORMAT_IEEE_FLOAT {
+        return true;
+    }
+    if fmt.wFormatTag == WAVE_FORMAT_EXTENSIBLE && fmt.cbSize >= 22 {
+        let raw = std::slice::from_raw_parts(mix_ptr as *const u8, 40);
+        return raw[24..40] == IEEE_FLOAT_SUBFORMAT;
+    }
+    false
+}
+
+#[cfg(windows)]
+unsafe fn append_wasapi_packet_stereo_i16(
+    data_ptr: *const u8,
+    num_frames: usize,
+    channels: usize,
+    bits: u16,
+    is_float: bool,
+    out: &mut Vec<i16>,
+) {
+    if data_ptr.is_null() || num_frames == 0 || channels == 0 {
+        return;
+    }
+    let ch_r = 1.min(channels - 1);
+    if bits == 32 && is_float {
+        let f32s = std::slice::from_raw_parts(data_ptr as *const f32, num_frames * channels);
+        for frame in f32s.chunks_exact(channels) {
+            let l = (frame[0].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+            let r = (frame[ch_r].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+            out.push(l);
+            out.push(r);
+        }
+    } else if bits == 32 {
+        let i32s = std::slice::from_raw_parts(data_ptr as *const i32, num_frames * channels);
+        for frame in i32s.chunks_exact(channels) {
+            out.push((frame[0] >> 16) as i16);
+            out.push((frame[ch_r] >> 16) as i16);
+        }
+    } else if bits == 24 {
+        let bytes = std::slice::from_raw_parts(data_ptr, num_frames * channels * 3);
+        for frame in bytes.chunks_exact(channels * 3) {
+            let sample_at = |c: usize| -> i16 {
+                let b = &frame[c * 3..c * 3 + 3];
+                // Top 16 bits of little-endian signed 24-bit sample
+                i16::from_le_bytes([b[1], b[2]])
+            };
+            out.push(sample_at(0));
+            out.push(sample_at(ch_r));
+        }
+    } else if bits == 16 {
+        let i16s = std::slice::from_raw_parts(data_ptr as *const i16, num_frames * channels);
+        for frame in i16s.chunks_exact(channels) {
+            out.push(frame[0]);
+            out.push(frame[ch_r]);
+        }
+    }
+}
 
 /// Computes normalized RMS amplitude `[0.0, 1.0]` for stereo PCM16 samples.
 pub fn compute_pcm16_rms(samples: &[i16]) -> f32 {
@@ -88,12 +157,12 @@ impl WasapiLoopbackCapture {
         let handle = thread::Builder::new()
             .name("sm-wasapi-loopback".into())
             .spawn(move || loopback_capture_loop(stop_bg, paused_bg, rms_bg))
-            .expect("spawn wasapi loopback thread");
+            .ok();
         Self {
             stop_flag,
             paused_flag,
             rms_bits,
-            join: Some(handle),
+            join: handle,
         }
     }
 
@@ -147,12 +216,12 @@ impl WasapiMicStereoCapture {
         let handle = thread::Builder::new()
             .name("sm-wasapi-mic-rec".into())
             .spawn(move || mic_stereo_capture_loop(stop_bg, paused_bg, rms_bg, device_id))
-            .expect("spawn wasapi mic recorder thread");
+            .ok();
         Self {
             stop_flag,
             paused_flag,
             rms_bits,
-            join: Some(handle),
+            join: handle,
         }
     }
 
@@ -226,6 +295,7 @@ fn loopback_capture_loop(
             src_rate = fmt.nSamplesPerSec.max(8_000);
             let channels = fmt.nChannels.max(1) as usize;
             let bits = fmt.wBitsPerSample;
+            let is_float = mix_format_is_ieee_float(mix_ptr);
 
             client
                 .Initialize(
@@ -263,36 +333,24 @@ fn loopback_capture_loop(
                     {
                         break;
                     }
-                    // AUDCLNT_BUFFERFLAGS_SILENT = 0x2: fill exact silence frames to preserve A/V sync
                     const AUDCLNT_BUFFERFLAGS_SILENT: u32 = 0x2;
-                    if !is_paused && num_frames > 0 {
+                    if !is_paused && num_frames > 0 && out.len() < MAX_AUDIO_SAMPLES {
                         let start_idx = out.len();
                         if (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data_ptr.is_null() {
-                            out.resize(start_idx + (num_frames as usize) * 2, 0i16);
+                            out.resize(
+                                (start_idx + (num_frames as usize) * 2).min(MAX_AUDIO_SAMPLES),
+                                0i16,
+                            );
                             rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
-                        } else if bits == 32 {
-                            let f32s = std::slice::from_raw_parts(
-                                data_ptr as *const f32,
-                                num_frames as usize * channels,
+                        } else {
+                            append_wasapi_packet_stereo_i16(
+                                data_ptr,
+                                num_frames as usize,
+                                channels,
+                                bits,
+                                is_float,
+                                &mut out,
                             );
-                            for frame in f32s.chunks_exact(channels) {
-                                let l = (frame[0].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                                let r = (frame[1.min(channels - 1)].clamp(-1.0, 1.0)
-                                    * i16::MAX as f32) as i16;
-                                out.push(l);
-                                out.push(r);
-                            }
-                            let rms = compute_pcm16_rms(&out[start_idx..]);
-                            rms_bits.store(rms.to_bits(), Ordering::Relaxed);
-                        } else if bits == 16 {
-                            let i16s = std::slice::from_raw_parts(
-                                data_ptr as *const i16,
-                                num_frames as usize * channels,
-                            );
-                            for frame in i16s.chunks_exact(channels) {
-                                out.push(frame[0]);
-                                out.push(frame[1.min(channels - 1)]);
-                            }
                             let rms = compute_pcm16_rms(&out[start_idx..]);
                             rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                         }
@@ -301,9 +359,9 @@ fn loopback_capture_loop(
                 }
                 // WASAPI loopback emits zero packets when no app plays audio; pad 20ms silence
                 // so system audio timeline stays 1:1 synchronized with video and mic tracks.
-                if !got_packet && !is_paused {
+                if !got_packet && !is_paused && out.len() < MAX_AUDIO_SAMPLES {
                     let silent_frames = (src_rate as usize / 50).max(1);
-                    out.resize(out.len() + silent_frames * 2, 0i16);
+                    out.resize((out.len() + silent_frames * 2).min(MAX_AUDIO_SAMPLES), 0i16);
                     rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
                 }
             }
@@ -378,6 +436,7 @@ fn mic_stereo_capture_loop(
             src_rate = fmt.nSamplesPerSec.max(8_000);
             let channels = fmt.nChannels.max(1) as usize;
             let bits = fmt.wBitsPerSample;
+            let is_float = mix_format_is_ieee_float(mix_ptr);
 
             client
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10_000_000, 0, mix_ptr, None)
@@ -391,14 +450,12 @@ fn mic_stereo_capture_loop(
             client.Start().map_err(|e| e.to_string())?;
 
             while !stop_flag.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(10));
                 let is_paused = paused_flag.load(Ordering::Relaxed);
-                let mut got_packet = false;
                 while let Ok(pkt_len) = capture.GetNextPacketSize() {
                     if pkt_len == 0 {
                         break;
                     }
-                    got_packet = true;
                     let mut data_ptr = std::ptr::null_mut();
                     let mut num_frames = 0u32;
                     let mut flags = 0u32;
@@ -410,46 +467,28 @@ fn mic_stereo_capture_loop(
                     }
                     // AUDCLNT_BUFFERFLAGS_SILENT = 0x2: fill exact silence frames to preserve A/V sync
                     const AUDCLNT_BUFFERFLAGS_SILENT: u32 = 0x2;
-                    if !is_paused && num_frames > 0 {
+                    if !is_paused && num_frames > 0 && out.len() < MAX_AUDIO_SAMPLES {
                         let start_idx = out.len();
                         if (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data_ptr.is_null() {
-                            out.resize(start_idx + (num_frames as usize) * 2, 0i16);
+                            out.resize(
+                                (start_idx + (num_frames as usize) * 2).min(MAX_AUDIO_SAMPLES),
+                                0i16,
+                            );
                             rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
-                        } else if bits == 32 {
-                            let f32s = std::slice::from_raw_parts(
-                                data_ptr as *const f32,
-                                num_frames as usize * channels,
+                        } else {
+                            append_wasapi_packet_stereo_i16(
+                                data_ptr,
+                                num_frames as usize,
+                                channels,
+                                bits,
+                                is_float,
+                                &mut out,
                             );
-                            for frame in f32s.chunks_exact(channels) {
-                                let l = (frame[0].clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
-                                let r = (frame[1.min(channels - 1)].clamp(-1.0, 1.0)
-                                    * i16::MAX as f32) as i16;
-                                out.push(l);
-                                out.push(r);
-                            }
-                            let rms = compute_pcm16_rms(&out[start_idx..]);
-                            rms_bits.store(rms.to_bits(), Ordering::Relaxed);
-                        } else if bits == 16 {
-                            let i16s = std::slice::from_raw_parts(
-                                data_ptr as *const i16,
-                                num_frames as usize * channels,
-                            );
-                            for frame in i16s.chunks_exact(channels) {
-                                out.push(frame[0]);
-                                out.push(frame[1.min(channels - 1)]);
-                            }
                             let rms = compute_pcm16_rms(&out[start_idx..]);
                             rms_bits.store(rms.to_bits(), Ordering::Relaxed);
                         }
                     }
                     let _ = capture.ReleaseBuffer(num_frames);
-                }
-                // WASAPI loopback emits zero packets when no app plays audio; pad 20ms silence
-                // so system audio timeline stays 1:1 synchronized with video and mic tracks.
-                if !got_packet && !is_paused {
-                    let silent_frames = (src_rate as usize / 50).max(1);
-                    out.resize(out.len() + silent_frames * 2, 0i16);
-                    rms_bits.store(0.0f32.to_bits(), Ordering::Relaxed);
                 }
             }
             let _ = client.Stop();

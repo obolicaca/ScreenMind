@@ -34,3 +34,43 @@ export async function safeListen<T>(
   if (!isTauriRuntime()) return () => {};
   return listen<T>(event, (e) => handler(e.payload));
 }
+
+/**
+ * Race-safe event subscription for React `useEffect`:
+ * If the component unmounts before Tauri's async `listen()` resolves,
+ * the returned `unlisten` callback is invoked immediately on resolution (0 listener leaks).
+ */
+export function subscribeEvent<T>(
+  event: string,
+  handler: (payload: T) => void,
+): () => void {
+  if (!isTauriRuntime()) return () => {};
+  let disposed = false;
+  let unlisten: UnlistenFn | null = null;
+  listen<T>(event, (e) => {
+    if (!disposed) handler(e.payload);
+  })
+    .then((fn) => {
+      if (disposed) {
+        try {
+          fn();
+        } catch {
+          // ignore cleanup error after unmount
+        }
+      } else {
+        unlisten = fn;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    if (unlisten) {
+      try {
+        unlisten();
+      } catch {
+        // ignore cleanup error
+      }
+      unlisten = null;
+    }
+  };
+}

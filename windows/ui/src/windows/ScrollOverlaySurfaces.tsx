@@ -3,8 +3,8 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
-import { emitToast } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import { emitExportToast, emitToast } from '../shared/Primitives';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 interface ScrollProgressPayload {
@@ -41,8 +41,7 @@ export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
   const [dims, setDims] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    safeListen<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
+    const unsub = subscribeEvent<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
       if (!p) return;
       setFrames(p.frameCount);
       setDims({ w: p.width, h: p.height });
@@ -50,8 +49,6 @@ export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
         setAutoScroll(false);
         emitToast(t(lang, '检测到页面触底，已切为手动滚动或点击「完成」', 'Reached scroll end — scroll manually or click Done'));
       }
-    }).then((fn) => {
-      unlisten = fn;
     });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -69,7 +66,7 @@ export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      if (unlisten) unlisten();
+      unsub();
       window.removeEventListener('keydown', onKey);
     };
   }, [lang]);
@@ -98,7 +95,11 @@ export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
         pngBase64: null,
         suggestedName: null,
       });
-      if (saved) emitToast(t(lang, `已保存长图至 ${saved}`, `Saved stitched image to ${saved}`));
+      if (saved) {
+        emitExportToast(t(lang, '已保存滚动长图', 'Saved stitched image'), saved, lang, (p) => {
+          void safeInvoke('reveal_in_explorer', { path: p });
+        });
+      }
       return;
     }
     if (target === 'pin') {
@@ -205,19 +206,13 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
   const [meta, setMeta] = useState({ w: 0, h: 0, frames: 1 });
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    safeListen<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
+    return subscribeEvent<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
       if (!p) return;
       setMeta({ w: p.width, h: p.height, frames: p.frameCount });
       if (p.path && isTauriRuntime()) {
         setPreviewUrl(`${convertFileSrc(p.path)}?v=${p.frameCount}_${Date.now()}`);
       }
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      if (unlisten) unlisten();
-    };
   }, []);
 
   return (

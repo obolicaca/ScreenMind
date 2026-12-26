@@ -21,7 +21,7 @@ import {
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import { CompactPopover, DarkTooltip, emitToast, ThemedSelect, UnifiedExportPopover } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
@@ -266,8 +266,7 @@ export const SelectionOverlayWindow: React.FC<{
         setSel(initial.mode === 'record' ? buildDefaultRecordRect() : null);
       }
     });
-    let unlisten: (() => void) | undefined;
-    safeListen<SelectionPayload>('screenmind://selection-ready', (data) => {
+    return subscribeEvent<SelectionPayload>('screenmind://selection-ready', (data) => {
       frozenCanvasRef.current = null;
       setPayload(data);
       setRecCountdownVal(null);
@@ -284,12 +283,7 @@ export const SelectionOverlayWindow: React.FC<{
       setPaletteOpen(false);
       setPickingPaletteColor(false);
       setExportOpen(false);
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      if (unlisten) unlisten();
-    };
   }, []);
 
   const bgSrc = payload?.path && isTauriRuntime() ? convertFileSrc(payload.path) : null;
@@ -757,6 +751,9 @@ export const SelectionOverlayWindow: React.FC<{
       } else if (e.ctrlKey && e.key.toLowerCase() === 's' && sel) {
         e.preventDefault();
         void handleExportFormat('png', e.shiftKey ? 'save_as' : 'quick');
+      } else if (e.key === 'Enter' && payload?.mode === 'record' && recCountdownVal === null) {
+        e.preventDefault();
+        beginRecordingFlow();
       } else if (e.key === 'Enter' && sel && payload?.mode !== 'record') {
         e.preventDefault();
         if (payload?.mode === 'ocr') void handleOcrOrAskAi(false);
@@ -2055,6 +2052,10 @@ export const SelectionOverlayWindow: React.FC<{
               setSelAction({ kind: 'move', ox: e.clientX, oy: e.clientY, init: sel });
               return;
             }
+            if (tool === 'text') {
+              // Keep focus from reverting to the overlay root before the new <textarea> mounts.
+              e.preventDefault();
+            }
             beginAnnotationDrag(e.clientX - sel.x, e.clientY - sel.y);
             return;
           }
@@ -2360,6 +2361,12 @@ export const SelectionOverlayWindow: React.FC<{
                 >
                   {isEditing ? (
                     <textarea
+                      ref={(el) => {
+                        if (el && document.activeElement !== el) {
+                          el.focus();
+                          requestAnimationFrame(() => el.focus());
+                        }
+                      }}
                       autoFocus
                       rows={Math.max(1, (ann.text || '').split('\n').length)}
                       value={ann.text || ''}
@@ -2379,12 +2386,14 @@ export const SelectionOverlayWindow: React.FC<{
                           finishEditingText(true);
                         }
                       }}
-                      placeholder={t(lang, '输入文字 (Enter 确认 · Shift+Enter 换行)', 'Type text (Enter commit · Shift+Enter newline)')}
+                      placeholder={t(lang, '输入文字…', 'Type text…')}
                       style={{
                         background: 'transparent',
                         border: 0,
                         outline: 'none',
                         resize: 'none',
+                        overflow: 'hidden',
+                        whiteSpace: 'pre',
                         color: ann.color,
                         fontFamily: ann.fontFamily === '系统默认' ? 'var(--font-sans)' : ann.fontFamily,
                         fontSize: ann.fontSize,
@@ -2392,7 +2401,7 @@ export const SelectionOverlayWindow: React.FC<{
                         fontStyle: ann.italic ? 'italic' : 'normal',
                         textDecoration: ann.underline ? 'underline' : 'none',
                         lineHeight: 1.32,
-                        minWidth: 140,
+                        minWidth: Math.max(140, Math.min(480, Math.max(...(ann.text || '').split('\n').map((l) => l.length * ((ann.fontSize || 16) * 0.92) + 28)))),
                         textShadow: '0 1px 2px rgba(0,0,0,0.32)',
                       }}
                     />

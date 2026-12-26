@@ -541,7 +541,8 @@ impl AppSettings {
 
     pub fn load_from_file(path: &Path) -> Self {
         let mut s = match std::fs::read_to_string(path) {
-            Ok(raw) => serde_json::from_str::<Self>(&raw).unwrap_or_default(),
+            Ok(raw) => serde_json::from_str::<Self>(raw.trim_start_matches('\u{feff}'))
+                .unwrap_or_default(),
             Err(_) => Self::default(),
         };
         // Normalize legacy display-label recording format values to canonical IDs.

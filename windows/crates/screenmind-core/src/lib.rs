@@ -104,6 +104,23 @@ mod tests {
     }
 
     #[test]
+    fn load_from_file_strips_utf8_bom() {
+        let tmp = std::env::temp_dir().join(format!(
+            "sm_bom_settings_{}.json",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let json_with_bom = "\u{feff}{\"theme\":\"liquid_crystal\",\"defaultAiModelName\":\"test-bom-model\"}";
+        std::fs::write(&tmp, json_with_bom.as_bytes()).unwrap();
+        let loaded = AppSettings::load_from_file(&tmp);
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(loaded.theme, AppTheme::LiquidCrystal);
+        assert_eq!(loaded.default_ai_model_name, "test-bom-model");
+    }
+
+    #[test]
     fn export_dirs_resolve_and_reset_cleanly() {
         let profile = Path::new("C:/MockUser");
         let s = AppSettings::default();

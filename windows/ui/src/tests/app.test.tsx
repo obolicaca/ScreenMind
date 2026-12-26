@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { App } from '../App';
 import {
   BUILTIN_WEB_ENGINES,
@@ -12,6 +12,8 @@ import {
 } from '../shared/i18n';
 import { ALL_LOGOS, ALL_THEMES } from '../shared/types';
 import { ImagePreviewLightbox } from '../shared/ImagePreviewLightbox';
+import { emitExportToast, ToastHUD } from '../shared/Primitives';
+import * as tauriBridge from '../shared/tauriBridge';
 import { ActiveWindowAI } from '../windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from '../windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from '../windows/OCRAISplitWindow';
@@ -23,10 +25,14 @@ import {
   CURATED_PALETTE_18,
   SelectionOverlayWindow,
 } from '../windows/SelectionOverlayWindow';
+import { SettingsWindow, type SettingsState } from '../windows/SettingsWindow';
 import { SuperClipboardWindow } from '../windows/SuperClipboardWindow';
 import { TrayPopover } from '../windows/TrayPopover';
 
 describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
   it('matches design-spec.json exact counts, 14 search engines order, 9 speeds, 8 hotkeys, 4 slash cmds & 18 colors', () => {
     expect(SETTINGS_TABS.length).toBe(11);
     expect(HOTKEY_SPECS.length).toBe(8);
@@ -445,5 +451,128 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(screen.getByText('24px')).toBeTruthy();
     expect(screen.getByLabelText('重置时间轴')).toBeTruthy();
     uRec();
+  });
+
+  it('Stage 10 (Final Audit Regressions): actionable export ToastHUD, Settings no-clobber mount, SuperClipboard no-refetch on row click, Split Ctrl+F & Model keyboard nav', async () => {
+    // 1. Actionable ToastHUD with "打开文件夹"
+    const onReveal = vi.fn();
+    const { unmount: uToast } = render(<ToastHUD />);
+    act(() => {
+      emitExportToast('已保存截图', 'C:\\Users\\demo\\Pictures\\ScreenMind\\shot.png', 'zh-Hans', onReveal);
+    });
+    const actionBtn = await screen.findByText('打开文件夹');
+    fireEvent.click(actionBtn);
+    expect(onReveal).toHaveBeenCalledWith('C:\\Users\\demo\\Pictures\\ScreenMind\\shot.png');
+    uToast();
+
+    // 2. SettingsWindow mount must NOT invoke onChange (prevents startup settings clobber)
+    const onSettingsChange = vi.fn();
+    const mockSettings: SettingsState = {
+      theme: 'mist_frosted',
+      logo: 's_flow_flame',
+      lang: 'zh-Hans',
+      syncIconWithTheme: true,
+      launchAtLogin: true,
+      rememberWindowGeometry: true,
+      aiProvider: 'openAICompatible',
+      aiBaseUrl: '',
+      aiModel: 'gpt-4.1-mini',
+      aiStreaming: true,
+      activeWindowFrontmostOnly: true,
+      ocrEngine: 'windows_media_ocr',
+      onnxInstalled: false,
+      autoCopyAfterOcr: true,
+      mergeOcrLineBreaks: false,
+      translateStyle: '技术文档 · 精准直白',
+      translateTarget: '简体中文',
+      confirmBeforeWriteMcp: true,
+      chineseVerticalRouting: true,
+      includeCitations: true,
+      voiceEngine: 'windows_speech',
+      voiceLocale: 'zh-CN',
+      voiceSilenceSecs: 2.5,
+      voiceAutoSend: false,
+      completePinAndCopy: false,
+      maskStyle: 'frosted_gaussian',
+      pinSpaceInlineEdit: true,
+      clipboardInitialLayout: 'split_preview',
+      clipboardSingleClickPaste: true,
+      clipboardBgImageOcr: true,
+      clipboardSortOrder: 'added_time',
+      clipboardRetentionDays: 30,
+      clipboardMaxItems: 1000,
+      ignoredApps: ['1Password.exe'],
+      captureSystemAudio: true,
+      recordingFps: 60,
+      exportSaveMode: 'default_directory',
+    };
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockImplementation(async (cmd: string) => {
+      if (cmd === 'get_onnx_model_status') return { installed: true, sizeBytes: 1024 * 1024, modelId: 'rapidocr-v4' } as never;
+      if (cmd === 'search_clipboard_items') {
+        return [
+          {
+            id: 'c1',
+            contentType: 'text',
+            contentHash: 'h1',
+            textContent: 'First item',
+            sourceAppName: 'Notepad',
+            metaSummary: '10 chars',
+            isPinned: false,
+            copyCount: 1,
+            createdAt: 1700000000,
+            lastUsedAt: 1700000000,
+          },
+          {
+            id: 'c2',
+            contentType: 'text',
+            contentHash: 'h2',
+            textContent: 'Second item',
+            sourceAppName: 'Code',
+            metaSummary: '11 chars',
+            isPinned: false,
+            copyCount: 1,
+            createdAt: 1700000001,
+            lastUsedAt: 1700000001,
+          },
+        ] as never;
+      }
+      return null as never;
+    });
+
+    const { unmount: uSet } = render(<SettingsWindow state={mockSettings} onChange={onSettingsChange} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(onSettingsChange).not.toHaveBeenCalled();
+    uSet();
+
+    // 3. SuperClipboard: Ctrl+F focuses search input & clicking a row must NOT refetch SQLite
+    const { unmount: uClip } = render(<SuperClipboardWindow lang="zh-Hans" />);
+    const secondRow = await screen.findByText('Second item');
+    const searchCallsBeforeClick = invokeSpy.mock.calls.filter((c) => c[0] === 'search_clipboard_items').length;
+    fireEvent.click(secondRow);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const searchCallsAfterClick = invokeSpy.mock.calls.filter((c) => c[0] === 'search_clipboard_items').length;
+    expect(searchCallsAfterClick).toBe(searchCallsBeforeClick);
+    const searchBox = screen.getByPlaceholderText(/搜索剪贴板历史/);
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    expect(document.activeElement).toBe(searchBox);
+    uClip();
+
+    // 4. OCRAISplitWindow: Ctrl+F focuses find input & Model selector ArrowDown+Enter picks next model
+    const { unmount: uSplit } = render(<OCRAISplitWindow lang="zh-Hans" />);
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    const findInput = await screen.findByPlaceholderText('查找 OCR 文本…');
+    expect(document.activeElement).toBe(findInput);
+    fireEvent.click(screen.getByText('claude-sonnet-4'));
+    const modelSearchInput = screen.getByPlaceholderText(/搜索模型/);
+    fireEvent.keyDown(modelSearchInput, { key: 'ArrowDown' });
+    fireEvent.keyDown(modelSearchInput, { key: 'Enter' });
+    expect(screen.getByText('claude-3.7-sonnet')).toBeTruthy();
+    uSplit();
+
+    invokeSpy.mockRestore();
   });
 });

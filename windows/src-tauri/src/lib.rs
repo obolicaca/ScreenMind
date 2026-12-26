@@ -50,9 +50,9 @@ use screenmind_ai::{
         OAuthPkcePair,
     },
     providers::{
-        build_translation_prompt_with_source, fetch_models, stream_chat, stream_chat_with_notify,
-        test_provider_connectivity, ChatMessageInput, ChatRequestSpec, ConnectivityTestResult,
-        ImageAttachment, StreamUsage,
+        build_translation_prompt_with_source, fetch_models, format_friendly_ai_error,
+        stream_chat_with_notify, test_provider_connectivity, ChatMessageInput, ChatRequestSpec,
+        ConnectivityTestResult, ImageAttachment, StreamUsage,
     },
     voice_win32::{
         list_audio_input_devices, transcribe_whisper_wav, transcribe_windows_speech_wav,
@@ -79,7 +79,7 @@ use screenmind_storage::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{
     image::Image,
@@ -93,6 +93,10 @@ use windows_pool::{
     ActiveWindowReadyPayload, LongImageContextPayload, SelectionReadyPayload, SplitHandoffPayload,
 };
 
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub struct ActiveScrollSession {
     pub rect: (i32, i32, u32, u32),
     pub direction: Arc<Mutex<ScrollDirection>>,
@@ -101,6 +105,7 @@ pub struct ActiveScrollSession {
     pub paused: Arc<AtomicBool>,
     pub stitcher: Arc<Mutex<ScrollStitcher>>,
     pub latest_path: Arc<Mutex<PathBuf>>,
+    pub join: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -116,7 +121,7 @@ pub struct ActiveRecordingConfig {
     pub keystroke_hud: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct CompletedRecordingBuffer {
     pub width: u32,
     pub height: u32,
@@ -125,9 +130,153 @@ pub struct CompletedRecordingBuffer {
     pub frames_rgba: Vec<Vec<u8>>,
     pub pcm16_stereo_48k: Vec<i16>,
     pub preview_path: PathBuf,
-    pub last_exported_path: Option<PathBuf>,
+    pub last_exported_path: Mutex<Option<PathBuf>>,
     pub click_ripple_captured: bool,
     pub keystroke_hud_captured: bool,
+}
+
+type AiCancelEntry = (u64, Arc<AtomicBool>, Arc<tokio::sync::Notify>);
+type AiCancelMap = Arc<Mutex<HashMap<String, AiCancelEntry>>>;
+
+struct AiCancelGuard {
+    map: AiCancelMap,
+    stream_id: String,
+    gen_id: u64,
+}
+
+impl Drop for AiCancelGuard {
+    fn drop(&mut self) {
+        let mut guard = lock_unpoisoned(&self.map);
+        if guard.get(&self.stream_id).is_some_and(|(g, _, _)| *g == self.gen_id) {
+            guard.remove(&self.stream_id);
+        }
+    }
+}
+
+fn register_ai_cancel(
+    map: &AiCancelMap,
+    gen_counter: &AtomicU64,
+    stream_id: &str,
+) -> (Arc<AtomicBool>, Arc<tokio::sync::Notify>, AiCancelGuard) {
+    let gen_id = gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let flag = Arc::new(AtomicBool::new(false));
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let mut guard = lock_unpoisoned(map);
+    if let Some((_, old_flag, old_notify)) = guard.insert(
+        stream_id.to_string(),
+        (gen_id, Arc::clone(&flag), Arc::clone(&notify)),
+    ) {
+        old_flag.store(true, Ordering::SeqCst);
+        old_notify.notify_waiters();
+    }
+    drop(guard);
+    (
+        flag,
+        notify,
+        AiCancelGuard {
+            map: Arc::clone(map),
+            stream_id: stream_id.to_string(),
+            gen_id,
+        },
+    )
+}
+
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Removes temporary capture PNGs and preview MP4s older than 24 hours on startup
+/// so `media/captures` and `media/recordings` never grow unbounded on disk.
+fn sweep_stale_temp_media(app_data: PathBuf) {
+    std::thread::Builder::new()
+        .name("sm-temp-sweeper".into())
+        .spawn(move || {
+            let max_age = std::time::Duration::from_secs(24 * 3600);
+            let now = std::time::SystemTime::now();
+            let sweep_dir = |dir: PathBuf, only_preview_mp4: bool| {
+                let Ok(rd) = std::fs::read_dir(&dir) else {
+                    return;
+                };
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    if only_preview_mp4 {
+                        let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                        if !(name.starts_with("preview-") && name.ends_with(".mp4")) {
+                            continue;
+                        }
+                    }
+                    if let Ok(meta) = entry.metadata() {
+                        if let Ok(modified) = meta.modified() {
+                            if now.duration_since(modified).unwrap_or_default() > max_age {
+                                let _ = std::fs::remove_file(&p);
+                            }
+                        }
+                    }
+                }
+            };
+            sweep_dir(app_data.join("media").join("captures"), false);
+            sweep_dir(app_data.join("media").join("recordings"), true);
+        })
+        .ok();
+}
+
+/// Gracefully tears down all active background threads, hooks, audio/video captures,
+/// AI streams, hotkeys, and clipboard listeners prior to process exit.
+fn shutdown_app(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if state.shutting_down.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(sess) = lock_unpoisoned(&state.scroll_session).take() {
+        sess.running.store(false, Ordering::SeqCst);
+        if let Some(h) = lock_unpoisoned(&sess.join).take() {
+            let _ = h.join();
+        }
+    }
+    let _ = lock_unpoisoned(&state.recording_hooks).take();
+    if let Some(rec) = lock_unpoisoned(&state.recording).take() {
+        let _ = rec.stop();
+    }
+    if let Some(a) = lock_unpoisoned(&state.recording_audio).take() {
+        let _ = a.stop();
+    }
+    if let Some(m) = lock_unpoisoned(&state.recording_mic).take() {
+        let _ = m.stop();
+    }
+    if let Some(v) = lock_unpoisoned(&state.voice).take() {
+        let _ = v.stop();
+    }
+    {
+        let mut cancels = lock_unpoisoned(&state.ai_cancels);
+        for (_, (_, flag, notify)) in cancels.drain() {
+            flag.store(true, Ordering::SeqCst);
+            notify.notify_waiters();
+        }
+    }
+    {
+        let mut approvals = lock_unpoisoned(&state.mcp_approvals);
+        for (_, tx) in approvals.drain() {
+            let _ = tx.send("cancelled".into());
+        }
+    }
+    state.hotkeys.shutdown();
+    state.clipboard.shutdown();
 }
 
 pub struct AppState {
@@ -146,12 +295,12 @@ pub struct AppState {
     pub recording_mic: Mutex<Option<WasapiMicStereoCapture>>,
     pub recording_hooks: Mutex<Option<recorder_hooks::RecorderInputHooks>>,
     pub recording_config: Mutex<Option<ActiveRecordingConfig>>,
-    pub completed_recording: Mutex<Option<CompletedRecordingBuffer>>,
+    pub completed_recording: Mutex<Option<Arc<CompletedRecordingBuffer>>>,
     pub recording_live_brush: AtomicBool,
     pub voice: Mutex<Option<VoiceRecorder>>,
     pub search_broker: WebSearchBroker,
-    pub ai_cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    pub ai_cancel_notifies: Mutex<HashMap<String, Arc<tokio::sync::Notify>>>,
+    pub ai_cancels: AiCancelMap,
+    pub ai_cancel_gen: AtomicU64,
     pub mcp_approvals: Mutex<HashMap<String, tokio::sync::oneshot::Sender<String>>>,
     pub session_allowed_mcp_tools: Mutex<HashSet<String>>,
     pub pins: Mutex<Vec<String>>,
@@ -168,7 +317,8 @@ pub struct AppState {
     pub tray_popover_last_show: Mutex<Option<std::time::Instant>>,
     pub tray_popover_last_blur: Mutex<Option<std::time::Instant>>,
     pub tray_popover_closing_on_click: AtomicBool,
-    pub tray_popover_show_gen: std::sync::atomic::AtomicU64,
+    pub tray_popover_show_gen: AtomicU64,
+    pub shutting_down: AtomicBool,
     pub tray: Mutex<Option<TrayIcon>>,
     #[cfg(windows)]
     pub _job: Option<win32_window::ChildProcessJob>,
@@ -650,12 +800,7 @@ async fn export_payload(
     let profile = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let default_dir = state
-        .settings
-        .lock()
-        .unwrap()
-        .resolved_export_dir(category, &profile);
-    std::fs::create_dir_all(&default_dir).map_err(|e| e.to_string())?;
+    let default_dir = lock_unpoisoned(&state.settings).resolved_export_dir(category, &profile);
 
     let prefix = suggested_name
         .as_deref()
@@ -680,7 +825,8 @@ async fn export_payload(
         let d_clone = default_dir.clone();
         let ext_clone = ext.clone();
         let picked = tokio::task::spawn_blocking(move || {
-            win32_shell::show_save_file_dialog(Some(&d_clone), &suggested, label, pat, &ext_clone)
+            let init_dir = d_clone.exists().then_some(d_clone.as_path());
+            win32_shell::show_save_file_dialog(init_dir, &suggested, label, pat, &ext_clone)
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -689,6 +835,7 @@ async fn export_payload(
             None => return Ok(None),
         }
     } else {
+        std::fs::create_dir_all(&default_dir).map_err(|e| e.to_string())?;
         win32_shell::unique_export_path(&default_dir, &prefix, &ext)
     };
 
@@ -909,7 +1056,7 @@ pub struct ExportSlicesResult {
 }
 
 #[tauri::command]
-fn export_long_image_pdf(
+async fn export_long_image_pdf(
     state: State<'_, AppState>,
     image_path: String,
     y_cuts: Vec<u32>,
@@ -917,80 +1064,88 @@ fn export_long_image_pdf(
     overlap_px: u32,
     mode: Option<String>,
 ) -> Result<Option<String>, String> {
-    let bytes = std::fs::read(&image_path).map_err(|e| format!("读取图像失败: {e}"))?;
-    let img = decode_png_to_rgba(&bytes)?;
-    let tiles = slice_image_tiles(&img, &y_cuts, &x_cuts, overlap_px);
-    let pdf_bytes = build_multipage_pdf(&tiles)?;
-
     let profile = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let out_dir = state
-        .settings
-        .lock()
-        .unwrap()
-        .resolved_export_dir(ExportCategory::Screenshot, &profile);
-    let _ = std::fs::create_dir_all(&out_dir);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let suggested = format!("ScreenMind-Split-{stamp}.pdf");
-    let dest = if mode.as_deref() == Some("save_as") {
-        let Some(chosen) = win32_shell::show_save_file_dialog(
-            Some(&out_dir),
-            &suggested,
-            "PDF Document (*.pdf)",
-            "*.pdf",
-            "pdf",
-        ) else {
-            return Ok(None);
+    let out_dir = lock_unpoisoned(&state.settings).resolved_export_dir(ExportCategory::Screenshot, &profile);
+    let resolved_img = resolve_app_media_path(&state.app_data, &image_path);
+
+    tokio::task::spawn_blocking(move || -> Result<Option<String>, String> {
+        let bytes = std::fs::read(&resolved_img).map_err(|e| format!("读取图像失败: {e}"))?;
+        let img = decode_png_to_rgba(&bytes)?;
+        let tiles = slice_image_tiles(&img, &y_cuts, &x_cuts, overlap_px);
+        let pdf_bytes = build_multipage_pdf(&tiles)?;
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let suggested = format!("ScreenMind-Split-{stamp}.pdf");
+        let dest = if mode.as_deref() == Some("save_as") {
+            let init_dir = out_dir.exists().then_some(out_dir.as_path());
+            let Some(chosen) = win32_shell::show_save_file_dialog(
+                init_dir,
+                &suggested,
+                "PDF Document (*.pdf)",
+                "*.pdf",
+                "pdf",
+            ) else {
+                return Ok(None);
+            };
+            chosen
+        } else {
+            std::fs::create_dir_all(&out_dir).map_err(|e| format!("创建导出目录失败: {e}"))?;
+            win32_shell::unique_export_path(&out_dir, &format!("ScreenMind-Split-{stamp}"), "pdf")
         };
-        chosen
-    } else {
-        win32_shell::unique_export_path(&out_dir, &format!("ScreenMind-Split-{stamp}"), "pdf")
-    };
-    std::fs::write(&dest, &pdf_bytes).map_err(|e| format!("写入 PDF 失败: {e}"))?;
-    Ok(Some(dest.to_string_lossy().to_string()))
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建目标目录失败: {e}"))?;
+        }
+        std::fs::write(&dest, &pdf_bytes).map_err(|e| format!("写入 PDF 失败: {e}"))?;
+        Ok(Some(dest.to_string_lossy().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn export_long_image_slices(
+async fn export_long_image_slices(
     state: State<'_, AppState>,
     image_path: String,
     y_cuts: Vec<u32>,
     x_cuts: Vec<u32>,
     overlap_px: u32,
 ) -> Result<ExportSlicesResult, String> {
-    let bytes = std::fs::read(&image_path).map_err(|e| format!("读取图像失败: {e}"))?;
-    let img = decode_png_to_rgba(&bytes)?;
-    let tiles = slice_image_tiles(&img, &y_cuts, &x_cuts, overlap_px);
     let profile = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let base_dir = state
-        .settings
-        .lock()
-        .unwrap()
-        .resolved_export_dir(ExportCategory::Screenshot, &profile);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let batch_dir = base_dir.join(format!("ScreenMind-Slices-{stamp}"));
-    std::fs::create_dir_all(&batch_dir).map_err(|e| format!("创建切片目录失败: {e}"))?;
-    let mut files = Vec::with_capacity(tiles.len());
-    for (idx, tile) in tiles.iter().enumerate() {
-        let png = encode_rgba_to_png(&tile.data, tile.width, tile.height)?;
-        let fpath = batch_dir.join(format!("slice_{:02}.png", idx + 1));
-        std::fs::write(&fpath, &png).map_err(|e| format!("写入切片失败: {e}"))?;
-        files.push(fpath.to_string_lossy().to_string());
-    }
-    Ok(ExportSlicesResult {
-        dir: batch_dir.to_string_lossy().to_string(),
-        count: files.len(),
-        files,
+    let base_dir = lock_unpoisoned(&state.settings).resolved_export_dir(ExportCategory::Screenshot, &profile);
+    let resolved_img = resolve_app_media_path(&state.app_data, &image_path);
+
+    tokio::task::spawn_blocking(move || -> Result<ExportSlicesResult, String> {
+        let bytes = std::fs::read(&resolved_img).map_err(|e| format!("读取图像失败: {e}"))?;
+        let img = decode_png_to_rgba(&bytes)?;
+        let tiles = slice_image_tiles(&img, &y_cuts, &x_cuts, overlap_px);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let batch_dir = base_dir.join(format!("ScreenMind-Slices-{stamp}"));
+        std::fs::create_dir_all(&batch_dir).map_err(|e| format!("创建切片目录失败: {e}"))?;
+        let mut files = Vec::with_capacity(tiles.len());
+        for (idx, tile) in tiles.iter().enumerate() {
+            let png = encode_rgba_to_png(&tile.data, tile.width, tile.height)?;
+            let fpath = batch_dir.join(format!("slice_{:02}.png", idx + 1));
+            std::fs::write(&fpath, &png).map_err(|e| format!("写入切片失败: {e}"))?;
+            files.push(fpath.to_string_lossy().to_string());
+        }
+        Ok(ExportSlicesResult {
+            dir: batch_dir.to_string_lossy().to_string(),
+            count: files.len(),
+            files,
+        })
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1005,7 +1160,7 @@ pub struct ScrollProgressPayload {
 }
 
 #[tauri::command]
-fn start_scroll_capture(
+async fn start_scroll_capture(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     x: Option<i32>,
@@ -1015,17 +1170,21 @@ fn start_scroll_capture(
     direction: Option<String>,
     auto_scroll: Option<bool>,
 ) -> Result<ScrollProgressPayload, String> {
-    // Stop any previous session cleanly
-    if let Some(prev) = state.scroll_session.lock().unwrap().take() {
-        prev.running.store(false, std::sync::atomic::Ordering::SeqCst);
+    // Stop and join any previous scroll thread cleanly off the UI thread
+    let prev_sess = lock_unpoisoned(&state.scroll_session).take();
+    if let Some(prev) = prev_sess {
+        prev.running.store(false, Ordering::SeqCst);
+        let prev_join = lock_unpoisoned(&prev.join).take();
+        if let Some(h) = prev_join {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = h.join();
+            })
+            .await;
+        }
     }
     let rect = match (x, y, width, height) {
         (Some(rx), Some(ry), Some(rw), Some(rh)) if rw >= 64 && rh >= 64 => (rx, ry, rw, rh),
-        _ => state
-            .last_capture_rect
-            .lock()
-            .unwrap()
-            .unwrap_or((160, 120, 900, 620)),
+        _ => lock_unpoisoned(&state.last_capture_rect).unwrap_or((160, 120, 900, 620)),
     };
     let dir = if direction.as_deref() == Some("horizontal") {
         ScrollDirection::Horizontal
@@ -1044,109 +1203,118 @@ fn start_scroll_capture(
     let stitch_arc = Arc::new(Mutex::new(stitcher));
     let path_arc = Arc::new(Mutex::new(preview_path.clone()));
 
-    let session = ActiveScrollSession {
-        rect,
-        direction: Arc::clone(&dir_arc),
-        running: Arc::clone(&running),
-        auto_scroll: Arc::clone(&auto_flag),
-        paused: Arc::clone(&paused_flag),
-        stitcher: Arc::clone(&stitch_arc),
-        latest_path: Arc::clone(&path_arc),
-    };
-    *state.scroll_session.lock().unwrap() = Some(session);
-
     let app_data = state.app_data.clone();
     let app_clone = app.clone();
-    std::thread::spawn(move || {
-        let mut frame_count = 1u32;
-        let mut static_streak = 0u32;
-        let preview_file = app_data.join("media").join("captures").join("scroll_live_preview.png");
-        let mut last_preview_write = std::time::Instant::now()
-            .checked_sub(std::time::Duration::from_secs(1))
-            .unwrap_or_else(std::time::Instant::now);
-        while running.load(std::sync::atomic::Ordering::SeqCst) {
-            let is_auto = auto_flag.load(std::sync::atomic::Ordering::SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(if is_auto { 120 } else { 55 }));
-            if !running.load(std::sync::atomic::Ordering::SeqCst) {
-                break;
-            }
-            if paused_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                continue;
-            }
-            let cur_dir = *dir_arc.lock().unwrap();
-            if is_auto {
-                let cx = rect.0 + (rect.2 as i32) / 2;
-                let cy = rect.1 + (rect.3 as i32) / 2;
-                send_scroll_wheel_at(cx, cy, cur_dir, 3);
-                std::thread::sleep(std::time::Duration::from_millis(120));
-            }
-            if let Ok(next_frame) =
-                capture_region_rgba(rect.0, rect.1, rect.2 as i32, rect.3 as i32)
-            {
-                let added_res = {
-                    let mut st = stitch_arc.lock().unwrap();
-                    st.direction = cur_dir;
-                    st.append_frame(&next_frame)
-                };
-                if let Ok(added) = added_res {
-                    if added > 0 {
-                        static_streak = 0;
-                        frame_count += 1;
-                        let (w, h) = {
-                            let st = stitch_arc.lock().unwrap();
-                            let img = st.current_image();
-                            (img.width, img.height)
-                        };
-                        if last_preview_write.elapsed() >= std::time::Duration::from_millis(260) {
-                            last_preview_write = std::time::Instant::now();
-                            let png_opt = stitch_arc.lock().unwrap().to_png().ok();
-                            if let Some(png) = png_opt {
-                                if let Some(parent) = preview_file.parent() {
-                                    let _ = std::fs::create_dir_all(parent);
-                                }
-                                if std::fs::write(&preview_file, &png).is_ok() {
-                                    *path_arc.lock().unwrap() = preview_file.clone();
-                                    let _ = app_clone.emit(
-                                        "screenmind://scroll-progress",
-                                        ScrollProgressPayload {
-                                            path: preview_file.to_string_lossy().to_string(),
-                                            width: w,
-                                            height: h,
-                                            frame_count,
-                                            completed: false,
-                                            auto_paused: false,
-                                        },
-                                    );
+    let running_bg = Arc::clone(&running);
+    let auto_bg = Arc::clone(&auto_flag);
+    let paused_bg = Arc::clone(&paused_flag);
+    let dir_bg = Arc::clone(&dir_arc);
+    let stitch_bg = Arc::clone(&stitch_arc);
+    let path_bg = Arc::clone(&path_arc);
+
+    let join_handle = std::thread::Builder::new()
+        .name("sm-scroll-capture".into())
+        .spawn(move || {
+            let mut frame_count = 1u32;
+            let mut static_streak = 0u32;
+            let preview_file = app_data.join("media").join("captures").join("scroll_live_preview.png");
+            let mut last_preview_write = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_secs(1))
+                .unwrap_or_else(std::time::Instant::now);
+            while running_bg.load(Ordering::SeqCst) {
+                let is_auto = auto_bg.load(Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(if is_auto { 120 } else { 55 }));
+                if !running_bg.load(Ordering::SeqCst) {
+                    break;
+                }
+                if paused_bg.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let cur_dir = *lock_unpoisoned(&dir_bg);
+                if is_auto {
+                    let cx = rect.0 + (rect.2 as i32) / 2;
+                    let cy = rect.1 + (rect.3 as i32) / 2;
+                    send_scroll_wheel_at(cx, cy, cur_dir, 3);
+                    std::thread::sleep(std::time::Duration::from_millis(120));
+                }
+                if let Ok(next_frame) =
+                    capture_region_rgba(rect.0, rect.1, rect.2 as i32, rect.3 as i32)
+                {
+                    let added_res = {
+                        let mut st = lock_unpoisoned(&stitch_bg);
+                        st.direction = cur_dir;
+                        st.append_frame(&next_frame)
+                    };
+                    if let Ok(added) = added_res {
+                        if added > 0 {
+                            static_streak = 0;
+                            frame_count += 1;
+                            let (w, h) = lock_unpoisoned(&stitch_bg).dimensions();
+                            let hit_cap = h >= 18_000 || w >= 18_000;
+                            if hit_cap || last_preview_write.elapsed() >= std::time::Duration::from_millis(260) {
+                                last_preview_write = std::time::Instant::now();
+                                let png_opt = lock_unpoisoned(&stitch_bg).to_png().ok();
+                                if let Some(png) = png_opt {
+                                    if let Some(parent) = preview_file.parent() {
+                                        let _ = std::fs::create_dir_all(parent);
+                                    }
+                                    if std::fs::write(&preview_file, &png).is_ok() {
+                                        *lock_unpoisoned(&path_bg) = preview_file.clone();
+                                        let _ = app_clone.emit(
+                                            "screenmind://scroll-progress",
+                                            ScrollProgressPayload {
+                                                path: preview_file.to_string_lossy().to_string(),
+                                                width: w,
+                                                height: h,
+                                                frame_count,
+                                                completed: hit_cap,
+                                                auto_paused: false,
+                                            },
+                                        );
+                                    }
                                 }
                             }
-                        }
-                        if h >= 18000 || w >= 18000 {
-                            running.store(false, std::sync::atomic::Ordering::SeqCst);
-                        }
-                    } else if is_auto {
-                        static_streak += 1;
-                        if static_streak >= 6 {
-                            auto_flag.store(false, std::sync::atomic::Ordering::SeqCst);
-                            static_streak = 0;
-                            let p = path_arc.lock().unwrap().to_string_lossy().to_string();
-                            let img = stitch_arc.lock().unwrap().current_image();
-                            let _ = app_clone.emit(
-                                "screenmind://scroll-progress",
-                                ScrollProgressPayload {
-                                    path: p,
-                                    width: img.width,
-                                    height: img.height,
-                                    frame_count,
-                                    completed: false,
-                                    auto_paused: true,
-                                },
-                            );
+                            if hit_cap {
+                                running_bg.store(false, Ordering::SeqCst);
+                                break;
+                            }
+                        } else if is_auto {
+                            static_streak += 1;
+                            if static_streak >= 6 {
+                                auto_bg.store(false, Ordering::SeqCst);
+                                static_streak = 0;
+                                let p = lock_unpoisoned(&path_bg).to_string_lossy().to_string();
+                                let (w, h) = lock_unpoisoned(&stitch_bg).dimensions();
+                                let _ = app_clone.emit(
+                                    "screenmind://scroll-progress",
+                                    ScrollProgressPayload {
+                                        path: p,
+                                        width: w,
+                                        height: h,
+                                        frame_count,
+                                        completed: false,
+                                        auto_paused: true,
+                                    },
+                                );
+                            }
                         }
                     }
                 }
             }
-        }
-    });
+        })
+        .ok();
+
+    let session = ActiveScrollSession {
+        rect,
+        direction: dir_arc,
+        running,
+        auto_scroll: auto_flag,
+        paused: paused_flag,
+        stitcher: stitch_arc,
+        latest_path: path_arc,
+        join: Mutex::new(join_handle),
+    };
+    *lock_unpoisoned(&state.scroll_session) = Some(session);
 
     Ok(ScrollProgressPayload {
         path: preview_path.to_string_lossy().to_string(),
@@ -1165,15 +1333,15 @@ fn set_scroll_capture_options(
     paused: Option<bool>,
     direction: Option<String>,
 ) {
-    if let Some(ref sess) = *state.scroll_session.lock().unwrap() {
+    if let Some(ref sess) = *lock_unpoisoned(&state.scroll_session) {
         if let Some(a) = auto_scroll {
-            sess.auto_scroll.store(a, std::sync::atomic::Ordering::SeqCst);
+            sess.auto_scroll.store(a, Ordering::SeqCst);
         }
         if let Some(p) = paused {
-            sess.paused.store(p, std::sync::atomic::Ordering::SeqCst);
+            sess.paused.store(p, Ordering::SeqCst);
         }
         if let Some(d) = direction {
-            *sess.direction.lock().unwrap() = if d == "horizontal" {
+            *lock_unpoisoned(&sess.direction) = if d == "horizontal" {
                 ScrollDirection::Horizontal
             } else {
                 ScrollDirection::Vertical
@@ -1184,17 +1352,17 @@ fn set_scroll_capture_options(
 
 #[tauri::command]
 fn reset_scroll_capture(state: State<'_, AppState>) -> Result<Option<ScrollProgressPayload>, String> {
-    let guard = state.scroll_session.lock().unwrap();
+    let guard = lock_unpoisoned(&state.scroll_session);
     let Some(ref sess) = *guard else {
         return Ok(None);
     };
-    let dir = *sess.direction.lock().unwrap();
+    let dir = *lock_unpoisoned(&sess.direction);
     let frame = capture_region_rgba(sess.rect.0, sess.rect.1, sess.rect.2 as i32, sess.rect.3 as i32)?;
     let fresh = ScrollStitcher::new(dir, &frame);
     let png = fresh.to_png()?;
     let path = save_capture_png(&state.app_data, &png)?;
-    *sess.stitcher.lock().unwrap() = fresh;
-    *sess.latest_path.lock().unwrap() = path.clone();
+    *lock_unpoisoned(&sess.stitcher) = fresh;
+    *lock_unpoisoned(&sess.latest_path) = path.clone();
     Ok(Some(ScrollProgressPayload {
         path: path.to_string_lossy().to_string(),
         width: frame.width,
@@ -1206,23 +1374,36 @@ fn reset_scroll_capture(state: State<'_, AppState>) -> Result<Option<ScrollProgr
 }
 
 #[tauri::command]
-fn finish_scroll_capture(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Option<CaptureResult>, String> {
+async fn finish_scroll_capture(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<CaptureResult>, String> {
     windows_pool::close_scroll_overlay_windows(&app);
-    let Some(sess) = state.scroll_session.lock().unwrap().take() else {
+    let Some(sess) = lock_unpoisoned(&state.scroll_session).take() else {
         return Ok(None);
     };
-    sess.running.store(false, std::sync::atomic::Ordering::SeqCst);
-    let img = sess.stitcher.lock().unwrap().current_image();
-    let png = encode_rgba_to_png(&img.data, img.width, img.height)?;
-    let path = save_capture_png(&state.app_data, &png)?;
-    Ok(Some(CaptureResult {
-        path: path.to_string_lossy().to_string(),
-        origin_x: sess.rect.0,
-        origin_y: sess.rect.1,
-        width: img.width,
-        height: img.height,
-        title: Some("Scroll Capture".into()),
-    }))
+    sess.running.store(false, Ordering::SeqCst);
+    let app_data = state.app_data.clone();
+    tokio::task::spawn_blocking(move || -> Result<Option<CaptureResult>, String> {
+        if let Some(h) = lock_unpoisoned(&sess.join).take() {
+            let _ = h.join();
+        }
+        let img = lock_unpoisoned(&sess.stitcher).current_image();
+        let png = encode_rgba_to_png(&img.data, img.width, img.height)?;
+        let path = save_capture_png(&app_data, &png)?;
+        // Clean up transient live preview file once final stitched PNG is saved.
+        let _ = std::fs::remove_file(app_data.join("media").join("captures").join("scroll_live_preview.png"));
+        Ok(Some(CaptureResult {
+            path: path.to_string_lossy().to_string(),
+            origin_x: sess.rect.0,
+            origin_y: sess.rect.1,
+            width: img.width,
+            height: img.height,
+            title: Some("Scroll Capture".into()),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // MARK: - OCR & Opt-in ONNX Model Lifecycle
@@ -1604,10 +1785,8 @@ fn load_image_attachment(path: &str) -> Option<ImageAttachment> {
 
 #[tauri::command]
 fn cancel_ai_stream(state: State<'_, AppState>, stream_id: String) {
-    if let Some(flag) = state.ai_cancel_flags.lock().unwrap().get(&stream_id) {
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-    if let Some(notify) = state.ai_cancel_notifies.lock().unwrap().get(&stream_id) {
+    if let Some((_, flag, notify)) = lock_unpoisoned(&state.ai_cancels).get(&stream_id) {
+        flag.store(true, Ordering::SeqCst);
         notify.notify_waiters();
     }
 }
@@ -1618,7 +1797,7 @@ fn respond_mcp_approval(
     approval_id: String,
     decision: String,
 ) -> bool {
-    if let Some(tx) = state.mcp_approvals.lock().unwrap().remove(&approval_id) {
+    if let Some(tx) = lock_unpoisoned(&state.mcp_approvals).remove(&approval_id) {
         let _ = tx.send(decision);
         true
     } else {
@@ -1711,21 +1890,11 @@ async fn ai_agent_chat(
     req: AgentChatRequest,
 ) -> Result<AgentChatResponse, String> {
     let started = std::time::Instant::now();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let cancel_notify = Arc::new(tokio::sync::Notify::new());
-    state
-        .ai_cancel_flags
-        .lock()
-        .unwrap()
-        .insert(req.stream_id.clone(), Arc::clone(&cancel));
-    state
-        .ai_cancel_notifies
-        .lock()
-        .unwrap()
-        .insert(req.stream_id.clone(), Arc::clone(&cancel_notify));
+    let (cancel, cancel_notify, _cancel_guard) =
+        register_ai_cancel(&state.ai_cancels, &state.ai_cancel_gen, &req.stream_id);
 
     let (provider_id, base_url, model, confirm_writes, enable_stream, include_citations, settings_snapshot) = {
-        let s = state.settings.lock().unwrap();
+        let s = lock_unpoisoned(&state.settings);
         let pid = req
             .provider_id
             .clone()
@@ -1753,8 +1922,6 @@ async fn ai_agent_chat(
         )
     };
     if model.trim().is_empty() {
-        state.ai_cancel_flags.lock().unwrap().remove(&req.stream_id);
-        state.ai_cancel_notifies.lock().unwrap().remove(&req.stream_id);
         return Err("尚未配置默认模型，请在「偏好设置 → 大模型」选择或输入模型名称".into());
     }
     let api_key = state
@@ -1795,6 +1962,11 @@ async fn ai_agent_chat(
             }
             tool_catalog.push(ToolMetadata {
                 name: tl.name.clone(),
+                read_only_hint: Some(!tl.is_mutating),
+                destructive_hint: Some(tl.is_mutating),
+            });
+            tool_catalog.push(ToolMetadata {
+                name: format!("mcp__{}__{}", srv.name, tl.name),
                 read_only_hint: Some(!tl.is_mutating),
                 destructive_hint: Some(tl.is_mutating),
             });
@@ -1904,11 +2076,7 @@ async fn ai_agent_chat(
             },
         )
         .await
-        .map_err(|e| {
-            state.ai_cancel_flags.lock().unwrap().remove(&req.stream_id);
-            state.ai_cancel_notifies.lock().unwrap().remove(&req.stream_id);
-            e.to_string()
-        })?;
+        .map_err(|e| format_friendly_ai_error(&provider_id, &base_url, &e))?;
 
         total_usage.prompt_tokens += res.usage.prompt_tokens;
         total_usage.completion_tokens += res.usage.completion_tokens;
@@ -1945,27 +2113,25 @@ async fn ai_agent_chat(
                         "text": assistant_text,
                     }),
                 );
-                let server_name = active_mcp
-                    .iter()
-                    .find(|s| s.tools.iter().any(|t| t.name == tool_name))
-                    .map(|s| s.name.clone())
+                let resolved_mcp = resolve_mcp_tool(&active_mcp, &tool_name);
+                let server_name = resolved_mcp
+                    .map(|(s, _)| s.name.clone())
                     .unwrap_or_else(|| "mcp".into());
-                let key = format!("{server_name}/{tool_name}");
-                let already_allowed = state
-                    .session_allowed_mcp_tools
-                    .lock()
-                    .unwrap()
+                let canonical_tool_name = resolved_mcp
+                    .map(|(_, t)| t.to_string())
+                    .unwrap_or_else(|| tool_name.clone());
+                let key = format!("{server_name}/{canonical_tool_name}");
+                let already_allowed = lock_unpoisoned(&state.session_allowed_mcp_tools)
                     .contains(&key);
-                let decision = if already_allowed {
+                let decision = if cancel.load(Ordering::Relaxed) {
+                    was_cancelled = true;
+                    "cancelled".to_string()
+                } else if already_allowed {
                     "allow_once".to_string()
                 } else {
                     let approval_id = format!("appr-{}", Uuid::new_v4().simple());
                     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
-                    state
-                        .mcp_approvals
-                        .lock()
-                        .unwrap()
-                        .insert(approval_id.clone(), tx);
+                    lock_unpoisoned(&state.mcp_approvals).insert(approval_id.clone(), tx);
                     let _ = app.emit(
                         "ai-agent-event",
                         serde_json::json!({
@@ -1973,34 +2139,36 @@ async fn ai_agent_chat(
                             "kind": "approval_required",
                             "approvalId": approval_id,
                             "server": server_name,
-                            "tool": tool_name,
+                            "tool": canonical_tool_name,
                             "argsJson": arguments_json,
                         }),
                     );
-                    let dec = tokio::select! {
-                        r = rx => r.unwrap_or_else(|_| "reject".into()),
-                        _ = cancel_notify.notified() => {
-                            state.mcp_approvals.lock().unwrap().remove(&approval_id);
-                            was_cancelled = true;
-                            "cancelled".into()
+                    if cancel.load(Ordering::Relaxed) {
+                        lock_unpoisoned(&state.mcp_approvals).remove(&approval_id);
+                        was_cancelled = true;
+                        "cancelled".into()
+                    } else {
+                        tokio::select! {
+                            r = rx => r.unwrap_or_else(|_| "reject".into()),
+                            _ = cancel_notify.notified() => {
+                                lock_unpoisoned(&state.mcp_approvals).remove(&approval_id);
+                                was_cancelled = true;
+                                "cancelled".into()
+                            }
                         }
-                    };
-                    dec
+                    }
                 };
                 if decision == "cancelled" {
                     final_text = assistant_text;
                     break;
                 }
                 if decision == "allow_session" {
-                    state.session_allowed_mcp_tools.lock().unwrap().insert(key);
+                    lock_unpoisoned(&state.session_allowed_mcp_tools).insert(key);
                 }
                 let t0 = std::time::Instant::now();
                 let obs = if decision == "reject" {
                     "用户拒绝了本次写入工具调用。请在不执行该写入操作的前提下告知用户。".to_string()
-                } else if let Some(srv) = active_mcp
-                    .iter()
-                    .find(|s| s.tools.iter().any(|t| t.name == tool_name))
-                {
+                } else if let Some((srv, real_tool)) = resolved_mcp {
                     let bearer = state
                         .secrets
                         .read(&SecretKey::McpToken(srv.name.clone()))
@@ -2026,7 +2194,7 @@ async fn ai_agent_chat(
                     }
                     execute_mcp_tool_with_job(
                         srv,
-                        &tool_name,
+                        real_tool,
                         &arguments_json,
                         bearer.as_deref(),
                         &sec_env,
@@ -2039,7 +2207,7 @@ async fn ai_agent_chat(
                     format!("未找到 MCP 工具 {tool_name}")
                 };
                 let trace = AgentToolTrace {
-                    name: format!("{server_name} / {tool_name}"),
+                    name: format!("{server_name} / {canonical_tool_name}"),
                     status: if decision == "reject" { "denied".into() } else { "done".into() },
                     latency_ms: t0.elapsed().as_millis() as u64,
                     args_json: arguments_json,
@@ -2080,6 +2248,10 @@ async fn ai_agent_chat(
                 );
                 let mut observations = Vec::new();
                 for (tool_name, args_json) in calls {
+                    if cancel.load(Ordering::Relaxed) {
+                        was_cancelled = true;
+                        break;
+                    }
                     let t0 = std::time::Instant::now();
                     let obs = if tool_name == "web_search" {
                         let parsed: serde_json::Value =
@@ -2098,6 +2270,7 @@ async fn ai_agent_chat(
                                 &settings_snapshot,
                                 state.secrets.as_ref(),
                                 &state.app_data,
+                                Some(&assign_job),
                             )
                             .await;
                         if found.is_empty() {
@@ -2117,9 +2290,7 @@ async fn ai_agent_chat(
                             }
                             lines.join("\n\n")
                         }
-                    } else if let Some(srv) = active_mcp
-                        .iter()
-                        .find(|s| s.tools.iter().any(|t| t.name == tool_name))
+                    } else if let Some((srv, real_tool)) = resolve_mcp_tool(&active_mcp, &tool_name)
                     {
                         let bearer = state
                             .secrets
@@ -2146,7 +2317,7 @@ async fn ai_agent_chat(
                         }
                         execute_mcp_tool_with_job(
                             srv,
-                            &tool_name,
+                            real_tool,
                             &args_json,
                             bearer.as_deref(),
                             &sec_env,
@@ -2190,8 +2361,6 @@ async fn ai_agent_chat(
         }
     }
 
-    state.ai_cancel_flags.lock().unwrap().remove(&req.stream_id);
-    state.ai_cancel_notifies.lock().unwrap().remove(&req.stream_id);
     let elapsed = started.elapsed().as_secs_f64().max(0.05);
     let out_toks = if total_usage.completion_tokens > 0 {
         total_usage.completion_tokens
@@ -2223,7 +2392,7 @@ async fn ai_vlm_enhance_ocr(
     let att = load_image_attachment(&resolved.to_string_lossy())
         .ok_or_else(|| format!("无法读取原始截图文件: {image_path}"))?;
     let (provider_id, base_url, model) = {
-        let s = state.settings.lock().unwrap();
+        let s = lock_unpoisoned(&state.settings);
         let pid = s.default_ai_provider_id.clone();
         let (url, def_mdl) = resolve_provider_url_and_model(&s, &pid);
         let mdl = model_override
@@ -2246,22 +2415,12 @@ async fn ai_vlm_enhance_ocr(
         .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
         .ok()
         .flatten();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let notify = Arc::new(tokio::sync::Notify::new());
-    state
-        .ai_cancel_flags
-        .lock()
-        .unwrap()
-        .insert("vlm".into(), Arc::clone(&cancel));
-    state
-        .ai_cancel_notifies
-        .lock()
-        .unwrap()
-        .insert("vlm".into(), Arc::clone(&notify));
+    let (cancel, notify, _guard) =
+        register_ai_cancel(&state.ai_cancels, &state.ai_cancel_gen, "vlm");
 
     let spec = ChatRequestSpec {
-        provider_id,
-        base_url,
+        provider_id: provider_id.clone(),
+        base_url: base_url.clone(),
         api_key,
         model,
         messages: vec![ChatMessageInput {
@@ -2279,42 +2438,8 @@ async fn ai_vlm_enhance_ocr(
         }
     })
     .await
-    .map_err(|e| e.to_string());
-    state.ai_cancel_flags.lock().unwrap().remove("vlm");
-    state.ai_cancel_notifies.lock().unwrap().remove("vlm");
-    Ok(res?.text)
-}
-
-#[tauri::command]
-async fn ai_stream_chat(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    provider_id: String,
-    base_url: String,
-    model: String,
-    messages: Vec<ChatMessageInput>,
-    system_prompt: Option<String>,
-) -> Result<(String, String), String> {
-    let api_key = state
-        .secrets
-        .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
-        .ok()
-        .flatten();
-    let spec = ChatRequestSpec {
-        provider_id,
-        base_url,
-        api_key,
-        model,
-        messages,
-        system_prompt,
-        stream: true,
-        temperature: None,
-    };
-    stream_chat(&spec, |delta| {
-        let _ = app.emit("ai-stream-delta", delta);
-    })
-    .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| format_friendly_ai_error(&provider_id, &base_url, &e))?;
+    Ok(res.text)
 }
 
 #[tauri::command]
@@ -2330,7 +2455,7 @@ async fn ai_translate_text(
     model: Option<String>,
 ) -> Result<String, String> {
     let (pid, url, mdl) = {
-        let s = state.settings.lock().unwrap();
+        let s = lock_unpoisoned(&state.settings);
         let p = provider_id
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| s.default_ai_provider_id.clone());
@@ -2357,21 +2482,11 @@ async fn ai_translate_text(
         &style,
         &text,
     );
-    let cancel = Arc::new(AtomicBool::new(false));
-    let notify = Arc::new(tokio::sync::Notify::new());
-    state
-        .ai_cancel_flags
-        .lock()
-        .unwrap()
-        .insert("translate".into(), Arc::clone(&cancel));
-    state
-        .ai_cancel_notifies
-        .lock()
-        .unwrap()
-        .insert("translate".into(), Arc::clone(&notify));
+    let (cancel, notify, _guard) =
+        register_ai_cancel(&state.ai_cancels, &state.ai_cancel_gen, "translate");
     let spec = ChatRequestSpec {
-        provider_id: pid,
-        base_url: url,
+        provider_id: pid.clone(),
+        base_url: url.clone(),
         api_key,
         model: mdl,
         messages: vec![ChatMessageInput {
@@ -2389,10 +2504,8 @@ async fn ai_translate_text(
         }
     })
     .await
-    .map_err(|e| e.to_string());
-    state.ai_cancel_flags.lock().unwrap().remove("translate");
-    state.ai_cancel_notifies.lock().unwrap().remove("translate");
-    Ok(res?.text)
+    .map_err(|e| format_friendly_ai_error(&pid, &url, &e))?;
+    Ok(res.text)
 }
 
 #[tauri::command]
@@ -2408,9 +2521,9 @@ async fn list_ai_models(
         .flatten();
     let models = fetch_models(&provider_id, &base_url, api_key.as_deref())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format_friendly_ai_error(&provider_id, &base_url, &e))?;
     if !models.is_empty() {
-        let mut s = state.settings.lock().unwrap();
+        let mut s = lock_unpoisoned(&state.settings);
         s.provider_fetched_models.insert(provider_id, models.clone());
         let _ = s.save_to_file(&state.settings_path);
     }
@@ -2616,7 +2729,7 @@ async fn probe_mcp_server_cmd(
     id: String,
 ) -> Result<McpServerRecord, String> {
     let path = state.app_data.join("mcp_servers.json");
-    let mut list = load_mcp_servers(&path);
+    let list = load_mcp_servers(&path);
     let idx = list
         .iter()
         .position(|s| s.id == id)
@@ -2661,8 +2774,15 @@ async fn probe_mcp_server_cmd(
         Some(&assign_job),
     )
     .await;
-    list[idx] = probed.clone();
-    let _ = save_mcp_servers(&path, &list);
+    // Re-read current list after async probe so concurrent saves/deletes to other servers are never overwritten.
+    let mut latest = load_mcp_servers(&path);
+    if let Some(cur) = latest.iter_mut().find(|s| s.id == id) {
+        cur.status = probed.status.clone();
+        cur.last_error = probed.last_error.clone();
+        cur.latency_ms = probed.latency_ms;
+        cur.tools = probed.tools.clone();
+        let _ = save_mcp_servers(&path, &latest);
+    }
     Ok(probed)
 }
 
@@ -2706,67 +2826,87 @@ async fn start_mcp_oauth_flow(
     let app_clone = app.clone();
     tokio::spawn(async move {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        if let Ok(Ok((mut sock, _))) =
-            tokio::time::timeout(std::time::Duration::from_secs(180), listener.accept()).await
-        {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(180);
+        // Loop accepting connections so stray browser probes (e.g. /favicon.ico) don't consume the OAuth callback!
+        loop {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            let Ok(Ok((mut sock, _))) = tokio::time::timeout(deadline - now, listener.accept()).await else {
+                break;
+            };
             let mut buf = [0u8; 4096];
-            if let Ok(n) = sock.read(&mut buf).await {
-                let req_str = String::from_utf8_lossy(&buf[..n]);
-                let first_line = req_str.lines().next().unwrap_or("");
-                let path_q = first_line.split_whitespace().nth(1).unwrap_or("");
-                let mut ok = false;
-                let mut detail = String::new();
-                if let Ok(parsed) = url::Url::parse(&format!("http://127.0.0.1{path_q}")) {
-                    let params: HashMap<_, _> = parsed.query_pairs().into_owned().collect();
-                    if params.get("state").map(String::as_str) == Some(expected_state.as_str()) {
-                        if let Some(code) = params.get("code") {
-                            match exchange_oauth_code_for_token(
-                                &token_endpoint,
-                                &client_id,
-                                code,
-                                &redirect_clone,
-                                &verifier,
-                            )
-                            .await
-                            {
-                                Ok((access_token, refresh_token)) => {
-                                    let _ = secrets.save(&SecretKey::McpToken(srv_clone.clone()), &access_token);
-                                    if let Some(rt) = refresh_token {
-                                        let _ = secrets.save(
-                                            &SecretKey::McpOAuthBundle(srv_clone.clone()),
-                                            &serde_json::json!({
-                                                "access_token": access_token,
-                                                "refresh_token": rt,
-                                                "token_endpoint": token_endpoint,
-                                                "client_id": client_id,
-                                            })
-                                            .to_string(),
-                                        );
-                                    }
-                                    ok = true;
+            let Ok(n) = sock.read(&mut buf).await else {
+                continue;
+            };
+            let req_str = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req_str.lines().next().unwrap_or("");
+            let path_q = first_line.split_whitespace().nth(1).unwrap_or("");
+            if !path_q.starts_with("/callback") {
+                let _ = sock
+                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+                continue;
+            }
+            let mut ok = false;
+            let mut detail = String::new();
+            if let Ok(parsed) = url::Url::parse(&format!("http://127.0.0.1{path_q}")) {
+                let params: HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+                if params.get("state").map(String::as_str) == Some(expected_state.as_str()) {
+                    if let Some(code) = params.get("code") {
+                        match exchange_oauth_code_for_token(
+                            &token_endpoint,
+                            &client_id,
+                            code,
+                            &redirect_clone,
+                            &verifier,
+                        )
+                        .await
+                        {
+                            Ok((access_token, refresh_token)) => {
+                                let _ = secrets.save(&SecretKey::McpToken(srv_clone.clone()), &access_token);
+                                if let Some(rt) = refresh_token {
+                                    let _ = secrets.save(
+                                        &SecretKey::McpOAuthBundle(srv_clone.clone()),
+                                        &serde_json::json!({
+                                            "access_token": access_token,
+                                            "refresh_token": rt,
+                                            "token_endpoint": token_endpoint,
+                                            "client_id": client_id,
+                                        })
+                                        .to_string(),
+                                    );
                                 }
-                                Err(e) => {
-                                    detail = e;
-                                }
+                                ok = true;
+                            }
+                            Err(e) => {
+                                detail = e;
                             }
                         }
+                    } else if let Some(err_param) = params.get("error") {
+                        detail = err_param.clone();
                     }
-                }
-                let _ = app_clone.emit(
-                    "mcp-oauth-completed",
-                    serde_json::json!({ "serverName": srv_clone, "ok": ok, "error": if detail.is_empty() { None } else { Some(detail.clone()) } }),
-                );
-                let html = if ok {
-                    "<!doctype html><meta charset=utf-8><body style='font-family:system-ui;text-align:center;padding:60px'><h2>ScreenMind 授权完成</h2><p>访问令牌已安全存入 Windows 凭据管理器，可以关闭此标签页。</p></body>".to_string()
                 } else {
-                    format!("<!doctype html><meta charset=utf-8><body style='font-family:system-ui;text-align:center;padding:60px'><h2>ScreenMind 授权未完成</h2><p>{detail}</p></body>")
-                };
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
-                    html.len()
-                );
-                let _ = sock.write_all(resp.as_bytes()).await;
+                    detail = "OAuth state 校验不匹配".into();
+                }
             }
+            let _ = app_clone.emit(
+                "mcp-oauth-completed",
+                serde_json::json!({ "serverName": srv_clone, "ok": ok, "error": if detail.is_empty() { None } else { Some(detail.clone()) } }),
+            );
+            let safe_detail = escape_html(&detail);
+            let html = if ok {
+                "<!doctype html><meta charset=utf-8><body style='font-family:system-ui;text-align:center;padding:60px'><h2>ScreenMind 授权完成</h2><p>访问令牌已安全存入 Windows 凭据管理器，可以关闭此标签页。</p></body>".to_string()
+            } else {
+                format!("<!doctype html><meta charset=utf-8><body style='font-family:system-ui;text-align:center;padding:60px'><h2>ScreenMind 授权未完成</h2><p>{safe_detail}</p></body>")
+            };
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                html.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+            break;
         }
     });
 
@@ -2795,10 +2935,26 @@ async fn test_web_search_engine(
 ) -> Result<SearchTestResult, String> {
     let started = std::time::Instant::now();
     let q = if query.trim().is_empty() { "ScreenMind" } else { query.trim() };
-    let settings = state.settings.lock().unwrap().clone();
+    let settings = lock_unpoisoned(&state.settings).clone();
+    let assign_job = |handle: isize| {
+        #[cfg(windows)]
+        if let Some(ref job) = state._job {
+            let _ = job.assign_process_raw_handle(handle);
+        }
+        #[cfg(not(windows))]
+        let _ = handle;
+    };
     match state
         .search_broker
-        .execute_single_engine(&app, &engine_id, q, &settings, state.secrets.as_ref(), &state.app_data)
+        .execute_single_engine(
+            &app,
+            &engine_id,
+            q,
+            &settings,
+            state.secrets.as_ref(),
+            &state.app_data,
+            Some(&assign_job),
+        )
         .await
     {
         Ok(items) => {
@@ -2829,9 +2985,13 @@ fn list_audio_input_devices_cmd() -> Vec<AudioInputDevice> {
 }
 
 #[tauri::command]
-fn stop_voice_test(state: State<'_, AppState>) -> Result<(), String> {
-    if let Some(rec) = state.voice.lock().unwrap().take() {
-        let _ = rec.stop();
+async fn stop_voice_test(state: State<'_, AppState>) -> Result<(), String> {
+    let prev = lock_unpoisoned(&state.voice).take();
+    if let Some(rec) = prev {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = rec.stop();
+        })
+        .await;
     }
     Ok(())
 }
@@ -2858,34 +3018,47 @@ async fn run_web_search(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Vec<SearchResultItem>, String> {
-    let settings = state.settings.lock().unwrap().clone();
+    let settings = lock_unpoisoned(&state.settings).clone();
+    let assign_job = |handle: isize| {
+        #[cfg(windows)]
+        if let Some(ref job) = state._job {
+            let _ = job.assign_process_raw_handle(handle);
+        }
+        #[cfg(not(windows))]
+        let _ = handle;
+    };
     Ok(state
         .search_broker
-        .execute_order(&app, &query, &settings, state.secrets.as_ref(), &state.app_data)
+        .execute_order(
+            &app,
+            &query,
+            &settings,
+            state.secrets.as_ref(),
+            &state.app_data,
+            Some(&assign_job),
+        )
         .await)
-}
-
-#[tauri::command]
-fn submit_web_search_results(state: State<'_, AppState>, items: Vec<SearchResultItem>) {
-    state.search_broker.submit(items);
 }
 
 // MARK: - Voice Input (WASAPI 16kHz WAV + Windows Speech / OpenAI Whisper)
 
 #[tauri::command]
-fn start_voice_input(
+async fn start_voice_input(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     silence_secs: Option<f32>,
     device_id: Option<String>,
 ) -> Result<(), String> {
-    let mut slot = state.voice.lock().unwrap();
-    if let Some(prev) = slot.take() {
-        let _ = prev.stop();
+    let prev = lock_unpoisoned(&state.voice).take();
+    if let Some(old_rec) = prev {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = old_rec.stop();
+        })
+        .await;
     }
-    let dev = device_id.or_else(|| state.settings.lock().unwrap().voice_preferred_microphone_uid.clone());
+    let dev = device_id.or_else(|| lock_unpoisoned(&state.settings).voice_preferred_microphone_uid.clone());
     let app_cb = app.clone();
-    *slot = Some(VoiceRecorder::start_with_device_and_callback(
+    *lock_unpoisoned(&state.voice) = Some(VoiceRecorder::start_with_device_and_callback(
         silence_secs.unwrap_or(2.5),
         dev,
         Some(Box::new(move || {
@@ -3054,7 +3227,7 @@ fn estimate_recording_size(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-fn start_screen_recording(
+async fn start_screen_recording(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     x: i32,
@@ -3067,12 +3240,8 @@ fn start_screen_recording(
     click_ripple: Option<bool>,
     keystroke_hud: Option<bool>,
 ) -> Result<(u32, u32, u32), String> {
-    let mut slot = state.recording.lock().unwrap();
-    if slot.is_some() {
-        return Err("recording already in progress".into());
-    }
     let (default_sys, mic_uid) = {
-        let s = state.settings.lock().unwrap();
+        let s = lock_unpoisoned(&state.settings);
         (
             s.capture_system_audio_by_default,
             s.voice_preferred_microphone_uid.clone(),
@@ -3082,11 +3251,20 @@ fn start_screen_recording(
     let use_mic = include_mic_audio.unwrap_or(false);
     let use_ripple = click_ripple.unwrap_or(false);
     let use_keystroke = keystroke_hud.unwrap_or(false);
-    let session = RecordingSession::start_region(x, y, width, height, fps);
-    let dims = session.dimensions();
-    let (rx, ry, rw, rh) = session.region();
-    *slot = Some(session);
-    *state.recording_config.lock().unwrap() = Some(ActiveRecordingConfig {
+
+    // Release ALL mutex guards BEFORE creating WebView2 overlay windows (prevents Tauri 2 Win32 main-thread deadlock!).
+    let (dims, rx, ry, rw, rh) = {
+        let mut slot = lock_unpoisoned(&state.recording);
+        if slot.is_some() {
+            return Err("recording already in progress".into());
+        }
+        let session = RecordingSession::start_region(x, y, width, height, fps);
+        let dims = session.dimensions();
+        let (rx, ry, rw, rh) = session.region();
+        *slot = Some(session);
+        (dims, rx, ry, rw, rh)
+    };
+    *lock_unpoisoned(&state.recording_config) = Some(ActiveRecordingConfig {
         x: rx,
         y: ry,
         width: rw,
@@ -3097,25 +3275,23 @@ fn start_screen_recording(
         click_ripple: use_ripple,
         keystroke_hud: use_keystroke,
     });
-    *state.recording_started_at.lock().unwrap() = Some(std::time::Instant::now());
-    state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
-    state.recording_live_brush.store(false, std::sync::atomic::Ordering::Relaxed);
+    *lock_unpoisoned(&state.recording_started_at) = Some(std::time::Instant::now());
+    state.recording_paused.store(false, Ordering::Relaxed);
+    state.recording_live_brush.store(false, Ordering::Relaxed);
     if use_sys {
-        *state.recording_audio.lock().unwrap() = Some(WasapiLoopbackCapture::start());
+        *lock_unpoisoned(&state.recording_audio) = Some(WasapiLoopbackCapture::start());
     }
     if use_mic {
-        *state.recording_mic.lock().unwrap() = Some(WasapiMicStereoCapture::start(mic_uid));
+        *lock_unpoisoned(&state.recording_mic) = Some(WasapiMicStereoCapture::start(mic_uid));
     }
+
     let _ = windows_pool::open_recorder_border(&app, rx, ry, rw, rh);
     if use_ripple || use_keystroke {
         let _ = windows_pool::open_recorder_live_overlay(&app, rx, ry, rw, rh, false);
-        let scale = app
-            .primary_monitor()
-            .ok()
-            .flatten()
-            .map(|m| m.scale_factor())
+        let scale = win32_window::monitor_work_area_and_scale_at(rx + rw as i32 / 2, ry + rh as i32 / 2)
+            .map(|m| m.scale)
             .unwrap_or(1.0);
-        *state.recording_hooks.lock().unwrap() = Some(recorder_hooks::RecorderInputHooks::start(
+        *lock_unpoisoned(&state.recording_hooks) = Some(recorder_hooks::RecorderInputHooks::start(
             app.clone(),
             (rx, ry, rw, rh),
             scale,
@@ -3362,7 +3538,7 @@ async fn stop_and_export_recording(
             frames_rgba: clip.frames_rgba,
             pcm16_stereo_48k: pcm16,
             preview_path,
-            last_exported_path: None,
+            last_exported_path: Mutex::new(None),
             click_ripple_captured: click_ripple,
             keystroke_hud_captured: keystroke_hud,
         };
@@ -3381,8 +3557,11 @@ async fn stop_and_export_recording(
     .await
     .map_err(|e| e.to_string())??;
 
-    *state.completed_recording.lock().unwrap() = Some(buffer);
-    *state.last_recording_info.lock().unwrap() = Some(finished.clone());
+    // Clean up replaced preview MP4 on disk so temporary recordings don't accumulate.
+    if let Some(prev) = lock_unpoisoned(&state.completed_recording).replace(Arc::new(buffer)) {
+        let _ = std::fs::remove_file(&prev.preview_path);
+    }
+    *lock_unpoisoned(&state.last_recording_info) = Some(finished.clone());
     let _ = app.emit("screenmind://recording-finished", &finished);
     Ok(finished.path)
 }
@@ -3393,11 +3572,9 @@ async fn export_recorded_clip(
     state: State<'_, AppState>,
     req: ExportRecordedClipRequest,
 ) -> Result<Option<String>, String> {
-    let buffer = state
-        .completed_recording
-        .lock()
-        .unwrap()
-        .clone()
+    let buffer = lock_unpoisoned(&state.completed_recording)
+        .as_ref()
+        .map(Arc::clone)
         .ok_or_else(|| "当前没有可导出的录制缓存，请先录制一段视频".to_string())?;
 
     let is_gif = req.format.eq_ignore_ascii_case("gif");
@@ -3522,8 +3699,8 @@ async fn export_recorded_clip(
     .map_err(|e| e.to_string())??;
 
     let path_str = dest_path.to_string_lossy().to_string();
-    if let Some(buf) = state.completed_recording.lock().unwrap().as_mut() {
-        buf.last_exported_path = Some(dest_path.clone());
+    if let Some(buf) = lock_unpoisoned(&state.completed_recording).as_ref() {
+        *lock_unpoisoned(&buf.last_exported_path) = Some(dest_path.clone());
     }
     let summary = format!(
         "{} · {:.1} MB",
@@ -3547,9 +3724,9 @@ fn extract_recording_frame(
     backdrop: Option<String>,
     padding_px: Option<u32>,
 ) -> Result<String, String> {
-    let guard = state.completed_recording.lock().unwrap();
-    let buf = guard
+    let buf = lock_unpoisoned(&state.completed_recording)
         .as_ref()
+        .map(Arc::clone)
         .ok_or_else(|| "当前没有可截帧的录制缓存".to_string())?;
     let beautify = parse_beautify_options(backdrop.as_deref(), padding_px);
     let out_path = state
@@ -3574,19 +3751,19 @@ fn discard_recording(
     mode: String,
 ) -> Result<Option<String>, String> {
     if mode == "exported" {
-        let mut guard = state.completed_recording.lock().unwrap();
-        let Some(buf) = guard.as_mut() else {
+        let guard = lock_unpoisoned(&state.completed_recording);
+        let Some(buf) = guard.as_ref() else {
             return Ok(None);
         };
-        let Some(exported) = buf.last_exported_path.take() else {
+        let Some(exported) = lock_unpoisoned(&buf.last_exported_path).take() else {
             return Ok(None);
         };
         let s = exported.to_string_lossy().to_string();
         win32_shell::move_to_recycle_bin(&exported)?;
         return Ok(Some(s));
     }
-    let prev = state.completed_recording.lock().unwrap().take();
-    *state.last_recording_info.lock().unwrap() = None;
+    let prev = lock_unpoisoned(&state.completed_recording).take();
+    *lock_unpoisoned(&state.last_recording_info) = None;
     if let Some(buf) = prev {
         let p = buf.preview_path.to_string_lossy().to_string();
         let _ = win32_shell::move_to_recycle_bin(&buf.preview_path);
@@ -3613,6 +3790,7 @@ fn restore_main_window(app: tauri::AppHandle) {
 
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
+    shutdown_app(&app);
     app.exit(0);
 }
 
@@ -3873,17 +4051,14 @@ async fn hide_tray_popover(app: tauri::AppHandle) {
 async fn trigger_repeat_last_capture(app: tauri::AppHandle) -> Result<(), String> {
     let rect = app
         .try_state::<AppState>()
-        .and_then(|s| *s.last_capture_rect.lock().unwrap());
+        .and_then(|s| *lock_unpoisoned(&s.last_capture_rect));
     if let Some((x, y, w, h)) = rect {
         if let Ok(img) = capture_region_rgba(x, y, w as i32, h as i32) {
             if let Ok(png) = encode_rgba_to_png(&img.data, img.width, img.height) {
                 if let Some(st) = app.try_state::<AppState>() {
                     if let Ok(p) = save_capture_png(&st.app_data, &png) {
-                        let scale = app
-                            .primary_monitor()
-                            .ok()
-                            .flatten()
-                            .map(|m| m.scale_factor())
+                        let scale = win32_window::monitor_work_area_and_scale_at(x + w as i32 / 2, y + h as i32 / 2)
+                            .map(|m| m.scale)
                             .unwrap_or(1.0)
                             .clamp(1.0, 4.0);
                         let lw = ((w as f64) / scale).round().max(80.0) as u32;
@@ -3912,7 +4087,7 @@ async fn trigger_repeat_last_capture(app: tauri::AppHandle) -> Result<(), String
 
 #[tauri::command]
 fn save_last_capture_rect(state: State<'_, AppState>, x: i32, y: i32, width: u32, height: u32) {
-    *state.last_capture_rect.lock().unwrap() = Some((x, y, width, height));
+    *lock_unpoisoned(&state.last_capture_rect) = Some((x, y, width, height));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -3931,6 +4106,7 @@ pub fn run() {
     let store = SqliteStore::open(&app_data)
         .unwrap_or_else(|_| SqliteStore::open_in_memory().expect("in-memory sqlite"));
     let _ = store.sweep_orphaned_clipboard_media(std::time::Duration::from_secs(30));
+    sweep_stale_temp_media(app_data.clone());
 
     let secrets: Arc<dyn SecretStorage> = {
         #[cfg(windows)]
@@ -3944,7 +4120,7 @@ pub fn run() {
     };
     let capabilities = win32_window::detect_capabilities();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .setup(move |app| {
             let is_en = matches!(initial_settings.language, AppLanguage::En);
             let popover_item = MenuItem::with_id(app, "popover", if is_en { "Control Center" } else { "控制中心" }, true, None::<&str>)?;
@@ -3976,6 +4152,7 @@ pub fn run() {
                         let _ = windows_pool::open_settings_window(app, None);
                     }
                     "quit" => {
+                        shutdown_app(app);
                         app.exit(0);
                     }
                     _ => {}
@@ -4020,7 +4197,7 @@ pub fn run() {
                         HotkeyAction::RecordScreen => {
                             let is_rec = app_h
                                 .try_state::<AppState>()
-                                .map(|s| s.recording.lock().unwrap().is_some())
+                                .map(|s| lock_unpoisoned(&s.recording).is_some())
                                 .unwrap_or(false);
                             if is_rec {
                                 let app_stop = app_h.clone();
@@ -4047,19 +4224,19 @@ pub fn run() {
                         HotkeyAction::RepeatLastCapture => {
                             let rect = app_h
                                 .try_state::<AppState>()
-                                .and_then(|s| *s.last_capture_rect.lock().unwrap());
+                                .and_then(|s| *lock_unpoisoned(&s.last_capture_rect));
                             if let Some((x, y, w, h)) = rect {
                                 if let Ok(img) = capture_region_rgba(x, y, w as i32, h as i32) {
                                     if let Ok(png) = encode_rgba_to_png(&img.data, img.width, img.height) {
                                         if let Some(st) = app_h.try_state::<AppState>() {
                                             if let Ok(p) = save_capture_png(&st.app_data, &png) {
-                                                let scale = app_h
-                                                    .primary_monitor()
-                                                    .ok()
-                                                    .flatten()
-                                                    .map(|m| m.scale_factor())
-                                                    .unwrap_or(1.0)
-                                                    .clamp(1.0, 4.0);
+                                                let scale = win32_window::monitor_work_area_and_scale_at(
+                                                    x + w as i32 / 2,
+                                                    y + h as i32 / 2,
+                                                )
+                                                .map(|m| m.scale)
+                                                .unwrap_or(1.0)
+                                                .clamp(1.0, 4.0);
                                                 let lw = ((w as f64) / scale).round().max(80.0) as u32;
                                                 let lh = ((h as f64) / scale).round().max(60.0) as u32;
                                                 let _ = write_clipboard_image_png(&png);
@@ -4098,6 +4275,10 @@ pub fn run() {
                     let _ = app_handle_cb.emit("clipboard-updated", id);
                 }),
             );
+            clipboard.update_retention(
+                initial_settings.clipboard_retention_days,
+                initial_settings.clipboard_max_items,
+            );
 
             let state = AppState {
                 app_data: app_data.clone(),
@@ -4119,8 +4300,8 @@ pub fn run() {
                 recording_live_brush: AtomicBool::new(false),
                 voice: Mutex::new(None),
                 search_broker: WebSearchBroker::default(),
-                ai_cancel_flags: Mutex::new(HashMap::new()),
-                ai_cancel_notifies: Mutex::new(HashMap::new()),
+                ai_cancels: Arc::new(Mutex::new(HashMap::new())),
+                ai_cancel_gen: AtomicU64::new(0),
                 mcp_approvals: Mutex::new(HashMap::new()),
                 session_allowed_mcp_tools: Mutex::new(HashSet::new()),
                 pins: Mutex::new(Vec::new()),
@@ -4137,7 +4318,8 @@ pub fn run() {
                 tray_popover_last_show: Mutex::new(None),
                 tray_popover_last_blur: Mutex::new(None),
                 tray_popover_closing_on_click: AtomicBool::new(false),
-                tray_popover_show_gen: std::sync::atomic::AtomicU64::new(0),
+                tray_popover_show_gen: AtomicU64::new(0),
+                shutting_down: AtomicBool::new(false),
                 tray: Mutex::new(Some(tray)),
                 #[cfg(windows)]
                 _job: win32_window::ChildProcessJob::new().ok(),
@@ -4146,6 +4328,7 @@ pub fn run() {
             app.manage(state);
 
             if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 windows_pool::normalize_webview_zoom(&win);
                 let win_icon_img = Image::new_owned(
                     render_taskbar_icon_rgba(icon_theme, initial_settings.logo_style, 64),
@@ -4187,7 +4370,7 @@ pub fn run() {
                     if label == "main" {
                         if let Some(state) = window.app_handle().try_state::<AppState>() {
                             // Never leak background WASAPI mic test capture when Settings closes.
-                            let _ = state.voice.lock().unwrap().take();
+                            let _ = lock_unpoisoned(&state.voice).take();
                         }
                     }
                     if matches!(
@@ -4205,16 +4388,20 @@ pub fn run() {
                         let _ = window.hide();
                     }
                 }
+                tauri::WindowEvent::Destroyed => {
+                    let label = window.label();
+                    if label.starts_with("pin-") && label != "pin-ct-exit" {
+                        windows_pool::cleanup_destroyed_pin(window.app_handle(), label);
+                    }
+                }
                 tauri::WindowEvent::Focused(false) if window.label() == "tray-popover" => {
                     if let Some(state) = window.app_handle().try_state::<AppState>() {
-                        let recently_shown = state
-                            .tray_popover_last_show
-                            .lock()
-                            .unwrap()
+                        let recently_shown = lock_unpoisoned(&state.tray_popover_last_show)
                             .map(|t| t.elapsed() < std::time::Duration::from_millis(200))
                             .unwrap_or(false);
                         if !recently_shown && window.is_visible().unwrap_or(false) {
-                            *state.tray_popover_last_blur.lock().unwrap() =
+                            state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst);
+                            *lock_unpoisoned(&state.tray_popover_last_blur) =
                                 Some(std::time::Instant::now());
                             let _ = window.hide();
                         }
@@ -4299,7 +4486,6 @@ pub fn run() {
             respond_mcp_approval,
             ai_agent_chat,
             ai_vlm_enhance_ocr,
-            ai_stream_chat,
             ai_translate_text,
             list_ai_models,
             test_ai_connectivity,
@@ -4315,7 +4501,6 @@ pub fn run() {
             get_web_search_extract_script,
             run_web_search,
             test_web_search_engine,
-            submit_web_search_results,
             list_audio_input_devices_cmd,
             start_voice_input,
             get_voice_rms,
@@ -4361,13 +4546,128 @@ pub fn run() {
             trigger_repeat_last_capture,
             save_last_capture_rect,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ScreenMind Windows");
+        .build(tauri::generate_context!())
+        .expect("error while building ScreenMind Windows");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            shutdown_app(app_handle);
+        }
+    });
+}
+
+fn resolve_mcp_tool<'a>(
+    servers: &'a [McpServerRecord],
+    requested: &str,
+) -> Option<(&'a McpServerRecord, &'a str)> {
+    let req = requested.trim();
+    if req.is_empty() {
+        return None;
+    }
+    // 1. Exact bare tool name match
+    for srv in servers {
+        if let Some(tl) = srv
+            .tools
+            .iter()
+            .find(|t| !srv.disabled_tools.contains(&t.name) && t.name == req)
+        {
+            return Some((srv, tl.name.as_str()));
+        }
+    }
+    // 2. Standard `mcp__<server>__<tool>` namespace (with `-`/`_` normalization on server name)
+    if let Some(rest) = req.strip_prefix("mcp__") {
+        if let Some((srv_part, tool_part)) = rest.split_once("__") {
+            let norm_srv = srv_part.replace('-', "_").to_ascii_lowercase();
+            for srv in servers {
+                let candidate_srv = srv.name.replace('-', "_").to_ascii_lowercase();
+                if candidate_srv == norm_srv {
+                    if let Some(tl) = srv
+                        .tools
+                        .iter()
+                        .find(|t| !srv.disabled_tools.contains(&t.name) && t.name == tool_part)
+                    {
+                        return Some((srv, tl.name.as_str()));
+                    }
+                }
+            }
+            // Fallback: unambiguous tool name across enabled servers
+            for srv in servers {
+                if let Some(tl) = srv
+                    .tools
+                    .iter()
+                    .find(|t| !srv.disabled_tools.contains(&t.name) && t.name == tool_part)
+                {
+                    return Some((srv, tl.name.as_str()));
+                }
+            }
+        }
+    }
+    // 3. `<server>/<tool>` or `<server>.<tool>` namespace
+    for sep in ['/', '.'] {
+        if let Some((srv_part, tool_part)) = req.split_once(sep) {
+            let norm_srv = srv_part.replace('-', "_").to_ascii_lowercase();
+            for srv in servers {
+                if srv.name.replace('-', "_").to_ascii_lowercase() == norm_srv {
+                    if let Some(tl) = srv
+                        .tools
+                        .iter()
+                        .find(|t| !srv.disabled_tools.contains(&t.name) && t.name == tool_part)
+                    {
+                        return Some((srv, tl.name.as_str()));
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_bare_and_namespaced_mcp_tool_names() {
+        use screenmind_ai::mcp::{McpToolInfo, McpTransportKind};
+        let srv = McpServerRecord {
+            id: "qa-mock".into(),
+            name: "qa-mock".into(),
+            transport: McpTransportKind::StreamableHttp,
+            endpoint_or_command: "http://127.0.0.1:18923/mcp".into(),
+            args: Vec::new(),
+            public_env: HashMap::new(),
+            secret_env_keys: Vec::new(),
+            public_headers: HashMap::new(),
+            secret_header_keys: Vec::new(),
+            enabled: true,
+            disabled_tools: vec!["blocked_tool".into()],
+            status: "connected".into(),
+            last_error: None,
+            latency_ms: None,
+            tools: vec![
+                McpToolInfo {
+                    name: "create_demo_note".into(),
+                    description: "write".into(),
+                    read_only_hint: Some(false),
+                    destructive_hint: Some(true),
+                    is_mutating: true,
+                },
+                McpToolInfo {
+                    name: "blocked_tool".into(),
+                    description: "disabled".into(),
+                    read_only_hint: Some(true),
+                    destructive_hint: Some(false),
+                    is_mutating: false,
+                },
+            ],
+        };
+        let list = [srv];
+        assert_eq!(resolve_mcp_tool(&list, "create_demo_note").map(|(_, t)| t), Some("create_demo_note"));
+        assert_eq!(resolve_mcp_tool(&list, "mcp__qa-mock__create_demo_note").map(|(_, t)| t), Some("create_demo_note"));
+        assert_eq!(resolve_mcp_tool(&list, "mcp__qa_mock__create_demo_note").map(|(_, t)| t), Some("create_demo_note"));
+        assert_eq!(resolve_mcp_tool(&list, "qa-mock/create_demo_note").map(|(_, t)| t), Some("create_demo_note"));
+        assert!(resolve_mcp_tool(&list, "mcp__qa-mock__blocked_tool").is_none());
+    }
 
     #[test]
     fn resolves_relative_clipboard_media_paths_against_app_data() {
@@ -4400,6 +4700,36 @@ mod tests {
 
         let zhihu_order = WebSearchBroker::resolve_unified_order("知乎 Rust 异步", &s);
         assert_eq!(zhihu_order[0], "zhihu");
+    }
+
+    #[test]
+    fn ai_cancel_guard_only_removes_matching_generation() {
+        let cancels: Arc<Mutex<HashMap<String, (u64, Arc<AtomicBool>, Arc<tokio::sync::Notify>)>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let gen_counter = AtomicU64::new(0);
+
+        let g1 = gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let f1 = Arc::new(AtomicBool::new(false));
+        let n1 = Arc::new(tokio::sync::Notify::new());
+        cancels.lock().unwrap().insert("split".into(), (g1, f1.clone(), n1));
+        let guard1 = AiCancelGuard {
+            map: cancels.clone(),
+            stream_id: "split".into(),
+            gen_id: g1,
+        };
+
+        // Second stream replaces generation for "split"
+        let g2 = gen_counter.fetch_add(1, Ordering::SeqCst) + 1;
+        let f2 = Arc::new(AtomicBool::new(false));
+        let n2 = Arc::new(tokio::sync::Notify::new());
+        cancels.lock().unwrap().insert("split".into(), (g2, f2.clone(), n2));
+
+        // Dropping old guard1 must NOT remove new stream g2
+        drop(guard1);
+        let guard = cancels.lock().unwrap();
+        let entry = guard.get("split").expect("new stream generation must remain");
+        assert_eq!(entry.0, g2);
+        assert!(Arc::ptr_eq(&entry.1, &f2));
     }
 
     #[cfg(feature = "custom-protocol")]

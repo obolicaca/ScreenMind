@@ -83,12 +83,74 @@ fn detect_mic_privacy_granted() -> bool {
 
 #[cfg(windows)]
 fn detect_hw_video_encoder() -> bool {
-    // Check Media Foundation H.264 encoder DLL presence (always present on Windows 10/11 desktop, absent on N editions without Media Feature Pack)
+    // Check Media Foundation core + H.264 encoder DLL presence (absent on Windows N editions without Media Feature Pack)
     let sys32 = std::env::var_os("WINDIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from("C:\\Windows"))
         .join("System32");
-    sys32.join("mfplat.dll").exists() && sys32.join("msmpeg2vdec.dll").exists()
+    sys32.join("mfplat.dll").exists()
+        && (sys32.join("mfh264enc.dll").exists() || sys32.join("msmpeg2vdec.dll").exists())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MonitorWorkArea {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub scale: f64,
+}
+
+/// Queries the physical work area (`rcWork`, excluding taskbar) and Per-Monitor DPI scale factor
+/// for the monitor containing physical screen coordinate `(px, py)` (supports negative multi-monitor coords!).
+#[cfg(windows)]
+pub fn monitor_work_area_and_scale_at(px: i32, py: i32) -> Option<MonitorWorkArea> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+    unsafe {
+        let hmon = MonitorFromPoint(POINT { x: px, y: py }, MONITOR_DEFAULTTONEAREST);
+        if hmon.0.is_null() {
+            return None;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(hmon, &mut info).as_bool() {
+            return None;
+        }
+        let mut dpi_x: u32 = 96;
+        let mut dpi_y: u32 = 96;
+        let _ = GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+        let rc = info.rcWork;
+        Some(MonitorWorkArea {
+            x: rc.left,
+            y: rc.top,
+            width: (rc.right - rc.left).max(1),
+            height: (rc.bottom - rc.top).max(1),
+            scale: (dpi_x as f64 / 96.0).clamp(0.5, 4.0),
+        })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn monitor_work_area_and_scale_at(_px: i32, _py: i32) -> Option<MonitorWorkArea> {
+    None
+}
+
+/// Returns the primary monitor's physical work area and DPI scale factor.
+pub fn primary_monitor_work_area_and_scale() -> MonitorWorkArea {
+    monitor_work_area_and_scale_at(0, 0).unwrap_or(MonitorWorkArea {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1040,
+        scale: 1.0,
+    })
 }
 
 #[cfg(windows)]
@@ -260,7 +322,8 @@ pub fn set_exclude_from_capture(hwnd_raw: isize, exclude: bool) -> bool {
 pub fn set_no_activate(hwnd_raw: isize, enabled: bool) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE,
     };
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
@@ -268,6 +331,15 @@ pub fn set_no_activate(hwnd_raw: isize, enabled: bool) {
         let flag = WS_EX_NOACTIVATE.0 as isize;
         let next = if enabled { style | flag } else { style & !flag };
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
 }
 
@@ -276,7 +348,8 @@ pub fn set_no_activate(hwnd_raw: isize, enabled: bool) {
 pub fn set_click_through(hwnd_raw: isize, enabled: bool) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_LAYERED, WS_EX_TRANSPARENT,
     };
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
@@ -288,6 +361,15 @@ pub fn set_click_through(hwnd_raw: isize, enabled: bool) {
             style & !(WS_EX_TRANSPARENT.0 as isize)
         };
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
     }
 }
 
@@ -347,6 +429,17 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
+    let exe_value: Option<Vec<u16>> = if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Some(
+            format!("\"{}\"", exe.to_string_lossy())
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect(),
+        )
+    } else {
+        None
+    };
     unsafe {
         let mut hkey = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_SET_VALUE, &mut hkey)
@@ -354,12 +447,7 @@ pub fn set_launch_at_login(enabled: bool) -> Result<(), String> {
         {
             return Err("failed to open HKCU Run registry key".into());
         }
-        let result = if enabled {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let value_wide: Vec<u16> = format!("\"{}\"", exe.to_string_lossy())
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
+        let result = if let Some(value_wide) = exe_value {
             let byte_slice = std::slice::from_raw_parts(
                 value_wide.as_ptr() as *const u8,
                 value_wide.len() * 2,
@@ -393,6 +481,7 @@ unsafe impl Sync for ChildProcessJob {}
 #[cfg(windows)]
 impl ChildProcessJob {
     pub fn new() -> Result<Self, String> {
+        use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::JobObjects::{
             CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -401,13 +490,15 @@ impl ChildProcessJob {
             let handle = CreateJobObjectW(None, None).map_err(|e| e.to_string())?;
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(
+            if let Err(e) = SetInformationJobObject(
                 handle,
                 JobObjectExtendedLimitInformation,
                 &info as *const _ as *const _,
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-            .map_err(|e| e.to_string())?;
+            ) {
+                let _ = CloseHandle(handle);
+                return Err(e.to_string());
+            }
             Ok(Self { handle })
         }
     }

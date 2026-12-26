@@ -35,6 +35,10 @@ impl ScrollStitcher {
         }
     }
 
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     pub fn current_image(&self) -> RgbaImage {
         RgbaImage {
             width: self.width,
@@ -743,6 +747,7 @@ mod tests {
         let mut st = ScrollStitcher::new(ScrollDirection::Vertical, &f1);
         let added = st.append_frame(&f2).unwrap();
         assert_eq!(added, 50);
+        assert_eq!(st.dimensions(), (w, h + 50));
         assert_eq!(st.current_image().height, h + 50);
 
         // Unsorted x_cuts must still slice cleanly without panicking

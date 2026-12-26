@@ -76,7 +76,7 @@ fn default_disconnected() -> String {
 
 pub fn load_mcp_servers(path: &std::path::Path) -> Vec<McpServerRecord> {
     match std::fs::read_to_string(path) {
-        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Ok(raw) => serde_json::from_str(raw.trim_start_matches('\u{feff}')).unwrap_or_default(),
         Err(_) => Vec::new(),
     }
 }
@@ -85,10 +85,16 @@ pub fn save_mcp_servers(path: &std::path::Path, servers: &[McpServerRecord]) -> 
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let tmp = path.with_extension("json.tmp");
+    let tmp = path.with_extension(format!("json.{}.tmp", Uuid::new_v4().simple()));
     let data = serde_json::to_vec_pretty(servers).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::write(&tmp, data) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
     Ok(())
 }
 
@@ -200,7 +206,7 @@ async fn run_legacy_sse_rpc(
     }
 
     let mut stream = resp.bytes_stream();
-    let mut buf = String::new();
+    let mut byte_buf: Vec<u8> = Vec::new();
     let mut cur_event = String::new();
     let mut post_url: Option<String> = None;
     let init_id = format!("init-{}", Uuid::new_v4().simple());
@@ -221,11 +227,15 @@ async fn run_legacy_sse_rpc(
             return Err("MCP SSE 流提前关闭".into());
         };
         let bytes = chunk_res.map_err(|e| format!("读取 SSE 流失败: {e}"))?;
-        buf.push_str(&String::from_utf8_lossy(&bytes));
+        byte_buf.extend_from_slice(&bytes);
 
-        while let Some(nl) = buf.find('\n') {
-            let line = buf[..nl].trim_end_matches('\r').to_string();
-            buf.drain(..=nl);
+        while let Some(nl) = byte_buf.iter().position(|&b| b == b'\n') {
+            let mut raw_line = byte_buf[..nl].to_vec();
+            byte_buf.drain(..=nl);
+            if raw_line.last() == Some(&b'\r') {
+                raw_line.pop();
+            }
+            let line = String::from_utf8_lossy(&raw_line).into_owned();
             if line.is_empty() {
                 cur_event.clear();
                 continue;
@@ -250,7 +260,18 @@ async fn run_legacy_sse_rpc(
                             "clientInfo": { "name": "ScreenMind", "version": "0.1.0" }
                         }
                     });
-                    let _ = apply_headers(client.post(&resolved).json(&init_payload)).send().await;
+                    let post_resp = apply_headers(client.post(&resolved).json(&init_payload))
+                        .send()
+                        .await
+                        .map_err(|e| format!("MCP SSE initialize POST 失败: {e}"))?;
+                    let ps = post_resp.status().as_u16();
+                    if ps == 401 || ps == 403 {
+                        return Ok((ps, serde_json::Value::Null));
+                    }
+                    if ps >= 400 {
+                        let body = post_resp.text().await.unwrap_or_default();
+                        return Err(format!("MCP SSE initialize HTTP {ps}: {}", body.chars().take(160).collect::<String>()));
+                    }
                     continue;
                 }
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(data) {
@@ -270,7 +291,18 @@ async fn run_legacy_sse_rpc(
                                 "method": method,
                                 "params": params,
                             });
-                            let _ = apply_headers(client.post(ep).json(&call_payload)).send().await;
+                            let call_resp = apply_headers(client.post(ep).json(&call_payload))
+                                .send()
+                                .await
+                                .map_err(|e| format!("MCP SSE RPC POST 失败: {e}"))?;
+                            let cs = call_resp.status().as_u16();
+                            if cs == 401 || cs == 403 {
+                                return Ok((cs, serde_json::Value::Null));
+                            }
+                            if cs >= 400 {
+                                let body = call_resp.text().await.unwrap_or_default();
+                                return Err(format!("MCP SSE RPC HTTP {cs}: {}", body.chars().take(160).collect::<String>()));
+                            }
                         }
                     } else if resp_id == call_id || (call_sent && val.get("result").is_some()) {
                         if let Some(err) = val.get("error") {
@@ -793,13 +825,25 @@ pub async fn call_streamable_http_jsonrpc(
         "method": method,
         "params": params,
     });
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_default();
     let mut req = client.post(url).json(&payload);
     if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
         req = req.bearer_auth(tok.trim());
     }
     let resp = req.send().await.map_err(|e| e.to_string())?;
-    let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!(
+            "MCP HTTP {}: {}",
+            status.as_u16(),
+            body.chars().take(160).collect::<String>()
+        ));
+    }
+    let val = parse_sse_or_json_rpc_body(&body);
     if let Some(err) = val.get("error") {
         return Err(err.to_string());
     }
@@ -828,6 +872,11 @@ impl StdioMcpClient {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
         let stdin = child.stdin.take().ok_or_else(|| "missing child stdin".to_string())?;
         let stdout = tokio::io::BufReader::new(

@@ -17,6 +17,7 @@ import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
+  emitExportToast,
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
@@ -24,7 +25,7 @@ import {
   UnifiedExportPopover,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 import { SWATCHES_5 } from './SelectionOverlayWindow';
@@ -132,6 +133,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [redoStack, setRedoStack] = useState<VectorAnnotation[][]>([]);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [busyAction, setBusyAction] = useState<'crop' | 'pdf' | 'slices' | null>(null);
 
   // Split inspector state (280px right pane — supports vertical / horizontal / grid & smart / equal / exact px/%)
   const [splitDir, setSplitDir] = useState<'vertical' | 'horizontal' | 'grid'>('vertical');
@@ -213,14 +215,10 @@ export const CaptureWorkbenchWindow: React.FC<{
     safeInvoke<LongImageContext | null>('get_long_image_context').then((ctx) => {
       if (ctx) void loadContext(ctx);
     });
-    let unlistenCtx: (() => void) | undefined;
-    let unlistenScroll: (() => void) | undefined;
-    safeListen<LongImageContext>('screenmind://long-image-context', (ctx) => {
+    const unsubCtx = subscribeEvent<LongImageContext>('screenmind://long-image-context', (ctx) => {
       if (ctx) void loadContext(ctx);
-    }).then((fn) => {
-      unlistenCtx = fn;
     });
-    safeListen<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
+    const unsubScroll = subscribeEvent<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
       if (!p) return;
       setCapture({ path: p.path, originX: 0, originY: 0, width: p.width, height: p.height });
       setScrollFrames(p.frameCount);
@@ -228,12 +226,10 @@ export const CaptureWorkbenchWindow: React.FC<{
         setScrollRunning(false);
         setScrollCompleted(true);
       }
-    }).then((fn) => {
-      unlistenScroll = fn;
     });
     return () => {
-      if (unlistenCtx) unlistenCtx();
-      if (unlistenScroll) unlistenScroll();
+      unsubCtx();
+      unsubScroll();
     };
   }, []);
 
@@ -651,7 +647,11 @@ export const CaptureWorkbenchWindow: React.FC<{
       pngBase64: out.pngDataUrl,
       suggestedName: null,
     });
-    if (saved) emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
+    if (saved) {
+      emitExportToast(t(lang, '已导出长图', 'Exported image'), saved, lang, (p) => {
+        void safeInvoke('reveal_in_explorer', { path: p });
+      });
+    }
   };
 
   const handleSendOcrAi = async (focusAi: boolean) => {
@@ -1337,7 +1337,9 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
               </button>
               <button type="button" className={`sm-btn-26 ${flipV ? 'is-active' : ''}`} data-sm-tip="Flip Vertical" aria-label="Flip Vertical" onClick={() => setFlipV((f) => !f)}>
-                <SfIcon name="arrow.up.and.down.righttriangle.up.righttriangle.down" pt={12} />
+                <span style={{ display: 'inline-flex', transform: 'rotate(90deg)' }}>
+                  <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
+                </span>
               </button>
               <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
               <button type="button" className="sm-btn-26" data-sm-tip="Zoom Out" aria-label="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
@@ -1607,7 +1609,9 @@ export const CaptureWorkbenchWindow: React.FC<{
                     <div className="tabular" style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)', marginTop: 8 }}>
                       {splitDir === 'grid'
                         ? t(lang, `网格切割：${gridRows} 行 × ${gridCols} 列`, `Grid Split: ${gridRows} × ${gridCols}`)
-                        : t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines = [${splitCuts.join(', ')}]`)}
+                        : splitDir === 'horizontal'
+                          ? t(lang, `切割线 x = [${splitCuts.join(', ')}]`, `Cut lines x = [${splitCuts.join(', ')}]`)
+                          : t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines y = [${splitCuts.join(', ')}]`)}
                     </div>
                   </div>
                   {/* 4-Button Floating Bottom Split Capsule */}
@@ -1731,50 +1735,71 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <button
                   type="button"
                   className="sm-secondary-btn"
+                  disabled={busyAction !== null}
                   style={{ height: 30, fontSize: 12.2 }}
                   onClick={async () => {
-                    const out = await compositeEditedImage();
-                    if (!out) {
-                      emitToast(t(lang, '请先捕获或加载图像后再导出 PDF', 'Capture or load an image first'));
-                      return;
-                    }
-                    const saved = await safeInvoke<string | null>('export_long_image_pdf', {
-                      imagePath: out.path,
-                      yCuts,
-                      xCuts,
-                      overlapPx,
-                      mode: exportSaveMode === 'ask_every_time' ? 'save_as' : 'quick',
-                    });
-                    if (saved) {
-                      emitToast(t(lang, `已导出 ${effectiveTiles} 页 PDF：${saved}`, `Exported ${effectiveTiles}-page PDF: ${saved}`));
+                    if (busyAction) return;
+                    setBusyAction('pdf');
+                    try {
+                      const out = await compositeEditedImage();
+                      if (!out) {
+                        emitToast(t(lang, '请先捕获或加载图像后再导出 PDF', 'Capture or load an image first'));
+                        return;
+                      }
+                      const saved = await safeInvoke<string | null>('export_long_image_pdf', {
+                        imagePath: out.path,
+                        yCuts,
+                        xCuts,
+                        overlapPx,
+                        mode: exportSaveMode === 'ask_every_time' ? 'save_as' : 'quick',
+                      });
+                      if (saved) {
+                        emitExportToast(t(lang, `已导出 ${effectiveTiles} 页 PDF`, `Exported ${effectiveTiles}-page PDF`), saved, lang, (p) => {
+                          void safeInvoke('reveal_in_explorer', { path: p });
+                        });
+                      }
+                    } catch (e) {
+                      emitToast(String(e), { tone: 'error' });
+                    } finally {
+                      setBusyAction(null);
                     }
                   }}
                 >
-                  {t(lang, '拼接为 PDF', 'Export PDF')}
+                  {busyAction === 'pdf' ? t(lang, '生成 PDF 中…', 'Exporting PDF…') : t(lang, '拼接为 PDF', 'Export PDF')}
                 </button>
                 <button
                   type="button"
                   className="sm-primary-btn"
+                  disabled={busyAction !== null}
                   style={{ height: 30, fontSize: 12.2 }}
                   onClick={async () => {
-                    const out = await compositeEditedImage();
-                    if (!out) {
-                      emitToast(t(lang, '请先捕获或加载图像后再批量保存', 'Capture or load an image first'));
-                      return;
-                    }
-                    const res = await safeInvoke<{ dir: string; count: number }>('export_long_image_slices', {
-                      imagePath: out.path,
-                      yCuts,
-                      xCuts,
-                      overlapPx,
-                    });
-                    if (res) {
-                      emitToast(t(lang, `已批量保存 ${res.count} 张切片至 ${res.dir}`, `Saved ${res.count} slices to ${res.dir}`));
-                      await safeInvoke('reveal_in_explorer', { path: res.dir });
+                    if (busyAction) return;
+                    setBusyAction('slices');
+                    try {
+                      const out = await compositeEditedImage();
+                      if (!out) {
+                        emitToast(t(lang, '请先捕获或加载图像后再批量保存', 'Capture or load an image first'));
+                        return;
+                      }
+                      const res = await safeInvoke<{ dir: string; count: number }>('export_long_image_slices', {
+                        imagePath: out.path,
+                        yCuts,
+                        xCuts,
+                        overlapPx,
+                      });
+                      if (res) {
+                        emitExportToast(t(lang, `已批量保存 ${res.count} 张切片`, `Saved ${res.count} slices`), res.dir, lang, (p) => {
+                          void safeInvoke('reveal_in_explorer', { path: p });
+                        });
+                      }
+                    } catch (e) {
+                      emitToast(String(e), { tone: 'error' });
+                    } finally {
+                      setBusyAction(null);
                     }
                   }}
                 >
-                  {t(lang, '全部保存', 'Save All')}
+                  {busyAction === 'slices' ? t(lang, '切图保存中…', 'Saving…') : t(lang, '全部保存', 'Save All')}
                 </button>
               </div>
             </div>

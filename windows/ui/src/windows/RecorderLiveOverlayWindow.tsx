@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { safeInvoke, safeListen } from '../shared/tauriBridge';
+import { safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 
 interface Stroke {
   points: { x: number; y: number }[];
@@ -104,49 +104,42 @@ export const RecorderLiveOverlayWindow: React.FC = () => {
       }
     });
 
-    let unBrush: (() => void) | undefined;
-    let unClear: (() => void) | undefined;
-    let unRipple: (() => void) | undefined;
-    let unKey: (() => void) | undefined;
+    const keyTimers = new Set<number>();
 
-    safeListen<boolean>('screenmind://recorder-live-brush', (enabled) => {
+    const unBrush = subscribeEvent<boolean>('screenmind://recorder-live-brush', (enabled) => {
       setDrawingEnabled(Boolean(enabled));
-    }).then((fn) => {
-      unBrush = fn;
     });
-    safeListen<boolean>('screenmind://recorder-live-clear', () => {
+    const unClear = subscribeEvent<boolean>('screenmind://recorder-live-clear', () => {
       strokesRef.current = [];
       activeStrokeRef.current = null;
       setDrawingEnabled(false);
       redraw();
-    }).then((fn) => {
-      unClear = fn;
     });
-    safeListen<{ x: number; y: number; button: string }>('screenmind://recorder-click-ripple', (ev) => {
+    const unRipple = subscribeEvent<{ x: number; y: number; button: string }>('screenmind://recorder-click-ripple', (ev) => {
       if (!ev) return;
       ripplesRef.current.push({ id: Date.now() + Math.random(), x: ev.x, y: ev.y, button: ev.button || 'left', bornAt: performance.now() });
       if (rafRef.current === null) redraw();
-    }).then((fn) => {
-      unRipple = fn;
     });
-    safeListen<{ label: string }>('screenmind://recorder-keystroke', (ev) => {
+    const unKey = subscribeEvent<{ label: string }>('screenmind://recorder-keystroke', (ev) => {
       if (!ev?.label) return;
       const id = Date.now() + Math.random();
       setKeyCaps((prev) => [...prev.slice(-3), { id, label: ev.label, bornAt: Date.now() }]);
-      window.setTimeout(() => {
+      const timerId = window.setTimeout(() => {
+        keyTimers.delete(timerId);
         setKeyCaps((prev) => prev.filter((k) => k.id !== id));
       }, 1450);
-    }).then((fn) => {
-      unKey = fn;
+      keyTimers.add(timerId);
     });
 
     const onResize = () => redraw();
     window.addEventListener('resize', onResize);
     return () => {
-      if (unBrush) unBrush();
-      if (unClear) unClear();
-      if (unRipple) unRipple();
-      if (unKey) unKey();
+      unBrush();
+      unClear();
+      unRipple();
+      unKey();
+      keyTimers.forEach((tid) => window.clearTimeout(tid));
+      keyTimers.clear();
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
       window.removeEventListener('resize', onResize);
     };

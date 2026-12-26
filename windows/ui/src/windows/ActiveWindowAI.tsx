@@ -5,7 +5,7 @@ import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
 import { emitToast } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
@@ -87,6 +87,8 @@ export const ActiveWindowAI: React.FC<{
     { cmd: string; sfIcon: string; labelZh: string; labelEn: string; body: string }[]
   >([...SLASH_COMMANDS]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const handleAskRef = useRef<(override?: string) => void>(() => {});
   const ime = useImeGuard();
 
   useEffect(() => {
@@ -106,6 +108,13 @@ export const ActiveWindowAI: React.FC<{
   }, []);
 
   useEffect(() => {
+    const focusPrompt = () => {
+      requestAnimationFrame(() => promptRef.current?.focus());
+    };
+    focusPrompt();
+    const onWinFocus = () => focusPrompt();
+    window.addEventListener('focus', onWinFocus);
+
     safeInvoke<{ path: string; title: string; ocrText: string }>(
       'get_last_active_window_payload',
     ).then((initial) => {
@@ -119,11 +128,8 @@ export const ActiveWindowAI: React.FC<{
       setLiveTraces([]);
       setPendingApproval(null);
     });
-    let unlistenReady: (() => void) | undefined;
-    let unlistenAgent: (() => void) | undefined;
-    let unlistenVoiceAuto: (() => void) | undefined;
 
-    safeListen<{ path: string; title: string; ocrText: string }>(
+    const unsubReady = subscribeEvent<{ path: string; title: string; ocrText: string }>(
       'screenmind://active-window-ready',
       (data) => {
         setThumbPath(data.path || null);
@@ -134,12 +140,11 @@ export const ActiveWindowAI: React.FC<{
         setStreamingReasoning('');
         setLiveTraces([]);
         setPendingApproval(null);
+        focusPrompt();
       },
-    ).then((fn) => {
-      unlistenReady = fn;
-    });
+    );
 
-    safeListen<{
+    const unsubAgent = subscribeEvent<{
       streamId?: string;
       kind?: string;
       text?: string;
@@ -167,29 +172,26 @@ export const ActiveWindowAI: React.FC<{
       } else if (ev.kind === 'tool_trace' && ev.trace) {
         setLiveTraces((prev) => [...prev, ev.trace!]);
       }
-    }).then((fn) => {
-      unlistenAgent = fn;
     });
 
-    safeListen<boolean>('screenmind://voice-auto-stopped', () => {
+    const unsubVoiceAuto = subscribeEvent<boolean>('screenmind://voice-auto-stopped', () => {
       setRecordingVoice((cur) => {
         if (!cur) return false;
         void safeInvoke<string>('stop_voice_and_transcribe').then((text) => {
           if (text) {
-            if (voiceAutoSend) void handleAsk(text);
+            if (voiceAutoSend) handleAskRef.current(text);
             else setPrompt((p) => (p ? `${p} ${text}` : text));
           }
         });
         return false;
       });
-    }).then((fn) => {
-      unlistenVoiceAuto = fn;
     });
 
     return () => {
-      if (unlistenReady) unlistenReady();
-      if (unlistenAgent) unlistenAgent();
-      if (unlistenVoiceAuto) unlistenVoiceAuto();
+      window.removeEventListener('focus', onWinFocus);
+      unsubReady();
+      unsubAgent();
+      unsubVoiceAuto();
     };
   }, [voiceAutoSend]);
 
@@ -323,6 +325,10 @@ export const ActiveWindowAI: React.FC<{
         },
       ]);
     }
+  };
+
+  handleAskRef.current = (override?: string) => {
+    void handleAsk(override);
   };
 
   const handleToggleVoice = async () => {
@@ -521,6 +527,7 @@ export const ActiveWindowAI: React.FC<{
             <button
               key={c.cmd}
               type="button"
+              disabled={isStreaming}
               onClick={() => void handleAsk(c.body)}
               style={{
                 display: 'inline-flex',
@@ -533,7 +540,8 @@ export const ActiveWindowAI: React.FC<{
                 fontSize: 11.2,
                 fontWeight: 500,
                 whiteSpace: 'nowrap',
-                cursor: 'pointer',
+                cursor: isStreaming ? 'default' : 'pointer',
+                opacity: isStreaming ? 0.55 : 1,
                 flexShrink: 0,
               }}
             >
@@ -607,7 +615,7 @@ export const ActiveWindowAI: React.FC<{
                 {m.toolTraces && m.toolTraces.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
                     {m.toolTraces.map((tr, ti) => (
-                      <span key={ti} className="sm-badge sm-badge-ok" style={{ fontSize: 10 }}>
+                      <span key={ti} className="sm-badge sm-badge-ok tabular" style={{ fontSize: 10 }}>
                         ✓ {tr.name} ({tr.latencyMs}ms)
                       </span>
                     ))}
@@ -738,6 +746,7 @@ export const ActiveWindowAI: React.FC<{
       {/* Bottom Composer */}
       <div style={{ borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-titlebar-bg)', display: 'flex', flexDirection: 'column', gap: 5 }}>
         <textarea
+          ref={promptRef}
           value={prompt}
           {...ime.compositionProps}
           onChange={(e) => setPrompt(e.target.value)}

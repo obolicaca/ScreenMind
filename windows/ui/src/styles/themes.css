@@ -31,6 +31,7 @@
 
 :root,
 [data-theme="apple_monochrome"] {
+  color-scheme: light;
   --sm-is-glass: 0;
   --sm-backdrop: none;
   --sm-blur: none;
@@ -207,6 +208,7 @@
 }
 
 [data-theme="liquid_crystal"] {
+  color-scheme: dark;
   --sm-is-glass: 1;
   --sm-backdrop: blur(26px) saturate(145%);
   --sm-blur: blur(26px) saturate(145%);
@@ -384,6 +386,7 @@
 }
 
 [data-theme="obsidian_smoked"] {
+  color-scheme: dark;
   --sm-is-glass: 1;
   --sm-backdrop: blur(22px) saturate(140%);
   --sm-blur: blur(22px) saturate(140%);
@@ -1299,11 +1302,26 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   pointer-events: none;
 }
 
-/* ToastHUD Capsule (bottom +72px) */
+/* ToastHUD Capsule (bottom +72px, actionable + smooth entrance) */
+@keyframes sm-toast-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes sm-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.sm-spin {
+  animation: sm-spin 0.85s linear infinite;
+}
+
 .sm-toast {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  max-width: calc(100vw - 24px);
   padding: 8px 14px;
   border-radius: 999px;
   background: var(--sm-chrome-tint);
@@ -1315,6 +1333,39 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   color: var(--sm-text-primary);
   font-size: 12.5px;
   font-weight: 500;
+  pointer-events: auto;
+  animation: sm-toast-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sm-toast-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.sm-toast-action {
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--sm-accent) 40%, transparent);
+  background: var(--sm-accent-soft);
+  color: var(--sm-accent-ink);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11.2px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 100ms ease, color 100ms ease;
+}
+.sm-toast-action:hover {
+  background: var(--sm-accent);
+  color: var(--sm-accent-fg);
+}
+
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="switch"]:focus-visible {
+  outline: 1.5px solid var(--sm-accent);
+  outline-offset: 1px;
 }
 
 /* Context Menu (236px, r=10px, 23px row) */

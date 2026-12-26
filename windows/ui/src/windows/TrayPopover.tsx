@@ -1,8 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { BrandLogo } from '../shared/BrandLogo';
 import { SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
-import { safeInvoke } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
 function formatElapsed(secs: number): string {
@@ -62,16 +62,52 @@ export const TrayPopover: React.FC<{
   onExitClickThrough,
   onQuit,
 }) => {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const focusRoot = () => {
+      if (isTauriRuntime()) {
+        window.focus();
+      }
+      rootRef.current?.focus({ preventScroll: true });
+    };
+    focusRoot();
+    window.addEventListener('focus', focusRoot);
+    const unsubShown = subscribeEvent<boolean>('screenmind://tray-popover-shown', () => {
+      focusRoot();
+    });
+    return () => {
+      window.removeEventListener('focus', focusRoot);
+      unsubShown();
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         safeInvoke('hide_tray_popover');
-      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key === ',') {
+      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === ',' || e.code === 'Comma')) {
         e.preventDefault();
         onOpenSettings('appearance');
-      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') {
+      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'q' || e.code === 'KeyQ')) {
         e.preventDefault();
         onQuit?.();
+      } else if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        const tilesEl = rootRef.current?.querySelectorAll<HTMLButtonElement>('button.sm-popover-tile');
+        if (!tilesEl || tilesEl.length === 0) return;
+        e.preventDefault();
+        const arr = Array.from(tilesEl);
+        const curIdx = arr.indexOf(document.activeElement as HTMLButtonElement);
+        let nextIdx = curIdx;
+        if (curIdx < 0) {
+          nextIdx = 0;
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          nextIdx = (curIdx + 1) % arr.length;
+        } else {
+          nextIdx = (curIdx - 1 + arr.length) % arr.length;
+        }
+        arr[nextIdx]?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -112,10 +148,13 @@ export const TrayPopover: React.FC<{
 
   return (
     <div
+      ref={rootRef}
+      tabIndex={-1}
       className="sm-win"
       style={{
         width: '100%',
         height: '100%',
+        outline: 'none',
         padding: 11,
         borderRadius: 8,
         background: 'var(--sm-menubar-bg)',

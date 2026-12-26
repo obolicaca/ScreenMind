@@ -20,9 +20,20 @@ pub fn show_save_file_dialog(
 
     std::thread::spawn(move || {
         use windows::core::{PCWSTR, PWSTR};
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
         use windows::Win32::UI::Controls::Dialogs::{
             GetSaveFileNameW, OFN_EXPLORER, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OPENFILENAMEW,
         };
+
+        struct StaGuard(bool);
+        impl Drop for StaGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { CoUninitialize() };
+                }
+            }
+        }
+        let _sta = StaGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() });
 
         let mut file_buf = [0u16; 1024];
         for (i, u) in suggested.encode_utf16().take(file_buf.len() - 1).enumerate() {
@@ -86,9 +97,20 @@ pub fn show_open_file_dialog(
 
     std::thread::spawn(move || {
         use windows::core::{PCWSTR, PWSTR};
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
         use windows::Win32::UI::Controls::Dialogs::{
             GetOpenFileNameW, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OPENFILENAMEW,
         };
+
+        struct StaGuard(bool);
+        impl Drop for StaGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { CoUninitialize() };
+                }
+            }
+        }
+        let _sta = StaGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok() });
 
         let mut file_buf = [0u16; 1024];
         let filter_wide: Vec<u16> = format!("{label}\0{pattern}\0All Files (*.*)\0*.*\0\0")
@@ -192,6 +214,7 @@ pub fn show_pick_folder_dialog(_initial_dir: Option<&Path>, _title: &str) -> Opt
 /// Reveals a file in Windows Explorer (`explorer.exe /select,"<path>"`) or opens a directory directly.
 #[cfg(windows)]
 pub fn reveal_in_explorer(path: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
     if !path.exists() {
         if let Some(parent) = path.parent().filter(|p| p.exists()) {
             std::process::Command::new("explorer.exe")
@@ -208,8 +231,9 @@ pub fn reveal_in_explorer(path: &Path) -> Result<(), String> {
             .spawn()
             .map_err(|e| e.to_string())?;
     } else {
+        let escaped = path.to_string_lossy().replace('"', "");
         std::process::Command::new("explorer.exe")
-            .arg(format!("/select,{}", path.display()))
+            .raw_arg(format!("/select,\"{escaped}\""))
             .spawn()
             .map_err(|e| e.to_string())?;
     }
@@ -286,8 +310,8 @@ pub fn move_to_recycle_bin(path: &Path) -> Result<(), String> {
     };
     unsafe {
         let code = SHFileOperationW(&mut op);
-        if code != 0 {
-            return Err(format!("SHFileOperationW failed with code {code}"));
+        if code != 0 || op.fAnyOperationsAborted.as_bool() {
+            return Err(format!("SHFileOperationW failed (code={code}, aborted={})", op.fAnyOperationsAborted.as_bool()));
         }
     }
     Ok(())
@@ -314,7 +338,13 @@ pub fn encode_png_bytes_to_jpeg_file(png_bytes: &[u8], dest: &Path) -> Result<()
     let h = info.height.max(1);
 
     // Flatten onto white background in 24-bit BGR for WIC JPEG encoder
-    let mut bgr = Vec::with_capacity((w * h * 3) as usize);
+    let bgr_stride = (w as usize)
+        .checked_mul(3)
+        .ok_or_else(|| "JPEG stride overflow".to_string())?;
+    let bgr_len = bgr_stride
+        .checked_mul(h as usize)
+        .ok_or_else(|| "JPEG buffer overflow".to_string())?;
+    let mut bgr = Vec::with_capacity(bgr_len);
     match info.color_type {
         png::ColorType::Rgba => {
             for px in raw.chunks_exact(4) {
@@ -390,8 +420,9 @@ pub fn encode_png_bytes_to_jpeg_file(png_bytes: &[u8], dest: &Path) -> Result<()
             frame.SetSize(w, h).map_err(|e| e.to_string())?;
             let mut fmt = GUID_WICPixelFormat24bppBGR;
             frame.SetPixelFormat(&mut fmt).map_err(|e| e.to_string())?;
+            let stride_u32 = u32::try_from(bgr_stride).map_err(|_| "JPEG stride exceeds u32".to_string())?;
             frame
-                .WritePixels(h, w * 3, &bgr)
+                .WritePixels(h, stride_u32, &bgr)
                 .map_err(|e| e.to_string())?;
             frame.Commit().map_err(|e| e.to_string())?;
             encoder.Commit().map_err(|e| e.to_string())?;

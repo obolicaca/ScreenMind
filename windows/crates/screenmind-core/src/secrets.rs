@@ -55,6 +55,10 @@ pub trait SecretStorage: Send + Sync {
     }
 }
 
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Process-local in-memory secret store used for unit tests and non-Windows CI checks.
 #[derive(Debug, Clone, Default)]
 pub struct MemorySecretStore {
@@ -63,19 +67,16 @@ pub struct MemorySecretStore {
 
 impl SecretStorage for MemorySecretStore {
     fn save(&self, key: &SecretKey, secret: &str) -> Result<(), SecretStoreError> {
-        self.inner
-            .lock()
-            .unwrap()
-            .insert(key.account_name(), secret.to_string());
+        lock_unpoisoned(&self.inner).insert(key.account_name(), secret.to_string());
         Ok(())
     }
 
     fn read(&self, key: &SecretKey) -> Result<Option<String>, SecretStoreError> {
-        Ok(self.inner.lock().unwrap().get(&key.account_name()).cloned())
+        Ok(lock_unpoisoned(&self.inner).get(&key.account_name()).cloned())
     }
 
     fn delete(&self, key: &SecretKey) -> Result<(), SecretStoreError> {
-        self.inner.lock().unwrap().remove(&key.account_name());
+        lock_unpoisoned(&self.inner).remove(&key.account_name());
         Ok(())
     }
 }
@@ -103,7 +104,7 @@ impl WindowsCredentialStore {
     }
 
     pub fn read_cached_only(&self, key: &SecretKey) -> Option<String> {
-        self.cache.lock().unwrap().get(&key.account_name()).cloned()
+        lock_unpoisoned(&self.cache).get(&key.account_name()).cloned()
     }
 }
 
@@ -153,10 +154,7 @@ impl SecretStorage for WindowsCredentialStore {
         unsafe {
             CredWriteW(&cred, 0).map_err(|e| SecretStoreError::OsError(e.to_string()))?;
         }
-        self.cache
-            .lock()
-            .unwrap()
-            .insert(key.account_name(), secret.to_string());
+        lock_unpoisoned(&self.cache).insert(key.account_name(), secret.to_string());
         Ok(())
     }
 
@@ -167,6 +165,15 @@ impl SecretStorage for WindowsCredentialStore {
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::ERROR_NOT_FOUND;
         use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+
+        struct CredGuard(*mut CREDENTIALW);
+        impl Drop for CredGuard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { CredFree(self.0 as *const _) };
+                }
+            }
+        }
 
         let target: Vec<u16> = key
             .target_name(&self.service)
@@ -184,20 +191,20 @@ impl SecretStorage for WindowsCredentialStore {
         if cred_ptr.is_null() {
             return Ok(None);
         }
+        let _guard = CredGuard(cred_ptr);
         let value = unsafe {
             let cred = &*cred_ptr;
-            let slice = std::slice::from_raw_parts(
-                cred.CredentialBlob,
-                cred.CredentialBlobSize as usize,
-            );
-            let s = String::from_utf8(slice.to_vec()).map_err(|_| SecretStoreError::Encoding)?;
-            CredFree(cred_ptr as *const _);
-            s
+            if cred.CredentialBlobSize == 0 || cred.CredentialBlob.is_null() {
+                String::new()
+            } else {
+                let slice = std::slice::from_raw_parts(
+                    cred.CredentialBlob,
+                    cred.CredentialBlobSize as usize,
+                );
+                String::from_utf8(slice.to_vec()).map_err(|_| SecretStoreError::Encoding)?
+            }
         };
-        self.cache
-            .lock()
-            .unwrap()
-            .insert(key.account_name(), value.clone());
+        lock_unpoisoned(&self.cache).insert(key.account_name(), value.clone());
         Ok(Some(value))
     }
 
@@ -217,7 +224,7 @@ impl SecretStorage for WindowsCredentialStore {
                 return Err(SecretStoreError::OsError(err.to_string()));
             }
         }
-        self.cache.lock().unwrap().remove(&key.account_name());
+        lock_unpoisoned(&self.cache).remove(&key.account_name());
         Ok(())
     }
 }
@@ -225,7 +232,7 @@ impl SecretStorage for WindowsCredentialStore {
 /// DPAPI helpers for large encrypted payloads (e.g. OAuth 2.1 token bundles).
 #[cfg(windows)]
 pub fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>, SecretStoreError> {
-    use windows::Win32::Foundation::LocalFree;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
 
     let input = CRYPT_INTEGER_BLOB {
@@ -236,16 +243,21 @@ pub fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>, SecretStoreError> {
     unsafe {
         CryptProtectData(&input, None, None, None, None, 0, &mut output)
             .map_err(|e| SecretStoreError::OsError(e.to_string()))?;
-        let slice = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
-        let result = slice.to_vec();
-        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(output.pbData as *mut _));
+        let result = if output.pbData.is_null() || output.cbData == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
+        };
+        if !output.pbData.is_null() {
+            let _ = LocalFree(HLOCAL(output.pbData as *mut _));
+        }
         Ok(result)
     }
 }
 
 #[cfg(windows)]
 pub fn dpapi_unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, SecretStoreError> {
-    use windows::Win32::Foundation::LocalFree;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
 
     let input = CRYPT_INTEGER_BLOB {
@@ -256,9 +268,14 @@ pub fn dpapi_unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, SecretStoreError> {
     unsafe {
         CryptUnprotectData(&input, None, None, None, None, 0, &mut output)
             .map_err(|e| SecretStoreError::OsError(e.to_string()))?;
-        let slice = std::slice::from_raw_parts(output.pbData, output.cbData as usize);
-        let result = slice.to_vec();
-        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(output.pbData as *mut _));
+        let result = if output.pbData.is_null() || output.cbData == 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec()
+        };
+        if !output.pbData.is_null() {
+            let _ = LocalFree(HLOCAL(output.pbData as *mut _));
+        }
         Ok(result)
     }
 }

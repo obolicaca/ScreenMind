@@ -70,24 +70,28 @@ pub fn decode_png_to_rgba(png_bytes: &[u8]) -> Result<RgbaImage, String> {
     let mut buf = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
     let raw = &buf[..info.buffer_size()];
+    let cap = (info.width as usize)
+        .checked_mul(info.height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "PNG dimensions overflow".to_string())?;
     let rgba = match info.color_type {
         png::ColorType::Rgba => raw.to_vec(),
         png::ColorType::Rgb => {
-            let mut v = Vec::with_capacity((info.width * info.height * 4) as usize);
+            let mut v = Vec::with_capacity(cap);
             for c in raw.chunks_exact(3) {
                 v.extend_from_slice(&[c[0], c[1], c[2], 255]);
             }
             v
         }
         png::ColorType::GrayscaleAlpha => {
-            let mut v = Vec::with_capacity((info.width * info.height * 4) as usize);
+            let mut v = Vec::with_capacity(cap);
             for c in raw.chunks_exact(2) {
                 v.extend_from_slice(&[c[0], c[0], c[0], c[1]]);
             }
             v
         }
         png::ColorType::Grayscale => {
-            let mut v = Vec::with_capacity((info.width * info.height * 4) as usize);
+            let mut v = Vec::with_capacity(cap);
             for &g in raw {
                 v.extend_from_slice(&[g, g, g, 255]);
             }
@@ -241,38 +245,72 @@ pub fn enumerate_visible_windows(_exclude_self_pid: u32) -> Vec<DetectedWindow> 
 /// Captures a screen rectangle `(x, y, width, height)` in physical pixels via GDI BitBlt.
 #[cfg(windows)]
 pub fn capture_region_rgba(x: i32, y: i32, width: i32, height: i32) -> Result<RgbaImage, String> {
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
         GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
-        DIB_RGB_COLORS, SRCCOPY,
+        DIB_RGB_COLORS, HBITMAP, HDC, SRCCOPY,
     };
-    use windows::Win32::Foundation::HWND;
+
+    struct ScreenDcGuard(HDC);
+    impl Drop for ScreenDcGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe { ReleaseDC(HWND::default(), self.0) };
+            }
+        }
+    }
+    struct MemDcGuard(HDC);
+    impl Drop for MemDcGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = DeleteDC(self.0);
+                }
+            }
+        }
+    }
+    struct HbitmapGuard(HBITMAP);
+    impl Drop for HbitmapGuard {
+        fn drop(&mut self) {
+            if !self.0.0.is_null() {
+                unsafe {
+                    let _ = DeleteObject(self.0);
+                }
+            }
+        }
+    }
 
     let w = width.max(1);
     let h = height.max(1);
+    let byte_len = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "capture region dimensions overflow".to_string())?;
     unsafe {
         let screen_dc = GetDC(HWND::default());
         if screen_dc.0.is_null() {
             return Err("GetDC(screen) returned null".into());
         }
+        let _screen_guard = ScreenDcGuard(screen_dc);
+
         let mem_dc = CreateCompatibleDC(screen_dc);
         if mem_dc.0.is_null() {
-            ReleaseDC(HWND::default(), screen_dc);
             return Err("CreateCompatibleDC failed".into());
         }
+        let _mem_guard = MemDcGuard(mem_dc);
+
         let hbmp = CreateCompatibleBitmap(screen_dc, w, h);
         if hbmp.0.is_null() {
-            let _ = DeleteDC(mem_dc);
-            ReleaseDC(HWND::default(), screen_dc);
             return Err("CreateCompatibleBitmap failed".into());
         }
+        let _bmp_guard = HbitmapGuard(hbmp);
+
         let old = SelectObject(mem_dc, hbmp);
         let blt_ok = BitBlt(mem_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY | CAPTUREBLT);
+        // Win32 GDI contract: deselect hbmp from mem_dc BEFORE calling GetDIBits!
+        SelectObject(mem_dc, old);
         if blt_ok.is_err() {
-            SelectObject(mem_dc, old);
-            let _ = DeleteObject(hbmp);
-            let _ = DeleteDC(mem_dc);
-            ReleaseDC(HWND::default(), screen_dc);
             return Err("BitBlt failed".into());
         }
 
@@ -286,7 +324,7 @@ pub fn capture_region_rgba(x: i32, y: i32, width: i32, height: i32) -> Result<Rg
             biCompression: BI_RGB.0,
             ..Default::default()
         };
-        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+        let mut bgra = vec![0u8; byte_len];
         let lines = GetDIBits(
             mem_dc,
             hbmp,
@@ -296,10 +334,6 @@ pub fn capture_region_rgba(x: i32, y: i32, width: i32, height: i32) -> Result<Rg
             &mut bi,
             DIB_RGB_COLORS,
         );
-        SelectObject(mem_dc, old);
-        let _ = DeleteObject(hbmp);
-        let _ = DeleteDC(mem_dc);
-        ReleaseDC(HWND::default(), screen_dc);
 
         if lines == 0 {
             return Err("GetDIBits returned 0 scanlines".into());

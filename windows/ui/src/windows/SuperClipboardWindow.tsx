@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { WindowBrandBadge } from '../shared/BrandLogo';
@@ -9,6 +9,7 @@ import {
   CompactPopover,
   ContextMenu,
   DarkTooltip,
+  emitExportToast,
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
@@ -17,7 +18,7 @@ import {
   WindowCaptionControls,
   type ContextMenuEntry,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
@@ -75,13 +76,30 @@ export const SuperClipboardWindow: React.FC<{
   const [exeIcons, setExeIcons] = useState<Record<string, string>>({});
 
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'image' | 'text' | 'code' | 'pinned'>('all');
   const [items, setItems] = useState<ClipboardItemRecord[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [menuState, setMenuState] = useState<{ x: number; y: number; item: ClipboardItemRecord } | null>(null);
-  const lastSingleClickPasteRef = React.useRef<{ id: string; at: number }>({ id: '', at: 0 });
+  const lastSingleClickPasteRef = useRef<{ id: string; at: number }>({ id: '', at: 0 });
+  const selectedIdRef = useRef<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const itemRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const ime = useImeGuard();
+
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!query) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = setTimeout(() => setDebouncedQuery(query), 100);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   const applyClipboardSettings = useCallback((remote: Record<string, unknown> | null) => {
     if (!remote) return;
@@ -103,13 +121,7 @@ export const SuperClipboardWindow: React.FC<{
       if (p) setDefaultExportDir(p);
     });
     safeInvoke<Record<string, unknown>>('get_settings').then(applyClipboardSettings);
-    let unlisten: (() => void) | undefined;
-    safeListen<Record<string, unknown>>('screenmind://settings-changed', applyClipboardSettings).then((fn) => {
-      unlisten = fn;
-    });
-    return () => {
-      if (unlisten) unlisten();
-    };
+    return subscribeEvent<Record<string, unknown>>('screenmind://settings-changed', applyClipboardSettings);
   }, [applyClipboardSettings]);
 
   const persistSortOrder = useCallback((nextOrder: 'added_time' | 'recent_used') => {
@@ -122,21 +134,47 @@ export const SuperClipboardWindow: React.FC<{
 
   const refresh = useCallback(async () => {
     const res = await safeInvoke<ClipboardItemRecord[]>('search_clipboard_items', {
-      query,
+      query: debouncedQuery,
       filter,
       sortByAdded: sortOrder === 'added_time',
       limit: 100,
     });
     if (res) {
       setItems(res);
-      if (res.length > 0 && !res.some((r) => r.id === selectedId)) {
+      if (res.length > 0 && !res.some((r) => r.id === selectedIdRef.current)) {
         setSelectedId(res[0].id);
+      } else if (res.length === 0) {
+        setSelectedId(null);
       }
     }
-  }, [query, filter, sortOrder, selectedId]);
+  }, [debouncedQuery, filter, sortOrder]);
 
   useEffect(() => {
     refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    const focusSearch = () => {
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    };
+    focusSearch();
+    const onFocus = () => focusSearch();
+    const onVis = () => {
+      if (!document.hidden) focusSearch();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    const unsubShown = subscribeEvent('screenmind://clipboard-shown', () => {
+      focusSearch();
+      void refresh();
+    });
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+      unsubShown();
+    };
   }, [refresh]);
 
   // Lazily extract and cache real Windows .exe icons via ExtractIconExW
@@ -170,15 +208,9 @@ export const SuperClipboardWindow: React.FC<{
   }, [items, exeIcons]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    safeListen<string>('clipboard-updated', () => {
-      refresh();
-    }).then((fn) => {
-      unlisten = fn;
+    return subscribeEvent<string>('clipboard-updated', () => {
+      void refresh();
     });
-    return () => {
-      if (unlisten) unlisten();
-    };
   }, [refresh]);
 
   const handleCopyItem = useCallback(
@@ -251,7 +283,9 @@ export const SuperClipboardWindow: React.FC<{
         suggestedName: null,
       });
       if (saved) {
-        emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
+        emitExportToast(t(lang, '已导出剪贴板内容', 'Exported clipboard item'), saved, lang, (p) => {
+          void safeInvoke('reveal_in_explorer', { path: p });
+        });
       }
     },
     [lang],
@@ -334,6 +368,10 @@ export const SuperClipboardWindow: React.FC<{
         if (isTauriRuntime()) {
           getCurrentWindow().hide().catch(() => {});
         }
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
       } else if (e.ctrlKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         toggleExpanded();
@@ -347,12 +385,16 @@ export const SuperClipboardWindow: React.FC<{
         e.preventDefault();
         const curIdx = items.findIndex((i) => i.id === selectedId);
         const nextIdx = curIdx < 0 ? 0 : Math.min(items.length - 1, curIdx + 1);
-        setSelectedId(items[nextIdx].id);
+        const nextId = items[nextIdx].id;
+        setSelectedId(nextId);
+        itemRowRefs.current[nextId]?.scrollIntoView?.({ block: 'nearest' });
       } else if (e.key === 'ArrowUp' && items.length > 0) {
         e.preventDefault();
         const curIdx = items.findIndex((i) => i.id === selectedId);
         const nextIdx = curIdx <= 0 ? 0 : curIdx - 1;
-        setSelectedId(items[nextIdx].id);
+        const nextId = items[nextIdx].id;
+        setSelectedId(nextId);
+        itemRowRefs.current[nextId]?.scrollIntoView?.({ block: 'nearest' });
       } else if (e.key === 'Enter') {
         const cur = items.find((i) => i.id === selectedId) || items[0];
         if (cur) {
@@ -594,9 +636,13 @@ export const SuperClipboardWindow: React.FC<{
             <div style={{ height: 32, padding: '0 10px', borderRadius: 8.5, background: 'var(--sm-btn-sec-bg)', border: '1px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', gap: 7, color: 'var(--sm-text-secondary)', fontSize: 12.6 }}>
               <SfIcon name="magnifyingglass" pt={12} />
               <input
+                ref={searchInputRef}
                 value={query}
                 autoComplete="off"
                 spellCheck={false}
+                onMouseDown={() => {
+                  if (isTauriRuntime()) getCurrentWindow().setFocus().catch(() => {});
+                }}
                 {...ime.compositionProps}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t(lang, '搜索剪贴板历史或图内 OCR 文字…', 'Search clipboard history or image OCR…')}
@@ -807,6 +853,9 @@ export const SuperClipboardWindow: React.FC<{
                 return (
                   <div
                     key={item.id}
+                    ref={(el) => {
+                      itemRowRefs.current[item.id] = el;
+                    }}
                     onClick={() => {
                       setSelectedId(item.id);
                       if (singleClickPaste && !multiSelectMode && isTauriRuntime()) {

@@ -22,7 +22,7 @@ import {
   ThemedSelect,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { safeInvoke, safeListen, type WindowsCapabilities } from '../shared/tauriBridge';
+import { safeInvoke, subscribeEvent, type WindowsCapabilities } from '../shared/tauriBridge';
 import {
   ALL_LOGOS,
   ALL_THEMES,
@@ -305,6 +305,13 @@ export const SettingsWindow: React.FC<{
   const [hasSavedKey, setHasSavedKey] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[]>(['claude-sonnet-4', 'gpt-4.1-mini', 'gemini-2.5-flash', 'qwen3-vl-plus']);
   const [modelActionStatus, setModelActionStatus] = useState('');
+  const [busyModels, setBusyModels] = useState<'fetch' | 'test' | 'save' | null>(null);
+  const [mcpBusy, setMcpBusy] = useState<string | null>(null);
+  const [busyOnnx, setBusyOnnx] = useState(false);
+  const [onnxInstalledLocal, setOnnxInstalledLocal] = useState(state.onnxInstalled);
+  const [testingEngineId, setTestingEngineId] = useState<string | null>(null);
+  const [pruningClipboard, setPruningClipboard] = useState(false);
+  const [refreshingCaps, setRefreshingCaps] = useState(false);
 
   // MCP sub-modes matching blueprint
   const [mcpSubMode, setMcpSubMode] = useState<'list' | 'add' | 'import_step1' | 'import_step2'>('list');
@@ -437,24 +444,22 @@ export const SettingsWindow: React.FC<{
   }, [initialTab]);
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let unlistenOauth: (() => void) | undefined;
-    safeListen<string>('screenmind://settings-tab', (tabId) => {
+    setOnnxInstalledLocal(state.onnxInstalled);
+  }, [state.onnxInstalled]);
+
+  useEffect(() => {
+    const unsubTab = subscribeEvent<string>('screenmind://settings-tab', (tabId) => {
       if (tabId) setActiveTab(tabId);
-    }).then((fn) => {
-      unlisten = fn;
     });
-    safeListen<{ serverName: string; ok: boolean }>('mcp-oauth-completed', (payload) => {
+    const unsubOauth = subscribeEvent<{ serverName: string; ok: boolean }>('mcp-oauth-completed', (payload) => {
       if (payload?.ok) {
         emitToast(t(lang, `${payload.serverName} OAuth 授权成功，令牌已存入凭据库`, `${payload.serverName} OAuth succeeded`));
         refreshMcpServers();
       }
-    }).then((fn) => {
-      unlistenOauth = fn;
     });
     return () => {
-      if (unlisten) unlisten();
-      if (unlistenOauth) unlistenOauth();
+      unsubTab();
+      unsubOauth();
     };
   }, [lang]);
 
@@ -530,7 +535,7 @@ export const SettingsWindow: React.FC<{
     safeInvoke<{ installed?: boolean; state?: string; sizeBytes?: number; modelId?: string; version?: string }>('get_onnx_model_status').then((st) => {
       if (st) {
         const isInstalled = Boolean(st.installed || st.state === 'installed');
-        onChange({ onnxInstalled: isInstalled });
+        setOnnxInstalledLocal(isInstalled);
         if (isInstalled) {
           const mb = ((st.sizeBytes || 0) / (1024 * 1024)).toFixed(1);
           setOnnxStatusText(`${st.modelId || st.version || 'rapidocr-v4'} (${mb} MB)`);
@@ -908,7 +913,10 @@ export const SettingsWindow: React.FC<{
               <SettingsDivider />
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0 4px' }}>
                 <SecondaryButton
+                  disabled={busyModels !== null}
                   onClick={async () => {
+                    if (busyModels) return;
+                    setBusyModels('fetch');
                     setModelActionStatus(t(lang, '正在拉取模型列表…', 'Fetching models…'));
                     try {
                       const resolvedUrl = state.aiBaseUrl.trim() || PROVIDER_DEFAULT_URLS[state.aiProvider] || '';
@@ -926,48 +934,71 @@ export const SettingsWindow: React.FC<{
                         setModelActionStatus(t(lang, '未返回模型，请检查 Base URL 与密钥', 'No models returned — check URL & key'));
                       }
                     } catch (e) {
-                      setModelActionStatus(String(e));
+                      const msg = String(e);
+                      setModelActionStatus(msg);
+                      emitToast(msg, { tone: 'error' });
+                    } finally {
+                      setBusyModels(null);
                     }
                   }}
                 >
-                  {t(lang, '自动获取模型', 'Fetch Models')}
+                  {busyModels === 'fetch' ? t(lang, '拉取中…', 'Fetching…') : t(lang, '自动获取模型', 'Fetch Models')}
                 </SecondaryButton>
-                <span style={{ flex: 1, fontSize: 10.8, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{modelActionStatus}</span>
+                <span className="tabular" style={{ flex: 1, fontSize: 10.8, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{modelActionStatus}</span>
                 <SecondaryButton
+                  disabled={busyModels !== null}
                   onClick={async () => {
+                    if (busyModels) return;
+                    setBusyModels('test');
                     setModelActionStatus(t(lang, '正在探测端点连通性…', 'Testing endpoint…'));
-                    const res = await safeInvoke<{ ok: boolean; latencyMs: number; message: string }>(
-                      'test_ai_connectivity',
-                      {
-                        providerId: state.aiProvider,
-                        baseUrl: state.aiBaseUrl.trim() || PROVIDER_DEFAULT_URLS[state.aiProvider] || '',
-                      },
-                    );
-                    if (res) {
-                      setModelActionStatus(res.message);
-                      emitToast(res.message);
-                    } else {
-                      setModelActionStatus(t(lang, '当前为预览环境，需在桌面端实测连通性', 'Desktop runtime required for live probe'));
+                    try {
+                      const res = await safeInvoke<{ ok: boolean; latencyMs: number; message: string }>(
+                        'test_ai_connectivity',
+                        {
+                          providerId: state.aiProvider,
+                          baseUrl: state.aiBaseUrl.trim() || PROVIDER_DEFAULT_URLS[state.aiProvider] || '',
+                        },
+                      );
+                      if (res) {
+                        setModelActionStatus(res.message);
+                        emitToast(res.message, { tone: res.ok ? 'default' : 'error' });
+                      } else {
+                        setModelActionStatus(t(lang, '当前为预览环境，需在桌面端实测连通性', 'Desktop runtime required for live probe'));
+                      }
+                    } catch (e) {
+                      const msg = String(e);
+                      setModelActionStatus(msg);
+                      emitToast(msg, { tone: 'error' });
+                    } finally {
+                      setBusyModels(null);
                     }
                   }}
                 >
-                  {t(lang, '测试连通性', 'Test Connection')}
+                  {busyModels === 'test' ? t(lang, '探测中…', 'Testing…') : t(lang, '测试连通性', 'Test Connection')}
                 </SecondaryButton>
                 <PrimaryButton
+                  disabled={busyModels !== null || !apiKeyDraft.trim()}
                   onClick={async () => {
                     const trimmed = apiKeyDraft.trim();
-                    if (!trimmed) return;
-                    await safeInvoke('save_secret', {
-                      namespace: 'ai',
-                      id: state.aiProvider,
-                      value: trimmed,
-                    });
-                    setHasSavedKey(true);
-                    setApiKeyDraft('');
-                    emitToast(t(lang, 'API Key 已加密存入凭据管理器', 'Saved API key to Credential Store'));
+                    if (!trimmed || busyModels) return;
+                    setBusyModels('save');
+                    try {
+                      await safeInvoke('save_secret', {
+                        namespace: 'ai',
+                        id: state.aiProvider,
+                        value: trimmed,
+                      });
+                      setHasSavedKey(true);
+                      setApiKeyDraft('');
+                      emitToast(t(lang, 'API Key 已加密存入凭据管理器', 'Saved API key to Credential Store'));
+                    } catch (e) {
+                      emitToast(String(e), { tone: 'error' });
+                    } finally {
+                      setBusyModels(null);
+                    }
                   }}
                 >
-                  {t(lang, '保存至凭据库', 'Save to Vault')}
+                  {busyModels === 'save' ? t(lang, '保存中…', 'Saving…') : t(lang, '保存至凭据库', 'Save to Vault')}
                 </PrimaryButton>
               </div>
             </SettingsCard>
@@ -1173,59 +1204,69 @@ export const SettingsWindow: React.FC<{
                   <div style={{ display: 'flex', gap: 6 }}>
                     <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
                     <PrimaryButton
+                      disabled={mcpBusy !== null}
                       onClick={async () => {
-                        const name = newMcpName.trim() || 'custom-mcp';
-                        const id = `${name}-${Date.now()}`;
-                        const transportBackend =
-                          mcpTransport === 'stdio' ? 'stdio' : mcpTransport === 'sse' ? 'sse' : 'streamableHttp';
-                        const record = {
-                          id,
-                          name,
-                          transport: transportBackend,
-                          endpointOrCommand: newMcpUrlOrCmd.trim(),
-                          args: newMcpArgs.trim() ? newMcpArgs.trim().split(/\s+/) : [],
-                          publicEnv: {},
-                          secretEnvKeys: [],
-                          publicHeaders: {},
-                          secretHeaderKeys: [],
-                          enabled: true,
-                          disabledTools: [],
-                          status: 'disconnected',
-                          lastError: null,
-                          latencyMs: null,
-                          tools: [],
-                        };
-                        const savedList = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('save_mcp_server', {
-                          server: record,
-                          bearerToken: mcpAuth === 'bearer' && mcpBearerDraft.trim() ? mcpBearerDraft.trim() : null,
-                          secretEnv: null,
-                          secretHeaders: null,
-                        });
-                        if (savedList) {
-                          setMcpServers(mapBackendMcp(savedList));
-                          const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id });
-                          if (probed) {
-                            refreshMcpServers();
-                            emitToast(
-                              probed.status === 'connected'
-                                ? t(lang, `MCP ${name} 已连接（${probed.tools.length} 个工具）`, `Connected ${name} (${probed.tools.length} tools)`)
-                                : probed.lastError || t(lang, `已保存 MCP ${name}`, `Saved ${name}`),
-                            );
+                        if (mcpBusy) return;
+                        setMcpBusy('save');
+                        try {
+                          const name = newMcpName.trim() || 'custom-mcp';
+                          const id = `${name}-${Date.now()}`;
+                          const transportBackend =
+                            mcpTransport === 'stdio' ? 'stdio' : mcpTransport === 'sse' ? 'sse' : 'streamableHttp';
+                          const record = {
+                            id,
+                            name,
+                            transport: transportBackend,
+                            endpointOrCommand: newMcpUrlOrCmd.trim(),
+                            args: newMcpArgs.trim() ? newMcpArgs.trim().split(/\s+/) : [],
+                            publicEnv: {},
+                            secretEnvKeys: [],
+                            publicHeaders: {},
+                            secretHeaderKeys: [],
+                            enabled: true,
+                            disabledTools: [],
+                            status: 'disconnected',
+                            lastError: null,
+                            latencyMs: null,
+                            tools: [],
+                          };
+                          const savedList = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('save_mcp_server', {
+                            server: record,
+                            bearerToken: mcpAuth === 'bearer' && mcpBearerDraft.trim() ? mcpBearerDraft.trim() : null,
+                            secretEnv: null,
+                            secretHeaders: null,
+                          });
+                          if (savedList) {
+                            setMcpServers(mapBackendMcp(savedList));
+                            const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id });
+                            if (probed) {
+                              refreshMcpServers();
+                              emitToast(
+                                probed.status === 'connected'
+                                  ? t(lang, `MCP ${name} 已连接（${probed.tools.length} 个工具）`, `Connected ${name} (${probed.tools.length} tools)`)
+                                  : probed.lastError || t(lang, `已保存 MCP ${name}`, `Saved ${name}`),
+                                { tone: probed.status === 'connected' ? 'default' : 'error' },
+                              );
+                            }
+                          } else {
+                            setMcpServers((prev) => [
+                              { id, name, transport: mcpTransport, endpointOrCommand: newMcpUrlOrCmd.trim(), status: 'connected', enabled: true, lastVerified: new Date().toLocaleString(), tools: [] },
+                              ...prev,
+                            ]);
                           }
-                        } else {
-                          setMcpServers((prev) => [
-                            { id, name, transport: mcpTransport, endpointOrCommand: newMcpUrlOrCmd.trim(), status: 'connected', enabled: true, lastVerified: new Date().toLocaleString(), tools: [] },
-                            ...prev,
-                          ]);
+                          setNewMcpName('');
+                          setNewMcpUrlOrCmd('');
+                          setNewMcpArgs('');
+                          setMcpBearerDraft('');
+                          setMcpSubMode('list');
+                        } catch (e) {
+                          emitToast(String(e), { tone: 'error' });
+                        } finally {
+                          setMcpBusy(null);
                         }
-                        setNewMcpName('');
-                        setNewMcpUrlOrCmd('');
-                        setNewMcpArgs('');
-                        setMcpBearerDraft('');
-                        setMcpSubMode('list');
                       }}
                     >
-                      {t(lang, '保存', 'Save')}
+                      {mcpBusy === 'save' ? t(lang, '连接中…', 'Connecting…') : t(lang, '保存', 'Save')}
                     </PrimaryButton>
                   </div>
                 </div>
@@ -1512,17 +1553,27 @@ export const SettingsWindow: React.FC<{
                           <button
                             type="button"
                             className="sm-btn-24"
+                            disabled={mcpBusy === srv.id}
                             data-sm-tip={t(lang, '重新连接并拉取工具', 'Reconnect & Probe')}
                             aria-label="Reconnect"
                             onClick={async () => {
-                              const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id: srv.id });
-                              if (probed) {
-                                refreshMcpServers();
-                                emitToast(
-                                  probed.status === 'connected'
-                                    ? t(lang, `${srv.name} 连接成功 · ${probed.tools.length} 个工具`, `${srv.name} connected (${probed.tools.length} tools)`)
-                                    : probed.lastError || t(lang, `${srv.name} 需要处理`, `${srv.name} probe failed`),
-                                );
+                              if (mcpBusy === srv.id) return;
+                              setMcpBusy(srv.id);
+                              try {
+                                const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id: srv.id });
+                                if (probed) {
+                                  refreshMcpServers();
+                                  emitToast(
+                                    probed.status === 'connected'
+                                      ? t(lang, `${srv.name} 连接成功 · ${probed.tools.length} 个工具`, `${srv.name} connected (${probed.tools.length} tools)`)
+                                      : probed.lastError || t(lang, `${srv.name} 需要处理`, `${srv.name} probe failed`),
+                                    { tone: probed.status === 'connected' ? 'default' : 'error' },
+                                  );
+                                }
+                              } catch (e) {
+                                emitToast(String(e), { tone: 'error' });
+                              } finally {
+                                setMcpBusy(null);
                               }
                             }}
                           >
@@ -1680,32 +1731,43 @@ export const SettingsWindow: React.FC<{
                       ]}
                     />
                     <SecondaryButton
+                      disabled={busyOnnx}
                       onClick={async () => {
-                        if (state.onnxInstalled) {
-                          await safeInvoke('delete_onnx_model_cmd');
-                          onChange({ onnxInstalled: false, ocrEngine: 'windows_media_ocr' });
-                          setOnnxStatusText('');
-                          emitToast(t(lang, '已删除离线 ONNX 模型并切回 Windows.Media.Ocr', 'Deleted ONNX model'));
-                        } else {
-                          const st = await safeInvoke<{ installed?: boolean; state?: string; sizeBytes?: number; modelId?: string; modelDir?: string }>('get_onnx_model_status');
-                          if (st?.installed || st?.state === 'installed') {
-                            const mb = ((st.sizeBytes || 0) / (1024 * 1024)).toFixed(1);
-                            onChange({ onnxInstalled: true });
-                            setOnnxStatusText(`${st.modelId || 'rapidocr-v4'} (${mb} MB)`);
-                            emitToast(t(lang, '离线 ONNX 模型已就绪', 'ONNX model ready'));
+                        if (busyOnnx) return;
+                        setBusyOnnx(true);
+                        try {
+                          if (onnxInstalledLocal) {
+                            await safeInvoke('delete_onnx_model_cmd');
+                            setOnnxInstalledLocal(false);
+                            onChange({ onnxInstalled: false, ocrEngine: 'windows_media_ocr' });
+                            setOnnxStatusText('');
+                            emitToast(t(lang, '已删除离线 ONNX 模型并切回 Windows.Media.Ocr', 'Deleted ONNX model'));
                           } else {
-                            emitToast(
-                              t(
-                                lang,
-                                `未检测到 ONNX 模型文件（目录：${st?.modelDir || '%LOCALAPPDATA%\\ScreenMind\\models\\ocr'}），当前自动使用 Windows.Media.Ocr`,
-                                `ONNX model files not found in ${st?.modelDir || 'models/ocr'}; using Windows.Media.Ocr`,
-                              ),
-                            );
+                            const st = await safeInvoke<{ installed?: boolean; state?: string; sizeBytes?: number; modelId?: string; modelDir?: string }>('get_onnx_model_status');
+                            if (st?.installed || st?.state === 'installed') {
+                              const mb = ((st.sizeBytes || 0) / (1024 * 1024)).toFixed(1);
+                              setOnnxInstalledLocal(true);
+                              onChange({ onnxInstalled: true });
+                              setOnnxStatusText(`${st.modelId || 'rapidocr-v4'} (${mb} MB)`);
+                              emitToast(t(lang, '离线 ONNX 模型已就绪', 'ONNX model ready'));
+                            } else {
+                              emitToast(
+                                t(
+                                  lang,
+                                  `未检测到 ONNX 模型文件（目录：${st?.modelDir || '%LOCALAPPDATA%\\ScreenMind\\models\\ocr'}），当前自动使用 Windows.Media.Ocr`,
+                                  `ONNX model files not found in ${st?.modelDir || 'models/ocr'}; using Windows.Media.Ocr`,
+                                ),
+                              );
+                            }
                           }
+                        } catch (e) {
+                          emitToast(String(e), { tone: 'error' });
+                        } finally {
+                          setBusyOnnx(false);
                         }
                       }}
                     >
-                      {state.onnxInstalled ? t(lang, '删除模型', 'Delete') : t(lang, '检查增强', 'Check ONNX')}
+                      {busyOnnx ? t(lang, '检查中…', 'Checking…') : onnxInstalledLocal ? t(lang, '删除模型', 'Delete') : t(lang, '检查增强', 'Check ONNX')}
                     </SecondaryButton>
                   </div>
                 }
@@ -1810,12 +1872,23 @@ export const SettingsWindow: React.FC<{
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <SecondaryButton
                     style={{ height: 24, fontSize: 11 }}
+                    disabled={testingEngineId === eng.id}
                     onClick={async () => {
-                      const res = await safeInvoke<{ message: string }>('test_web_search_engine', { engineId: eng.id, query: 'ScreenMind' });
-                      emitToast(res?.message || t(lang, `已完成 ${eng.nameZh} 检查`, `Checked ${eng.nameEn}`));
+                      if (testingEngineId) return;
+                      setTestingEngineId(eng.id);
+                      try {
+                        const res = await safeInvoke<{ ok?: boolean; message: string }>('test_web_search_engine', { engineId: eng.id, query: 'ScreenMind' });
+                        emitToast(res?.message || t(lang, `已完成 ${eng.nameZh} 检查`, `Checked ${eng.nameEn}`), {
+                          tone: res && res.ok === false ? 'error' : 'default',
+                        });
+                      } catch (e) {
+                        emitToast(String(e), { tone: 'error' });
+                      } finally {
+                        setTestingEngineId(null);
+                      }
                     }}
                   >
-                    {t(lang, '测试搜索', 'Test Search')}
+                    {testingEngineId === eng.id ? t(lang, '测试中…', 'Testing…') : t(lang, '测试搜索', 'Test Search')}
                   </SecondaryButton>
                   <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setExpandedEngineId(null)}>
                     {t(lang, '收起', 'Done')}
@@ -1853,12 +1926,23 @@ export const SettingsWindow: React.FC<{
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <SecondaryButton
                     style={{ height: 24, fontSize: 11 }}
+                    disabled={testingEngineId === 'searxng'}
                     onClick={async () => {
-                      const res = await safeInvoke<{ message: string }>('test_web_search_engine', { engineId: 'searxng', query: 'ScreenMind' });
-                      emitToast(res?.message || t(lang, '已完成 SearXNG 探测', 'Probed SearXNG'));
+                      if (testingEngineId) return;
+                      setTestingEngineId('searxng');
+                      try {
+                        const res = await safeInvoke<{ ok?: boolean; message: string }>('test_web_search_engine', { engineId: 'searxng', query: 'ScreenMind' });
+                        emitToast(res?.message || t(lang, '已完成 SearXNG 探测', 'Probed SearXNG'), {
+                          tone: res && res.ok === false ? 'error' : 'default',
+                        });
+                      } catch (e) {
+                        emitToast(String(e), { tone: 'error' });
+                      } finally {
+                        setTestingEngineId(null);
+                      }
                     }}
                   >
-                    {t(lang, '测试搜索', 'Test Search')}
+                    {testingEngineId === 'searxng' ? t(lang, '测试中…', 'Testing…') : t(lang, '测试搜索', 'Test Search')}
                   </SecondaryButton>
                   <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setExpandedEngineId(null)}>
                     {t(lang, '收起', 'Done')}
@@ -1966,12 +2050,23 @@ export const SettingsWindow: React.FC<{
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <SecondaryButton
                   style={{ height: 24, fontSize: 11 }}
+                  disabled={testingEngineId === eng.id}
                   onClick={async () => {
-                    const res = await safeInvoke<{ message: string }>('test_web_search_engine', { engineId: eng.id, query: 'ScreenMind' });
-                    emitToast(res?.message || t(lang, `已完成 ${eng.nameZh} 搜索探测`, `Tested ${eng.nameEn}`));
+                    if (testingEngineId) return;
+                    setTestingEngineId(eng.id);
+                    try {
+                      const res = await safeInvoke<{ ok?: boolean; message: string }>('test_web_search_engine', { engineId: eng.id, query: 'ScreenMind' });
+                      emitToast(res?.message || t(lang, `已完成 ${eng.nameZh} 搜索探测`, `Tested ${eng.nameEn}`), {
+                        tone: res && res.ok === false ? 'error' : 'default',
+                      });
+                    } catch (e) {
+                      emitToast(String(e), { tone: 'error' });
+                    } finally {
+                      setTestingEngineId(null);
+                    }
                   }}
                 >
-                  {t(lang, '测试搜索', 'Test Search')}
+                  {testingEngineId === eng.id ? t(lang, '测试中…', 'Testing…') : t(lang, '测试搜索', 'Test Search')}
                 </SecondaryButton>
                 <SecondaryButton style={{ height: 24, fontSize: 11 }} onClick={() => setExpandedEngineId(null)}>
                   {t(lang, '收起', 'Done')}
@@ -2842,18 +2937,27 @@ export const SettingsWindow: React.FC<{
                 subtitle={t(lang, '每 6 小时自动执行，也可立即清理', 'Runs every 6 hours or clean up manually')}
                 right={
                   <SecondaryButton
+                    disabled={pruningClipboard}
                     onClick={async () => {
-                      const removed = await safeInvoke<number>('prune_clipboard_now');
-                      emitToast(
-                        t(
-                          lang,
-                          `已清理 ${removed ?? 0} 条过期/超限剪贴板记录（置顶已保留）`,
-                          `Pruned ${removed ?? 0} expired clipboard item(s)`,
-                        ),
-                      );
+                      if (pruningClipboard) return;
+                      setPruningClipboard(true);
+                      try {
+                        const removed = await safeInvoke<number>('prune_clipboard_now');
+                        emitToast(
+                          t(
+                            lang,
+                            `已清理 ${removed ?? 0} 条过期/超限剪贴板记录（置顶已保留）`,
+                            `Pruned ${removed ?? 0} expired clipboard item(s)`,
+                          ),
+                        );
+                      } catch (e) {
+                        emitToast(String(e), { tone: 'error' });
+                      } finally {
+                        setPruningClipboard(false);
+                      }
                     }}
                   >
-                    {t(lang, '立即清理', 'Clean Up')}
+                    {pruningClipboard ? t(lang, '清理中…', 'Cleaning…') : t(lang, '立即清理', 'Clean Up')}
                   </SecondaryButton>
                 }
               />
@@ -3101,16 +3205,25 @@ export const SettingsWindow: React.FC<{
               subtitle={t(lang, '按需检测捕获、自动粘贴与麦克风能力状态。', 'Inspect screen capture, direct paste, and microphone status.')}
               trailing={
                 <SecondaryButton
+                  disabled={refreshingCaps}
                   onClick={async () => {
-                    const c = await safeInvoke<WindowsCapabilities>('get_capabilities');
-                    if (c) setCaps(c);
-                    const langs = await safeInvoke<string[]>('list_ocr_languages');
-                    if (langs) setOcrLangs(langs);
-                    refreshAudioDevices();
-                    emitToast(t(lang, '已刷新系统能力与设备检测', 'Refreshed capability & device status'));
+                    if (refreshingCaps) return;
+                    setRefreshingCaps(true);
+                    try {
+                      const c = await safeInvoke<WindowsCapabilities>('get_capabilities');
+                      if (c) setCaps(c);
+                      const langs = await safeInvoke<string[]>('list_ocr_languages');
+                      if (langs) setOcrLangs(langs);
+                      refreshAudioDevices();
+                      emitToast(t(lang, '已刷新系统能力与设备检测', 'Refreshed capability & device status'));
+                    } catch (e) {
+                      emitToast(String(e), { tone: 'error' });
+                    } finally {
+                      setRefreshingCaps(false);
+                    }
                   }}
                 >
-                  {t(lang, '刷新', 'Refresh')}
+                  {refreshingCaps ? t(lang, '刷新中…', 'Refreshing…') : t(lang, '刷新', 'Refresh')}
                 </SecondaryButton>
               }
             />

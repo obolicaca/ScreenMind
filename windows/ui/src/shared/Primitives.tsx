@@ -10,35 +10,74 @@ import type { AppLanguageId } from './types';
    Global ToastHUD Bus (bottom +72px floating capsule)
    ========================================================================== */
 
-type ToastListener = (msg: string) => void;
+export interface ToastOptions {
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs?: number;
+  tone?: 'default' | 'error';
+}
+
+interface ToastPayload extends ToastOptions {
+  message: string;
+}
+
+type ToastListener = (payload: ToastPayload) => void;
 const toastListeners = new Set<ToastListener>();
 
-export function emitToast(message: string) {
-  for (const fn of toastListeners) fn(message);
+export function emitToast(message: string, options?: ToastOptions) {
+  const payload: ToastPayload = { message, ...options };
+  for (const fn of toastListeners) fn(payload);
+}
+
+/** Convenience helper for file exports: displays toast with a clickable "打开文件夹 / Reveal" action. */
+export function emitExportToast(
+  message: string,
+  filePath: string,
+  lang: AppLanguageId,
+  onReveal: (path: string) => void,
+) {
+  emitToast(message, {
+    actionLabel: t(lang, '打开文件夹', 'Open Folder'),
+    onAction: () => onReveal(filePath),
+    durationMs: 4200,
+  });
 }
 
 export const ToastHUD: React.FC<{
   message?: string | null;
   icon?: SmIconName;
 }> = ({ message: propMessage, icon = 'check' }) => {
-  const [busMessage, setBusMessage] = useState<string | null>(null);
+  const [busToast, setBusToast] = useState<ToastPayload | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverRef = useRef(false);
+  const activeToastRef = useRef<ToastPayload | null>(null);
+
+  const scheduleHide = (ms: number) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      if (hoverRef.current) return;
+      activeToastRef.current = null;
+      setBusToast(null);
+    }, ms);
+  };
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const handler: ToastListener = (msg) => {
-      setBusMessage(msg);
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setBusMessage(null), 2000);
+    const handler: ToastListener = (payload) => {
+      activeToastRef.current = payload;
+      setBusToast(payload);
+      const duration = payload.durationMs ?? (payload.actionLabel ? 4200 : 2200);
+      scheduleHide(duration);
     };
     toastListeners.add(handler);
     return () => {
       toastListeners.delete(handler);
-      if (timer) clearTimeout(timer);
+      if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
 
-  const text = propMessage ?? busMessage;
+  const text = propMessage ?? busToast?.message ?? null;
   if (!text) return null;
+  const isError = busToast?.tone === 'error';
 
   return (
     <div
@@ -51,13 +90,46 @@ export const ToastHUD: React.FC<{
         transform: 'translateX(-50%)',
         zIndex: 9999,
         pointerEvents: 'none',
+        maxWidth: 'calc(100vw - 24px)',
       }}
     >
-      <div className="sm-toast">
-        <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex' }}>
-          {icon === 'check' ? <SfIcon name="checkmark.circle.fill" pt={12.5} /> : <SmIcon name={icon} size={13} />}
+      <div
+        className="sm-toast"
+        onMouseEnter={() => {
+          hoverRef.current = true;
+          if (timerRef.current) clearTimeout(timerRef.current);
+        }}
+        onMouseLeave={() => {
+          hoverRef.current = false;
+          if (activeToastRef.current) {
+            scheduleHide(1400);
+          }
+        }}
+      >
+        <span style={{ color: isError ? 'var(--sm-status-danger)' : 'var(--sm-accent-ink)', display: 'inline-flex', flexShrink: 0 }}>
+          {isError ? (
+            <SfIcon name="exclamationmark.triangle.fill" pt={12.5} />
+          ) : icon === 'check' ? (
+            <SfIcon name="checkmark.circle.fill" pt={12.5} />
+          ) : (
+            <SmIcon name={icon} size={13} />
+          )}
         </span>
-        <span>{text}</span>
+        <span className="sm-toast-text">{text}</span>
+        {busToast?.actionLabel && busToast?.onAction && (
+          <button
+            type="button"
+            className="sm-toast-action"
+            onClick={() => {
+              const fn = busToast.onAction;
+              activeToastRef.current = null;
+              setBusToast(null);
+              fn?.();
+            }}
+          >
+            {busToast.actionLabel}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -1365,7 +1437,10 @@ export const WindowCaptionControls: React.FC<{
     };
     sync();
     let unlisten: (() => void) | undefined;
-    win.onResized(sync).then((fn) => { unlisten = fn; }).catch(() => {});
+    win.onResized(sync).then((fn) => {
+      if (!alive) fn();
+      else unlisten = fn;
+    }).catch(() => {});
     return () => {
       alive = false;
       if (unlisten) unlisten();

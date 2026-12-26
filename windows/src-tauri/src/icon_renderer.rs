@@ -2,6 +2,39 @@
 //! for live tray and taskbar `HICON` synchronization across all 6 themes x 2 logos.
 
 use screenmind_core::{AppLogoStyle, AppTheme};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+fn theme_key(theme: AppTheme) -> u8 {
+    match theme {
+        AppTheme::AppleMonochrome => 0,
+        AppTheme::CitrusFrost => 1,
+        AppTheme::LiquidCrystal => 2,
+        AppTheme::MistFrosted => 3,
+        AppTheme::ObsidianSmoked => 4,
+        AppTheme::SakuraMist => 5,
+    }
+}
+
+fn logo_key(style: AppLogoStyle) -> u8 {
+    match style {
+        AppLogoStyle::SFlowFlame => 0,
+        AppLogoStyle::CaptureFlame => 1,
+    }
+}
+
+fn cached_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32, taskbar_bleed_guard: bool) -> Vec<u8> {
+    static CACHE: OnceLock<Mutex<HashMap<(u8, u8, u32, bool), Arc<Vec<u8>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (theme_key(theme), logo_key(style), size, taskbar_bleed_guard);
+    if let Some(hit) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return (**hit).clone();
+    }
+    let rendered = render_icon_rgba_inner(theme, style, size, taskbar_bleed_guard);
+    let arc = Arc::new(rendered.clone());
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, arc);
+    rendered
+}
 
 struct ThemeIconPalette {
     is_dark: bool,
@@ -180,15 +213,15 @@ fn blend(dst: (f32, f32, f32), src: (f32, f32, f32), a: f32) -> (f32, f32, f32) 
     )
 }
 
-/// Renders an RGBA8 square bitmap for the active theme and logo style.
+/// Renders an RGBA8 square bitmap for the active theme and logo style (memoized).
 pub fn render_theme_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32) -> Vec<u8> {
-    render_icon_rgba_inner(theme, style, size, false)
+    cached_icon_rgba(theme, style, size, false)
 }
 
 /// Renders an RGBA8 square bitmap with Windows-standard full-bleed squircle sizing (~98.5% fill)
-/// so the running taskbar icon matches adjacent Windows 11 taskbar icons in visual size and weight.
+/// so the running taskbar icon matches adjacent Windows 11 taskbar icons in visual size and weight (memoized).
 pub fn render_taskbar_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32) -> Vec<u8> {
-    render_icon_rgba_inner(theme, style, size, true)
+    cached_icon_rgba(theme, style, size, true)
 }
 
 fn render_icon_rgba_inner(

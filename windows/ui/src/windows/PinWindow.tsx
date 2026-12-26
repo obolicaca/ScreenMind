@@ -22,11 +22,12 @@ import { t } from '../shared/i18n';
 import {
   CompactPopover,
   ContextMenu,
+  emitExportToast,
   emitToast,
   ThemedSelect,
   type ContextMenuEntry,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 import { ANNOTATION_TEXT_FONTS_10, CURATED_PALETTE_18, SWATCHES_5 } from './SelectionOverlayWindow';
@@ -413,7 +414,9 @@ export const PinWindow: React.FC<{
     });
     if (saved) {
       setLastSavedPath(saved);
-      emitToast(t(lang, `已保存贴图至 ${saved}`, `Saved pin to ${saved}`));
+      emitExportToast(t(lang, '已保存贴图', 'Saved pin image'), saved, lang, (p) => {
+        void safeInvoke('reveal_in_explorer', { path: p });
+      });
     }
   };
 
@@ -481,15 +484,9 @@ export const PinWindow: React.FC<{
   };
 
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    safeListen<boolean>('screenmind://pin-click-through-changed', (enabled) => {
+    return subscribeEvent<boolean>('screenmind://pin-click-through-changed', (enabled) => {
       setClickThrough(enabled);
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      if (unlisten) unlisten();
-    };
   }, []);
 
   useEffect(() => {
@@ -525,7 +522,7 @@ export const PinWindow: React.FC<{
           setInlineEdit(false);
           return;
         }
-      } else if (e.code === 'Space') {
+      } else if (e.code === 'Space' || e.key === ' ') {
         e.preventDefault();
         if (inlineEdit) {
           void commitInlineAnnotationsToPin();

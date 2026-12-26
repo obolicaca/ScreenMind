@@ -7,8 +7,68 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use thiserror::Error;
+
+fn streaming_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(60))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+fn metadata_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(15))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+/// Converts low-level `AiError` into clear, actionable Chinese/English user guidance.
+pub fn format_friendly_ai_error(provider_id: &str, base_url: &str, err: &AiError) -> String {
+    match err {
+        AiError::Cancelled => "已停止生成".into(),
+        AiError::MissingBaseUrl(p) => format!("尚未配置服务商 {p} 的 Base URL，请在「偏好设置 → 大模型」中填写"),
+        AiError::HttpStatus { status: 401 | 403, .. } => {
+            "API Key 无效、已过期或无访问权限 (HTTP 401/403)，请在「偏好设置 → 大模型」核对密钥".into()
+        }
+        AiError::HttpStatus { status: 429, .. } => {
+            "请求频率受限或账户额度不足 (HTTP 429)，请稍后重试或切换其他模型".into()
+        }
+        AiError::HttpStatus { status: 404, body } => {
+            let snippet: String = body.chars().take(120).collect();
+            format!("模型或接口地址不存在 (HTTP 404)，请检查模型名称与 Base URL：{snippet}")
+        }
+        AiError::HttpStatus { status, body } => {
+            let snippet: String = body.chars().take(160).collect();
+            format!("模型服务返回 HTTP {status}：{snippet}")
+        }
+        AiError::Http(e) => {
+            if e.is_timeout() {
+                "请求超时，请检查网络连接、代理设置或切换更快的模型端点".into()
+            } else if e.is_connect()
+                && (provider_id == "ollama"
+                    || provider_id == "lmStudio"
+                    || base_url.contains("127.0.0.1")
+                    || base_url.contains("localhost"))
+            {
+                format!("无法连接本地模型服务 ({base_url})，请确认 Ollama / LM Studio 已启动并监听端口")
+            } else {
+                format!("网络请求失败：{e}")
+            }
+        }
+        AiError::Protocol(msg) => format!("模型响应解析失败：{msg}"),
+    }
+}
 
 #[derive(Debug, Error)]
 pub enum AiError {
@@ -459,8 +519,14 @@ pub async fn stream_chat_with_notify<F>(
 where
     F: FnMut(&StreamDelta),
 {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(StreamCompletionResult {
+            cancelled: true,
+            ..Default::default()
+        });
+    }
     let prep = prepare_chat_request(spec)?;
-    let client = reqwest::Client::new();
+    let client = streaming_http_client();
     let mut req = client.post(&prep.url).json(&prep.body);
     for (k, v) in &prep.headers {
         req = req.header(k.as_str(), v.as_str());
@@ -468,6 +534,12 @@ where
 
     let send_fut = req.send();
     let resp = if let Some(ref notify) = cancel_notify {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(StreamCompletionResult {
+                cancelled: true,
+                ..Default::default()
+            });
+        }
         tokio::select! {
             r = send_fut => r?,
             _ = notify.notified() => {
@@ -566,7 +638,8 @@ where
     let mut reasoning_start: Option<std::time::Instant> = None;
     let mut reasoning_end: Option<std::time::Instant> = None;
     let mut total_usage = StreamUsage::default();
-    let mut buf = String::new();
+    // Accumulate raw bytes and split on `\n` BEFORE UTF-8 decoding so chunked multi-byte CJK chars never corrupt!
+    let mut byte_buf: Vec<u8> = Vec::new();
     let mut stream = resp.bytes_stream();
 
     loop {
@@ -609,10 +682,14 @@ where
             break;
         };
         let bytes = chunk?;
-        buf.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(pos) = buf.find('\n') {
-            let line = buf[..pos].trim_end_matches('\r').to_string();
-            buf.drain(..=pos);
+        byte_buf.extend_from_slice(&bytes);
+        while let Some(pos) = byte_buf.iter().position(|&b| b == b'\n') {
+            let mut raw_line = byte_buf[..pos].to_vec();
+            byte_buf.drain(..=pos);
+            if raw_line.last() == Some(&b'\r') {
+                raw_line.pop();
+            }
+            let line = String::from_utf8_lossy(&raw_line);
             let parsed = if prep.is_ndjson {
                 parse_ollama_ndjson(&line)
             } else if let Some(data) = line.strip_prefix("data:") {
@@ -660,7 +737,9 @@ where
     })
 }
 
-/// Fetches available model IDs via `/v1/models` (or Ollama `/api/tags`).
+/// Fetches available model IDs across all 6 providers:
+/// OpenAI / OpenAI-compatible / LM Studio (`/v1/models`), Claude (`/v1/models` with `x-api-key`),
+/// Gemini (`/v1beta/models?key=`), and Ollama (`/api/tags`).
 pub async fn fetch_models(
     provider_id: &str,
     base_url: &str,
@@ -670,18 +749,38 @@ pub async fn fetch_models(
     if base.is_empty() {
         return Err(AiError::MissingBaseUrl(provider_id.into()));
     }
-    let url = if provider_id == "ollama" {
-        format!("{base}/api/tags")
-    } else if base.ends_with("/v1") {
-        format!("{base}/models")
-    } else {
-        format!("{base}/v1/models")
+    let client = metadata_http_client();
+    let req = match provider_id {
+        "ollama" => client.get(format!("{base}/api/tags")),
+        "claude" => {
+            let mut r = client
+                .get(format!("{base}/v1/models"))
+                .header("anthropic-version", "2023-06-01");
+            if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
+                r = r.header("x-api-key", k.trim());
+            }
+            r
+        }
+        "gemini" => {
+            let mut u = format!("{base}/v1beta/models");
+            if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
+                u.push_str(&format!("?key={}", k.trim()));
+            }
+            client.get(u)
+        }
+        _ => {
+            let u = if base.ends_with("/v1") {
+                format!("{base}/models")
+            } else {
+                format!("{base}/v1/models")
+            };
+            let mut r = client.get(u);
+            if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
+                r = r.bearer_auth(k.trim());
+            }
+            r
+        }
     };
-    let client = reqwest::Client::new();
-    let mut req = client.get(&url);
-    if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
-        req = req.bearer_auth(k.trim());
-    }
     let resp = req.send().await?;
     let status = resp.status();
     if !status.is_success() {
@@ -698,6 +797,14 @@ pub async fn fetch_models(
             for item in arr {
                 if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
                     models.push(name.to_string());
+                }
+            }
+        }
+    } else if provider_id == "gemini" {
+        if let Some(arr) = val.get("models").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                    models.push(name.strip_prefix("models/").unwrap_or(name).to_string());
                 }
             }
         }
@@ -739,10 +846,7 @@ pub async fn test_provider_connectivity(
         };
     }
     let started = std::time::Instant::now();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .unwrap_or_default();
+    let client = metadata_http_client();
 
     let (url, req) = match provider_id {
         "ollama" => {
@@ -800,22 +904,41 @@ pub async fn test_provider_connectivity(
                 }
             } else {
                 let snippet: String = text.chars().take(160).collect();
+                let msg = match status {
+                    401 | 403 => format!("认证失败 (HTTP {status})：请检查 API Key 是否正确"),
+                    429 => format!("请求限流或额度不足 (HTTP 429)：{snippet}"),
+                    _ => format!("HTTP {status} ({url}): {snippet}"),
+                };
                 ConnectivityTestResult {
                     ok: false,
                     latency_ms,
                     status_code: status,
                     models_count: 0,
-                    message: format!("HTTP {status} ({url}): {snippet}"),
+                    message: msg,
                 }
             }
         }
-        Err(e) => ConnectivityTestResult {
-            ok: false,
-            latency_ms: started.elapsed().as_millis() as u64,
-            status_code: 0,
-            models_count: 0,
-            message: format!("网络请求失败: {e}"),
-        },
+        Err(e) => {
+            let msg = if e.is_timeout() {
+                format!("连接超时 ({url})，请检查网络或代理设置")
+            } else if e.is_connect()
+                && (provider_id == "ollama"
+                    || provider_id == "lmStudio"
+                    || base.contains("127.0.0.1")
+                    || base.contains("localhost"))
+            {
+                format!("无法连接本地模型服务 ({base})，请确认服务已启动")
+            } else {
+                format!("网络请求失败: {e}")
+            };
+            ConnectivityTestResult {
+                ok: false,
+                latency_ms: started.elapsed().as_millis() as u64,
+                status_code: 0,
+                models_count: 0,
+                message: msg,
+            }
+        }
     }
 }
 

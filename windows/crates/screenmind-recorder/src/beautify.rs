@@ -33,13 +33,21 @@ pub fn apply_frame_beautification(
     height: u32,
     opts: &FrameBeautifyOptions,
 ) -> (Vec<u8>, u32, u32) {
-    if opts.backdrop == FrameBeautifyBackdrop::None || opts.padding_px == 0 {
+    let expected = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    if width == 0
+        || height == 0
+        || rgba.len() < expected
+        || opts.backdrop == FrameBeautifyBackdrop::None
+        || opts.padding_px == 0
+    {
         return (rgba.to_vec(), width, height);
     }
     let pad = (opts.padding_px.min(48) & !1).max(2);
     let out_w = ((width + pad * 2) & !1).max(2);
     let out_h = ((height + pad * 2) & !1).max(2);
-    let mut out = vec![0u8; (out_w * out_h * 4) as usize];
+    let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
 
     let left = pad as f32;
     let top = pad as f32;
@@ -51,14 +59,14 @@ pub fn apply_frame_beautification(
         let grad_t = y as f32 / (out_h.max(1) as f32);
         let bg = backdrop_gradient_rgb(opts.backdrop, grad_t);
         for x in 0..out_w {
-            let di = ((y * out_w + x) * 4) as usize;
+            let di = ((y as usize) * (out_w as usize) + (x as usize)) * 4;
             let xf = x as f32 + 0.5;
             let yf = y as f32 + 0.5;
 
             if inside_rounded_rect(xf, yf, left, top, fw, fh, radius) {
-                let sx = (x - pad).min(width - 1);
-                let sy = (y - pad).min(height - 1);
-                let si = ((sy * width + sx) * 4) as usize;
+                let sx = x.saturating_sub(pad).min(width - 1);
+                let sy = y.saturating_sub(pad).min(height - 1);
+                let si = ((sy as usize) * (width as usize) + (sx as usize)) * 4;
                 out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
             } else {
                 let mut r = bg[0] as f32;
@@ -105,5 +113,19 @@ mod tests {
         assert_eq!(out.len(), (ow * oh * 4) as usize);
         // Corner pixel should be backdrop warm apricot, not inner gray 200.
         assert!(out[0] > out[2]);
+    }
+
+    #[test]
+    fn beautify_guards_zero_and_short_buffers() {
+        let opts = FrameBeautifyOptions {
+            backdrop: FrameBeautifyBackdrop::Obsidian,
+            padding_px: 16,
+            corner_radius_px: 10,
+            shadow_enabled: true,
+        };
+        let (out0, w0, h0) = apply_frame_beautification(&[], 0, 24, &opts);
+        assert_eq!((out0.len(), w0, h0), (0, 0, 24));
+        let (out_short, ws, hs) = apply_frame_beautification(&[1, 2, 3], 10, 10, &opts);
+        assert_eq!((out_short.len(), ws, hs), (3, 10, 10));
     }
 }

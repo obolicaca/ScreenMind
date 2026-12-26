@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GlobalDarkTooltipLayer, ToastHUD } from './shared/Primitives';
-import { safeInvoke, safeListen } from './shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from './shared/tauriBridge';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
@@ -194,8 +194,36 @@ function parseSurfaceHash(): { surface: string; params: URLSearchParams } {
   return { surface: params.get('surface') || 'main', params };
 }
 
+const VALID_THEMES = new Set<SettingsState['theme']>([
+  'apple_monochrome',
+  'citrus_frost',
+  'liquid_crystal',
+  'mist_frosted',
+  'obsidian_smoked',
+  'sakura_mist',
+]);
+
+function readInitialCachedSettings(params: URLSearchParams): SettingsState {
+  try {
+    const rawTheme = params.get('theme') || (typeof localStorage !== 'undefined' ? localStorage.getItem('sm_theme') : null);
+    const rawLang = params.get('lang') || (typeof localStorage !== 'undefined' ? localStorage.getItem('sm_lang') : null);
+    const theme = rawTheme && VALID_THEMES.has(rawTheme as SettingsState['theme'])
+      ? (rawTheme as SettingsState['theme'])
+      : DEFAULT_SETTINGS.theme;
+    const lang: SettingsState['lang'] = rawLang === 'en' ? 'en' : DEFAULT_SETTINGS.lang;
+    return { ...DEFAULT_SETTINGS, theme, lang };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
 export const App: React.FC = () => {
-  const [settings, setSettings] = useState<SettingsState>(DEFAULT_SETTINGS);
+  const { surface, params } = parseSurfaceHash();
+  const [settings, setSettings] = useState<SettingsState>(() => readInitialCachedSettings(params));
+  const settingsRef = useRef<SettingsState>(settings);
+  settingsRef.current = settings;
+  const settingsHydratedRef = useRef<boolean>(!isTauriRuntime());
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const [hotkeyConflicts, setHotkeyConflicts] = useState<Record<string, string>>({});
   const [capsReady, setCapsReady] = useState(true);
   const [trayStatus, setTrayStatus] = useState<TrayStatusSnapshot>({
@@ -207,11 +235,16 @@ export const App: React.FC = () => {
     recordingElapsedSecs: 0,
     activeWindowTitle: '',
   });
-  const { surface, params } = parseSurfaceHash();
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme);
     document.documentElement.setAttribute('lang', settings.lang);
+    try {
+      localStorage.setItem('sm_theme', settings.theme);
+      localStorage.setItem('sm_lang', settings.lang);
+    } catch {
+      // ignore storage restrictions
+    }
   }, [settings.theme, settings.lang]);
 
   // Suppress default WebView2 browser context menu everywhere except editable text inputs,
@@ -239,8 +272,13 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     safeInvoke<Record<string, unknown>>('get_settings').then((remote) => {
+      settingsHydratedRef.current = true;
       if (!remote) return;
-      setSettings((prev) => applyRemoteSettings(remote, prev));
+      setSettings((prev) => {
+        const next = applyRemoteSettings(remote, prev);
+        settingsRef.current = next;
+        return next;
+      });
     });
 
     safeInvoke<{ osBuild: number; webview2Available?: boolean }>('get_capabilities').then((c) => {
@@ -258,116 +296,141 @@ export const App: React.FC = () => {
 
     safeInvoke<{ action: string; status: string; combo: string }[]>('get_hotkey_conflicts').then(applyConflicts);
 
-    let unlistenSettings: (() => void) | undefined;
-    let unlistenConflicts: (() => void) | undefined;
-    safeListen<Record<string, unknown>>('screenmind://settings-changed', (next) => {
+    const unsubSettings = subscribeEvent<Record<string, unknown>>('screenmind://settings-changed', (next) => {
       if (!next || typeof next !== 'object') return;
-      setSettings((prev) => applyRemoteSettings(next, prev));
-    }).then((fn) => {
-      unlistenSettings = fn;
+      settingsHydratedRef.current = true;
+      setSettings((prev) => {
+        const updated = applyRemoteSettings(next, prev);
+        settingsRef.current = updated;
+        return updated;
+      });
     });
-    safeListen<{ action: string; status: string; combo: string }[]>('screenmind://hotkey-conflicts', (list) => {
-      applyConflicts(list);
-    }).then((fn) => {
-      unlistenConflicts = fn;
-    });
+    const unsubConflicts = subscribeEvent<{ action: string; status: string; combo: string }[]>(
+      'screenmind://hotkey-conflicts',
+      (list) => applyConflicts(list),
+    );
     return () => {
-      if (unlistenSettings) unlistenSettings();
-      if (unlistenConflicts) unlistenConflicts();
+      unsubSettings();
+      unsubConflicts();
     };
   }, []);
 
   useEffect(() => {
     if (surface !== 'tray-popover') return;
+    let focused = !document.hidden;
     const refresh = () => {
       safeInvoke<TrayStatusSnapshot>('get_tray_status').then((st) => {
         if (st) setTrayStatus(st);
       });
     };
     refresh();
-    const timer = setInterval(refresh, 1000);
-    window.addEventListener('focus', refresh);
+    const timer = setInterval(() => {
+      if (focused && !document.hidden) refresh();
+    }, 1000);
+    const onFocus = () => {
+      focused = true;
+      refresh();
+    };
+    const onBlur = () => {
+      focused = false;
+    };
+    const onVis = () => {
+      focused = !document.hidden;
+      if (focused) refresh();
+    };
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       clearInterval(timer);
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [surface]);
 
   const lang = settings.lang;
-  const patchSettings = (patch: Partial<SettingsState>) =>
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      // Serialize custom hotkey strings ("Ctrl+Shift+A") into exact Rust KeyCombo structs
-      const serializedHotkeys = serializeHotkeysToRust(next.customHotkeys);
-      safeInvoke('get_settings').then((remote) => {
+  const patchSettings = useCallback((patch: Partial<SettingsState>) => {
+    const next: SettingsState = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+
+    // Do not persist to disk until initial get_settings hydration has completed,
+    // and serialize saves so rapid toggles never race out-of-order.
+    if (!settingsHydratedRef.current) return;
+
+    saveChainRef.current = saveChainRef.current
+      .then(async () => {
+        const remote = await safeInvoke<Record<string, unknown>>('get_settings');
         if (!remote) return;
+        const latest = settingsRef.current;
+        const serializedHotkeys = serializeHotkeysToRust(latest.customHotkeys);
         const merged = {
-          ...(remote as Record<string, unknown>),
-          theme: next.theme,
-          logoStyle: next.logo,
-          language: next.lang,
-          syncIconWithTheme: next.syncIconWithTheme,
-          launchAtLogin: next.launchAtLogin,
-          rememberWindowGeometry: next.rememberWindowGeometry,
-          defaultAiProviderId: next.aiProvider,
-          customAiBaseUrl: next.aiBaseUrl,
-          defaultAiModelName: next.aiModel,
-          providerBaseUrls: next.providerBaseUrls,
-          providerDefaultModels: next.providerDefaultModels,
-          providerFetchedModels: next.providerFetchedModels,
-          enableAiStreaming: next.aiStreaming,
-          activeWindowAiOnlyFrontmost: next.activeWindowFrontmostOnly,
-          ocrEngine: next.ocrEngine,
-          autoCopyAfterOcr: next.autoCopyAfterOcr,
-          mergeOcrLineBreaksByDefault: next.mergeOcrLineBreaks,
-          defaultVlmModelName: next.vlmModel ?? '',
-          defaultTranslateTarget: next.translateTarget,
-          defaultTranslateStyle: next.translateStyle,
-          confirmBeforeWriteMcpTool: next.confirmBeforeWriteMcp,
-          aiWebSearchEnabledByDefault: next.defaultWebSearch,
-          enableChineseVerticalSearchRouting: next.chineseVerticalRouting,
-          includeSearchCitations: next.includeCitations,
-          searxngBaseUrl: next.searxngBaseUrl,
-          ...(next.unifiedSearchEngines ? { unifiedSearchEngines: next.unifiedSearchEngines } : {}),
-          voiceInputEngine: next.voiceEngine,
-          voiceInputLocaleId: next.voiceLocale,
-          voicePreferOffline: next.voicePreferOffline,
-          voiceAutoStopSilenceSeconds: next.voiceSilenceSecs,
-          voiceAutoSendAfterRecognition: next.voiceAutoSend,
-          voicePreferredMicrophoneUid: next.voiceMicId === 'default' ? null : next.voiceMicId,
-          voiceWhisperReuseAiProvider: next.voiceWhisperReuseKey,
-          voiceWhisperBaseUrl: next.voiceWhisperBaseUrl,
-          voiceWhisperModelName: next.voiceWhisperModel,
-          completeActionPinAndCopy: next.completePinAndCopy,
-          defaultMaskStyle: next.maskStyle,
-          enablePinSpaceInlineEdit: next.pinSpaceInlineEdit,
-          clipboardInitialLayout: next.clipboardInitialLayout,
-          clipboardSingleClickCopies: next.clipboardSingleClickPaste,
-          clipboardSortOrder: next.clipboardSortOrder,
-          clipboardBackgroundImageOcr: next.clipboardBgImageOcr,
-          clipboardRetentionDays: next.clipboardRetentionDays,
-          clipboardMaxItems: next.clipboardMaxItems,
-          ignoredProcessNames: next.ignoredApps,
-          captureSystemAudioByDefault: next.captureSystemAudio,
-          defaultRecordingFps: next.recordingFps,
-          defaultRecordingFormat: next.defaultRecordingFormat,
-          exportSaveMode: next.exportSaveMode,
+          ...remote,
+          theme: latest.theme,
+          logoStyle: latest.logo,
+          language: latest.lang,
+          syncIconWithTheme: latest.syncIconWithTheme,
+          launchAtLogin: latest.launchAtLogin,
+          rememberWindowGeometry: latest.rememberWindowGeometry,
+          defaultAiProviderId: latest.aiProvider,
+          customAiBaseUrl: latest.aiBaseUrl,
+          defaultAiModelName: latest.aiModel,
+          providerBaseUrls: latest.providerBaseUrls,
+          providerDefaultModels: latest.providerDefaultModels,
+          providerFetchedModels: latest.providerFetchedModels,
+          enableAiStreaming: latest.aiStreaming,
+          activeWindowAiOnlyFrontmost: latest.activeWindowFrontmostOnly,
+          ocrEngine: latest.ocrEngine,
+          autoCopyAfterOcr: latest.autoCopyAfterOcr,
+          mergeOcrLineBreaksByDefault: latest.mergeOcrLineBreaks,
+          defaultVlmModelName: latest.vlmModel ?? '',
+          defaultTranslateTarget: latest.translateTarget,
+          defaultTranslateStyle: latest.translateStyle,
+          confirmBeforeWriteMcpTool: latest.confirmBeforeWriteMcp,
+          aiWebSearchEnabledByDefault: latest.defaultWebSearch,
+          enableChineseVerticalSearchRouting: latest.chineseVerticalRouting,
+          includeSearchCitations: latest.includeCitations,
+          searxngBaseUrl: latest.searxngBaseUrl,
+          ...(latest.unifiedSearchEngines ? { unifiedSearchEngines: latest.unifiedSearchEngines } : {}),
+          voiceInputEngine: latest.voiceEngine,
+          voiceInputLocaleId: latest.voiceLocale,
+          voicePreferOffline: latest.voicePreferOffline,
+          voiceAutoStopSilenceSeconds: latest.voiceSilenceSecs,
+          voiceAutoSendAfterRecognition: latest.voiceAutoSend,
+          voicePreferredMicrophoneUid: latest.voiceMicId === 'default' ? null : latest.voiceMicId,
+          voiceWhisperReuseAiProvider: latest.voiceWhisperReuseKey,
+          voiceWhisperBaseUrl: latest.voiceWhisperBaseUrl,
+          voiceWhisperModelName: latest.voiceWhisperModel,
+          completeActionPinAndCopy: latest.completePinAndCopy,
+          defaultMaskStyle: latest.maskStyle,
+          enablePinSpaceInlineEdit: latest.pinSpaceInlineEdit,
+          clipboardInitialLayout: latest.clipboardInitialLayout,
+          clipboardSingleClickCopies: latest.clipboardSingleClickPaste,
+          clipboardSortOrder: latest.clipboardSortOrder,
+          clipboardBackgroundImageOcr: latest.clipboardBgImageOcr,
+          clipboardRetentionDays: latest.clipboardRetentionDays,
+          clipboardMaxItems: latest.clipboardMaxItems,
+          ignoredProcessNames: latest.ignoredApps,
+          captureSystemAudioByDefault: latest.captureSystemAudio,
+          defaultRecordingFps: latest.recordingFps,
+          defaultRecordingFormat: latest.defaultRecordingFormat,
+          exportSaveMode: latest.exportSaveMode,
           customHotkeys: serializedHotkeys,
-          ...(typeof next.splitWindowRatio === 'number' ? { splitWindowRatio: next.splitWindowRatio } : {}),
+          ...(typeof latest.splitWindowRatio === 'number' ? { splitWindowRatio: latest.splitWindowRatio } : {}),
         };
-        safeInvoke<{ action: string; status: string; combo: string }[]>('save_settings', {
+        const conflicts = await safeInvoke<{ action: string; status: string; combo: string }[]>('save_settings', {
           next: merged,
-        }).then((conflicts) => {
-          if (!conflicts) return;
-          const map: Record<string, string> = {};
-          for (const c of conflicts) {
-            if (c.status !== 'registered') map[c.action] = `${c.combo} (${c.status})`;
-          }
-          setHotkeyConflicts(map);
         });
-      });
-      return next;
-    });
+        if (!conflicts) return;
+        const map: Record<string, string> = {};
+        for (const c of conflicts) {
+          if (c.status !== 'registered') map[c.action] = `${c.combo} (${c.status})`;
+        }
+        setHotkeyConflicts(map);
+      })
+      .catch(() => {});
+  }, []);
 
   const brandTheme = settings.syncIconWithTheme ? settings.theme : 'apple_monochrome';
 

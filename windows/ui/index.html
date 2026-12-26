@@ -1,9 +1,37 @@
 <!doctype html>
-<html lang="zh-Hans" data-theme="apple_monochrome">
+<html lang="zh-Hans" data-theme="mist_frosted">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ScreenMind</title>
+    <style>
+      html, body, #root {
+        background: transparent !important;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+      }
+    </style>
+    <script>
+      (function () {
+        try {
+          var raw = (window.location.hash || '').replace(/^#/, '');
+          var params = new URLSearchParams(raw);
+          var allowed = {
+            apple_monochrome: 1,
+            citrus_frost: 1,
+            liquid_crystal: 1,
+            mist_frosted: 1,
+            obsidian_smoked: 1,
+            sakura_mist: 1
+          };
+          var t = params.get('theme') || localStorage.getItem('sm_theme') || 'mist_frosted';
+          if (allowed[t]) document.documentElement.setAttribute('data-theme', t);
+          var l = params.get('lang') || localStorage.getItem('sm_lang') || 'zh-Hans';
+          document.documentElement.setAttribute('lang', l === 'en' ? 'en' : 'zh-Hans');
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

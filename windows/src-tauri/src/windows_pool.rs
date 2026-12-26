@@ -19,8 +19,41 @@ use screenmind_core::layout::{tray_popover_position, ScreenRect};
 use screenmind_ocr::windows_ocr::recognize_png_bytes;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
+use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
+
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn theme_slug(theme: screenmind_core::AppTheme) -> &'static str {
+    match theme {
+        screenmind_core::AppTheme::AppleMonochrome => "apple_monochrome",
+        screenmind_core::AppTheme::CitrusFrost => "citrus_frost",
+        screenmind_core::AppTheme::LiquidCrystal => "liquid_crystal",
+        screenmind_core::AppTheme::MistFrosted => "mist_frosted",
+        screenmind_core::AppTheme::ObsidianSmoked => "obsidian_smoked",
+        screenmind_core::AppTheme::SakuraMist => "sakura_mist",
+    }
+}
+
+fn surface_url(app: &AppHandle, base_hash: &str) -> WebviewUrl {
+    let (theme, lang) = app
+        .try_state::<AppState>()
+        .map(|st| {
+            let s = lock_unpoisoned(&st.settings);
+            let l = match s.language {
+                screenmind_core::AppLanguage::En => "en",
+                screenmind_core::AppLanguage::ZhHans => "zh",
+            };
+            (theme_slug(s.theme), l)
+        })
+        .unwrap_or(("apple_monochrome", "zh"));
+    WebviewUrl::App(format!("index.html#{base_hash}&theme={theme}&lang={lang}").into())
+}
+
+const TRANSPARENT_BG: tauri::window::Color = tauri::window::Color(0, 0, 0, 0);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,20 +141,22 @@ pub fn normalize_webview_zoom(win: &tauri::WebviewWindow) {
 }
 
 #[cfg(windows)]
-fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState) {
+fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState, set_taskbar_icon: bool) {
     normalize_webview_zoom(win);
-    let s = state.settings.lock().unwrap();
-    let icon_theme = if s.sync_icon_with_theme {
-        s.theme
-    } else {
-        screenmind_core::AppTheme::AppleMonochrome
-    };
-    let icon_img = tauri::image::Image::new_owned(
-        render_taskbar_icon_rgba(icon_theme, s.logo_style, 64),
-        64,
-        64,
-    );
-    let _ = win.set_icon(icon_img);
+    let s = lock_unpoisoned(&state.settings);
+    if set_taskbar_icon {
+        let icon_theme = if s.sync_icon_with_theme {
+            s.theme
+        } else {
+            screenmind_core::AppTheme::AppleMonochrome
+        };
+        let icon_img = tauri::image::Image::new_owned(
+            render_taskbar_icon_rgba(icon_theme, s.logo_style, 64),
+            64,
+            64,
+        );
+        let _ = win.set_icon(icon_img);
+    }
     if let Ok(hwnd) = win.hwnd() {
         win32_window::apply_window_backdrop(
             hwnd.0 as isize,
@@ -131,47 +166,31 @@ fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState) {
     }
 }
 
+fn work_area_and_scale_at(px: i32, py: i32) -> (ScreenRect, f64) {
+    let wa = win32_window::monitor_work_area_and_scale_at(px, py)
+        .unwrap_or_else(win32_window::primary_monitor_work_area_and_scale);
+    (
+        ScreenRect {
+            x: wa.x,
+            y: wa.y,
+            width: wa.width,
+            height: wa.height,
+        },
+        wa.scale,
+    )
+}
+
 #[cfg(windows)]
 fn cursor_and_primary_work_area() -> ((i32, i32), ScreenRect) {
-    use windows::Win32::Foundation::{POINT, RECT};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, GetSystemMetrics, SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN,
-        SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let pt = unsafe {
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        (p.x, p.y)
     };
-    unsafe {
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        let mut wa = RECT::default();
-        let ok = SystemParametersInfoW(
-            SPI_GETWORKAREA,
-            0,
-            Some(&mut wa as *mut _ as *mut _),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .is_ok();
-        if ok && (wa.right - wa.left) >= 400 && (wa.bottom - wa.top) >= 300 {
-            return (
-                (pt.x, pt.y),
-                ScreenRect {
-                    x: wa.left,
-                    y: wa.top,
-                    width: wa.right - wa.left,
-                    height: wa.bottom - wa.top,
-                },
-            );
-        }
-        let sw = GetSystemMetrics(SM_CXSCREEN).max(800);
-        let sh = GetSystemMetrics(SM_CYSCREEN).max(600);
-        (
-            (pt.x, pt.y),
-            ScreenRect {
-                x: 0,
-                y: 0,
-                width: sw,
-                height: sh - 48,
-            },
-        )
-    }
+    let (area, _) = work_area_and_scale_at(pt.0, pt.1);
+    (pt, area)
 }
 
 #[cfg(not(windows))]
@@ -263,10 +282,11 @@ pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
     let win = WebviewWindowBuilder::new(
         app,
         "tray-popover",
-        WebviewUrl::App("index.html#surface=tray-popover".into()),
+        surface_url(app, "surface=tray-popover"),
     )
     .title("ScreenMind")
     .inner_size(POP_W_LOGICAL, POP_H_LOGICAL)
+    .background_color(TRANSPARENT_BG)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -275,11 +295,8 @@ pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
     .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
-    let (_, area) = cursor_and_primary_work_area();
-    let scale = win
-        .scale_factor()
-        .unwrap_or(1.0)
-        .clamp(1.0, 4.0);
+    let (area, mon_scale) = work_area_and_scale_at(0, 0);
+    let scale = win.scale_factor().unwrap_or(mon_scale).clamp(1.0, 4.0);
     let phys_w = (POP_W_LOGICAL * scale).round() as i32;
     let phys_h = (POP_H_LOGICAL * scale).round() as i32;
     let margin = (10.0 * scale).round() as i32;
@@ -288,7 +305,7 @@ pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
     let _ = win.set_position(PhysicalPosition::new(px, py));
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
-        apply_theme_backdrop(&win, &state);
+        apply_theme_backdrop(&win, &state, false);
     }
     Ok(())
 }
@@ -298,12 +315,28 @@ pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
 #[cfg(windows)]
 fn spawn_tray_outside_click_watcher(app: AppHandle, hwnd_raw: isize, gen_id: u64) {
     std::thread::spawn(move || {
-        // Wait for the opening click release + brief settle window.
+        // Wait for the opening click release + brief settle window, checking gen_id each tick.
         let started = std::time::Instant::now();
         while win32_window::is_mouse_button_down() && started.elapsed() < std::time::Duration::from_millis(300) {
+            if let Some(state) = app.try_state::<AppState>() {
+                if state.tray_popover_show_gen.load(Ordering::SeqCst) != gen_id {
+                    return;
+                }
+            } else {
+                return;
+            }
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
-        std::thread::sleep(std::time::Duration::from_millis(90));
+        for _ in 0..3 {
+            if let Some(state) = app.try_state::<AppState>() {
+                if state.tray_popover_show_gen.load(Ordering::SeqCst) != gen_id {
+                    return;
+                }
+            } else {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
 
         // Capture foreground baseline after settle: never falsely hide just because
         // Windows foreground-lock or Shell_TrayWnd delayed initial activation.
@@ -337,9 +370,15 @@ fn spawn_tray_outside_click_watcher(app: AppHandle, hwnd_raw: isize, gen_id: u64
                 && (had_foreground || (initial_fg != 0 && fg != initial_fg));
 
             if clicked_outside || lost_foreground {
-                *state.tray_popover_last_blur.lock().unwrap() = Some(std::time::Instant::now());
-                state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst);
-                let _ = win.hide();
+                // Atomically claim this generation before hiding so a stale watcher can never hide a newly reopened popover.
+                if state
+                    .tray_popover_show_gen
+                    .compare_exchange(gen_id, gen_id + 1, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    *lock_unpoisoned(&state.tray_popover_last_blur) = Some(std::time::Instant::now());
+                    let _ = win.hide();
+                }
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(30));
@@ -357,7 +396,7 @@ pub fn note_tray_click_down(app: &AppHandle) {
         .unwrap_or(false);
     let recently_blurred = app
         .try_state::<AppState>()
-        .and_then(|s| *s.tray_popover_last_blur.lock().unwrap())
+        .and_then(|s| *lock_unpoisoned(&s.tray_popover_last_blur))
         .map(|t| t.elapsed() < std::time::Duration::from_millis(320))
         .unwrap_or(false);
     if is_vis || recently_blurred {
@@ -365,7 +404,7 @@ pub fn note_tray_click_down(app: &AppHandle) {
             state
                 .tray_popover_closing_on_click
                 .store(true, Ordering::SeqCst);
-            *state.tray_popover_last_blur.lock().unwrap() = None;
+            *lock_unpoisoned(&state.tray_popover_last_blur) = None;
         }
         if is_vis {
             hide_tray_popover(app);
@@ -395,13 +434,13 @@ pub fn toggle_tray_popover_at(app: &AppHandle, anchor_x: i32, anchor_y: i32) -> 
         if win.is_visible().unwrap_or(false) {
             hide_tray_popover(app);
             if let Some(state) = app.try_state::<AppState>() {
-                *state.tray_popover_last_blur.lock().unwrap() = None;
+                *lock_unpoisoned(&state.tray_popover_last_blur) = None;
             }
             return Ok(());
         }
     }
     if let Some(state) = app.try_state::<AppState>() {
-        let mut blur_guard = state.tray_popover_last_blur.lock().unwrap();
+        let mut blur_guard = lock_unpoisoned(&state.tray_popover_last_blur);
         if let Some(blurred_at) = *blur_guard {
             if blurred_at.elapsed() < std::time::Duration::from_millis(250) {
                 *blur_guard = None;
@@ -439,11 +478,12 @@ pub fn open_long_image_studio_window(
         WebviewWindowBuilder::new(
             app,
             "long-image-studio",
-            WebviewUrl::App("index.html#surface=long-image-studio".into()),
+            surface_url(app, "surface=long-image-studio"),
         )
         .title("ScreenMind — 长图编辑与分割工作台")
         .inner_size(920.0, 620.0)
         .min_inner_size(760.0, 520.0)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .resizable(true)
@@ -454,11 +494,11 @@ pub fn open_long_image_studio_window(
     };
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
-        apply_theme_backdrop(&win, &state);
+        apply_theme_backdrop(&win, &state, true);
     }
     if let Some(ctx) = context {
         if let Some(state) = app.try_state::<AppState>() {
-            *state.last_long_image_context.lock().unwrap() = Some(ctx.clone());
+            *lock_unpoisoned(&state.last_long_image_context) = Some(ctx.clone());
         }
         let _ = app.emit("screenmind://long-image-context", &ctx);
     }
@@ -466,6 +506,23 @@ pub fn open_long_image_studio_window(
     let _ = win.unminimize();
     let _ = win.set_focus();
     Ok(())
+}
+
+/// Safely clamps a tray popover position within a monitor work area without ever panicking
+/// even on tiny or ultra-high-DPI screens where `phys_w`/`phys_h` approaches `area` size.
+pub(crate) fn clamp_tray_popover_pos(
+    px: i32,
+    py: i32,
+    area: ScreenRect,
+    phys_w: i32,
+    phys_h: i32,
+    margin: i32,
+) -> (i32, i32) {
+    let min_x = area.x + margin;
+    let min_y = area.y + margin;
+    let max_x = (area.x + area.width - phys_w - margin).max(min_x);
+    let max_y = (area.y + area.height - phys_h - margin).max(min_y);
+    (px.clamp(min_x, max_x), py.clamp(min_y, max_y))
 }
 
 fn open_or_position_tray_popover(
@@ -479,22 +536,15 @@ fn open_or_position_tray_popover(
         .try_state::<AppState>()
         .map(|s| {
             (
-                s.recording.lock().unwrap().is_some(),
-                !s.click_through_pins.lock().unwrap().is_empty(),
+                lock_unpoisoned(&s.recording).is_some(),
+                !lock_unpoisoned(&s.click_through_pins).is_empty(),
             )
         })
         .unwrap_or((false, false));
     let pop_h_logical: f64 = 356.0
         + if is_recording { 54.0 } else { 0.0 }
         + if has_click_through { 40.0 } else { 0.0 };
-    let (_, area) = cursor_and_primary_work_area();
-    let monitor_scale = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map(|m| m.scale_factor())
-        .unwrap_or(1.0)
-        .clamp(1.0, 4.0);
+    let (area, monitor_scale) = work_area_and_scale_at(anchor_x, anchor_y);
 
     let position_window = |win: &tauri::WebviewWindow| {
         let _ = win.set_size(LogicalSize::new(POP_W_LOGICAL, pop_h_logical));
@@ -508,10 +558,7 @@ fn open_or_position_tray_popover(
         let margin = (10.0 * scale).round() as i32;
         let (safe_ax, safe_ay) = sanitize_tray_anchor(anchor_x, anchor_y, area);
         let (px, py) = tray_popover_position(safe_ax, safe_ay, area, phys_w, phys_h, margin);
-        let max_x = (area.x + area.width - phys_w - margin).max(area.x);
-        let max_y = (area.y + area.height - phys_h - margin).max(area.y);
-        let clamped_x = px.clamp(area.x + margin, max_x);
-        let clamped_y = py.clamp(area.y + margin, max_y);
+        let (clamped_x, clamped_y) = clamp_tray_popover_pos(px, py, area, phys_w, phys_h, margin);
         let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
     };
 
@@ -523,11 +570,11 @@ fn open_or_position_tray_popover(
         position_window(&win);
         #[cfg(windows)]
         if let Some(state) = app.try_state::<AppState>() {
-            apply_theme_backdrop(&win, &state);
+            apply_theme_backdrop(&win, &state, false);
         }
         if let Some(state) = app.try_state::<AppState>() {
-            *state.tray_popover_last_show.lock().unwrap() = Some(std::time::Instant::now());
-            *state.tray_popover_last_blur.lock().unwrap() = None;
+            *lock_unpoisoned(&state.tray_popover_last_show) = Some(std::time::Instant::now());
+            *lock_unpoisoned(&state.tray_popover_last_blur) = None;
             let gen_id = state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst) + 1;
             let _ = win.show();
             #[cfg(windows)]
@@ -536,20 +583,23 @@ fn open_or_position_tray_popover(
                 spawn_tray_outside_click_watcher(app.clone(), hwnd.0 as isize, gen_id);
             }
             let _ = win.set_focus();
+            let _ = win.emit("screenmind://tray-popover-shown", true);
             return Ok(());
         }
         let _ = win.show();
         let _ = win.set_focus();
+        let _ = win.emit("screenmind://tray-popover-shown", true);
         return Ok(());
     }
 
     let win = WebviewWindowBuilder::new(
         app,
         "tray-popover",
-        WebviewUrl::App("index.html#surface=tray-popover".into()),
+        surface_url(app, "surface=tray-popover"),
     )
     .title("ScreenMind")
     .inner_size(POP_W_LOGICAL, pop_h_logical)
+    .background_color(TRANSPARENT_BG)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -561,11 +611,11 @@ fn open_or_position_tray_popover(
     position_window(&win);
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
-        apply_theme_backdrop(&win, &state);
+        apply_theme_backdrop(&win, &state, false);
     }
     if let Some(state) = app.try_state::<AppState>() {
-        *state.tray_popover_last_show.lock().unwrap() = Some(std::time::Instant::now());
-        *state.tray_popover_last_blur.lock().unwrap() = None;
+        *lock_unpoisoned(&state.tray_popover_last_show) = Some(std::time::Instant::now());
+        *lock_unpoisoned(&state.tray_popover_last_blur) = None;
         let gen_id = state.tray_popover_show_gen.fetch_add(1, Ordering::SeqCst) + 1;
         let _ = win.show();
         #[cfg(windows)]
@@ -586,7 +636,7 @@ pub fn open_settings_window(app: &AppHandle, tab: Option<&str>) -> Result<(), St
     if let Some(win) = app.get_webview_window("main") {
         #[cfg(windows)]
         if let Some(state) = app.try_state::<AppState>() {
-            apply_theme_backdrop(&win, &state);
+            apply_theme_backdrop(&win, &state, true);
         }
         let _ = win.show();
         let _ = win.unminimize();
@@ -606,7 +656,7 @@ pub fn open_ocr_split_window(
     let (init_w, init_h) = app
         .try_state::<AppState>()
         .map(|st| {
-            let s = st.settings.lock().unwrap();
+            let s = lock_unpoisoned(&st.settings);
             if s.remember_window_geometry {
                 (s.split_window_width.clamp(460.0, 2200.0), s.split_window_height.clamp(520.0, 1400.0))
             } else {
@@ -620,11 +670,12 @@ pub fn open_ocr_split_window(
         WebviewWindowBuilder::new(
             app,
             "ocr-split",
-            WebviewUrl::App("index.html#surface=ocr-split".into()),
+            surface_url(app, "surface=ocr-split"),
         )
         .title("ScreenMind — OCR & AI")
         .inner_size(init_w, init_h)
         .min_inner_size(460.0, 520.0)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .resizable(true)
@@ -635,14 +686,14 @@ pub fn open_ocr_split_window(
     };
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
-        apply_theme_backdrop(&win, &state);
+        apply_theme_backdrop(&win, &state, true);
     }
     let _ = win.show();
     let _ = win.unminimize();
     let _ = win.set_focus();
     if let Some(ctx) = payload {
         if let Some(state) = app.try_state::<AppState>() {
-            *state.last_split_payload.lock().unwrap() = Some(ctx.clone());
+            *lock_unpoisoned(&state.last_split_payload) = Some(ctx.clone());
         }
         let _ = app.emit("screenmind://open-split-with-context", &ctx);
     }
@@ -657,11 +708,12 @@ pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
         WebviewWindowBuilder::new(
             app,
             "recorder-studio",
-            WebviewUrl::App("index.html#surface=recorder-studio".into()),
+            surface_url(app, "surface=recorder-studio"),
         )
         .title("ScreenMind — 录屏工作台")
         .inner_size(1120.0, 680.0)
         .min_inner_size(960.0, 580.0)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .resizable(true)
@@ -672,7 +724,7 @@ pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
     };
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
-        apply_theme_backdrop(&win, &state);
+        apply_theme_backdrop(&win, &state, true);
     }
     let _ = win.show();
     let _ = win.unminimize();
@@ -682,7 +734,11 @@ pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
 
 pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionReadyPayload, String> {
     hide_tray_popover(app);
-    // Give Windows DWM ~75ms so the hidden tray popover is excluded from the frozen desktop snapshot.
+    // Hide any currently open selection overlay first so rapid hotkey presses never capture the overlay itself!
+    if let Some(existing) = app.get_webview_window("selection-overlay") {
+        let _ = existing.hide();
+    }
+    // Give Windows DWM ~75ms so hidden popups are excluded from the frozen desktop snapshot.
     std::thread::sleep(std::time::Duration::from_millis(75));
     let state = app
         .try_state::<AppState>()
@@ -699,7 +755,7 @@ pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionRe
         windows,
         mode: mode.to_string(),
     };
-    *state.last_selection_payload.lock().unwrap() = Some(payload.clone());
+    *lock_unpoisoned(&state.last_selection_payload) = Some(payload.clone());
 
     let win = if let Some(existing) = app.get_webview_window("selection-overlay") {
         existing
@@ -707,9 +763,10 @@ pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionRe
         WebviewWindowBuilder::new(
             app,
             "selection-overlay",
-            WebviewUrl::App("index.html#surface=selection-overlay".into()),
+            surface_url(app, "surface=selection-overlay"),
         )
         .title("ScreenMind Capture")
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -724,6 +781,10 @@ pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionRe
     let _ = win.set_position(PhysicalPosition::new(ox, oy));
     let _ = win.set_size(PhysicalSize::new(w, h));
     let _ = win.show();
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_window::force_foreground_window(hwnd.0 as isize);
+    }
     let _ = win.set_focus();
     let _ = app.emit("screenmind://selection-ready", &payload);
     Ok(payload)
@@ -738,18 +799,19 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
             return Ok(());
         }
         normalize_webview_zoom(&win);
+        let _ = win.unminimize();
+        let _ = win.show();
         #[cfg(windows)]
         if let Ok(hwnd) = win.hwnd() {
             win32_window::set_no_activate(hwnd.0 as isize, true);
         }
-        let _ = win.unminimize();
-        let _ = win.show();
+        let _ = win.emit("screenmind://clipboard-shown", true);
         return Ok(());
     }
     let initial_width = app
         .try_state::<AppState>()
         .map(|st| {
-            let s = st.settings.lock().unwrap();
+            let s = lock_unpoisoned(&st.settings);
             match s.clipboard_initial_layout {
                 screenmind_core::ClipboardInitialLayout::SlimList => 480.0,
                 screenmind_core::ClipboardInitialLayout::SplitPreview => 960.0,
@@ -759,11 +821,12 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
     let win = WebviewWindowBuilder::new(
         app,
         "clipboard-panel",
-        WebviewUrl::App("index.html#surface=clipboard-panel".into()),
+        surface_url(app, "surface=clipboard-panel"),
     )
     .title("ScreenMind 超级剪贴板")
     .inner_size(initial_width, 600.0)
     .min_inner_size(480.0, 460.0)
+    .background_color(TRANSPARENT_BG)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
@@ -774,13 +837,15 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
     .build()
     .map_err(|e| e.to_string())?;
     #[cfg(windows)]
-    if let Ok(hwnd) = win.hwnd() {
-        win32_window::set_no_activate(hwnd.0 as isize, true);
-        if let Some(state) = app.try_state::<AppState>() {
-            apply_theme_backdrop(&win, &state);
-        }
+    if let Some(state) = app.try_state::<AppState>() {
+        apply_theme_backdrop(&win, &state, true);
     }
     let _ = win.show();
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_window::set_no_activate(hwnd.0 as isize, true);
+    }
+    let _ = win.emit("screenmind://clipboard-shown", true);
     Ok(())
 }
 
@@ -800,7 +865,7 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
         title,
         ocr_text,
     };
-    *state.last_active_window_payload.lock().unwrap() = Some(payload.clone());
+    *lock_unpoisoned(&state.last_active_window_payload) = Some(payload.clone());
 
     let win = if let Some(existing) = app.get_webview_window("active-window-ai") {
         existing
@@ -808,11 +873,12 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
         WebviewWindowBuilder::new(
             app,
             "active-window-ai",
-            WebviewUrl::App("index.html#surface=active-window-ai".into()),
+            surface_url(app, "surface=active-window-ai"),
         )
         .title("ScreenMind Active Window AI")
         .inner_size(440.0, 370.0)
         .min_inner_size(400.0, 340.0)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -825,7 +891,7 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
     };
 
     #[cfg(windows)]
-    apply_theme_backdrop(&win, &state);
+    apply_theme_backdrop(&win, &state, true);
     let _ = win.show();
     let _ = win.set_focus();
     let _ = app.emit("screenmind://active-window-ready", &payload);
@@ -842,12 +908,13 @@ pub fn create_pin_window(
 ) -> Result<String, String> {
     let label = format!("pin-{}", Uuid::new_v4().simple());
     let encoded_path = percent_encode(&image_path);
-    let url = format!("index.html#surface=pin&label={label}&path={encoded_path}");
+    let url = surface_url(app, &format!("surface=pin&label={label}&path={encoded_path}"));
     let w = (width.max(120)).min(1400) as f64;
     let h = (height.max(80)).min(1000) as f64;
-    let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+    let win = WebviewWindowBuilder::new(app, &label, url)
         .title("ScreenMind Pin")
         .inner_size(w, h)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -862,12 +929,8 @@ pub fn create_pin_window(
     }
     let _ = win.show();
     if let Some(state) = app.try_state::<AppState>() {
-        state.pins.lock().unwrap().push(label.clone());
-        state
-            .pin_groups
-            .lock()
-            .unwrap()
-            .insert(label.clone(), "默认分组".to_string());
+        lock_unpoisoned(&state.pins).push(label.clone());
+        lock_unpoisoned(&state.pin_groups).insert(label.clone(), "默认分组".to_string());
         state.pins_visible.store(true, Ordering::Relaxed);
     }
     Ok(label)
@@ -908,11 +971,7 @@ pub fn update_pin_window(
     }
     if let Some(grp) = group_name {
         if let Some(state) = app.try_state::<AppState>() {
-            state
-                .pin_groups
-                .lock()
-                .unwrap()
-                .insert(label.to_string(), grp);
+            lock_unpoisoned(&state.pin_groups).insert(label.to_string(), grp);
         }
     }
     Ok(())
@@ -922,10 +981,7 @@ pub fn set_pin_group_visibility(app: &AppHandle, group_name: &str, visible: bool
     let Some(state) = app.try_state::<AppState>() else {
         return 0;
     };
-    let labels: Vec<String> = state
-        .pin_groups
-        .lock()
-        .unwrap()
+    let labels: Vec<String> = lock_unpoisoned(&state.pin_groups)
         .iter()
         .filter(|(_, g)| g.as_str() == group_name)
         .map(|(l, _)| l.clone())
@@ -947,7 +1003,7 @@ pub fn set_pin_group_visibility(app: &AppHandle, group_name: &str, visible: bool
 pub fn list_pin_groups(app: &AppHandle) -> Vec<String> {
     let mut groups = vec!["默认分组".to_string(), "工作参考".to_string(), "设计素材".to_string()];
     if let Some(state) = app.try_state::<AppState>() {
-        for g in state.pin_groups.lock().unwrap().values() {
+        for g in lock_unpoisoned(&state.pin_groups).values() {
             if !groups.contains(g) {
                 groups.push(g.clone());
             }
@@ -962,18 +1018,18 @@ pub fn toggle_all_pins(app: &AppHandle) -> bool {
     };
     let cur = state.pins_visible.load(Ordering::Relaxed);
     let next = !cur;
-    let mut alive = Vec::new();
-    for label in state.pins.lock().unwrap().iter() {
+    let labels: Vec<String> = lock_unpoisoned(&state.pins).clone();
+    for label in &labels {
         if let Some(win) = app.get_webview_window(label) {
             if next {
                 let _ = win.show();
             } else {
                 let _ = win.hide();
             }
-            alive.push(label.clone());
         }
     }
-    *state.pins.lock().unwrap() = alive;
+    // Use retain instead of replacing the entire Vec so pins created concurrently are never lost.
+    lock_unpoisoned(&state.pins).retain(|l| app.get_webview_window(l).is_some());
     state.pins_visible.store(next, Ordering::Relaxed);
     next
 }
@@ -988,7 +1044,7 @@ pub fn set_pin_click_through(app: &AppHandle, label: &str, enabled: bool) -> Res
         win32_window::set_click_through(hwnd.0 as isize, enabled);
     }
     if let Some(state) = app.try_state::<AppState>() {
-        let mut ct = state.click_through_pins.lock().unwrap();
+        let mut ct = lock_unpoisoned(&state.click_through_pins);
         if enabled {
             if !ct.iter().any(|l| l == label) {
                 ct.push(label.to_string());
@@ -1000,12 +1056,18 @@ pub fn set_pin_click_through(app: &AppHandle, label: &str, enabled: bool) -> Res
         drop(ct);
         if enabled {
             // Spawn a separate NON-click-through tiny floating pill anchored at top-right of the pin
-            // so the user can physically click "Exit Pass-Through" right on screen.
+            // using the pin's own monitor work area (supports multi-monitor negative coordinates).
             if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
-                let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
-                let pill_w = (122.0 * scale).round() as i32;
-                let px = pos.x + (size.width as i32) - pill_w - 6;
-                let py = (pos.y - (32.0 * scale).round() as i32).max(8);
+                let (area, mon_scale) = work_area_and_scale_at(pos.x, pos.y);
+                let scale = win.scale_factor().unwrap_or(mon_scale).clamp(1.0, 4.0);
+                let pill_w = (124.0 * scale).round() as i32;
+                let pill_h = (30.0 * scale).round() as i32;
+                let min_x = area.x + 8;
+                let max_x = (area.x + area.width - pill_w - 8).max(min_x);
+                let min_y = area.y + 8;
+                let max_y = (area.y + area.height - pill_h - 8).max(min_y);
+                let px = (pos.x + (size.width as i32) - pill_w - 6).clamp(min_x, max_x);
+                let py = (pos.y - (32.0 * scale).round() as i32).clamp(min_y, max_y);
                 let _ = open_pin_ct_exit_pill(app, px, py);
             }
         } else if !any_ct {
@@ -1022,10 +1084,11 @@ fn open_pin_ct_exit_pill(app: &AppHandle, px: i32, py: i32) -> Result<(), String
         WebviewWindowBuilder::new(
             app,
             "pin-ct-exit",
-            WebviewUrl::App("index.html#surface=pin-ct-exit".into()),
+            surface_url(app, "surface=pin-ct-exit"),
         )
         .title("Exit Pass-Through")
         .inner_size(124.0, 30.0)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1041,7 +1104,7 @@ fn open_pin_ct_exit_pill(app: &AppHandle, px: i32, py: i32) -> Result<(), String
     Ok(())
 }
 
-fn close_pin_ct_exit_pill(app: &AppHandle) {
+pub(crate) fn close_pin_ct_exit_pill(app: &AppHandle) {
     if let Some(pill) = app.get_webview_window("pin-ct-exit") {
         let _ = pill.hide();
     }
@@ -1051,7 +1114,7 @@ pub fn exit_all_click_through_pins(app: &AppHandle) -> usize {
     let Some(state) = app.try_state::<AppState>() else {
         return 0;
     };
-    let labels: Vec<String> = state.click_through_pins.lock().unwrap().drain(..).collect();
+    let labels: Vec<String> = lock_unpoisoned(&state.click_through_pins).drain(..).collect();
     let mut cleared = 0;
     for label in labels {
         if let Some(win) = app.get_webview_window(&label) {
@@ -1071,18 +1134,23 @@ pub fn close_pin_window(app: &AppHandle, label: &str) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(label) {
         let _ = win.close();
     }
+    cleanup_destroyed_pin(app, label);
+    Ok(())
+}
+
+/// Cleans up Pin bookkeeping when a pin window is closed either programmatically or via Alt+F4 / OS destroy.
+pub fn cleanup_destroyed_pin(app: &AppHandle, label: &str) {
     if let Some(state) = app.try_state::<AppState>() {
-        state.pins.lock().unwrap().retain(|l| l != label);
-        let mut ct = state.click_through_pins.lock().unwrap();
+        lock_unpoisoned(&state.pins).retain(|l| l != label);
+        let mut ct = lock_unpoisoned(&state.click_through_pins);
         ct.retain(|l| l != label);
         let empty = ct.is_empty();
         drop(ct);
         if empty {
             close_pin_ct_exit_pill(app);
         }
-        state.pin_groups.lock().unwrap().remove(label);
+        lock_unpoisoned(&state.pin_groups).remove(label);
     }
-    Ok(())
 }
 
 pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
@@ -1094,10 +1162,11 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
         WebviewWindowBuilder::new(
             app,
             "recorder-hud",
-            WebviewUrl::App("index.html#surface=recorder-hud".into()),
+            surface_url(app, "surface=recorder-hud"),
         )
         .title("ScreenMind Recorder HUD")
         .inner_size(HUD_W, HUD_H)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1107,8 +1176,12 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?
     };
-    let (_, area) = cursor_and_primary_work_area();
-    let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
+    let anchor = app
+        .try_state::<AppState>()
+        .and_then(|s| lock_unpoisoned(&s.recording_config).as_ref().map(|c| (c.x + c.width as i32 / 2, c.y + c.height as i32 / 2)))
+        .unwrap_or((0, 0));
+    let (area, mon_scale) = work_area_and_scale_at(anchor.0, anchor.1);
+    let scale = win.scale_factor().unwrap_or(mon_scale).clamp(1.0, 4.0);
     let phys_w = (HUD_W * scale).round() as i32;
     let phys_h = (HUD_H * scale).round() as i32;
     let margin = (22.0 * scale).round() as i32;
@@ -1120,7 +1193,7 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
     if let Ok(hwnd) = win.hwnd() {
         let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
         if let Some(state) = app.try_state::<AppState>() {
-            apply_theme_backdrop(&win, &state);
+            apply_theme_backdrop(&win, &state, false);
         }
     }
     let _ = win.show();
@@ -1149,10 +1222,11 @@ pub fn open_recorder_border(app: &AppHandle, x: i32, y: i32, width: u32, height:
         WebviewWindowBuilder::new(
             app,
             "recorder-border",
-            WebviewUrl::App("index.html#surface=recorder-border".into()),
+            surface_url(app, "surface=recorder-border"),
         )
         .title("ScreenMind Recorder Border")
         .inner_size(bw as f64, bh as f64)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1165,12 +1239,13 @@ pub fn open_recorder_border(app: &AppHandle, x: i32, y: i32, width: u32, height:
     normalize_webview_zoom(&win);
     let _ = win.set_position(PhysicalPosition::new(bx, by));
     let _ = win.set_size(PhysicalSize::new(bw, bh));
+    let _ = win.show();
+    let _ = win.set_ignore_cursor_events(true);
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
         win32_window::set_click_through(hwnd.0 as isize, true);
     }
-    let _ = win.show();
     Ok(())
 }
 
@@ -1180,19 +1255,12 @@ pub fn close_recorder_border(app: &AppHandle) {
     }
 }
 
-/// Opens the real multi-window click-through Scroll Capture overlay:
+/// Opens the real multi-window click-through Scroll Capture overlay on the region's actual monitor:
 /// 1. `scroll-border`: transparent `WS_EX_TRANSPARENT | WS_EX_TOPMOST` L-bracket frame around `(x, y, w, h)`
 /// 2. `scroll-hud`: draggable 38px non-click-through HUD anchored below/above the region
 /// 3. `scroll-preview`: 178px live stitched preview beside the region
 pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
-    let (_, area) = cursor_and_primary_work_area();
-    let scale = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map(|m| m.scale_factor())
-        .unwrap_or(1.0)
-        .clamp(1.0, 4.0);
+    let (area, scale) = work_area_and_scale_at(x + width as i32 / 2, y + height as i32 / 2);
 
     // 1. Click-through transparent L-bracket border frame around capture region
     let border = if let Some(existing) = app.get_webview_window("scroll-border") {
@@ -1201,10 +1269,11 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         WebviewWindowBuilder::new(
             app,
             "scroll-border",
-            WebviewUrl::App("index.html#surface=scroll-border".into()),
+            surface_url(app, "surface=scroll-border"),
         )
         .title("ScreenMind Scroll Border")
         .inner_size(width.max(64) as f64, height.max(64) as f64)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1217,12 +1286,13 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
     let pad = 4;
     let _ = border.set_position(PhysicalPosition::new(x - pad, y - pad));
     let _ = border.set_size(PhysicalSize::new(width.max(64) + 8, height.max(64) + 8));
+    let _ = border.show();
+    let _ = border.set_ignore_cursor_events(true);
     #[cfg(windows)]
     if let Ok(hwnd) = border.hwnd() {
         let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
         win32_window::set_click_through(hwnd.0 as isize, true);
     }
-    let _ = border.show();
 
     // 2. Draggable 38px Scroll HUD anchored below (or above) the region
     const HUD_W: f64 = 520.0;
@@ -1233,10 +1303,11 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         WebviewWindowBuilder::new(
             app,
             "scroll-hud",
-            WebviewUrl::App("index.html#surface=scroll-hud".into()),
+            surface_url(app, "surface=scroll-hud"),
         )
         .title("ScreenMind Scroll HUD")
         .inner_size(HUD_W, HUD_H)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1272,10 +1343,11 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         WebviewWindowBuilder::new(
             app,
             "scroll-preview",
-            WebviewUrl::App("index.html#surface=scroll-preview".into()),
+            surface_url(app, "surface=scroll-preview"),
         )
         .title("ScreenMind Scroll Preview")
         .inner_size(PREV_W, PREV_H)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1328,10 +1400,11 @@ pub fn open_recorder_live_overlay(
         WebviewWindowBuilder::new(
             app,
             "recorder-live-overlay",
-            WebviewUrl::App("index.html#surface=recorder-live-overlay".into()),
+            surface_url(app, "surface=recorder-live-overlay"),
         )
         .title("ScreenMind Live Annotation")
         .inner_size(width.max(64) as f64, height.max(64) as f64)
+        .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
         .always_on_top(true)
@@ -1343,11 +1416,12 @@ pub fn open_recorder_live_overlay(
     };
     let _ = win.set_position(PhysicalPosition::new(x, y));
     let _ = win.set_size(tauri::PhysicalSize::new(width.max(64), height.max(64)));
+    let _ = win.show();
+    let _ = win.set_ignore_cursor_events(!drawing_enabled);
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         win32_window::set_click_through(hwnd.0 as isize, !drawing_enabled);
     }
-    let _ = win.show();
     if drawing_enabled {
         let _ = win.set_focus();
     }
@@ -1358,7 +1432,7 @@ pub fn open_recorder_live_overlay(
 pub fn set_recorder_live_brush(app: &AppHandle, enabled: bool) -> Result<(), String> {
     let region = app
         .try_state::<AppState>()
-        .and_then(|s| s.recording.lock().unwrap().as_ref().map(|r| r.region()));
+        .and_then(|s| lock_unpoisoned(&s.recording).as_ref().map(|r| r.region()));
     if let Some((x, y, w, h)) = region {
         open_recorder_live_overlay(app, x, y, w, h, enabled)?;
     } else if let Some(win) = app.get_webview_window("recorder-live-overlay") {
@@ -1420,5 +1494,29 @@ mod tests {
         // Legitimate bottom-right tray icon click coordinate is preserved verbatim
         let (bx, by) = sanitize_tray_anchor(1820, 1052, area);
         assert_eq!((bx, by), (1820, 1052));
+    }
+
+    #[test]
+    fn clamp_tray_popover_pos_handles_compact_and_negative_monitors_without_panicking() {
+        // Compact high-DPI screen where popover height exceeds work area height
+        let tiny = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 300,
+        };
+        let (cx, cy) = clamp_tray_popover_pos(100, 100, tiny, 540, 620, 14);
+        assert_eq!((cx, cy), (14, 14));
+
+        // Secondary monitor to the left (negative X coordinates)
+        let left_mon = ScreenRect {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        let (lx, ly) = clamp_tray_popover_pos(-120, 900, left_mon, 312, 356, 8);
+        assert!(lx >= -1912 && lx <= -1920 + 1920 - 312 - 8);
+        assert!(ly >= 8 && ly <= 1040 - 356 - 8);
     }
 }

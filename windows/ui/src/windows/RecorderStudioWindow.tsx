@@ -7,12 +7,13 @@ import { CustomIcon, SfIcon } from '../shared/Icons';
 import { PLAYBACK_RATES, t } from '../shared/i18n';
 import {
   CompactPopover,
+  emitExportToast,
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
 interface TimelineSegment {
@@ -134,7 +135,9 @@ export const RecorderStudioWindow: React.FC<{
   const [defaultRecordingDir, setDefaultRecordingDir] = useState('%USERPROFILE%\\Videos\\ScreenMind');
   const [lastExportedPath, setLastExportedPath] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState('');
+  const [exportStatusTone, setExportStatusTone] = useState<'working' | 'success' | 'error'>('success');
   const [exporting, setExporting] = useState(false);
+  const [extractingFrame, setExtractingFrame] = useState(false);
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [estimatedBytes, setEstimatedBytes] = useState<number>(10_400_000);
 
@@ -212,12 +215,11 @@ export const RecorderStudioWindow: React.FC<{
       if (meta.fps === 30 || meta.fps === 60) setFps(meta.fps);
     };
     safeInvoke<RecordingClipMeta | null>('get_last_recording_info').then(applyMeta);
-    let unlisten: (() => void) | undefined;
-    safeListen<RecordingClipMeta>('screenmind://recording-finished', applyMeta).then((fn) => {
-      unlisten = fn;
-    });
+    const unsub = subscribeEvent<RecordingClipMeta>('screenmind://recording-finished', applyMeta);
     return () => {
-      if (unlisten) unlisten();
+      unsub();
+      countdownTimersRef.current.forEach((id) => window.clearTimeout(id));
+      countdownTimersRef.current = [];
     };
   }, []);
 
@@ -513,7 +515,9 @@ export const RecorderStudioWindow: React.FC<{
   };
 
   const handleExport = async (mode: 'quick' | 'save_as' = 'quick'): Promise<string | null> => {
+    if (exporting) return null;
     setExporting(true);
+    setExportStatusTone('working');
     setExportStatus(t(lang, '正在硬件编码导出…', 'Exporting…'));
     try {
       const isGif = stage === 'studio_gif' || format === 'gif';
@@ -536,20 +540,26 @@ export const RecorderStudioWindow: React.FC<{
       });
       if (path) {
         setLastExportedPath(path);
+        setExportStatusTone('success');
         setExportStatus(t(lang, `已导出：${path}`, `Exported: ${path}`));
-        emitToast(t(lang, '导出成功并已入库剪贴板', 'Exported & added to Clipboard'));
+        emitExportToast(t(lang, '导出成功并已入库剪贴板', 'Exported & added to Clipboard'), path, lang, (p) => {
+          void safeInvoke('reveal_in_explorer', { path: p });
+        });
         return path;
       }
       if (mode === 'save_as') {
+        setExportStatusTone('working');
         setExportStatus(t(lang, '已取消另存为', 'Save cancelled'));
       } else {
+        setExportStatusTone('error');
         setExportStatus(t(lang, '请先完成一段录屏再导出', 'Record a clip first to export'));
       }
       return null;
     } catch (e) {
       const msg = String(e);
+      setExportStatusTone('error');
       setExportStatus(msg);
-      emitToast(msg);
+      emitToast(msg, { tone: 'error' });
       return null;
     } finally {
       setExporting(false);
@@ -567,48 +577,56 @@ export const RecorderStudioWindow: React.FC<{
   };
 
   const handleFrameAction = async (action: 'copy' | 'pin' | 'ocr' | 'ai') => {
-    const framePath = await safeInvoke<string>('extract_recording_frame', {
-      timestampSecs: currentTimeSec,
-      backdrop: beautifyPreview ? backdrop : 'none',
-      paddingPx: backdrop === 'none' || !beautifyPreview ? 0 : Math.max(12, paddingPx || 24),
-    });
-    if (!framePath) {
-      emitToast(t(lang, '当前没有可截帧的录制缓存', 'No recording buffer available'));
-      return;
-    }
-    if (action === 'copy') {
-      await safeInvoke('write_image_to_clipboard', {
-        path: framePath,
-        alsoIngestHistory: true,
-        sourceName: 'ScreenMind Recorder',
+    if (extractingFrame) return;
+    setExtractingFrame(true);
+    try {
+      const framePath = await safeInvoke<string>('extract_recording_frame', {
+        timestampSecs: currentTimeSec,
+        backdrop: beautifyPreview ? backdrop : 'none',
+        paddingPx: backdrop === 'none' || !beautifyPreview ? 0 : Math.max(12, paddingPx || 24),
       });
-      emitToast(t(lang, '已截取当前视频帧并复制入库剪贴板', 'Captured frame & copied to clipboard'));
-    } else if (action === 'pin') {
-      await safeInvoke('create_pin_window', {
-        imagePath: framePath,
-        x: null,
-        y: null,
-        width: Math.min(720, Math.round((clipMeta?.width || 960) * 0.6)),
-        height: Math.min(480, Math.round((clipMeta?.height || 540) * 0.6)),
-      });
-      emitToast(t(lang, '已将当前视频帧置顶贴图', 'Pinned current frame'));
-    } else {
-      const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: framePath });
-      const text = ocr?.text || '';
-      await safeInvoke('ingest_capture_to_clipboard', {
-        imagePath: framePath,
-        ocrText: text || null,
-        copyImageToSystem: false,
-      });
-      await safeInvoke('expand_active_ai_to_split', {
-        payload: {
+      if (!framePath) {
+        emitToast(t(lang, '当前没有可截帧的录制缓存', 'No recording buffer available'));
+        return;
+      }
+      if (action === 'copy') {
+        await safeInvoke('write_image_to_clipboard', {
+          path: framePath,
+          alsoIngestHistory: true,
+          sourceName: 'ScreenMind Recorder',
+        });
+        emitToast(t(lang, '已截取当前视频帧并复制入库剪贴板', 'Captured frame & copied to clipboard'));
+      } else if (action === 'pin') {
+        await safeInvoke('create_pin_window', {
           imagePath: framePath,
-          ocrText: text,
-          prompt: null,
-          messages: [],
-          focusAi: action === 'ai',
-        },
-      });
+          x: null,
+          y: null,
+          width: Math.min(720, Math.round((clipMeta?.width || 960) * 0.6)),
+          height: Math.min(480, Math.round((clipMeta?.height || 540) * 0.6)),
+        });
+        emitToast(t(lang, '已将当前视频帧置顶贴图', 'Pinned current frame'));
+      } else {
+        const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: framePath });
+        const text = ocr?.text || '';
+        await safeInvoke('ingest_capture_to_clipboard', {
+          imagePath: framePath,
+          ocrText: text || null,
+          copyImageToSystem: false,
+        });
+        await safeInvoke('expand_active_ai_to_split', {
+          payload: {
+            imagePath: framePath,
+            ocrText: text,
+            prompt: null,
+            messages: [],
+            focusAi: action === 'ai',
+          },
+        });
+      }
+    } catch (e) {
+      emitToast(String(e), { tone: 'error' });
+    } finally {
+      setExtractingFrame(false);
     }
   };
 
@@ -1500,9 +1518,37 @@ export const RecorderStudioWindow: React.FC<{
                     : `${format === 'mov' ? 'MOV' : 'MP4'} · ${clipMeta?.width || 1920}×${clipMeta?.height || 1080} · ${clipMeta?.fps || fps}fps · ${includeAudio ? t(lang, '含音轨', 'With Audio') : t(lang, '静音', 'Muted')} · ${keptDuration.toFixed(1)}s`}
                 </div>
                 {exportStatus && (
-                  <div className="tabular" style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 500, color: 'var(--sm-status-success)' }}>
-                    <span style={{ width: 6.5, height: 6.5, borderRadius: '50%', background: 'var(--sm-status-success)', flexShrink: 0 }} />
-                    <span>{exportStatus}</span>
+                  <div
+                    className="tabular"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: 11,
+                      fontWeight: 500,
+                      color:
+                        exportStatusTone === 'error'
+                          ? 'var(--sm-status-danger)'
+                          : exportStatusTone === 'working'
+                            ? 'var(--sm-accent-ink)'
+                            : 'var(--sm-status-success)',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 6.5,
+                        height: 6.5,
+                        borderRadius: '50%',
+                        background:
+                          exportStatusTone === 'error'
+                            ? 'var(--sm-status-danger)'
+                            : exportStatusTone === 'working'
+                              ? 'var(--sm-accent)'
+                              : 'var(--sm-status-success)',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{exportStatus}</span>
                   </div>
                 )}
               </div>
@@ -1558,7 +1604,12 @@ export const RecorderStudioWindow: React.FC<{
                   >
                     {t(lang, '更改目录', 'Change Folder')}
                   </button>
-                  <button type="button" onClick={() => void handleExport('save_as')} style={{ border: 0, background: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: 10.8 }}>
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => void handleExport('save_as')}
+                    style={{ border: 0, background: 'none', color: 'inherit', textDecoration: 'underline', cursor: exporting ? 'default' : 'pointer', opacity: exporting ? 0.5 : 1, padding: 0, fontSize: 10.8 }}
+                  >
                     {t(lang, '另存到其他位置…', 'Save As…')}
                   </button>
                 </div>

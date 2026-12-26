@@ -74,7 +74,9 @@ pub struct HotkeyService {
     #[cfg(windows)]
     tx: mpsc::Sender<HotkeyCmd>,
     #[cfg(windows)]
-    thread_id: Arc<Mutex<u32>>,
+    thread_id: u32,
+    #[cfg(windows)]
+    join: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 #[cfg(windows)]
@@ -96,16 +98,22 @@ impl HotkeyService {
         #[cfg(windows)]
         {
             let (tx, rx) = mpsc::channel::<HotkeyCmd>();
-            let thread_id = Arc::new(Mutex::new(0u32));
+            let (ready_tx, ready_rx) = mpsc::channel::<u32>();
             let conflicts_clone = Arc::clone(&conflicts);
-            let tid_clone = Arc::clone(&thread_id);
-            std::thread::spawn(move || {
-                run_hotkey_loop(app, rx, conflicts_clone, tid_clone, on_trigger);
-            });
+            let join = std::thread::Builder::new()
+                .name("sm-hotkey-loop".into())
+                .spawn(move || {
+                    run_hotkey_loop(app, rx, conflicts_clone, ready_tx, on_trigger);
+                })
+                .ok();
+            let thread_id = ready_rx
+                .recv_timeout(std::time::Duration::from_millis(800))
+                .unwrap_or(0);
             let svc = Self {
                 conflicts,
                 tx,
                 thread_id,
+                join: Mutex::new(join),
             };
             let _ = svc.reregister_all(initial_bindings);
             svc
@@ -118,7 +126,7 @@ impl HotkeyService {
     }
 
     pub fn current_conflicts(&self) -> Vec<HotkeyConflict> {
-        self.conflicts.lock().unwrap().clone()
+        self.conflicts.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn reregister_all(&self, bindings: HashMap<HotkeyAction, KeyCombo>) -> Vec<HotkeyConflict> {
@@ -126,11 +134,10 @@ impl HotkeyService {
         {
             let (rtx, rrx) = mpsc::channel();
             if self.tx.send(HotkeyCmd::RegisterAll { bindings, reply: rtx }).is_ok() {
-                let tid = *self.thread_id.lock().unwrap();
-                if tid != 0 {
+                if self.thread_id != 0 {
                     unsafe {
                         let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
-                            tid,
+                            self.thread_id,
                             windows::Win32::UI::WindowsAndMessaging::WM_APP + 1,
                             windows::Win32::Foundation::WPARAM(0),
                             windows::Win32::Foundation::LPARAM(0),
@@ -148,23 +155,32 @@ impl HotkeyService {
             detect_internal_conflicts(&bindings)
         }
     }
+
+    pub fn shutdown(&self) {
+        #[cfg(windows)]
+        {
+            let _ = self.tx.send(HotkeyCmd::Shutdown);
+            if self.thread_id != 0 {
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                        self.thread_id,
+                        windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                        windows::Win32::Foundation::WPARAM(0),
+                        windows::Win32::Foundation::LPARAM(0),
+                    );
+                }
+            }
+            if let Some(h) = self.join.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = h.join();
+            }
+        }
+    }
 }
 
 #[cfg(windows)]
 impl Drop for HotkeyService {
     fn drop(&mut self) {
-        let _ = self.tx.send(HotkeyCmd::Shutdown);
-        let tid = *self.thread_id.lock().unwrap();
-        if tid != 0 {
-            unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
-                    tid,
-                    windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
-                    windows::Win32::Foundation::WPARAM(0),
-                    windows::Win32::Foundation::LPARAM(0),
-                );
-            }
-        }
+        self.shutdown();
     }
 }
 
@@ -173,7 +189,7 @@ fn run_hotkey_loop(
     app: AppHandle,
     rx: mpsc::Receiver<HotkeyCmd>,
     shared_conflicts: Arc<Mutex<Vec<HotkeyConflict>>>,
-    thread_id: Arc<Mutex<u32>>,
+    ready_tx: mpsc::Sender<u32>,
     on_trigger: Arc<dyn Fn(HotkeyAction) + Send + Sync>,
 ) {
     use windows::Win32::Foundation::HWND;
@@ -186,10 +202,10 @@ fn run_hotkey_loop(
     };
 
     unsafe {
-        // Force message queue creation before exposing thread ID.
+        // Force message queue creation BEFORE signaling ready with thread ID.
         let mut init_msg = MSG::default();
         let _ = PeekMessageW(&mut init_msg, HWND::default(), 0, 0, PM_NOREMOVE);
-        *thread_id.lock().unwrap() = GetCurrentThreadId();
+        let _ = ready_tx.send(GetCurrentThreadId());
     }
 
     let mut registered_ids: Vec<i32> = Vec::new();
@@ -244,7 +260,7 @@ fn run_hotkey_loop(
                         }
                     }
 
-                    *shared_conflicts.lock().unwrap() = conflicts.clone();
+                    *shared_conflicts.lock().unwrap_or_else(|e| e.into_inner()) = conflicts.clone();
                     let _ = app.emit("screenmind://hotkey-conflicts", &conflicts);
                     let _ = reply.send(conflicts);
                 }
@@ -265,9 +281,12 @@ fn run_hotkey_loop(
         }
         if msg.message == WM_HOTKEY {
             let id = msg.wParam.0 as i32;
-            if let Some(action) = id_to_action.get(&id) {
-                let _ = app.emit("screenmind://hotkey-triggered", action.id());
-                on_trigger(*action);
+            if let Some(&action) = id_to_action.get(&id) {
+                // Offload callback off the Win32 hotkey loop so it can never AB-BA deadlock with `reregister_all`.
+                let cb = Arc::clone(&on_trigger);
+                tauri::async_runtime::spawn(async move {
+                    cb(action);
+                });
             }
         } else if msg.message == WM_APP + 1 {
             if !process_cmds(&mut registered_ids, &mut id_to_action) {

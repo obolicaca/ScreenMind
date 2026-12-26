@@ -8,7 +8,7 @@
 //!   because external WebView2 origins never receive `window.__TAURI_INTERNALS__`, paired with
 //!   active DOM hydration polling (250ms × 14) and zero-key HTTP fallback.
 
-use screenmind_ai::mcp::{execute_mcp_tool, load_mcp_servers};
+use screenmind_ai::mcp::{execute_mcp_tool_with_job, load_mcp_servers};
 use screenmind_ai::resolve_web_search_order;
 use screenmind_ai::web_search::{
     build_search_url, extract_script_for_engine, search_brave_api, search_http_fallback,
@@ -18,32 +18,31 @@ use screenmind_core::secrets::{SecretKey, SecretStorage};
 use screenmind_core::AppSettings;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
-const RESULT_BRIDGE_PREFIX: &str = "https://screenmind.invalid/results#";
+const RESULT_BRIDGE_PREFIX: &str = "https://screenmind.invalid/results?req=";
 
 pub struct WebSearchBroker {
-    pending: Arc<Mutex<Option<oneshot::Sender<Vec<SearchResultItem>>>>>,
+    pending: Arc<Mutex<Option<(u64, oneshot::Sender<Vec<SearchResultItem>>)>>>,
+    next_req_id: AtomicU64,
+    webview_lock: tokio::sync::Mutex<()>,
 }
 
 impl Default for WebSearchBroker {
     fn default() -> Self {
         Self {
             pending: Arc::new(Mutex::new(None)),
+            next_req_id: AtomicU64::new(1),
+            webview_lock: tokio::sync::Mutex::new(()),
         }
     }
 }
 
 impl WebSearchBroker {
-    pub fn submit(&self, items: Vec<SearchResultItem>) {
-        if let Some(tx) = self.pending.lock().unwrap().take() {
-            let _ = tx.send(items);
-        }
-    }
-
     /// Resolves the ordered list of enabled engines directly from `settings.unified_search_engines`
     /// with Chinese vertical search promotion applied cleanly.
     pub fn resolve_unified_order(query: &str, settings: &AppSettings) -> Vec<String> {
@@ -86,6 +85,7 @@ impl WebSearchBroker {
 
     /// Executes a single explicitly requested engine (`tavily`, `perplexity`, `brave_api`,
     /// `searxng`, `mcp_search`, any of the 9 built-in WebView2 engines, or a custom URL engine).
+    #[allow(clippy::too_many_arguments)]
     pub async fn execute_single_engine(
         &self,
         app: &AppHandle,
@@ -94,6 +94,7 @@ impl WebSearchBroker {
         settings: &AppSettings,
         secrets: &dyn SecretStorage,
         app_data: &Path,
+        on_stdio_handle: Option<&(dyn Fn(isize) + Send + Sync)>,
     ) -> Result<Vec<SearchResultItem>, String> {
         match engine_id {
             "tavily" => {
@@ -160,13 +161,14 @@ impl WebSearchBroker {
                             }
                         }
                         let args = serde_json::json!({ "query": query, "q": query }).to_string();
-                        if let Ok(raw) = execute_mcp_tool(
+                        if let Ok(raw) = execute_mcp_tool_with_job(
                             srv,
                             &tool.name,
                             &args,
                             bearer.as_deref(),
                             &sec_env,
                             &sec_hdrs,
+                            on_stdio_handle,
                         )
                         .await
                         {
@@ -237,8 +239,11 @@ impl WebSearchBroker {
             return Vec::new();
         };
 
+        // Serialize access to the shared hidden WebView2 worker so concurrent searches never collide.
+        let _worker_guard = self.webview_lock.lock().await;
+        let req_id = self.next_req_id.fetch_add(1, Ordering::SeqCst);
         let (tx, mut rx) = oneshot::channel();
-        *self.pending.lock().unwrap() = Some(tx);
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some((req_id, tx));
 
         let worker = if let Some(w) = app.get_webview_window("web-search-worker") {
             let _ = w.navigate(parsed_url);
@@ -255,11 +260,18 @@ impl WebSearchBroker {
             .skip_taskbar(true)
             .on_navigation(move |nav_url| {
                 let s = nav_url.as_str();
-                if let Some(encoded) = s.strip_prefix(RESULT_BRIDGE_PREFIX) {
-                    if let Ok(decoded) = urlencoding_decode(encoded) {
-                        if let Ok(items) = serde_json::from_str::<Vec<SearchResultItem>>(&decoded) {
-                            if let Some(sender) = pending_nav.lock().unwrap().take() {
-                                let _ = sender.send(items);
+                if let Some(rest) = s.strip_prefix(RESULT_BRIDGE_PREFIX) {
+                    if let Some((id_part, encoded)) = rest.split_once('#') {
+                        if let Ok(nav_req_id) = id_part.parse::<u64>() {
+                            if let Ok(decoded) = urlencoding_decode(encoded) {
+                                if let Ok(items) = serde_json::from_str::<Vec<SearchResultItem>>(&decoded) {
+                                    let mut guard = pending_nav.lock().unwrap_or_else(|e| e.into_inner());
+                                    if guard.as_ref().is_some_and(|(cur, _)| *cur == nav_req_id) {
+                                        if let Some((_, sender)) = guard.take() {
+                                            let _ = sender.send(items);
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -270,8 +282,36 @@ impl WebSearchBroker {
             .build()
             {
                 Ok(w) => w,
-                Err(_) => return Vec::new(),
+                Err(_) => {
+                    let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.as_ref().is_some_and(|(cur, _)| *cur == req_id) {
+                        *guard = None;
+                    }
+                    return Vec::new();
+                }
             }
+        };
+
+        struct WorkerCleanup<'a> {
+            pending: &'a Arc<Mutex<Option<(u64, oneshot::Sender<Vec<SearchResultItem>>)>>>,
+            req_id: u64,
+            worker: &'a tauri::WebviewWindow,
+        }
+        impl Drop for WorkerCleanup<'_> {
+            fn drop(&mut self) {
+                let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.as_ref().is_some_and(|(cur, _)| *cur == self.req_id) {
+                    *guard = None;
+                }
+                if let Ok(blank) = "about:blank".parse::<url::Url>() {
+                    let _ = self.worker.navigate(blank);
+                }
+            }
+        }
+        let _cleanup = WorkerCleanup {
+            pending: &self.pending,
+            req_id,
+            worker: &worker,
         };
 
         let custom_script = unified_entry
@@ -279,22 +319,22 @@ impl WebSearchBroker {
             .filter(|s| !s.trim().is_empty());
         let script = custom_script.unwrap_or_else(|| extract_script_for_engine(engine_id));
         let wrapped = format!(
-            "(() => {{ try {{ const r = {script}; if (Array.isArray(r) && r.length > 0) {{ window.location.href = '{RESULT_BRIDGE_PREFIX}' + encodeURIComponent(JSON.stringify(r.slice(0, 8))); }} }} catch {{}} }})()"
+            "(() => {{ try {{ const r = {script}; if (Array.isArray(r) && r.length > 0) {{ window.location.href = '{RESULT_BRIDGE_PREFIX}{req_id}#' + encodeURIComponent(JSON.stringify(r.slice(0, 8))); }} }} catch {{}} }})()"
         );
 
         // Active DOM hydration polling: probe every 250ms up to 3.5s and exit immediately once results arrive!
         for attempt in 0..14 {
             tokio::time::sleep(Duration::from_millis(if attempt == 0 { 650 } else { 250 })).await;
-            if let Ok(items) = rx.try_recv() {
-                if !items.is_empty() {
-                    return items;
-                }
+            match rx.try_recv() {
+                Ok(items) if !items.is_empty() => return items,
+                Err(oneshot::error::TryRecvError::Closed) => break,
+                _ => {}
             }
             let _ = worker.eval(&wrapped);
-            if let Ok(Ok(items)) = tokio::time::timeout(Duration::from_millis(120), &mut rx).await {
-                if !items.is_empty() {
-                    return items;
-                }
+            match tokio::time::timeout(Duration::from_millis(120), &mut rx).await {
+                Ok(Ok(items)) if !items.is_empty() => return items,
+                Ok(Err(_)) => break,
+                _ => {}
             }
         }
         Vec::new()
@@ -307,11 +347,12 @@ impl WebSearchBroker {
         settings: &AppSettings,
         secrets: &dyn SecretStorage,
         app_data: &Path,
+        on_stdio_handle: Option<&(dyn Fn(isize) + Send + Sync)>,
     ) -> Vec<SearchResultItem> {
         let order = Self::resolve_unified_order(query, settings);
         for engine_id in order {
             if let Ok(items) = self
-                .execute_single_engine(app, &engine_id, query, settings, secrets, app_data)
+                .execute_single_engine(app, &engine_id, query, settings, secrets, app_data, on_stdio_handle)
                 .await
             {
                 if !items.is_empty() {
