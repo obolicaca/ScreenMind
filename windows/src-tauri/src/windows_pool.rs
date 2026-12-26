@@ -84,13 +84,33 @@ fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState) {
 
 #[cfg(windows)]
 fn cursor_and_primary_work_area() -> ((i32, i32), ScreenRect) {
-    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+        GetCursorPos, GetSystemMetrics, SystemParametersInfoW, SM_CXSCREEN, SM_CYSCREEN,
+        SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     };
     unsafe {
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
+        let mut wa = RECT::default();
+        let ok = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut wa as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok();
+        if ok && (wa.right - wa.left) >= 400 && (wa.bottom - wa.top) >= 300 {
+            return (
+                (pt.x, pt.y),
+                ScreenRect {
+                    x: wa.left,
+                    y: wa.top,
+                    width: wa.right - wa.left,
+                    height: wa.bottom - wa.top,
+                },
+            );
+        }
         let sw = GetSystemMetrics(SM_CXSCREEN).max(800);
         let sh = GetSystemMetrics(SM_CYSCREEN).max(600);
         (
@@ -185,16 +205,25 @@ fn open_or_position_tray_popover(
     anchor_y: i32,
     toggle_if_visible: bool,
 ) -> Result<(), String> {
-    const POP_W: i32 = 312;
-    const POP_H: i32 = 408;
+    const POP_W_LOGICAL: f64 = 312.0;
+    const POP_H_LOGICAL: f64 = 424.0;
     let (_, area) = cursor_and_primary_work_area();
-    let (px, py) = tray_popover_position(anchor_x, anchor_y, area, POP_W, POP_H, 10);
+
+    let compute_pos = |scale: f64| -> (i32, i32) {
+        let scale = scale.clamp(1.0, 4.0);
+        let phys_w = (POP_W_LOGICAL * scale).round() as i32;
+        let phys_h = (POP_H_LOGICAL * scale).round() as i32;
+        let margin = (12.0 * scale).round() as i32;
+        tray_popover_position(anchor_x, anchor_y, area, phys_w, phys_h, margin)
+    };
 
     if let Some(win) = app.get_webview_window("tray-popover") {
         if toggle_if_visible && win.is_visible().unwrap_or(false) {
             let _ = win.hide();
             return Ok(());
         }
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let (px, py) = compute_pos(scale);
         let _ = win.set_position(PhysicalPosition::new(px, py));
         #[cfg(windows)]
         if let Some(state) = app.try_state::<AppState>() {
@@ -211,15 +240,17 @@ fn open_or_position_tray_popover(
         WebviewUrl::App("index.html#surface=tray-popover".into()),
     )
     .title("ScreenMind")
-    .inner_size(POP_W as f64, POP_H as f64)
+    .inner_size(POP_W_LOGICAL, POP_H_LOGICAL)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
-    .skip_taskbar(true)
+    .skip_taskbar(false)
     .resizable(false)
     .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let (px, py) = compute_pos(scale);
     let _ = win.set_position(PhysicalPosition::new(px, py));
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {

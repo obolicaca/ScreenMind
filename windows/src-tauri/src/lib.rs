@@ -143,6 +143,7 @@ fn apply_dynamic_icons(app: &tauri::AppHandle, state: &AppState, settings: &AppS
     }
     let rgba_64 = render_taskbar_icon_rgba(icon_theme, settings.logo_style, 64);
     for label in [
+        "tray-popover",
         "main",
         "ocr-split",
         "recorder-studio",
