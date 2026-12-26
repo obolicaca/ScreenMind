@@ -15,7 +15,8 @@ pub use secrets::{MemorySecretStore, SecretKey, SecretStorage, SecretStoreError,
 pub use secrets::{dpapi_protect, dpapi_unprotect};
 pub use settings::{
     AppSettings, ClipboardInitialLayout, ClipboardSortOrder, ExportCategory, ExportSaveMode,
-    MaskBlurStyle, OcrEngineKind, VoiceInputEngineKind, WebSearchEngineItem, WebSearchEngineKind,
+    MaskBlurStyle, OcrEngineKind, UnifiedSearchEngineConfig, VoiceInputEngineKind,
+    WebSearchEngineItem, WebSearchEngineKind,
 };
 pub use theme::{AppLanguage, AppLogoStyle, AppTheme, ThemePalette};
 

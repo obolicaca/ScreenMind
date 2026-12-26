@@ -31,21 +31,32 @@ const DEFAULT_SETTINGS: SettingsState = {
   aiProvider: 'openAICompatible',
   aiBaseUrl: '',
   aiModel: '',
+  providerBaseUrls: {},
+  providerDefaultModels: {},
+  providerFetchedModels: {},
   aiStreaming: true,
   activeWindowFrontmostOnly: true,
   ocrEngine: 'windows_media_ocr',
   onnxInstalled: false,
   autoCopyAfterOcr: true,
   mergeOcrLineBreaks: false,
+  vlmModel: '',
   translateStyle: '技术文档 · 精准直白',
   translateTarget: '简体中文',
   confirmBeforeWriteMcp: true,
+  defaultWebSearch: false,
   chineseVerticalRouting: true,
   includeCitations: true,
+  searxngBaseUrl: 'http://127.0.0.1:8080',
   voiceEngine: 'windows_speech',
   voiceLocale: 'zh-CN',
+  voicePreferOffline: true,
   voiceSilenceSecs: 2.5,
   voiceAutoSend: false,
+  voiceMicId: 'default',
+  voiceWhisperReuseKey: true,
+  voiceWhisperBaseUrl: 'https://api.openai.com/v1',
+  voiceWhisperModel: 'whisper-1',
   completePinAndCopy: true,
   maskStyle: 'frosted_gaussian',
   pinSpaceInlineEdit: true,
@@ -58,7 +69,9 @@ const DEFAULT_SETTINGS: SettingsState = {
   ignoredApps: ['1Password.exe', '1Password7.exe', 'Bitwarden.exe', 'KeePassXC.exe', 'LastPass.exe'],
   captureSystemAudio: true,
   recordingFps: 60,
+  defaultRecordingFormat: 'mp4_h264',
   exportSaveMode: 'default_directory',
+  customHotkeys: {},
 };
 
 function parseSurfaceHash(): { surface: string; params: URLSearchParams } {
@@ -109,27 +122,72 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    safeInvoke<{
-      theme?: SettingsState['theme'];
-      logoStyle?: SettingsState['logo'];
-      language?: SettingsState['lang'];
-      syncIconWithTheme?: boolean;
-      launchAtLogin?: boolean;
-      defaultAiProviderId?: string;
-      customAiBaseUrl?: string;
-      defaultAiModelName?: string;
-    }>('get_settings').then((remote) => {
+    safeInvoke<Record<string, unknown>>('get_settings').then((remote) => {
       if (!remote) return;
+      const customHkMap: Record<string, string> = {};
+      const rawHk = remote.customHotkeys as Record<string, { modifiers?: string[]; key?: string }> | undefined;
+      if (rawHk && typeof rawHk === 'object') {
+        for (const [k, v] of Object.entries(rawHk)) {
+          if (v && Array.isArray(v.modifiers) && v.key) {
+            const mods = v.modifiers.map((m) =>
+              m.toLowerCase() === 'ctrl' ? 'Ctrl' : m.toLowerCase() === 'alt' ? 'Alt' : m.toLowerCase() === 'shift' ? 'Shift' : m,
+            );
+            customHkMap[k] = [...mods, v.key].join('+');
+          }
+        }
+      }
       setSettings((prev) => ({
         ...prev,
-        theme: remote.theme ?? prev.theme,
-        logo: remote.logoStyle ?? prev.logo,
-        lang: remote.language ?? prev.lang,
-        syncIconWithTheme: remote.syncIconWithTheme ?? prev.syncIconWithTheme,
-        launchAtLogin: remote.launchAtLogin ?? prev.launchAtLogin,
-        aiProvider: remote.defaultAiProviderId ?? prev.aiProvider,
-        aiBaseUrl: remote.customAiBaseUrl ?? prev.aiBaseUrl,
-        aiModel: remote.defaultAiModelName ?? prev.aiModel,
+        theme: (remote.theme as SettingsState['theme']) ?? prev.theme,
+        logo: (remote.logoStyle as SettingsState['logo']) ?? prev.logo,
+        lang: (remote.language as SettingsState['lang']) ?? prev.lang,
+        syncIconWithTheme: (remote.syncIconWithTheme as boolean) ?? prev.syncIconWithTheme,
+        launchAtLogin: (remote.launchAtLogin as boolean) ?? prev.launchAtLogin,
+        rememberWindowGeometry: (remote.rememberWindowGeometry as boolean) ?? prev.rememberWindowGeometry,
+        aiProvider: (remote.defaultAiProviderId as string) ?? prev.aiProvider,
+        aiBaseUrl: (remote.customAiBaseUrl as string) ?? prev.aiBaseUrl,
+        aiModel: (remote.defaultAiModelName as string) ?? prev.aiModel,
+        providerBaseUrls: (remote.providerBaseUrls as Record<string, string>) ?? prev.providerBaseUrls,
+        providerDefaultModels: (remote.providerDefaultModels as Record<string, string>) ?? prev.providerDefaultModels,
+        providerFetchedModels: (remote.providerFetchedModels as Record<string, string[]>) ?? prev.providerFetchedModels,
+        aiStreaming: (remote.enableAiStreaming as boolean) ?? prev.aiStreaming,
+        activeWindowFrontmostOnly: (remote.activeWindowAiOnlyFrontmost as boolean) ?? prev.activeWindowFrontmostOnly,
+        ocrEngine: (remote.ocrEngine as SettingsState['ocrEngine']) ?? prev.ocrEngine,
+        autoCopyAfterOcr: (remote.autoCopyAfterOcr as boolean) ?? prev.autoCopyAfterOcr,
+        mergeOcrLineBreaks: (remote.mergeOcrLineBreaksByDefault as boolean) ?? prev.mergeOcrLineBreaks,
+        vlmModel: (remote.defaultVlmModelName as string) ?? prev.vlmModel,
+        translateTarget: (remote.defaultTranslateTarget as string) ?? prev.translateTarget,
+        translateStyle: (remote.defaultTranslateStyle as string) ?? prev.translateStyle,
+        confirmBeforeWriteMcp: (remote.confirmBeforeWriteMcpTool as boolean) ?? prev.confirmBeforeWriteMcp,
+        defaultWebSearch: (remote.aiWebSearchEnabledByDefault as boolean) ?? prev.defaultWebSearch,
+        chineseVerticalRouting: (remote.enableChineseVerticalSearchRouting as boolean) ?? prev.chineseVerticalRouting,
+        includeCitations: (remote.includeSearchCitations as boolean) ?? prev.includeCitations,
+        searxngBaseUrl: (remote.searxngBaseUrl as string) ?? prev.searxngBaseUrl,
+        unifiedSearchEngines: (remote.unifiedSearchEngines as SettingsState['unifiedSearchEngines']) ?? prev.unifiedSearchEngines,
+        voiceEngine: (remote.voiceInputEngine as SettingsState['voiceEngine']) ?? prev.voiceEngine,
+        voiceLocale: (remote.voiceInputLocaleId as string) ?? prev.voiceLocale,
+        voicePreferOffline: (remote.voicePreferOffline as boolean) ?? prev.voicePreferOffline,
+        voiceSilenceSecs: (remote.voiceAutoStopSilenceSeconds as number) ?? prev.voiceSilenceSecs,
+        voiceAutoSend: (remote.voiceAutoSendAfterRecognition as boolean) ?? prev.voiceAutoSend,
+        voiceMicId: (remote.voicePreferredMicrophoneUid as string | null) ?? 'default',
+        voiceWhisperReuseKey: (remote.voiceWhisperReuseAiProvider as boolean) ?? prev.voiceWhisperReuseKey,
+        voiceWhisperBaseUrl: (remote.voiceWhisperBaseUrl as string) ?? prev.voiceWhisperBaseUrl,
+        voiceWhisperModel: (remote.voiceWhisperModelName as string) ?? prev.voiceWhisperModel,
+        completePinAndCopy: (remote.completeActionPinAndCopy as boolean) ?? prev.completePinAndCopy,
+        maskStyle: (remote.defaultMaskStyle as SettingsState['maskStyle']) ?? prev.maskStyle,
+        pinSpaceInlineEdit: (remote.enablePinSpaceInlineEdit as boolean) ?? prev.pinSpaceInlineEdit,
+        clipboardInitialLayout: (remote.clipboardInitialLayout as SettingsState['clipboardInitialLayout']) ?? prev.clipboardInitialLayout,
+        clipboardSingleClickPaste: (remote.clipboardSingleClickCopies as boolean) ?? prev.clipboardSingleClickPaste,
+        clipboardBgImageOcr: (remote.clipboardBackgroundImageOcr as boolean) ?? prev.clipboardBgImageOcr,
+        clipboardSortOrder: (remote.clipboardSortOrder as SettingsState['clipboardSortOrder']) ?? prev.clipboardSortOrder,
+        clipboardRetentionDays: (remote.clipboardRetentionDays as number) ?? prev.clipboardRetentionDays,
+        clipboardMaxItems: (remote.clipboardMaxItems as number) ?? prev.clipboardMaxItems,
+        ignoredApps: (remote.ignoredProcessNames as string[]) ?? prev.ignoredApps,
+        captureSystemAudio: (remote.captureSystemAudioByDefault as boolean) ?? prev.captureSystemAudio,
+        recordingFps: ((remote.defaultRecordingFps as number) === 30 ? 30 : 60),
+        defaultRecordingFormat: (remote.defaultRecordingFormat as string) ?? prev.defaultRecordingFormat,
+        exportSaveMode: (remote.exportSaveMode as SettingsState['exportSaveMode']) ?? prev.exportSaveMode,
+        customHotkeys: customHkMap,
       }));
     });
 
@@ -186,6 +244,16 @@ export const App: React.FC = () => {
   const patchSettings = (patch: Partial<SettingsState>) =>
     setSettings((prev) => {
       const next = { ...prev, ...patch };
+      // Serialize custom hotkey strings ("Ctrl+Shift+A") into Rust KeyCombo structs
+      const serializedHotkeys: Record<string, { modifiers: string[]; key: string }> = {};
+      for (const [id, combo] of Object.entries(next.customHotkeys || {})) {
+        const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          const key = parts[parts.length - 1];
+          const modifiers = parts.slice(0, -1).map((m) => m.toLowerCase());
+          serializedHotkeys[id] = { modifiers, key };
+        }
+      }
       safeInvoke('get_settings').then((remote) => {
         if (!remote) return;
         const merged = {
@@ -199,24 +267,47 @@ export const App: React.FC = () => {
           defaultAiProviderId: next.aiProvider,
           customAiBaseUrl: next.aiBaseUrl,
           defaultAiModelName: next.aiModel,
+          providerBaseUrls: next.providerBaseUrls,
+          providerDefaultModels: next.providerDefaultModels,
+          providerFetchedModels: next.providerFetchedModels,
           enableAiStreaming: next.aiStreaming,
           activeWindowAiOnlyFrontmost: next.activeWindowFrontmostOnly,
           ocrEngine: next.ocrEngine,
           autoCopyAfterOcr: next.autoCopyAfterOcr,
           mergeOcrLineBreaksByDefault: next.mergeOcrLineBreaks,
+          defaultVlmModelName: next.vlmModel ?? '',
+          defaultTranslateTarget: next.translateTarget,
+          defaultTranslateStyle: next.translateStyle,
           confirmBeforeWriteMcpTool: next.confirmBeforeWriteMcp,
+          aiWebSearchEnabledByDefault: next.defaultWebSearch,
           enableChineseVerticalSearchRouting: next.chineseVerticalRouting,
           includeSearchCitations: next.includeCitations,
+          searxngBaseUrl: next.searxngBaseUrl,
+          ...(next.unifiedSearchEngines ? { unifiedSearchEngines: next.unifiedSearchEngines } : {}),
+          voiceInputEngine: next.voiceEngine,
+          voiceInputLocaleId: next.voiceLocale,
+          voicePreferOffline: next.voicePreferOffline,
+          voiceAutoStopSilenceSeconds: next.voiceSilenceSecs,
+          voiceAutoSendAfterRecognition: next.voiceAutoSend,
+          voicePreferredMicrophoneUid: next.voiceMicId === 'default' ? null : next.voiceMicId,
+          voiceWhisperReuseAiProvider: next.voiceWhisperReuseKey,
+          voiceWhisperBaseUrl: next.voiceWhisperBaseUrl,
+          voiceWhisperModelName: next.voiceWhisperModel,
           completeActionPinAndCopy: next.completePinAndCopy,
+          defaultMaskStyle: next.maskStyle,
           enablePinSpaceInlineEdit: next.pinSpaceInlineEdit,
+          clipboardInitialLayout: next.clipboardInitialLayout,
           clipboardSingleClickCopies: next.clipboardSingleClickPaste,
+          clipboardSortOrder: next.clipboardSortOrder,
           clipboardBackgroundImageOcr: next.clipboardBgImageOcr,
           clipboardRetentionDays: next.clipboardRetentionDays,
           clipboardMaxItems: next.clipboardMaxItems,
           ignoredProcessNames: next.ignoredApps,
           captureSystemAudioByDefault: next.captureSystemAudio,
           defaultRecordingFps: next.recordingFps,
+          defaultRecordingFormat: next.defaultRecordingFormat,
           exportSaveMode: next.exportSaveMode,
+          customHotkeys: serializedHotkeys,
         };
         safeInvoke<{ action: string; status: string; combo: string }[]>('save_settings', {
           next: merged,

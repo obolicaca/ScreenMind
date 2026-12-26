@@ -242,6 +242,59 @@ impl WebSearchEngineItem {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnifiedSearchEngineConfig {
+    pub id: String,
+    pub name_zh: String,
+    pub name_en: String,
+    pub host: String,
+    /// `"free"` | `"api"` | `"selfhost"` | `"mcp"` | `"custom"`
+    pub kind: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub url_template: String,
+    #[serde(default)]
+    pub model_name: String,
+    #[serde(default)]
+    pub mcp_tool_name: String,
+}
+
+impl UnifiedSearchEngineConfig {
+    pub fn default_fourteen() -> Vec<Self> {
+        let rows: &[(&str, &str, &str, &str, &str, bool, &str)] = &[
+            ("bing", "Bing", "Bing", "bing.com", "free", true, "https://www.bing.com/search?q={query}"),
+            ("google", "Google", "Google", "google.com", "free", true, "https://www.google.com/search?q={query}"),
+            ("baidu", "百度", "Baidu", "baidu.com · 中文查询", "free", true, "https://www.baidu.com/s?wd={query}"),
+            ("duckduckgo", "DuckDuckGo", "DuckDuckGo", "html.duckduckgo.com", "free", true, "https://html.duckduckgo.com/html/?q={query}"),
+            ("brave", "Brave", "Brave", "search.brave.com", "free", true, "https://search.brave.com/search?q={query}"),
+            ("so360", "360 搜索", "360 Search", "so.com · 垂直", "free", true, "https://www.so.com/s?q={query}"),
+            ("wechat", "搜狗微信", "WeChat Articles", "weixin.sogou.com · 公众号", "free", true, "https://weixin.sogou.com/weixin?type=2&query={query}"),
+            ("zhihu", "知乎", "Zhihu", "zhihu.com · 问答", "free", true, "https://www.zhihu.com/search?q={query}&type=content"),
+            ("toutiao", "今日头条", "Toutiao", "so.toutiao.com · 资讯", "free", true, "https://so.toutiao.com/search?keyword={query}"),
+            ("tavily", "Tavily AI Search", "Tavily AI Search", "api.tavily.com/search", "api", false, "https://api.tavily.com/search"),
+            ("perplexity", "Perplexity Sonar", "Perplexity Sonar", "api.perplexity.ai", "api", false, "https://api.perplexity.ai/chat/completions"),
+            ("brave_api", "Brave Search API", "Brave Search API", "api.search.brave.com", "api", false, "https://api.search.brave.com/res/v1/web/search"),
+            ("searxng", "SearXNG", "SearXNG", "http://127.0.0.1:8080", "selfhost", false, "http://127.0.0.1:8080/search?q={query}&format=json"),
+            ("mcp_search", "MCP 搜索工具", "MCP Search Tool", "来自已连接 MCP 服务器", "mcp", false, ""),
+        ];
+        rows.iter()
+            .map(|&(id, zh, en, host, kind, enabled, url)| Self {
+                id: id.into(),
+                name_zh: zh.into(),
+                name_en: en.into(),
+                host: host.into(),
+                kind: kind.into(),
+                enabled,
+                url_template: url.into(),
+                model_name: if id == "perplexity" { "sonar".into() } else { String::new() },
+                mcp_tool_name: String::new(),
+            })
+            .collect()
+    }
+}
+
 /// Non-sensitive application preferences persisted atomically to JSON.
 /// Secrets (API keys, MCP tokens, OAuth bundles) MUST NEVER be stored here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,6 +314,7 @@ pub struct AppSettings {
     pub custom_ai_base_url: String,
     pub provider_base_urls: HashMap<String, String>,
     pub provider_default_models: HashMap<String, String>,
+    pub provider_fetched_models: HashMap<String, Vec<String>>,
     pub active_window_ai_only_frontmost: bool,
     pub enable_ai_streaming: bool,
 
@@ -285,10 +339,12 @@ pub struct AppSettings {
     pub enable_chinese_vertical_search_routing: bool,
     pub web_search_engines: Vec<WebSearchEngineItem>,
     pub vertical_search_engines: Vec<WebSearchEngineItem>,
+    pub unified_search_engines: Vec<UnifiedSearchEngineConfig>,
 
     // 6. Voice Input
     pub voice_input_engine: VoiceInputEngineKind,
     pub voice_input_locale_id: String,
+    pub voice_prefer_offline: bool,
     pub voice_auto_send_after_recognition: bool,
     pub voice_auto_stop_silence_seconds: f64,
     pub voice_preferred_microphone_uid: Option<String>,
@@ -338,6 +394,7 @@ impl Default for AppSettings {
             custom_ai_base_url: String::new(),
             provider_base_urls: HashMap::new(),
             provider_default_models: HashMap::new(),
+            provider_fetched_models: HashMap::new(),
             active_window_ai_only_frontmost: true,
             enable_ai_streaming: true,
             confirm_before_write_mcp_tool: true,
@@ -356,8 +413,10 @@ impl Default for AppSettings {
             enable_chinese_vertical_search_routing: true,
             web_search_engines: WebSearchEngineItem::default_general_engines(),
             vertical_search_engines: WebSearchEngineItem::default_vertical_engines(),
+            unified_search_engines: UnifiedSearchEngineConfig::default_fourteen(),
             voice_input_engine: VoiceInputEngineKind::WindowsSpeech,
             voice_input_locale_id: "zh-CN".into(),
+            voice_prefer_offline: true,
             voice_auto_send_after_recognition: false,
             voice_auto_stop_silence_seconds: 2.5,
             voice_preferred_microphone_uid: None,
@@ -447,6 +506,18 @@ impl AppSettings {
             .get(action.id())
             .cloned()
             .unwrap_or_else(|| action.default_combo())
+    }
+
+    pub fn set_custom_export_dir(&mut self, category: ExportCategory, path: Option<String>) {
+        let cleaned = path.and_then(|s| {
+            let t = s.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        });
+        match category {
+            ExportCategory::Screenshot => self.custom_screenshot_directory_path = cleaned,
+            ExportCategory::Recording => self.custom_recording_directory_path = cleaned,
+            ExportCategory::OcrText => self.custom_ocr_directory_path = cleaned,
+        }
     }
 
     pub fn resolved_export_dir(&self, category: ExportCategory, user_profile: &Path) -> PathBuf {

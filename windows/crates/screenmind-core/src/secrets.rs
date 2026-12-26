@@ -10,6 +10,7 @@ pub enum SecretKey {
     VoiceApiKey,
     McpToken(String),
     McpEnvSecret { server_name: String, key_name: String },
+    McpHeaderSecret { server_name: String, header_name: String },
 }
 
 impl SecretKey {
@@ -23,6 +24,10 @@ impl SecretKey {
                 server_name,
                 key_name,
             } => format!("mcp.server.{server_name}.env.{key_name}"),
+            Self::McpHeaderSecret {
+                server_name,
+                header_name,
+            } => format!("mcp.server.{server_name}.header.{header_name}"),
         }
     }
 

@@ -5,12 +5,143 @@ use crate::{classify_text_content, sha256_hex, should_ignore_formats, should_ign
 use screenmind_ocr::windows_ocr::recognize_png_bytes;
 use screenmind_storage::{ClipboardRecord, SqliteStore};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+/// Sequence number recorded right after ScreenMind itself writes to the Windows clipboard,
+/// preventing `WM_CLIPBOARDUPDATE` from echoing duplicate records back into history.
+static SELF_WRITE_SEQ: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(windows)]
+fn mark_self_clipboard_write() {
+    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    unsafe {
+        SELF_WRITE_SEQ.store(GetClipboardSequenceNumber(), Ordering::SeqCst);
+    }
+}
+
+/// Converts PNG bytes into a Windows `CF_DIB` (`BITMAPINFOHEADER` + bottom-up 32-bit BGRA pixels).
+pub fn png_bytes_to_cf_dib(png_bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let raw = &buf[..info.buffer_size()];
+    let w = info.width.max(1);
+    let h = info.height.max(1);
+    let rgba: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => raw.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => raw.chunks_exact(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::Grayscale => raw.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        other => return Err(format!("unsupported color type: {other:?}")),
+    };
+    let img_bytes = (w as usize) * (h as usize) * 4;
+    let mut dib = Vec::with_capacity(40 + img_bytes);
+    // BITMAPINFOHEADER (40 bytes)
+    dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    dib.extend_from_slice(&(w as i32).to_le_bytes()); // biWidth
+    dib.extend_from_slice(&(h as i32).to_le_bytes()); // biHeight (>0 = bottom-up)
+    dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
+    dib.extend_from_slice(&(img_bytes as u32).to_le_bytes()); // biSizeImage
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+    for y in (0..h as usize).rev() {
+        let row = &rgba[y * w as usize * 4..(y + 1) * w as usize * 4];
+        for px in row.chunks_exact(4) {
+            dib.extend_from_slice(&[px[2], px[1], px[0], px[3]]); // BGRA
+        }
+    }
+    Ok((dib, w, h))
+}
+
+/// Converts a 24-bit or 32-bit uncompressed Windows `CF_DIB` buffer back into RGBA PNG bytes.
+pub fn cf_dib_to_png_bytes(dib: &[u8]) -> Result<(Vec<u8>, u32, u32), String> {
+    if dib.len() < 40 {
+        return Err("CF_DIB too short".into());
+    }
+    let header_size = u32::from_le_bytes(dib[0..4].try_into().unwrap()) as usize;
+    let w = i32::from_le_bytes(dib[4..8].try_into().unwrap()).unsigned_abs();
+    let h_raw = i32::from_le_bytes(dib[8..12].try_into().unwrap());
+    let h = h_raw.unsigned_abs();
+    let top_down = h_raw < 0;
+    let bpp = u16::from_le_bytes(dib[14..16].try_into().unwrap());
+    let compression = u32::from_le_bytes(dib[16..20].try_into().unwrap());
+    if w == 0 || h == 0 || (bpp != 24 && bpp != 32) {
+        return Err(format!("unsupported CF_DIB format: {w}x{h} {bpp}bpp"));
+    }
+    let extra_masks = if compression == 3 && header_size == 40 { 12 } else { 0 };
+    let pixel_off = header_size + extra_masks;
+    if dib.len() < pixel_off {
+        return Err("CF_DIB pixel offset out of range".into());
+    }
+    let pixels = &dib[pixel_off..];
+    let stride = (((w as usize * bpp as usize) + 31) / 32) * 4;
+    if pixels.len() < stride * h as usize {
+        return Err("CF_DIB pixel buffer truncated".into());
+    }
+    let mut rgba = vec![255u8; (w as usize) * (h as usize) * 4];
+    for y in 0..h as usize {
+        let src_y = if top_down { y } else { h as usize - 1 - y };
+        let row = &pixels[src_y * stride..src_y * stride + stride];
+        for x in 0..w as usize {
+            let di = (y * w as usize + x) * 4;
+            if bpp == 32 {
+                let si = x * 4;
+                rgba[di] = row[si + 2];
+                rgba[di + 1] = row[si + 1];
+                rgba[di + 2] = row[si];
+                rgba[di + 3] = if row[si + 3] == 0 { 255 } else { row[si + 3] };
+            } else {
+                let si = x * 3;
+                rgba[di] = row[si + 2];
+                rgba[di + 1] = row[si + 1];
+                rgba[di + 2] = row[si];
+                rgba[di + 3] = 255;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(std::io::Cursor::new(&mut out), w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .map_err(|e| e.to_string())?
+            .write_image_data(&rgba)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok((out, w, h))
+}
+
+/// Builds a Windows `CF_HDROP` `DROPFILES` UTF-16 buffer for copying file paths to Explorer/WeChat.
+pub fn build_hdrop_bytes(paths: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    // DROPFILES struct (20 bytes): pFiles=20, pt=(0,0), fNC=0, fWide=1
+    out.extend_from_slice(&20u32.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&1u32.to_le_bytes());
+    for p in paths {
+        for u in p.encode_utf16() {
+            out.extend_from_slice(&u.to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out.extend_from_slice(&0u16.to_le_bytes()); // double-null terminator
+    out
+}
 
 /// Pure-Rust nearest-neighbor thumbnail generator (`<= max_side` px) for clipboard image previews.
 pub fn generate_thumbnail_png(png_bytes: &[u8], max_side: u32) -> Result<Vec<u8>, String> {
@@ -123,6 +254,9 @@ pub fn write_clipboard_text(text: &str) -> Result<(), String> {
         std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
         let _ = GlobalUnlock(hmem);
         let res = SetClipboardData(CF_UNICODETEXT, HANDLE(hmem.0));
+        if res.is_ok() {
+            mark_self_clipboard_write();
+        }
         let _ = CloseClipboard();
         res.map(|_| ()).map_err(|e| e.to_string())
     }
@@ -131,6 +265,476 @@ pub fn write_clipboard_text(text: &str) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn write_clipboard_text(_text: &str) -> Result<(), String> {
     Err("clipboard requires Windows".into())
+}
+
+/// Writes PNG image bytes to the Windows clipboard as BOTH `CF_DIB` (universal compatibility)
+/// and registered `"PNG"` (lossless alpha preservation), updating `SELF_WRITE_SEQ` to prevent loop echo.
+#[cfg(windows)]
+pub fn write_clipboard_image_png(png_bytes: &[u8]) -> Result<(), String> {
+    use windows::Win32::Foundation::{HANDLE, HWND};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+    const CF_DIB: u32 = 8;
+    let (dib, _, _) = png_bytes_to_cf_dib(png_bytes)?;
+
+    let alloc_copy = |bytes: &[u8]| -> Result<HANDLE, String> {
+        unsafe {
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).map_err(|e| e.to_string())?;
+            let ptr = GlobalLock(hmem) as *mut u8;
+            if ptr.is_null() {
+                return Err("GlobalLock returned null".into());
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+            let _ = GlobalUnlock(hmem);
+            Ok(HANDLE(hmem.0))
+        }
+    };
+
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return Err("OpenClipboard failed".into());
+        }
+        let _ = EmptyClipboard();
+        let h_dib = match alloc_copy(&dib) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = CloseClipboard();
+                return Err(e);
+            }
+        };
+        let res_dib = SetClipboardData(CF_DIB, h_dib);
+
+        let png_name: Vec<u16> = "PNG\0".encode_utf16().collect();
+        let cf_png = RegisterClipboardFormatW(windows::core::PCWSTR(png_name.as_ptr()));
+        if cf_png != 0 {
+            if let Ok(h_png) = alloc_copy(png_bytes) {
+                let _ = SetClipboardData(cf_png, h_png);
+            }
+        }
+        if res_dib.is_ok() {
+            mark_self_clipboard_write();
+        }
+        let _ = CloseClipboard();
+        res_dib.map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn write_clipboard_image_png(_png_bytes: &[u8]) -> Result<(), String> {
+    Err("clipboard requires Windows".into())
+}
+
+/// Writes one or more file paths to the Windows clipboard via `CF_HDROP`
+/// so users can directly paste exported MP4/GIF/PNG files into Explorer, WeChat, or Feishu.
+#[cfg(windows)]
+pub fn write_clipboard_files(paths: &[String]) -> Result<(), String> {
+    use windows::Win32::Foundation::{HANDLE, HWND};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+    const CF_HDROP: u32 = 15;
+    if paths.is_empty() {
+        return Err("no file paths provided".into());
+    }
+    let buf = build_hdrop_bytes(paths);
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return Err("OpenClipboard failed".into());
+        }
+        let _ = EmptyClipboard();
+        let hmem = match GlobalAlloc(GMEM_MOVEABLE, buf.len()) {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = CloseClipboard();
+                return Err(e.to_string());
+            }
+        };
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            let _ = CloseClipboard();
+            return Err("GlobalLock returned null".into());
+        }
+        std::ptr::copy_nonoverlapping(buf.as_ptr(), ptr, buf.len());
+        let _ = GlobalUnlock(hmem);
+        let res = SetClipboardData(CF_HDROP, HANDLE(hmem.0));
+        if res.is_ok() {
+            mark_self_clipboard_write();
+        }
+        let _ = CloseClipboard();
+        res.map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn write_clipboard_files(_paths: &[String]) -> Result<(), String> {
+    Err("clipboard requires Windows".into())
+}
+
+/// Reads an image currently on the Windows clipboard (`PNG`, `CF_DIB`, or first `CF_HDROP` PNG file)
+/// and returns PNG bytes + dimensions `(png_bytes, width, height)`.
+#[cfg(windows)]
+pub fn read_clipboard_image_png() -> Result<Option<(Vec<u8>, u32, u32)>, String> {
+    use windows::Win32::Foundation::{HGLOBAL, HWND};
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        RegisterClipboardFormatW,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+    const CF_DIB: u32 = 8;
+    const CF_HDROP: u32 = 15;
+
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return Err("OpenClipboard failed".into());
+        }
+        let png_name: Vec<u16> = "PNG\0".encode_utf16().collect();
+        let cf_png = RegisterClipboardFormatW(windows::core::PCWSTR(png_name.as_ptr()));
+        if cf_png != 0 && IsClipboardFormatAvailable(cf_png).is_ok() {
+            if let Ok(handle) = GetClipboardData(cf_png) {
+                let hglob = HGLOBAL(handle.0);
+                let sz = GlobalSize(hglob);
+                let ptr = GlobalLock(hglob) as *const u8;
+                if !ptr.is_null() && sz > 8 {
+                    let bytes = std::slice::from_raw_parts(ptr, sz).to_vec();
+                    let _ = GlobalUnlock(hglob);
+                    let _ = CloseClipboard();
+                    let dims = png::Decoder::new(std::io::Cursor::new(&bytes))
+                        .read_info()
+                        .map(|r| (r.info().width, r.info().height))
+                        .unwrap_or((0, 0));
+                    return Ok(Some((bytes, dims.0, dims.1)));
+                }
+                let _ = GlobalUnlock(hglob);
+            }
+        }
+        if IsClipboardFormatAvailable(CF_DIB).is_ok() {
+            if let Ok(handle) = GetClipboardData(CF_DIB) {
+                let hglob = HGLOBAL(handle.0);
+                let sz = GlobalSize(hglob);
+                let ptr = GlobalLock(hglob) as *const u8;
+                if !ptr.is_null() && sz >= 40 {
+                    let dib = std::slice::from_raw_parts(ptr, sz).to_vec();
+                    let _ = GlobalUnlock(hglob);
+                    let _ = CloseClipboard();
+                    return Ok(Some(cf_dib_to_png_bytes(&dib)?));
+                }
+                let _ = GlobalUnlock(hglob);
+            }
+        }
+        if IsClipboardFormatAvailable(CF_HDROP).is_ok() {
+            if let Ok(handle) = GetClipboardData(CF_HDROP) {
+                let hdrop = HDROP(handle.0);
+                let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+                if count > 0 {
+                    let mut buf = [0u16; 512];
+                    let len = DragQueryFileW(hdrop, 0, Some(&mut buf));
+                    if len > 0 {
+                        let path_str = String::from_utf16_lossy(&buf[..len as usize]);
+                        let _ = CloseClipboard();
+                        let lower = path_str.to_ascii_lowercase();
+                        if lower.ends_with(".png") {
+                            if let Ok(bytes) = std::fs::read(&path_str) {
+                                let dims = png::Decoder::new(std::io::Cursor::new(&bytes))
+                                    .read_info()
+                                    .map(|r| (r.info().width, r.info().height))
+                                    .unwrap_or((0, 0));
+                                return Ok(Some((bytes, dims.0, dims.1)));
+                            }
+                        }
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        let _ = CloseClipboard();
+        Ok(None)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn read_clipboard_image_png() -> Result<Option<(Vec<u8>, u32, u32)>, String> {
+    Ok(None)
+}
+
+/// Pastes an image (PNG bytes) to the target window via `write_clipboard_image_png` + `SendInput Ctrl+V`.
+#[cfg(windows)]
+pub fn paste_image_to_target(
+    png_bytes: &[u8],
+    target_hwnd: Option<isize>,
+) -> Result<AutoPasteOutcome, String> {
+    write_clipboard_image_png(png_bytes)?;
+    send_ctrl_v_to_target(target_hwnd)
+}
+
+#[cfg(not(windows))]
+pub fn paste_image_to_target(
+    _png_bytes: &[u8],
+    _target_hwnd: Option<isize>,
+) -> Result<AutoPasteOutcome, String> {
+    Ok(AutoPasteOutcome::CopiedOnlyNoTarget)
+}
+
+#[cfg(windows)]
+fn send_ctrl_v_to_target(target_hwnd: Option<isize>) -> Result<AutoPasteOutcome, String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_V,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+
+    let Some(hwnd_raw) = target_hwnd.filter(|&h| h != 0) else {
+        return Ok(AutoPasteOutcome::CopiedOnlyNoTarget);
+    };
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        if !SetForegroundWindow(hwnd).as_bool() {
+            return Ok(AutoPasteOutcome::CopiedOnlyUipiFallback);
+        }
+        let inputs = [
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_CONTROL, ..Default::default() } },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_V, ..Default::default() } },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_V, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } },
+            },
+            INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VK_CONTROL, dwFlags: KEYEVENTF_KEYUP, ..Default::default() } },
+            },
+        ];
+        if SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) == inputs.len() as u32 {
+            Ok(AutoPasteOutcome::Pasted)
+        } else {
+            Ok(AutoPasteOutcome::CopiedOnlyUipiFallback)
+        }
+    }
+}
+
+/// Lists unique running `.exe` process names on Windows (for Privacy Blacklist picker).
+#[cfg(windows)]
+pub fn list_running_process_names() -> Vec<String> {
+    use std::collections::BTreeSet;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut set = BTreeSet::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return Vec::new();
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                if name.to_ascii_lowercase().ends_with(".exe") {
+                    set.insert(name);
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    set.into_iter().collect()
+}
+
+#[cfg(not(windows))]
+pub fn list_running_process_names() -> Vec<String> {
+    Vec::new()
+}
+
+/// Resolves an `.exe` full path by scanning running processes when only a filename like `Code.exe` is known.
+#[cfg(windows)]
+fn resolve_exe_full_path(exe_name_or_path: &str) -> Option<String> {
+    if Path::new(exe_name_or_path).exists() {
+        return Some(exe_name_or_path.to_string());
+    }
+    let needle = exe_name_or_path.to_ascii_lowercase();
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return None;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = None;
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                if name.to_ascii_lowercase() == needle {
+                    if let Ok(ph) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID) {
+                        let mut buf = [0u16; 512];
+                        let mut sz = buf.len() as u32;
+                        if QueryFullProcessImageNameW(ph, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut sz).is_ok() {
+                            found = Some(String::from_utf16_lossy(&buf[..sz as usize]));
+                        }
+                        let _ = CloseHandle(ph);
+                        if found.is_some() {
+                            break;
+                        }
+                    }
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+/// Extracts a 32x32 RGBA PNG icon from a Windows executable (`ExtractIconExW` + `GetDIBits`)
+/// and caches it under `cache_dir/app_icons/<hash>.png`.
+#[cfg(windows)]
+pub fn extract_exe_icon_png(exe_name_or_path: &str, cache_dir: &Path) -> Option<String> {
+    let trimmed = exe_name_or_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let icons_dir = cache_dir.join("app_icons");
+    let _ = std::fs::create_dir_all(&icons_dir);
+    let key_hash = sha256_hex(trimmed.to_ascii_lowercase().as_bytes());
+    let dest = icons_dir.join(format!("{}.png", &key_hash[..16]));
+    if dest.exists() {
+        return Some(dest.to_string_lossy().to_string());
+    }
+    let full_path = resolve_exe_full_path(trimmed)?;
+    let wide: Vec<u16> = full_path.encode_utf16().chain(std::iter::once(0)).collect();
+
+    use windows::core::PCWSTR;
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows::Win32::UI::Shell::ExtractIconExW;
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+
+    unsafe {
+        let mut hicon = HICON::default();
+        let count = ExtractIconExW(PCWSTR(wide.as_ptr()), 0, Some(&mut hicon), None, 1);
+        if count == 0 || hicon.0.is_null() {
+            return None;
+        }
+        let mut info = ICONINFO::default();
+        if GetIconInfo(hicon, &mut info).is_err() {
+            let _ = DestroyIcon(hicon);
+            return None;
+        }
+        let w = 32usize;
+        let h = 32usize;
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32), // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bgra = vec![0u8; w * h * 4];
+        let hdc = CreateCompatibleDC(None);
+        let ok = !info.hbmColor.0.is_null()
+            && GetDIBits(
+                hdc,
+                info.hbmColor,
+                0,
+                h as u32,
+                Some(bgra.as_mut_ptr() as *mut _),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            ) > 0;
+        let _ = DeleteDC(hdc);
+        if !info.hbmColor.0.is_null() {
+            let _ = DeleteObject(info.hbmColor);
+        }
+        if !info.hbmMask.0.is_null() {
+            let _ = DeleteObject(info.hbmMask);
+        }
+        let _ = DestroyIcon(hicon);
+        if !ok {
+            return None;
+        }
+        let mut has_alpha = false;
+        let mut rgba = vec![0u8; w * h * 4];
+        for i in 0..(w * h) {
+            let b = bgra[i * 4];
+            let g = bgra[i * 4 + 1];
+            let r = bgra[i * 4 + 2];
+            let a = bgra[i * 4 + 3];
+            if a != 0 {
+                has_alpha = true;
+            }
+            rgba[i * 4] = r;
+            rgba[i * 4 + 1] = g;
+            rgba[i * 4 + 2] = b;
+            rgba[i * 4 + 3] = a;
+        }
+        if !has_alpha {
+            for px in rgba.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+        }
+        let mut png_out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(std::io::Cursor::new(&mut png_out), w as u32, h as u32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            if enc.write_header().and_then(|mut wr| wr.write_image_data(&rgba)).is_err() {
+                return None;
+            }
+        }
+        std::fs::write(&dest, &png_out).ok()?;
+        Some(dest.to_string_lossy().to_string())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn extract_exe_icon_png(_exe_name_or_path: &str, _cache_dir: &Path) -> Option<String> {
+    None
 }
 
 /// Attempts to write text and paste into `target_hwnd` via `SetForegroundWindow` + `SendInput` `Ctrl+V`.
@@ -471,6 +1075,83 @@ impl ClipboardService {
     pub fn enqueue_ocr(&self, item_id: String, png_bytes: Vec<u8>) {
         let _ = self.ocr_tx.send((item_id, png_bytes));
     }
+
+    /// Directly ingests a ScreenMind screenshot / OCR / Pin PNG into Super Clipboard SQLite,
+    /// bypassing the self-write sequence guard and optionally enqueueing background OCR.
+    pub fn ingest_image_bytes(
+        &self,
+        store: &SqliteStore,
+        png_bytes: &[u8],
+        source_name: &str,
+        ocr_text: Option<String>,
+    ) -> Result<String, String> {
+        let dims = png::Decoder::new(std::io::Cursor::new(png_bytes))
+            .read_info()
+            .map(|r| (r.info().width, r.info().height))
+            .unwrap_or((0, 0));
+        let thumb = generate_thumbnail_png(png_bytes, 160).unwrap_or_else(|_| png_bytes.to_vec());
+        let (media_path, thumb_path) = if !store.root_dir().as_os_str().is_empty() {
+            let (m, t) = store
+                .save_clipboard_media(png_bytes, &thumb)
+                .map_err(|e| e.to_string())?;
+            (Some(m), Some(t))
+        } else {
+            (None, None)
+        };
+        let ts = now_millis();
+        let id = Uuid::new_v4().to_string();
+        let rec = ClipboardRecord {
+            id: id.clone(),
+            content_type: "image".into(),
+            content_hash: sha256_hex(png_bytes),
+            text_content: None,
+            ocr_text: ocr_text.clone(),
+            media_path,
+            thumb_path,
+            source_app_id: Some("ScreenMind.exe".into()),
+            source_app_name: source_name.to_string(),
+            meta_summary: format!("{}×{}", dims.0, dims.1),
+            is_pinned: false,
+            copy_count: 1,
+            created_at: ts,
+            last_used_at: ts,
+        };
+        store.upsert_clipboard(&rec).map_err(|e| e.to_string())?;
+        if ocr_text.is_none() && *self.bg_ocr_enabled.lock().unwrap() {
+            self.enqueue_ocr(id.clone(), png_bytes.to_vec());
+        }
+        Ok(id)
+    }
+
+    /// Directly ingests an exported file path (e.g. MP4 / MOV / GIF / PDF) into Super Clipboard.
+    pub fn ingest_file_entry(
+        &self,
+        store: &SqliteStore,
+        file_path: &str,
+        summary: &str,
+        source_name: &str,
+    ) -> Result<String, String> {
+        let ts = now_millis();
+        let id = Uuid::new_v4().to_string();
+        let rec = ClipboardRecord {
+            id: id.clone(),
+            content_type: "file".into(),
+            content_hash: sha256_hex(file_path.as_bytes()),
+            text_content: Some(file_path.to_string()),
+            ocr_text: None,
+            media_path: Some(file_path.to_string()),
+            thumb_path: None,
+            source_app_id: Some("ScreenMind.exe".into()),
+            source_app_name: source_name.to_string(),
+            meta_summary: summary.to_string(),
+            is_pinned: false,
+            copy_count: 1,
+            created_at: ts,
+            last_used_at: ts,
+        };
+        store.upsert_clipboard(&rec).map_err(|e| e.to_string())?;
+        Ok(id)
+    }
 }
 
 impl Drop for ClipboardService {
@@ -642,6 +1323,11 @@ fn run_win32_clipboard_loop(
         lparam: LPARAM,
     ) -> LRESULT {
         if msg == WM_CLIPBOARDUPDATE {
+            use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+            let cur_seq = GetClipboardSequenceNumber();
+            if cur_seq != 0 && cur_seq == SELF_WRITE_SEQ.load(Ordering::SeqCst) {
+                return LRESULT(0);
+            }
             if let Some(payload) = read_clipboard_payload() {
                 LISTENER_CTX.with(|cell| {
                     if let Some(ctx) = cell.borrow().as_ref() {
@@ -906,5 +1592,35 @@ mod tests {
         let reader = dec.read_info().unwrap();
         assert_eq!(reader.info().width, 160);
         assert_eq!(reader.info().height, 80);
+    }
+
+    #[test]
+    fn png_cf_dib_roundtrip_and_hdrop_layout() {
+        let w = 8u32;
+        let h = 6u32;
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        for i in 0..(w * h) as usize {
+            rgba[i * 4] = (i * 5) as u8;
+            rgba[i * 4 + 1] = 120;
+            rgba[i * 4 + 2] = 240;
+            rgba[i * 4 + 3] = 255;
+        }
+        let mut png_src = Vec::new();
+        {
+            let mut enc = png::Encoder::new(std::io::Cursor::new(&mut png_src), w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+        }
+        let (dib, dw, dh) = png_bytes_to_cf_dib(&png_src).unwrap();
+        assert_eq!((dw, dh), (w, h));
+        let (png_back, bw, bh) = cf_dib_to_png_bytes(&dib).unwrap();
+        assert_eq!((bw, bh), (w, h));
+        assert!(png_back.len() > 24);
+
+        let hdrop = build_hdrop_bytes(&["D:\\test\\clip.mp4".into()]);
+        assert_eq!(u32::from_le_bytes(hdrop[0..4].try_into().unwrap()), 20);
+        assert_eq!(u32::from_le_bytes(hdrop[16..20].try_into().unwrap()), 1);
+        assert!(hdrop.ends_with(&[0, 0, 0, 0]));
     }
 }

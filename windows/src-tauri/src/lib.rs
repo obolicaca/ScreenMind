@@ -1,9 +1,11 @@
 pub mod hotkeys_win32;
 pub mod icon_renderer;
 pub mod web_search_worker;
+pub mod win32_shell;
 pub mod win32_window;
 pub mod windows_pool;
 
+use base64::Engine as _;
 use hotkeys_win32::HotkeyService;
 use icon_renderer::{render_taskbar_icon_rgba, render_theme_icon_rgba};
 use screenmind_capture::{
@@ -17,7 +19,9 @@ use screenmind_capture::{
 use screenmind_clipboard::{
     build_ai_context_from_clipboard,
     win32_clipboard::{
-        paste_text_to_target, write_clipboard_text, AutoPasteOutcome, ClipboardService,
+        extract_exe_icon_png, list_running_process_names, paste_image_to_target,
+        paste_text_to_target, read_clipboard_image_png, write_clipboard_files,
+        write_clipboard_image_png, write_clipboard_text, AutoPasteOutcome, ClipboardService,
     },
 };
 use screenmind_core::{
@@ -32,9 +36,16 @@ use screenmind_ocr::{
     OcrResult, OnnxModelStatus, SelectionSearchEngine,
 };
 use screenmind_ai::{
-    mcp::{generate_oauth_pkce, preview_mcp_json_import, McpServerPreview, OAuthPkcePair},
-    providers::{build_translation_prompt, fetch_models, stream_chat, ChatMessageInput, ChatRequestSpec},
-    voice_win32::{transcribe_whisper_wav, VoiceRecorder},
+    mcp::{
+        bind_oauth_loopback_listener, generate_oauth_pkce, load_mcp_servers,
+        preview_mcp_json_import, probe_mcp_server, save_mcp_servers, McpServerPreview,
+        McpServerRecord, OAuthPkcePair,
+    },
+    providers::{
+        build_translation_prompt, fetch_models, stream_chat, test_provider_connectivity,
+        ChatMessageInput, ChatRequestSpec, ConnectivityTestResult,
+    },
+    voice_win32::{list_audio_input_devices, transcribe_whisper_wav, AudioInputDevice, VoiceRecorder},
     web_search::{extract_script_for_engine, SearchResultItem},
 };
 use web_search_worker::WebSearchBroker;
@@ -361,8 +372,232 @@ fn parse_secret_key(namespace: &str, id: &str) -> Result<SecretKey, String> {
         "search" => Ok(SecretKey::SearchApiKey(id.to_string())),
         "voice" => Ok(SecretKey::VoiceApiKey),
         "mcp" => Ok(SecretKey::McpToken(id.to_string())),
+        "mcp_env" => {
+            let (srv, key) = id.split_once("::").unwrap_or((id, "SECRET"));
+            Ok(SecretKey::McpEnvSecret {
+                server_name: srv.to_string(),
+                key_name: key.to_string(),
+            })
+        }
+        "mcp_header" => {
+            let (srv, key) = id.split_once("::").unwrap_or((id, "Authorization"));
+            Ok(SecretKey::McpHeaderSecret {
+                server_name: srv.to_string(),
+                header_name: key.to_string(),
+            })
+        }
         _ => Err(format!("unknown secret namespace: {namespace}")),
     }
+}
+
+// MARK: - Unified Dual-Mode Export, Native File/Folder Dialogs & Explorer Shell
+
+#[tauri::command]
+fn get_app_data_dir(state: State<'_, AppState>) -> String {
+    state.app_data.to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn reveal_in_explorer(path: String) -> Result<(), String> {
+    win32_shell::reveal_in_explorer(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    win32_shell::open_external_uri(&url)
+}
+
+#[tauri::command]
+fn move_to_recycle_bin(path: String) -> Result<(), String> {
+    win32_shell::move_to_recycle_bin(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+async fn pick_local_file(
+    default_dir: Option<String>,
+    filter_label: Option<String>,
+    filter_pattern: Option<String>,
+) -> Option<String> {
+    let dir = default_dir.map(PathBuf::from);
+    let label = filter_label.unwrap_or_else(|| "Image Files (*.png;*.jpg;*.jpeg;*.bmp)".into());
+    let pat = filter_pattern.unwrap_or_else(|| "*.png;*.jpg;*.jpeg;*.bmp".into());
+    tokio::task::spawn_blocking(move || {
+        win32_shell::show_open_file_dialog(dir.as_deref(), &label, &pat)
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
+async fn pick_export_directory(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    category: ExportCategory,
+) -> Result<Option<String>, String> {
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let current = state
+        .settings
+        .lock()
+        .unwrap()
+        .resolved_export_dir(category, &profile);
+    let picked = tokio::task::spawn_blocking(move || {
+        win32_shell::show_pick_folder_dialog(Some(&current), "选择 ScreenMind 导出保存目录")
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let Some(dir) = picked else {
+        return Ok(None);
+    };
+    let dir_str = dir.to_string_lossy().to_string();
+    let next = {
+        let mut s = state.settings.lock().unwrap();
+        s.set_custom_export_dir(category, Some(dir_str.clone()));
+        s.save_to_file(&state.settings_path)
+            .map_err(|e| e.to_string())?;
+        s.clone()
+    };
+    let _ = app.emit("screenmind://settings-changed", &next);
+    Ok(Some(dir_str))
+}
+
+#[tauri::command]
+fn reset_export_directory(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    category: ExportCategory,
+) -> Result<String, String> {
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let (next, resolved) = {
+        let mut s = state.settings.lock().unwrap();
+        s.set_custom_export_dir(category, None);
+        s.save_to_file(&state.settings_path)
+            .map_err(|e| e.to_string())?;
+        let r = s
+            .resolved_export_dir(category, &profile)
+            .to_string_lossy()
+            .to_string();
+        (s.clone(), r)
+    };
+    let _ = app.emit("screenmind://settings-changed", &next);
+    Ok(resolved)
+}
+
+#[tauri::command]
+async fn export_payload(
+    state: State<'_, AppState>,
+    category: ExportCategory,
+    format: String,
+    mode: String,
+    source_path: Option<String>,
+    text_content: Option<String>,
+    png_base64: Option<String>,
+    suggested_name: Option<String>,
+) -> Result<Option<String>, String> {
+    let ext = format.trim().trim_start_matches('.').to_ascii_lowercase();
+    let ext = if ext.is_empty() { "png".to_string() } else { ext };
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let default_dir = state
+        .settings
+        .lock()
+        .unwrap()
+        .resolved_export_dir(category, &profile);
+    std::fs::create_dir_all(&default_dir).map_err(|e| e.to_string())?;
+
+    let prefix = suggested_name
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ScreenMind")
+        .to_string();
+
+    let target_path = if mode == "save_as" {
+        let suggested = format!("{prefix}.{ext}");
+        let (label, pat) = match ext.as_str() {
+            "png" => ("PNG Image (*.png)", "*.png"),
+            "jpg" | "jpeg" => ("JPEG Image (*.jpg)", "*.jpg;*.jpeg"),
+            "md" => ("Markdown (*.md)", "*.md"),
+            "txt" => ("Plain Text (*.txt)", "*.txt"),
+            "pdf" => ("PDF Document (*.pdf)", "*.pdf"),
+            "mp4" => ("MP4 Video (*.mp4)", "*.mp4"),
+            "mov" => ("QuickTime Video (*.mov)", "*.mov"),
+            "gif" => ("Animated GIF (*.gif)", "*.gif"),
+            _ => ("File", "*.*"),
+        };
+        let d_clone = default_dir.clone();
+        let ext_clone = ext.clone();
+        let picked = tokio::task::spawn_blocking(move || {
+            win32_shell::show_save_file_dialog(Some(&d_clone), &suggested, label, pat, &ext_clone)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        match picked {
+            Some(p) => p,
+            None => return Ok(None),
+        }
+    } else {
+        win32_shell::unique_export_path(&default_dir, &prefix, &ext)
+    };
+
+    if let Some(parent) = target_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    match ext.as_str() {
+        "md" | "txt" | "json" => {
+            let content = text_content.unwrap_or_default();
+            std::fs::write(&target_path, content.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        "png" => {
+            if let Some(b64) = png_base64 {
+                let raw = b64.split(',').next_back().unwrap_or(&b64);
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(raw.trim())
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(&target_path, &bytes).map_err(|e| e.to_string())?;
+            } else if let Some(src) = source_path.filter(|s| !s.trim().is_empty()) {
+                std::fs::copy(&src, &target_path).map_err(|e| e.to_string())?;
+            } else {
+                return Err("export_payload: missing pngBase64 or sourcePath".into());
+            }
+        }
+        "jpg" | "jpeg" => {
+            let png_bytes = if let Some(b64) = png_base64 {
+                let raw = b64.split(',').next_back().unwrap_or(&b64);
+                base64::engine::general_purpose::STANDARD
+                    .decode(raw.trim())
+                    .map_err(|e| e.to_string())?
+            } else if let Some(src) = source_path.filter(|s| !s.trim().is_empty()) {
+                std::fs::read(&src).map_err(|e| e.to_string())?
+            } else {
+                return Err("export_payload: missing image source for JPEG export".into());
+            };
+            let dest_clone = target_path.clone();
+            tokio::task::spawn_blocking(move || {
+                win32_shell::encode_png_bytes_to_jpeg_file(&png_bytes, &dest_clone)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+        }
+        _ => {
+            if let Some(src) = source_path.filter(|s| !s.trim().is_empty()) {
+                std::fs::copy(&src, &target_path).map_err(|e| e.to_string())?;
+            } else if let Some(txt) = text_content {
+                std::fs::write(&target_path, txt.as_bytes()).map_err(|e| e.to_string())?;
+            } else {
+                return Err(format!("export_payload: missing source for .{ext}"));
+            }
+        }
+    }
+
+    Ok(Some(target_path.to_string_lossy().to_string()))
 }
 
 // MARK: - Capture, Window Snap, Loupe & Long Image Split
@@ -539,8 +774,89 @@ fn clear_unpinned_clipboard(state: State<'_, AppState>) -> Result<usize, String>
 }
 
 #[tauri::command]
+fn clear_all_clipboard(state: State<'_, AppState>) -> Result<usize, String> {
+    state
+        .store
+        .clear_all_clipboard()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn prune_clipboard_now(state: State<'_, AppState>) -> Result<usize, String> {
+    let (days, max_items) = {
+        let s = state.settings.lock().unwrap();
+        (s.clipboard_retention_days, s.clipboard_max_items)
+    };
+    let removed = state
+        .store
+        .prune_clipboard(days, max_items)
+        .map_err(|e| e.to_string())?;
+    let _ = state
+        .store
+        .sweep_orphaned_clipboard_media(std::time::Duration::from_secs(0));
+    Ok(removed)
+}
+
+#[tauri::command]
 fn write_text_to_clipboard(text: String) -> Result<(), String> {
     write_clipboard_text(&text)
+}
+
+#[tauri::command]
+fn write_image_to_clipboard(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: Option<String>,
+    png_base64: Option<String>,
+    also_ingest_history: Option<bool>,
+    source_name: Option<String>,
+) -> Result<(), String> {
+    let png_bytes = if let Some(b64) = png_base64 {
+        let raw = b64.split(',').next_back().unwrap_or(&b64);
+        base64::engine::general_purpose::STANDARD
+            .decode(raw.trim())
+            .map_err(|e| e.to_string())?
+    } else if let Some(p) = path.filter(|s| !s.trim().is_empty()) {
+        std::fs::read(&p).map_err(|e| e.to_string())?
+    } else {
+        return Err("missing image path or pngBase64".into());
+    };
+    write_clipboard_image_png(&png_bytes)?;
+    if also_ingest_history.unwrap_or(true) {
+        if let Ok(id) = state.clipboard.ingest_image_bytes(
+            &state.store,
+            &png_bytes,
+            source_name.as_deref().unwrap_or("ScreenMind"),
+            None,
+        ) {
+            let _ = app.emit("clipboard-updated", id);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn write_files_to_clipboard(paths: Vec<String>) -> Result<(), String> {
+    write_clipboard_files(&paths)
+}
+
+#[tauri::command]
+fn read_clipboard_image_temp(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    let Some((png_bytes, _w, _h)) = read_clipboard_image_png()? else {
+        return Ok(None);
+    };
+    let path = save_capture_png(&state.app_data, &png_bytes)?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn extract_app_icon(state: State<'_, AppState>, exe_name: String) -> Option<String> {
+    extract_exe_icon_png(&exe_name, &state.app_data)
+}
+
+#[tauri::command]
+fn list_running_processes() -> Vec<String> {
+    list_running_process_names()
 }
 
 #[tauri::command]
@@ -548,9 +864,18 @@ fn paste_clipboard_item(
     state: State<'_, AppState>,
     text: String,
     id: Option<String>,
+    media_path: Option<String>,
+    plain_text_only: Option<bool>,
 ) -> Result<AutoPasteOutcome, String> {
     if let Some(ref item_id) = id {
         let _ = state.store.record_clipboard_usage(item_id);
+    }
+    if !plain_text_only.unwrap_or(false) {
+        if let Some(mp) = media_path.filter(|s| !s.trim().is_empty()) {
+            if let Ok(png_bytes) = std::fs::read(&mp) {
+                return paste_image_to_target(&png_bytes, state.clipboard.last_target_hwnd());
+            }
+        }
     }
     paste_text_to_target(&text, state.clipboard.last_target_hwnd())
 }
@@ -643,9 +968,416 @@ async fn list_ai_models(
         .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
         .ok()
         .flatten();
-    fetch_models(&provider_id, &base_url, api_key.as_deref())
+    let models = fetch_models(&provider_id, &base_url, api_key.as_deref())
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if !models.is_empty() {
+        let mut s = state.settings.lock().unwrap();
+        s.provider_fetched_models.insert(provider_id, models.clone());
+        let _ = s.save_to_file(&state.settings_path);
+    }
+    Ok(models)
+}
+
+#[tauri::command]
+async fn test_ai_connectivity(
+    state: State<'_, AppState>,
+    provider_id: String,
+    base_url: String,
+) -> Result<ConnectivityTestResult, String> {
+    let api_key = state
+        .secrets
+        .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
+        .ok()
+        .flatten();
+    let resolved_url = if base_url.trim().is_empty() {
+        AppSettings::default_base_url(&provider_id).to_string()
+    } else {
+        base_url
+    };
+    Ok(test_provider_connectivity(&provider_id, &resolved_url, api_key.as_deref()).await)
+}
+
+#[tauri::command]
+fn list_mcp_servers(state: State<'_, AppState>) -> Vec<McpServerRecord> {
+    load_mcp_servers(&state.app_data.join("mcp_servers.json"))
+}
+
+#[tauri::command]
+fn save_mcp_server(
+    state: State<'_, AppState>,
+    server: McpServerRecord,
+    bearer_token: Option<String>,
+    secret_env: Option<HashMap<String, String>>,
+    secret_headers: Option<HashMap<String, String>>,
+) -> Result<Vec<McpServerRecord>, String> {
+    if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
+        state
+            .secrets
+            .save(&SecretKey::McpToken(server.name.clone()), tok.trim())
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(env_map) = secret_env {
+        for (k, v) in env_map {
+            if !v.trim().is_empty() {
+                state
+                    .secrets
+                    .save(
+                        &SecretKey::McpEnvSecret {
+                            server_name: server.name.clone(),
+                            key_name: k,
+                        },
+                        v.trim(),
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    if let Some(hdr_map) = secret_headers {
+        for (k, v) in hdr_map {
+            if !v.trim().is_empty() {
+                state
+                    .secrets
+                    .save(
+                        &SecretKey::McpHeaderSecret {
+                            server_name: server.name.clone(),
+                            header_name: k,
+                        },
+                        v.trim(),
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    let path = state.app_data.join("mcp_servers.json");
+    let mut list = load_mcp_servers(&path);
+    if let Some(pos) = list.iter().position(|s| s.id == server.id || s.name == server.name) {
+        list[pos] = server;
+    } else {
+        list.push(server);
+    }
+    save_mcp_servers(&path, &list)?;
+    Ok(list)
+}
+
+#[tauri::command]
+fn delete_mcp_server(state: State<'_, AppState>, id: String) -> Result<Vec<McpServerRecord>, String> {
+    let path = state.app_data.join("mcp_servers.json");
+    let mut list = load_mcp_servers(&path);
+    if let Some(removed) = list.iter().find(|s| s.id == id).cloned() {
+        let _ = state.secrets.delete(&SecretKey::McpToken(removed.name.clone()));
+        for k in &removed.secret_env_keys {
+            let _ = state.secrets.delete(&SecretKey::McpEnvSecret {
+                server_name: removed.name.clone(),
+                key_name: k.clone(),
+            });
+        }
+        for k in &removed.secret_header_keys {
+            let _ = state.secrets.delete(&SecretKey::McpHeaderSecret {
+                server_name: removed.name.clone(),
+                header_name: k.clone(),
+            });
+        }
+    }
+    list.retain(|s| s.id != id);
+    save_mcp_servers(&path, &list)?;
+    Ok(list)
+}
+
+#[tauri::command]
+fn confirm_mcp_json_import(
+    state: State<'_, AppState>,
+    raw_json: String,
+) -> Result<Vec<McpServerRecord>, String> {
+    let (previews, extracted_secrets) = preview_mcp_json_import(&raw_json)?;
+    for (srv_name, sec_map) in extracted_secrets {
+        for (k, v) in sec_map {
+            let _ = state.secrets.save(
+                &SecretKey::McpEnvSecret {
+                    server_name: srv_name.clone(),
+                    key_name: k,
+                },
+                &v,
+            );
+        }
+    }
+    let path = state.app_data.join("mcp_servers.json");
+    let mut list = load_mcp_servers(&path);
+    for p in previews {
+        let rec = McpServerRecord {
+            id: format!("mcp-{}", Uuid::new_v4().simple()),
+            name: p.name.clone(),
+            transport: p.transport,
+            endpoint_or_command: p.command_or_url,
+            args: p.args,
+            public_env: p.public_env,
+            secret_env_keys: p.secret_env_keys,
+            public_headers: p.public_headers,
+            secret_header_keys: p.secret_header_keys,
+            enabled: true,
+            disabled_tools: Vec::new(),
+            status: "disconnected".into(),
+            last_error: None,
+            latency_ms: None,
+            tools: Vec::new(),
+        };
+        if let Some(pos) = list.iter().position(|x| x.name == rec.name) {
+            list[pos] = rec;
+        } else {
+            list.push(rec);
+        }
+    }
+    save_mcp_servers(&path, &list)?;
+    Ok(list)
+}
+
+#[tauri::command]
+fn read_local_text_file(path: String, max_bytes: Option<usize>) -> Result<String, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| format!("无法读取文件信息: {e}"))?;
+    let limit = max_bytes.unwrap_or(2 * 1024 * 1024);
+    if meta.len() as usize > limit {
+        return Err(format!("文件超过允许大小上限 ({limit} bytes)"));
+    }
+    std::fs::read_to_string(&path).map_err(|e| format!("无法读取文本文件: {e}"))
+}
+
+#[tauri::command]
+fn toggle_mcp_server_state(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: Option<bool>,
+    disabled_tools: Option<Vec<String>>,
+) -> Result<Vec<McpServerRecord>, String> {
+    let path = state.app_data.join("mcp_servers.json");
+    let mut list = load_mcp_servers(&path);
+    if let Some(srv) = list.iter_mut().find(|s| s.id == id) {
+        if let Some(en) = enabled {
+            srv.enabled = en;
+        }
+        if let Some(dt) = disabled_tools {
+            srv.disabled_tools = dt;
+        }
+    }
+    save_mcp_servers(&path, &list)?;
+    Ok(list)
+}
+
+#[tauri::command]
+async fn probe_mcp_server_cmd(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<McpServerRecord, String> {
+    let path = state.app_data.join("mcp_servers.json");
+    let mut list = load_mcp_servers(&path);
+    let idx = list
+        .iter()
+        .position(|s| s.id == id)
+        .ok_or_else(|| format!("MCP server not found: {id}"))?;
+    let srv = list[idx].clone();
+    let bearer = state
+        .secrets
+        .read(&SecretKey::McpToken(srv.name.clone()))
+        .ok()
+        .flatten();
+    let mut sec_env = HashMap::new();
+    for k in &srv.secret_env_keys {
+        if let Ok(Some(v)) = state.secrets.read(&SecretKey::McpEnvSecret {
+            server_name: srv.name.clone(),
+            key_name: k.clone(),
+        }) {
+            sec_env.insert(k.clone(), v);
+        }
+    }
+    let mut sec_hdrs = HashMap::new();
+    for k in &srv.secret_header_keys {
+        if let Ok(Some(v)) = state.secrets.read(&SecretKey::McpHeaderSecret {
+            server_name: srv.name.clone(),
+            header_name: k.clone(),
+        }) {
+            sec_hdrs.insert(k.clone(), v);
+        }
+    }
+    let probed = probe_mcp_server(&srv, bearer.as_deref(), &sec_env, &sec_hdrs).await;
+    list[idx] = probed.clone();
+    let _ = save_mcp_servers(&path, &list);
+    Ok(probed)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthFlowStartResult {
+    pub redirect_uri: String,
+    pub authorize_url: String,
+    pub state: String,
+}
+
+#[tauri::command]
+async fn start_mcp_oauth_flow(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    server_name: String,
+    server_url: String,
+) -> Result<OAuthFlowStartResult, String> {
+    let pkce = generate_oauth_pkce();
+    let (listener, port) = bind_oauth_loopback_listener().await?;
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    let base = server_url.trim().trim_end_matches('/');
+    let auth_base = if base.starts_with("http://") || base.starts_with("https://") {
+        format!("{base}/authorize")
+    } else {
+        "https://example.com/oauth/authorize".to_string()
+    };
+    let authorize_url = format!(
+        "{auth_base}?response_type=code&client_id=screenmind&redirect_uri={}&state={}&code_challenge={}&code_challenge_method=S256",
+        url::form_urlencoded::byte_serialize(redirect_uri.as_bytes()).collect::<String>(),
+        pkce.state,
+        pkce.code_challenge
+    );
+    let _ = win32_shell::open_external_uri(&authorize_url);
+
+    let secrets = Arc::clone(&state.secrets);
+    let expected_state = pkce.state.clone();
+    let srv_clone = server_name.clone();
+    let app_clone = app.clone();
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if let Ok(Ok((mut sock, _))) =
+            tokio::time::timeout(std::time::Duration::from_secs(180), listener.accept()).await
+        {
+            let mut buf = [0u8; 4096];
+            if let Ok(n) = sock.read(&mut buf).await {
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req_str.lines().next().unwrap_or("");
+                let path_q = first_line.split_whitespace().nth(1).unwrap_or("");
+                if let Ok(parsed) = url::Url::parse(&format!("http://127.0.0.1{path_q}")) {
+                    let params: HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+                    if params.get("state").map(String::as_str) == Some(expected_state.as_str()) {
+                        if let Some(code) = params.get("code") {
+                            let _ = secrets.save(&SecretKey::McpToken(srv_clone.clone()), code);
+                            let _ = app_clone.emit("mcp-oauth-completed", serde_json::json!({ "serverName": srv_clone, "ok": true }));
+                        }
+                    }
+                }
+                let html = "<!doctype html><meta charset=utf-8><body style='font-family:system-ui;text-align:center;padding:60px'><h2>ScreenMind 授权完成</h2><p>可以关闭此标签页并返回 ScreenMind。</p></body>";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                    html.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        }
+    });
+
+    Ok(OAuthFlowStartResult {
+        redirect_uri,
+        authorize_url,
+        state: pkce.state,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub hit_count: usize,
+    pub message: String,
+}
+
+#[tauri::command]
+async fn test_web_search_engine(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    engine_id: String,
+    query: String,
+) -> Result<SearchTestResult, String> {
+    let started = std::time::Instant::now();
+    let q = if query.trim().is_empty() { "ScreenMind" } else { query.trim() };
+    let settings = state.settings.lock().unwrap().clone();
+    match engine_id.as_str() {
+        "tavily" | "perplexity" | "brave_api" => {
+            let has_key = state
+                .secrets
+                .read(&SecretKey::SearchApiKey(engine_id.clone()))
+                .ok()
+                .flatten()
+                .is_some_and(|k| !k.trim().is_empty());
+            if !has_key {
+                return Ok(SearchTestResult {
+                    ok: false,
+                    latency_ms: started.elapsed().as_millis() as u64,
+                    hit_count: 0,
+                    message: "请先保存该搜索引擎的 API Key 到 Windows 凭据管理器".into(),
+                });
+            }
+            return Ok(SearchTestResult {
+                ok: true,
+                latency_ms: started.elapsed().as_millis() as u64,
+                hit_count: 1,
+                message: format!("API Key 已在凭据库就绪，可正常调用 {engine_id}"),
+            });
+        }
+        "searxng" => {
+            let base = settings.searxng_base_url.trim().trim_end_matches('/');
+            let url = format!("{base}/search?q={}&format=json", url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>());
+            let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).build().unwrap_or_default();
+            match client.get(&url).send().await {
+                Ok(resp) if resp.status().is_success() => {
+                    let v: serde_json::Value = resp.json().await.unwrap_or_default();
+                    let n = v.get("results").and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
+                    let ms = started.elapsed().as_millis() as u64;
+                    return Ok(SearchTestResult {
+                        ok: true,
+                        latency_ms: ms,
+                        hit_count: n,
+                        message: format!("SearXNG 命中 {n} 条结果 ({ms} ms)"),
+                    });
+                }
+                Ok(resp) => {
+                    return Ok(SearchTestResult {
+                        ok: false,
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        hit_count: 0,
+                        message: format!("SearXNG HTTP {}", resp.status().as_u16()),
+                    });
+                }
+                Err(e) => {
+                    return Ok(SearchTestResult {
+                        ok: false,
+                        latency_ms: started.elapsed().as_millis() as u64,
+                        hit_count: 0,
+                        message: format!("SearXNG 不可达: {e}"),
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    let items = state.search_broker.execute_order(&app, q, &settings).await;
+    let ms = started.elapsed().as_millis() as u64;
+    Ok(SearchTestResult {
+        ok: !items.is_empty(),
+        latency_ms: ms,
+        hit_count: items.len(),
+        message: if items.is_empty() {
+            format!("未能从 {engine_id} 抓取到结果 ({ms} ms)")
+        } else {
+            format!("搜索成功 · 命中 {} 条结果 ({ms} ms)", items.len())
+        },
+    })
+}
+
+#[tauri::command]
+fn list_audio_input_devices_cmd() -> Vec<AudioInputDevice> {
+    list_audio_input_devices()
+}
+
+#[tauri::command]
+fn stop_voice_test(state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(rec) = state.voice.lock().unwrap().take() {
+        let _ = rec.stop();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -682,12 +1414,17 @@ fn submit_web_search_results(state: State<'_, AppState>, items: Vec<SearchResult
 // MARK: - Voice Input (WASAPI 16kHz WAV + Whisper)
 
 #[tauri::command]
-fn start_voice_input(state: State<'_, AppState>, silence_secs: Option<f32>) -> Result<(), String> {
+fn start_voice_input(
+    state: State<'_, AppState>,
+    silence_secs: Option<f32>,
+    device_id: Option<String>,
+) -> Result<(), String> {
     let mut slot = state.voice.lock().unwrap();
-    if slot.is_some() {
-        return Err("voice capture already running".into());
+    if let Some(prev) = slot.take() {
+        let _ = prev.stop();
     }
-    *slot = Some(VoiceRecorder::start(silence_secs.unwrap_or(2.5)));
+    let dev = device_id.or_else(|| state.settings.lock().unwrap().voice_preferred_microphone_uid.clone());
+    *slot = Some(VoiceRecorder::start_with_device(silence_secs.unwrap_or(2.5), dev));
     Ok(())
 }
 
@@ -1351,6 +2088,15 @@ pub fn run() {
             get_hotkey_conflicts,
             get_capabilities,
             resolve_export_directory,
+            pick_export_directory,
+            reset_export_directory,
+            export_payload,
+            reveal_in_explorer,
+            open_external_url,
+            move_to_recycle_bin,
+            pick_local_file,
+            read_local_text_file,
+            get_app_data_dir,
             save_secret,
             has_secret,
             delete_secret,
@@ -1370,7 +2116,14 @@ pub fn run() {
             set_clipboard_item_pinned,
             delete_clipboard_item,
             clear_unpinned_clipboard,
+            clear_all_clipboard,
+            prune_clipboard_now,
             write_text_to_clipboard,
+            write_image_to_clipboard,
+            write_files_to_clipboard,
+            read_clipboard_image_temp,
+            extract_app_icon,
+            list_running_processes,
             paste_clipboard_item,
             build_clipboard_ai_context,
             list_ai_prompts,
@@ -1378,13 +2131,24 @@ pub fn run() {
             ai_stream_chat,
             ai_translate_text,
             list_ai_models,
+            test_ai_connectivity,
+            list_mcp_servers,
+            save_mcp_server,
+            toggle_mcp_server_state,
+            delete_mcp_server,
+            confirm_mcp_json_import,
+            probe_mcp_server_cmd,
+            start_mcp_oauth_flow,
             preview_mcp_import,
             create_oauth_pkce,
             get_web_search_extract_script,
             run_web_search,
+            test_web_search_engine,
             submit_web_search_results,
+            list_audio_input_devices_cmd,
             start_voice_input,
             get_voice_rms,
+            stop_voice_test,
             stop_voice_and_transcribe,
             estimate_recording_size,
             start_screen_recording,

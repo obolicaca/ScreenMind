@@ -396,6 +396,114 @@ pub async fn fetch_models(
     Ok(models)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectivityTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub status_code: u16,
+    pub models_count: usize,
+    pub message: String,
+}
+
+/// Probes an AI provider's models endpoint (`GET /v1/models`, `/api/tags`, or `/v1beta/models`)
+/// and reports wall-clock latency, HTTP status, model count, or exact diagnostic error.
+pub async fn test_provider_connectivity(
+    provider_id: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> ConnectivityTestResult {
+    let base = trim_slash(base_url);
+    if base.is_empty() {
+        return ConnectivityTestResult {
+            ok: false,
+            latency_ms: 0,
+            status_code: 0,
+            models_count: 0,
+            message: format!("未配置服务商 {provider_id} 的 Base URL"),
+        };
+    }
+    let started = std::time::Instant::now();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .unwrap_or_default();
+
+    let (url, req) = match provider_id {
+        "ollama" => {
+            let u = format!("{base}/api/tags");
+            (u.clone(), client.get(&u))
+        }
+        "claude" => {
+            let u = format!("{base}/v1/models");
+            let mut r = client.get(&u).header("anthropic-version", "2023-06-01");
+            if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
+                r = r.header("x-api-key", k.trim());
+            }
+            (u, r)
+        }
+        "gemini" => {
+            let mut u = format!("{base}/v1beta/models");
+            if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
+                u.push_str(&format!("?key={}", k.trim()));
+            }
+            (u.clone(), client.get(&u))
+        }
+        _ => {
+            let u = if base.ends_with("/v1") {
+                format!("{base}/models")
+            } else {
+                format!("{base}/v1/models")
+            };
+            let mut r = client.get(&u);
+            if let Some(k) = api_key.filter(|s| !s.trim().is_empty()) {
+                r = r.bearer_auth(k.trim());
+            }
+            (u, r)
+        }
+    };
+
+    match req.send().await {
+        Ok(resp) => {
+            let latency_ms = started.elapsed().as_millis() as u64;
+            let status = resp.status().as_u16();
+            let text = resp.text().await.unwrap_or_default();
+            if (200..300).contains(&status) {
+                let val: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                let count = val
+                    .get("data")
+                    .or_else(|| val.get("models"))
+                    .and_then(|v| v.as_array())
+                    .map(|a| a.len())
+                    .unwrap_or(0);
+                ConnectivityTestResult {
+                    ok: true,
+                    latency_ms,
+                    status_code: status,
+                    models_count: count,
+                    message: format!("连接成功 ({latency_ms} ms · 发现 {count} 个模型)"),
+                }
+            } else {
+                let snippet: String = text.chars().take(160).collect();
+                ConnectivityTestResult {
+                    ok: false,
+                    latency_ms,
+                    status_code: status,
+                    models_count: 0,
+                    message: format!("HTTP {status} ({url}): {snippet}"),
+                }
+            }
+        }
+        Err(e) => ConnectivityTestResult {
+            ok: false,
+            latency_ms: started.elapsed().as_millis() as u64,
+            status_code: 0,
+            models_count: 0,
+            message: format!("网络请求失败: {e}"),
+        },
+    }
+}
+
 /// Builds a multimodal OpenAI-compatible VLM OCR request body with base64 PNG data URL.
 pub fn build_vlm_ocr_body(model: &str, png_bytes: &[u8]) -> serde_json::Value {
     let encoded = B64.encode(png_bytes);
@@ -504,5 +612,26 @@ mod tests {
         .unwrap();
         assert_eq!(full, "ScreenMind");
         assert_eq!(chunks, vec!["Screen", "Mind"]);
+    }
+
+    #[tokio::test]
+    async fn connectivity_test_measures_latency_and_model_count() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let body = r#"{"data":[{"id":"m1"},{"id":"m2"}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes()).await;
+        });
+        let res = test_provider_connectivity("openAICompatible", &format!("http://{addr}/v1"), Some("k")).await;
+        assert!(res.ok);
+        assert_eq!(res.status_code, 200);
+        assert_eq!(res.models_count, 2);
     }
 }

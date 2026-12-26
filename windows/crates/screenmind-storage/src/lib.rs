@@ -369,6 +369,35 @@ impl SqliteStore {
         Ok(conn.execute("DELETE FROM clipboard_items WHERE is_pinned = 0;", [])?)
     }
 
+    /// Erases ALL clipboard history including pinned favorites and purges cached media files.
+    pub fn clear_all_clipboard(&self) -> Result<usize, StorageError> {
+        let count = {
+            let conn = self.conn.lock().unwrap();
+            conn.execute("DELETE FROM clipboard_items;", [])?
+        };
+        let _ = self.sweep_orphaned_clipboard_media(Duration::from_secs(0));
+        Ok(count)
+    }
+
+    /// Updates an existing clipboard item's image/thumbnail path after in-place LongImageStudio edit.
+    pub fn update_clipboard_media(
+        &self,
+        id: &str,
+        media_path: &str,
+        thumb_path: Option<&str>,
+        content_hash: &str,
+        meta_summary: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE clipboard_items
+             SET media_path = ?1, thumb_path = ?2, content_hash = ?3, meta_summary = ?4, last_used_at = ?5
+             WHERE id = ?6;",
+            params![media_path, thumb_path, content_hash, meta_summary, now_millis(), id],
+        )?;
+        Ok(())
+    }
+
     pub fn search_clipboard(
         &self,
         query: &str,

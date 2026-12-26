@@ -8,6 +8,87 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioInputDevice {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+/// Enumerates active Windows WASAPI microphone input devices (`eCapture`, `DEVICE_STATE_ACTIVE`).
+#[cfg(windows)]
+pub fn list_audio_input_devices() -> Vec<AudioInputDevice> {
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Media::Audio::{
+        eCapture, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+        COINIT_MULTITHREADED, STGM_READ,
+    };
+
+    let mut out = Vec::new();
+    unsafe {
+        let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let _ = (|| -> Result<(), String> {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| e.to_string())?;
+            let default_id = enumerator
+                .GetDefaultAudioEndpoint(eCapture, eConsole)
+                .ok()
+                .and_then(|d| {
+                    d.GetId().ok().map(|pw| {
+                        let s = pw.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(pw.0 as *const _));
+                        s
+                    })
+                })
+                .unwrap_or_default();
+            let collection = enumerator
+                .EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)
+                .map_err(|e| e.to_string())?;
+            let count = collection.GetCount().unwrap_or(0);
+            for i in 0..count {
+                if let Ok(dev) = collection.Item(i) {
+                    let id = dev
+                        .GetId()
+                        .ok()
+                        .map(|pw| {
+                            let s = pw.to_string().unwrap_or_default();
+                            CoTaskMemFree(Some(pw.0 as *const _));
+                            s
+                        })
+                        .unwrap_or_default();
+                    let name = dev
+                        .OpenPropertyStore(STGM_READ)
+                        .ok()
+                        .and_then(|store| store.GetValue(&PKEY_Device_FriendlyName).ok())
+                        .map(|pv| pv.to_string())
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| format!("Microphone #{}", i + 1));
+                    out.push(AudioInputDevice {
+                        is_default: !default_id.is_empty() && id == default_id,
+                        id,
+                        name,
+                    });
+                }
+            }
+            Ok(())
+        })();
+        if com_ok {
+            CoUninitialize();
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn list_audio_input_devices() -> Vec<AudioInputDevice> {
+    Vec::new()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceCaptureResult {
@@ -60,6 +141,11 @@ impl VoiceRecorder {
     /// Starts capturing the default Windows microphone via WASAPI shared mode.
     /// Automatically stops after `silence_auto_stop_secs` of silence if > 0.
     pub fn start(silence_auto_stop_secs: f32) -> Self {
+        Self::start_with_device(silence_auto_stop_secs, None)
+    }
+
+    /// Starts capturing a specific WASAPI microphone by `device_id` (falling back to default if `None`).
+    pub fn start_with_device(silence_auto_stop_secs: f32, device_id: Option<String>) -> Self {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let rms_bits = Arc::new(AtomicU32::new(0.0f32.to_bits()));
         let stop_bg = Arc::clone(&stop_flag);
@@ -67,7 +153,7 @@ impl VoiceRecorder {
 
         let handle = thread::Builder::new()
             .name("sm-voice-wasapi".into())
-            .spawn(move || capture_mic_loop(stop_bg, rms_bg, silence_auto_stop_secs))
+            .spawn(move || capture_mic_loop(stop_bg, rms_bg, silence_auto_stop_secs, device_id))
             .expect("spawn voice capture thread");
 
         Self {
@@ -110,8 +196,10 @@ fn capture_mic_loop(
     stop_flag: Arc<AtomicBool>,
     rms_bits: Arc<AtomicU32>,
     silence_auto_stop_secs: f32,
+    device_id: Option<String>,
 ) -> VoiceCaptureResult {
     use std::time::{Duration, Instant};
+    use windows::core::PCWSTR;
     use windows::Win32::Media::Audio::{
         eCapture, eConsole, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
         MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, WAVEFORMATEX,
@@ -130,9 +218,17 @@ fn capture_mic_loop(
             let enumerator: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
                     .map_err(|e| e.to_string())?;
-            let device = enumerator
-                .GetDefaultAudioEndpoint(eCapture, eConsole)
-                .map_err(|e| e.to_string())?;
+            let device = if let Some(ref uid) = device_id.filter(|s| !s.trim().is_empty() && s != "default") {
+                let wide: Vec<u16> = uid.encode_utf16().chain(std::iter::once(0)).collect();
+                enumerator
+                    .GetDevice(PCWSTR(wide.as_ptr()))
+                    .or_else(|_| enumerator.GetDefaultAudioEndpoint(eCapture, eConsole))
+                    .map_err(|e| e.to_string())?
+            } else {
+                enumerator
+                    .GetDefaultAudioEndpoint(eCapture, eConsole)
+                    .map_err(|e| e.to_string())?
+            };
             let client: IAudioClient = device
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| e.to_string())?;
@@ -233,6 +329,7 @@ fn capture_mic_loop(
     _stop_flag: Arc<AtomicBool>,
     _rms_bits: Arc<AtomicU32>,
     _silence_auto_stop_secs: f32,
+    _device_id: Option<String>,
 ) -> VoiceCaptureResult {
     VoiceCaptureResult {
         wav_bytes: encode_pcm16_wav(&[], 16_000),

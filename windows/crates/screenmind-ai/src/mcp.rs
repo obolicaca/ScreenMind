@@ -19,6 +19,221 @@ pub enum McpTransportKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct McpToolInfo {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub read_only_hint: Option<bool>,
+    #[serde(default)]
+    pub destructive_hint: Option<bool>,
+    #[serde(default)]
+    pub is_mutating: bool,
+}
+
+/// Non-secret MCP server record persisted to `mcp_servers.json`.
+/// All Bearer tokens, OAuth bundles, and secret Env/Header values MUST live exclusively
+/// in Windows Credential Manager / DPAPI (referenced by server name + key name).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerRecord {
+    pub id: String,
+    pub name: String,
+    pub transport: McpTransportKind,
+    #[serde(default)]
+    pub endpoint_or_command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub public_env: HashMap<String, String>,
+    #[serde(default)]
+    pub secret_env_keys: Vec<String>,
+    #[serde(default)]
+    pub public_headers: HashMap<String, String>,
+    #[serde(default)]
+    pub secret_header_keys: Vec<String>,
+    #[serde(default = "default_mcp_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
+    /// `"connected"` | `"needs_auth"` | `"disconnected"` | `"error"`
+    #[serde(default = "default_disconnected")]
+    pub status: String,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub latency_ms: Option<u64>,
+    #[serde(default)]
+    pub tools: Vec<McpToolInfo>,
+}
+
+fn default_mcp_true() -> bool {
+    true
+}
+fn default_disconnected() -> String {
+    "disconnected".into()
+}
+
+pub fn load_mcp_servers(path: &std::path::Path) -> Vec<McpServerRecord> {
+    match std::fs::read_to_string(path) {
+        Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn save_mcp_servers(path: &std::path::Path, servers: &[McpServerRecord]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let data = serde_json::to_vec_pretty(servers).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn parse_tools_array(val: &serde_json::Value) -> Vec<McpToolInfo> {
+    val.get("tools")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let name = item.get("name")?.as_str()?.to_string();
+                    let description = item
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let ann = item.get("annotations");
+                    let ro = ann.and_then(|a| a.get("readOnlyHint")).and_then(|v| v.as_bool());
+                    let dest = ann.and_then(|a| a.get("destructiveHint")).and_then(|v| v.as_bool());
+                    let is_mut = is_mutating_mcp_tool(&name, ro, dest);
+                    Some(McpToolInfo {
+                        name,
+                        description,
+                        read_only_hint: ro,
+                        destructive_hint: dest,
+                        is_mutating: is_mut,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Probes an MCP server (HTTP / SSE / STDIO), detects 401 OAuth requirements,
+/// and discovers its real `tools/list` catalog with safety classification.
+pub async fn probe_mcp_server(
+    server: &McpServerRecord,
+    bearer_token: Option<&str>,
+    secret_env: &HashMap<String, String>,
+    secret_headers: &HashMap<String, String>,
+) -> McpServerRecord {
+    let mut updated = server.clone();
+    let started = std::time::Instant::now();
+    match server.transport {
+        McpTransportKind::Stdio => {
+            if server.endpoint_or_command.trim().is_empty() {
+                updated.status = "error".into();
+                updated.last_error = Some("缺少 STDIO 启动命令".into());
+                return updated;
+            }
+            let mut env = server.public_env.clone();
+            env.extend(secret_env.clone());
+            let fut = async {
+                let mut client = StdioMcpClient::spawn(&server.endpoint_or_command, &server.args, &env)?;
+                let _ = client.initialize().await?;
+                let res = client.list_tools().await?;
+                Ok::<Vec<McpToolInfo>, String>(parse_tools_array(&res))
+            };
+            match tokio::time::timeout(std::time::Duration::from_secs(10), fut).await {
+                Ok(Ok(tools)) => {
+                    updated.status = "connected".into();
+                    updated.last_error = None;
+                    updated.latency_ms = Some(started.elapsed().as_millis() as u64);
+                    updated.tools = tools;
+                }
+                Ok(Err(e)) => {
+                    updated.status = "error".into();
+                    updated.last_error = Some(e);
+                    updated.latency_ms = Some(started.elapsed().as_millis() as u64);
+                }
+                Err(_) => {
+                    updated.status = "error".into();
+                    updated.last_error = Some("STDIO MCP 握手超时 (10s)".into());
+                }
+            }
+        }
+        McpTransportKind::StreamableHttp | McpTransportKind::Sse => {
+            let url = server.endpoint_or_command.trim();
+            if url.is_empty() {
+                updated.status = "error".into();
+                updated.last_error = Some("缺少 MCP 服务 URL".into());
+                return updated;
+            }
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .unwrap_or_default();
+            let payload = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": Uuid::new_v4().to_string(),
+                "method": "tools/list",
+                "params": {},
+            });
+            let mut req = client.post(url).json(&payload);
+            for (k, v) in &server.public_headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            for (k, v) in secret_headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
+                req = req.bearer_auth(tok.trim());
+            }
+            match req.send().await {
+                Ok(resp) => {
+                    let status = resp.status().as_u16();
+                    updated.latency_ms = Some(started.elapsed().as_millis() as u64);
+                    if status == 401 || status == 403 {
+                        updated.status = "needs_auth".into();
+                        updated.last_error = Some(format!("HTTP {status} · 需要 OAuth 2.1 授权或有效 Token"));
+                    } else if (200..300).contains(&status) {
+                        let txt = resp.text().await.unwrap_or_default();
+                        let val: serde_json::Value = serde_json::from_str(&txt).unwrap_or_default();
+                        let result = val.get("result").unwrap_or(&val);
+                        updated.tools = parse_tools_array(result);
+                        updated.status = "connected".into();
+                        updated.last_error = None;
+                    } else {
+                        let body: String = resp.text().await.unwrap_or_default().chars().take(140).collect();
+                        updated.status = "error".into();
+                        updated.last_error = Some(format!("HTTP {status}: {body}"));
+                    }
+                }
+                Err(e) => {
+                    updated.status = "error".into();
+                    updated.last_error = Some(format!("连接失败: {e}"));
+                    updated.latency_ms = Some(started.elapsed().as_millis() as u64);
+                }
+            }
+        }
+    }
+    updated
+}
+
+/// Starts a temporary localhost `127.0.0.1:<ephemeral_port>` OAuth 2.1 callback listener
+/// and returns `(port, authorization_url, pkce_pair)` while a background task captures the `code`.
+pub async fn bind_oauth_loopback_listener() -> Result<(tokio::net::TcpListener, u16), String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    Ok((listener, port))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct McpServerPreview {
     pub name: String,
     pub transport: McpTransportKind,

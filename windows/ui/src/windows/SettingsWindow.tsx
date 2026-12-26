@@ -43,6 +43,9 @@ export interface SettingsState {
   aiProvider: string;
   aiBaseUrl: string;
   aiModel: string;
+  providerBaseUrls?: Record<string, string>;
+  providerDefaultModels?: Record<string, string>;
+  providerFetchedModels?: Record<string, string[]>;
   aiStreaming: boolean;
   activeWindowFrontmostOnly: boolean;
   ocrEngine: 'windows_media_ocr' | 'onnx_offline';
@@ -53,12 +56,30 @@ export interface SettingsState {
   translateStyle: string;
   translateTarget: string;
   confirmBeforeWriteMcp: boolean;
+  defaultWebSearch?: boolean;
   chineseVerticalRouting: boolean;
   includeCitations: boolean;
+  searxngBaseUrl?: string;
+  unifiedSearchEngines?: {
+    id: string;
+    nameZh: string;
+    nameEn: string;
+    host: string;
+    kind: string;
+    enabled: boolean;
+    urlTemplate: string;
+    modelName: string;
+    mcpToolName: string;
+  }[];
   voiceEngine: 'windows_speech' | 'openai_whisper';
   voiceLocale: string;
+  voicePreferOffline?: boolean;
   voiceSilenceSecs: number;
   voiceAutoSend: boolean;
+  voiceMicId?: string;
+  voiceWhisperReuseKey?: boolean;
+  voiceWhisperBaseUrl?: string;
+  voiceWhisperModel?: string;
   completePinAndCopy: boolean;
   maskStyle: 'frosted_gaussian' | 'pixel_mosaic';
   pinSpaceInlineEdit: boolean;
@@ -71,8 +92,28 @@ export interface SettingsState {
   ignoredApps: string[];
   captureSystemAudio: boolean;
   recordingFps: 30 | 60;
+  defaultRecordingFormat?: string;
   exportSaveMode: 'default_directory' | 'ask_every_time';
+  customHotkeys?: Record<string, string>;
 }
+
+const PROVIDER_DEFAULT_URLS: Record<string, string> = {
+  openAICompatible: '',
+  openAI: 'https://api.openai.com/v1',
+  claude: 'https://api.anthropic.com',
+  gemini: 'https://generativelanguage.googleapis.com',
+  ollama: 'http://127.0.0.1:11434',
+  lmStudio: 'http://127.0.0.1:1234/v1',
+};
+
+const PROVIDER_DEFAULT_MODELS: Record<string, string> = {
+  openAICompatible: '',
+  openAI: 'gpt-4o',
+  claude: 'claude-3-7-sonnet-latest',
+  gemini: 'gemini-2.5-flash',
+  ollama: 'llama3.2',
+  lmStudio: '',
+};
 
 const TAB_SF_ICONS: Record<string, string> = {
   appearance: 'sun.max',
@@ -310,7 +351,6 @@ export const SettingsWindow: React.FC<{
 
   // Unified 14-engine Web Search list + inline config drawer & add card
   const [webEngines, setWebEngines] = useState<UnifiedWebEngine[]>(UNIFIED_WEB_ENGINES);
-  const [defaultWebSearch, setDefaultWebSearch] = useState(false);
   const [expandedEngineId, setExpandedEngineId] = useState<string | null>(null);
   const [engineApiKeys, setEngineApiKeys] = useState<Record<string, string>>({});
   const [engineDomScripts, setEngineDomScripts] = useState<Record<string, string>>({});
@@ -321,27 +361,26 @@ export const SettingsWindow: React.FC<{
   const [newEngineHint, setNewEngineHint] = useState('');
   const [showWhisperKey, setShowWhisperKey] = useState(false);
 
-  // Voice mic test 18-bar red-peak meter + Whisper config
+  // Voice mic test 18-bar red-peak meter + real WASAPI devices + Whisper config
   const [testingMic, setTestingMic] = useState(false);
-  const [micLevel, setMicLevel] = useState(0.78);
-  const [voicePreferOffline, setVoicePreferOffline] = useState(true);
-  const [voiceReuseKey, setVoiceReuseKey] = useState(false);
-  const [whisperBaseUrl, setWhisperBaseUrl] = useState('https://api.example.com/v1');
-  const [whisperModelId, setWhisperModelId] = useState('whisper-1');
+  const [micLevel, setMicLevel] = useState(0.0);
+  const [micDevices, setMicDevices] = useState<{ id: string; name: string; isDefault: boolean }[]>([]);
   const [whisperKeyDraft, setWhisperKeyDraft] = useState('');
+  const [appDataDir, setAppDataDir] = useState('');
+  const [runningProcs, setRunningProcs] = useState<string[]>([]);
+  const [onnxStatusText, setOnnxStatusText] = useState('');
 
-  // Capture folder paths + default export format
+  // Capture folder paths (hydrated from backend `resolve_export_directory`)
   const [folderPaths, setFolderPaths] = useState({
-    screenshots: '%USERPROFILE%\\Pictures\\ScreenMind',
-    recordings: '%USERPROFILE%\\Videos\\ScreenMind',
-    ocr: '%USERPROFILE%\\Documents\\ScreenMind',
+    screenshot: '%USERPROFILE%\\Pictures\\ScreenMind',
+    recording: '%USERPROFILE%\\Videos\\ScreenMind',
+    ocrText: '%USERPROFILE%\\Documents\\ScreenMind',
   });
-  const [defaultExportFormat, setDefaultExportFormat] = useState('mp4_h264');
 
   // Clipboard blacklist & shortcuts recording
   const [newBlacklistApp, setNewBlacklistApp] = useState('');
   const [hotkeyMap, setHotkeyMap] = useState<Record<string, string>>(
-    Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])),
+    Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, state.customHotkeys?.[h.id] || h.defaultCombo])),
   );
   const [recordingHotkeyId, setRecordingHotkeyId] = useState<string | null>(null);
 
@@ -350,21 +389,143 @@ export const SettingsWindow: React.FC<{
   const ime = useImeGuard();
   const { lang } = state;
 
+  const voicePreferOffline = state.voicePreferOffline ?? true;
+  const voiceReuseKey = state.voiceWhisperReuseKey ?? true;
+  const whisperBaseUrl = state.voiceWhisperBaseUrl ?? 'https://api.openai.com/v1';
+  const whisperModelId = state.voiceWhisperModel ?? 'whisper-1';
+  const defaultExportFormat = state.defaultRecordingFormat ?? 'mp4_h264';
+  const defaultWebSearch = state.defaultWebSearch ?? false;
+
+  const syncWebEnginesToSettings = (nextList: UnifiedWebEngine[]) => {
+    setWebEngines(nextList);
+    onChange({
+      unifiedSearchEngines: nextList.map((e) => ({
+        id: e.id,
+        nameZh: e.nameZh,
+        nameEn: e.nameEn,
+        host: e.domain,
+        kind: e.kind === 'web' ? 'free' : e.kind === 'searxng' ? 'selfhost' : e.kind,
+        enabled: e.enabled,
+        urlTemplate: e.url ?? `https://${e.domain}/search?q={query}`,
+        modelName: e.id === 'perplexity' ? 'sonar' : '',
+        mcpToolName: '',
+      })),
+    });
+  };
+
+  useEffect(() => {
+    if (state.customHotkeys && Object.keys(state.customHotkeys).length > 0) {
+      setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, state.customHotkeys?.[h.id] || h.defaultCombo])));
+    }
+  }, [state.customHotkeys]);
+
+  useEffect(() => {
+    if (state.unifiedSearchEngines && state.unifiedSearchEngines.length > 0) {
+      setWebEngines(
+        state.unifiedSearchEngines.map((e) => {
+          const fallback = UNIFIED_WEB_ENGINES.find((u) => u.id === e.id);
+          return {
+            id: e.id,
+            kind: e.kind === 'api' ? 'api' : e.kind === 'selfhost' ? 'searxng' : e.kind === 'mcp' ? 'mcp' : 'web',
+            nameZh: e.nameZh || fallback?.nameZh || e.id,
+            nameEn: e.nameEn || fallback?.nameEn || e.id,
+            domain: e.host || fallback?.domain || '',
+            url: e.urlTemplate || fallback?.url,
+            hintZh: fallback?.hintZh,
+            hintEn: fallback?.hintEn,
+            badgeZh: fallback?.badgeZh || (e.kind === 'api' ? 'API' : e.kind === 'selfhost' ? '自托管' : e.kind === 'mcp' ? 'MCP' : '自定义'),
+            badgeEn: fallback?.badgeEn || (e.kind === 'api' ? 'API' : e.kind === 'selfhost' ? 'Self-Host' : e.kind === 'mcp' ? 'MCP' : 'Custom'),
+            enabled: e.enabled,
+          };
+        }),
+      );
+    }
+  }, [state.unifiedSearchEngines]);
+
+  useEffect(() => {
+    const cached = state.providerFetchedModels?.[state.aiProvider];
+    if (cached && cached.length > 0) {
+      setFetchedModels(cached);
+    }
+  }, [state.aiProvider, state.providerFetchedModels]);
+
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let unlistenOauth: (() => void) | undefined;
     safeListen<string>('screenmind://settings-tab', (tabId) => {
       if (tabId) setActiveTab(tabId);
     }).then((fn) => {
       unlisten = fn;
     });
+    safeListen<{ serverName: string; ok: boolean }>('mcp-oauth-completed', (payload) => {
+      if (payload?.ok) {
+        emitToast(t(lang, `${payload.serverName} OAuth 授权成功，令牌已存入凭据库`, `${payload.serverName} OAuth succeeded`));
+        refreshMcpServers();
+      }
+    }).then((fn) => {
+      unlistenOauth = fn;
+    });
     return () => {
       if (unlisten) unlisten();
+      if (unlistenOauth) unlistenOauth();
     };
-  }, []);
+  }, [lang]);
+
+  const mapBackendMcp = (list: {
+    id: string;
+    name: string;
+    transport: string;
+    endpointOrCommand: string;
+    enabled: boolean;
+    disabledTools: string[];
+    status: string;
+    lastError?: string | null;
+    latencyMs?: number | null;
+    tools: { name: string; description: string; isMutating: boolean }[];
+  }[]): McpServerItem[] =>
+    list.map((s) => ({
+      id: s.id,
+      name: s.name,
+      transport: s.transport === 'stdio' ? 'stdio' : s.transport === 'sse' ? 'sse' : 'streamable-http',
+      status: s.status === 'connected' ? 'connected' : s.status === 'needs_auth' ? 'auth_required' : 'error',
+      enabled: s.enabled,
+      lastVerified: s.latencyMs != null ? `${s.latencyMs} ms` : undefined,
+      errorMessage: s.lastError ?? undefined,
+      tools: (s.tools || []).map((tl) => ({
+        name: tl.name,
+        desc: tl.description || '',
+        mutating: tl.isMutating,
+        enabled: !(s.disabledTools || []).includes(tl.name),
+      })),
+    }));
+
+  const refreshMcpServers = () => {
+    safeInvoke<Parameters<typeof mapBackendMcp>[0]>('list_mcp_servers').then((list) => {
+      if (list && list.length > 0) setMcpServers(mapBackendMcp(list));
+    });
+  };
+
+  const refreshAudioDevices = () => {
+    safeInvoke<{ id: string; name: string; isDefault: boolean }[]>('list_audio_input_devices_cmd').then((devs) => {
+      if (devs) setMicDevices(devs);
+    });
+  };
+
+  const refreshExportDirs = () => {
+    safeInvoke<string>('resolve_export_directory', { category: 'screenshot' }).then((p) => {
+      if (p) setFolderPaths((prev) => ({ ...prev, screenshot: p }));
+    });
+    safeInvoke<string>('resolve_export_directory', { category: 'recording' }).then((p) => {
+      if (p) setFolderPaths((prev) => ({ ...prev, recording: p }));
+    });
+    safeInvoke<string>('resolve_export_directory', { category: 'ocrText' }).then((p) => {
+      if (p) setFolderPaths((prev) => ({ ...prev, ocrText: p }));
+    });
+  };
 
   useEffect(() => {
     safeInvoke<boolean>('has_secret', { namespace: 'ai', id: state.aiProvider }).then((ok) => {
@@ -379,16 +540,48 @@ export const SettingsWindow: React.FC<{
     safeInvoke<string[]>('list_ocr_languages').then((langs) => {
       if (langs) setOcrLangs(langs);
     });
+    safeInvoke<string>('get_app_data_dir').then((d) => {
+      if (d) setAppDataDir(d);
+    });
+    safeInvoke<{ installed: boolean; totalBytes?: number; modelId?: string }>('get_onnx_model_status').then((st) => {
+      if (st) {
+        onChange({ onnxInstalled: st.installed });
+        if (st.installed) {
+          const mb = ((st.totalBytes || 0) / (1024 * 1024)).toFixed(1);
+          setOnnxStatusText(`${st.modelId || 'rapidocr-v4'} (${mb} MB)`);
+        }
+      }
+    });
+    safeInvoke<string[]>('list_running_processes').then((procs) => {
+      if (procs) setRunningProcs(procs);
+    });
+    refreshMcpServers();
+    refreshAudioDevices();
+    refreshExportDirs();
+  }, []);
+
+  // Stop live microphone test automatically whenever leaving the Voice tab or unmounting
+  useEffect(() => {
+    if (activeTab !== 'voice' && testingMic) {
+      safeInvoke('stop_voice_test');
+      setTestingMic(false);
+      setMicLevel(0);
+    }
+  }, [activeTab, testingMic]);
+
+  useEffect(() => {
+    return () => {
+      safeInvoke('stop_voice_test');
+    };
   }, []);
 
   useEffect(() => {
     if (!testingMic) return;
     const id = setInterval(() => {
       safeInvoke<number>('get_voice_rms').then((rms) => {
-        if (typeof rms === 'number' && rms > 0) setMicLevel(Math.min(1, rms * 4));
-        else setMicLevel(0.28 + Math.random() * 0.68);
+        if (typeof rms === 'number') setMicLevel(Math.min(1, rms * 5.5));
       });
-    }, 150);
+    }, 90);
     return () => clearInterval(id);
   }, [testingMic]);
 
@@ -413,9 +606,13 @@ export const SettingsWindow: React.FC<{
     }
     if (e.key === 'Backspace') {
       const def = HOTKEY_SPECS.find((h) => h.id === specId)?.defaultCombo ?? '';
-      setHotkeyMap((prev) => ({ ...prev, [specId]: def }));
+      const nextMap = { ...hotkeyMap, [specId]: def };
+      setHotkeyMap(nextMap);
+      const nextCustom = { ...(state.customHotkeys || {}) };
+      delete nextCustom[specId];
+      onChange({ customHotkeys: nextCustom });
       setRecordingHotkeyId(null);
-      emitToast(t(lang, '已恢复默认快捷键', 'Shortcut reset to default'));
+      emitToast(t(lang, '已恢复默认快捷键并重新注册', 'Shortcut reset & re-registered'));
       return;
     }
     const parts: string[] = [];
@@ -425,9 +622,11 @@ export const SettingsWindow: React.FC<{
     const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
     if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key) && parts.length > 0) {
       const combo = [...parts, key].join('+');
-      setHotkeyMap((prev) => ({ ...prev, [specId]: combo }));
+      const nextMap = { ...hotkeyMap, [specId]: combo };
+      setHotkeyMap(nextMap);
+      onChange({ customHotkeys: { ...(state.customHotkeys || {}), [specId]: combo } });
       setRecordingHotkeyId(null);
-      emitToast(t(lang, `已更新快捷键：${combo}`, `Updated shortcut: ${combo}`));
+      emitToast(t(lang, `已更新并热注册快捷键：${combo}`, `Updated & registered: ${combo}`));
     }
   };
 
@@ -589,7 +788,22 @@ export const SettingsWindow: React.FC<{
                   <ThemedSelect
                     ariaLabel={t(lang, '默认服务商', 'Default Provider')}
                     value={state.aiProvider}
-                    onChange={(v) => onChange({ aiProvider: v })}
+                    onChange={(nextProv) => {
+                      const prevUrls = { ...(state.providerBaseUrls || {}) };
+                      const prevModels = { ...(state.providerDefaultModels || {}) };
+                      if (state.aiBaseUrl.trim()) prevUrls[state.aiProvider] = state.aiBaseUrl.trim();
+                      if (state.aiModel.trim()) prevModels[state.aiProvider] = state.aiModel.trim();
+                      const nextUrl = prevUrls[nextProv] ?? PROVIDER_DEFAULT_URLS[nextProv] ?? '';
+                      const nextModel = prevModels[nextProv] ?? PROVIDER_DEFAULT_MODELS[nextProv] ?? '';
+                      setModelActionStatus('');
+                      onChange({
+                        aiProvider: nextProv,
+                        aiBaseUrl: nextUrl,
+                        aiModel: nextModel,
+                        providerBaseUrls: prevUrls,
+                        providerDefaultModels: prevModels,
+                      });
+                    }}
                     width={196}
                     align="right"
                     options={[
@@ -689,25 +903,46 @@ export const SettingsWindow: React.FC<{
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0 4px' }}>
                 <SecondaryButton
                   onClick={async () => {
-                    const models = await safeInvoke<string[]>('list_ai_models', {
-                      baseUrl: state.aiBaseUrl || 'https://api.openai.com/v1',
-                      providerId: state.aiProvider,
-                    });
-                    if (models && models.length > 0) {
-                      setFetchedModels(models);
-                      setModelActionStatus(t(lang, `获取到 ${models.length} 个模型`, `Fetched ${models.length} models`));
-                    } else {
-                      setModelActionStatus(t(lang, '已刷新内置模型列表', 'Refreshed model list'));
+                    setModelActionStatus(t(lang, '正在拉取模型列表…', 'Fetching models…'));
+                    try {
+                      const resolvedUrl = state.aiBaseUrl.trim() || PROVIDER_DEFAULT_URLS[state.aiProvider] || '';
+                      const models = await safeInvoke<string[]>('list_ai_models', {
+                        baseUrl: resolvedUrl,
+                        providerId: state.aiProvider,
+                      });
+                      if (models && models.length > 0) {
+                        setFetchedModels(models);
+                        onChange({
+                          providerFetchedModels: { ...(state.providerFetchedModels || {}), [state.aiProvider]: models },
+                        });
+                        setModelActionStatus(t(lang, `获取到 ${models.length} 个模型`, `Fetched ${models.length} models`));
+                      } else {
+                        setModelActionStatus(t(lang, '未返回模型，请检查 Base URL 与密钥', 'No models returned — check URL & key'));
+                      }
+                    } catch (e) {
+                      setModelActionStatus(String(e));
                     }
                   }}
                 >
                   {t(lang, '自动获取模型', 'Fetch Models')}
                 </SecondaryButton>
-                <span style={{ flex: 1, fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>{modelActionStatus}</span>
+                <span style={{ flex: 1, fontSize: 10.8, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{modelActionStatus}</span>
                 <SecondaryButton
-                  onClick={() => {
-                    setModelActionStatus(t(lang, '连通性校验就绪', 'Endpoint check ready'));
-                    emitToast(t(lang, '端点格式与凭据检查通过', 'Endpoint & credentials verified'));
+                  onClick={async () => {
+                    setModelActionStatus(t(lang, '正在探测端点连通性…', 'Testing endpoint…'));
+                    const res = await safeInvoke<{ ok: boolean; latencyMs: number; message: string }>(
+                      'test_ai_connectivity',
+                      {
+                        providerId: state.aiProvider,
+                        baseUrl: state.aiBaseUrl.trim() || PROVIDER_DEFAULT_URLS[state.aiProvider] || '',
+                      },
+                    );
+                    if (res) {
+                      setModelActionStatus(res.message);
+                      emitToast(res.message);
+                    } else {
+                      setModelActionStatus(t(lang, '当前为预览环境，需在桌面端实测连通性', 'Desktop runtime required for live probe'));
+                    }
                   }}
                 >
                   {t(lang, '测试连通性', 'Test Connection')}
@@ -932,26 +1167,56 @@ export const SettingsWindow: React.FC<{
                   <div style={{ display: 'flex', gap: 6 }}>
                     <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
                     <PrimaryButton
-                      onClick={() => {
+                      onClick={async () => {
                         const name = newMcpName.trim() || 'custom-mcp';
-                        setMcpServers((prev) => [
-                          {
-                            id: `${name}-${Date.now()}`,
-                            name,
-                            transport: mcpTransport,
-                            status: 'connected',
-                            enabled: true,
-                            lastVerified: new Date().toLocaleString(),
-                            tools: [],
-                          },
-                          ...prev,
-                        ]);
+                        const id = `${name}-${Date.now()}`;
+                        const transportBackend =
+                          mcpTransport === 'stdio' ? 'stdio' : mcpTransport === 'sse' ? 'sse' : 'streamableHttp';
+                        const record = {
+                          id,
+                          name,
+                          transport: transportBackend,
+                          endpointOrCommand: newMcpUrlOrCmd.trim(),
+                          args: newMcpArgs.trim() ? newMcpArgs.trim().split(/\s+/) : [],
+                          publicEnv: {},
+                          secretEnvKeys: [],
+                          publicHeaders: {},
+                          secretHeaderKeys: [],
+                          enabled: true,
+                          disabledTools: [],
+                          status: 'disconnected',
+                          lastError: null,
+                          latencyMs: null,
+                          tools: [],
+                        };
+                        const savedList = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('save_mcp_server', {
+                          server: record,
+                          bearerToken: mcpAuth === 'bearer' && mcpBearerDraft.trim() ? mcpBearerDraft.trim() : null,
+                          secretEnv: null,
+                          secretHeaders: null,
+                        });
+                        if (savedList) {
+                          setMcpServers(mapBackendMcp(savedList));
+                          const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id });
+                          if (probed) {
+                            refreshMcpServers();
+                            emitToast(
+                              probed.status === 'connected'
+                                ? t(lang, `MCP ${name} 已连接（${probed.tools.length} 个工具）`, `Connected ${name} (${probed.tools.length} tools)`)
+                                : probed.lastError || t(lang, `已保存 MCP ${name}`, `Saved ${name}`),
+                            );
+                          }
+                        } else {
+                          setMcpServers((prev) => [
+                            { id, name, transport: mcpTransport, status: 'connected', enabled: true, lastVerified: new Date().toLocaleString(), tools: [] },
+                            ...prev,
+                          ]);
+                        }
                         setNewMcpName('');
                         setNewMcpUrlOrCmd('');
                         setNewMcpArgs('');
                         setMcpBearerDraft('');
                         setMcpSubMode('list');
-                        emitToast(t(lang, `已添加 MCP 服务：${name}`, `Added MCP server: ${name}`));
                       }}
                     >
                       {t(lang, '保存', 'Save')}
@@ -1011,7 +1276,24 @@ export const SettingsWindow: React.FC<{
                       style={{ ...inputStyle, height: 'auto', padding: '9px 10px', fontFamily: 'var(--font-mono)', fontSize: 10.8 }}
                     />
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <SecondaryButton onClick={() => emitToast(t(lang, '支持直接粘贴或拖入 mcp.json', 'Paste or drop mcp.json'))}>
+                      <SecondaryButton
+                        onClick={async () => {
+                          const picked = await safeInvoke<string | null>('pick_local_file', {
+                            filterLabel: 'MCP JSON (*.json)',
+                            filterPattern: '*.json',
+                          });
+                          if (picked) {
+                            const content = await safeInvoke<string>('read_local_text_file', { path: picked });
+                            if (content) {
+                              setMcpJsonDraft(content);
+                              setMcpStatus('');
+                              emitToast(t(lang, `已加载配置：${picked}`, `Loaded ${picked}`));
+                            } else {
+                              emitToast(t(lang, '无法读取所选 JSON 文件', 'Failed to read JSON file'));
+                            }
+                          }
+                        }}
+                      >
                         <SfIcon name="square.and.arrow.up" pt={11} /> {t(lang, '上传 JSON', 'Upload JSON')}
                       </SecondaryButton>
                       <div style={{ display: 'flex', gap: 6 }}>
@@ -1097,9 +1379,14 @@ export const SettingsWindow: React.FC<{
                       <div style={{ display: 'flex', gap: 6 }}>
                         <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
                         <PrimaryButton
-                          onClick={() => {
+                          onClick={async () => {
+                            const updated = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('confirm_mcp_json_import', {
+                              rawJson: mcpJsonDraft,
+                            });
+                            if (updated) setMcpServers(mapBackendMcp(updated));
                             setMcpSubMode('list');
-                            emitToast(t(lang, `已导入 ${mcpImportPreview.length} 台 MCP 服务器`, `Imported ${mcpImportPreview.length} MCP server(s)`));
+                            setMcpJsonDraft('');
+                            emitToast(t(lang, `已持久化导入 ${mcpImportPreview.length} 台 MCP 服务器`, `Imported ${mcpImportPreview.length} MCP server(s)`));
                           }}
                         >
                           {t(lang, `确认导入 (${mcpImportPreview.length})`, `Confirm Import (${mcpImportPreview.length})`)}
@@ -1178,8 +1465,15 @@ export const SettingsWindow: React.FC<{
                             <button
                               type="button"
                               onClick={async () => {
-                                await safeInvoke('create_oauth_pkce');
-                                emitToast(t(lang, '已启动本地 127.0.0.1 OAuth 2.1 PKCE 授权', 'Started local 127.0.0.1 OAuth 2.1 PKCE'));
+                                const res = await safeInvoke<{ redirectUri: string; authorizeUrl: string }>(
+                                  'start_mcp_oauth_flow',
+                                  { serverName: srv.name, serverUrl: 'https://api.example.com/mcp' },
+                                );
+                                emitToast(
+                                  res
+                                    ? t(lang, `已在浏览器打开 OAuth 授权（回调 ${res.redirectUri}）`, `Opened browser OAuth (${res.redirectUri})`)
+                                    : t(lang, '已启动本地 127.0.0.1 OAuth 2.1 PKCE 授权', 'Started local 127.0.0.1 OAuth 2.1 PKCE'),
+                                );
                               }}
                               style={{
                                 height: 25,
@@ -1204,9 +1498,28 @@ export const SettingsWindow: React.FC<{
                           )}
                           <ThemedSwitch
                             checked={srv.enabled}
-                            onChange={(v) => setMcpServers((prev) => prev.map((x) => (x.id === srv.id ? { ...x, enabled: v } : x)))}
+                            onChange={async (v) => {
+                              setMcpServers((prev) => prev.map((x) => (x.id === srv.id ? { ...x, enabled: v } : x)));
+                              await safeInvoke('toggle_mcp_server_state', { id: srv.id, enabled: v, disabledTools: null });
+                            }}
                           />
-                          <button type="button" className="sm-btn-24" data-sm-tip="Reconnect" aria-label="Reconnect" onClick={() => emitToast(t(lang, `正在重新验证 ${srv.name}…`, `Re-verifying ${srv.name}…`))}>
+                          <button
+                            type="button"
+                            className="sm-btn-24"
+                            data-sm-tip={t(lang, '重新连接并拉取工具', 'Reconnect & Probe')}
+                            aria-label="Reconnect"
+                            onClick={async () => {
+                              const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id: srv.id });
+                              if (probed) {
+                                refreshMcpServers();
+                                emitToast(
+                                  probed.status === 'connected'
+                                    ? t(lang, `${srv.name} 连接成功 · ${probed.tools.length} 个工具`, `${srv.name} connected (${probed.tools.length} tools)`)
+                                    : probed.lastError || t(lang, `${srv.name} 需要处理`, `${srv.name} probe failed`),
+                                );
+                              }
+                            }}
+                          >
                             <SfIcon name="arrow.clockwise" pt={11.5} />
                           </button>
                           <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
@@ -1214,8 +1527,13 @@ export const SettingsWindow: React.FC<{
                             type="button"
                             className="sm-btn-24"
                             style={{ color: 'var(--sm-status-danger)' }}
-                            data-sm-tip="Delete" aria-label="Delete"
-                            onClick={() => setMcpServers((prev) => prev.filter((x) => x.id !== srv.id))}
+                            data-sm-tip={t(lang, '删除服务器与密钥', 'Delete')}
+                            aria-label="Delete"
+                            onClick={async () => {
+                              const next = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('delete_mcp_server', { id: srv.id });
+                              if (next) setMcpServers(mapBackendMcp(next));
+                              else setMcpServers((prev) => prev.filter((x) => x.id !== srv.id));
+                            }}
                           >
                             <SfIcon name="trash" pt={11.5} />
                           </button>
@@ -1234,15 +1552,20 @@ export const SettingsWindow: React.FC<{
                           <button
                             key={tl.name}
                             type="button"
-                            onClick={() =>
+                            onClick={async () => {
+                              const nextTools = srv.tools.map((item) =>
+                                item.name === tl.name ? { ...item, enabled: !item.enabled } : item,
+                              );
                               setMcpServers((prev) =>
-                                prev.map((x) =>
-                                  x.id === srv.id
-                                    ? { ...x, tools: x.tools.map((item) => (item.name === tl.name ? { ...item, enabled: !item.enabled } : item)) }
-                                    : x,
-                                ),
-                              )
-                            }
+                                prev.map((x) => (x.id === srv.id ? { ...x, tools: nextTools } : x)),
+                              );
+                              const disabledTools = nextTools.filter((item) => !item.enabled).map((item) => item.name);
+                              await safeInvoke('toggle_mcp_server_state', {
+                                id: srv.id,
+                                enabled: null,
+                                disabledTools,
+                              });
+                            }}
                             style={{
                               padding: '6px 8px',
                               borderRadius: 6.5,
@@ -1332,7 +1655,11 @@ export const SettingsWindow: React.FC<{
               <SettingsDivider />
               <SettingsRow
                 title={t(lang, '离线 OCR 引擎', 'Offline OCR Engine')}
-                subtitle={t(lang, '默认 Windows.Media.Ocr，可选按需下载 RapidOCR / ONNX 增强', 'Windows.Media.Ocr default; optional RapidOCR / ONNX')}
+                subtitle={
+                  onnxStatusText
+                    ? t(lang, `已装增强模型：${onnxStatusText}`, `Installed: ${onnxStatusText}`)
+                    : t(lang, '默认 Windows.Media.Ocr，可选按需下载 RapidOCR / ONNX 增强', 'Windows.Media.Ocr default; optional RapidOCR / ONNX')
+                }
                 right={
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                     <ThemedSelect
@@ -1346,8 +1673,25 @@ export const SettingsWindow: React.FC<{
                         { value: 'onnx_offline', label: 'RapidOCR / ONNX' },
                       ]}
                     />
-                    <SecondaryButton onClick={() => onChange({ onnxInstalled: !state.onnxInstalled })}>
-                      {state.onnxInstalled ? t(lang, '删除模型', 'Delete') : t(lang, '下载增强', 'Install')}
+                    <SecondaryButton
+                      onClick={async () => {
+                        if (state.onnxInstalled) {
+                          await safeInvoke('delete_onnx_model_cmd');
+                          onChange({ onnxInstalled: false, ocrEngine: 'windows_media_ocr' });
+                          setOnnxStatusText('');
+                          emitToast(t(lang, '已删除离线 ONNX 模型并切回 Windows.Media.Ocr', 'Deleted ONNX model'));
+                        } else {
+                          const st = await safeInvoke<{ installed: boolean }>('get_onnx_model_status');
+                          if (st?.installed) {
+                            onChange({ onnxInstalled: true });
+                            emitToast(t(lang, '离线 ONNX 模型已就绪', 'ONNX model ready'));
+                          } else {
+                            emitToast(t(lang, '当前使用内置 Windows.Media.Ocr（零下载离线识字）', 'Using built-in Windows.Media.Ocr'));
+                          }
+                        }
+                      }}
+                    >
+                      {state.onnxInstalled ? t(lang, '删除模型', 'Delete') : t(lang, '检查增强', 'Check ONNX')}
                     </SecondaryButton>
                   </div>
                 }
@@ -1446,7 +1790,10 @@ export const SettingsWindow: React.FC<{
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <SecondaryButton
                     style={{ height: 24, fontSize: 11 }}
-                    onClick={() => emitToast(t(lang, `正在测试 ${eng.nameZh} 搜索…`, `Testing ${eng.nameEn} search…`))}
+                    onClick={async () => {
+                      const res = await safeInvoke<{ message: string }>('test_web_search_engine', { engineId: eng.id, query: 'ScreenMind' });
+                      emitToast(res?.message || t(lang, `已完成 ${eng.nameZh} 检查`, `Checked ${eng.nameEn}`));
+                    }}
                   >
                     {t(lang, '测试搜索', 'Test Search')}
                   </SecondaryButton>
@@ -1474,15 +1821,22 @@ export const SettingsWindow: React.FC<{
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '实例地址', 'Base URL')}</span>
                   <input autoComplete="off"
-                    value={eng.domain}
-                    onChange={(e) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, domain: e.target.value } : x)))}
+                    value={state.searxngBaseUrl || eng.domain}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      onChange({ searxngBaseUrl: val });
+                      syncWebEnginesToSettings(webEngines.map((x) => (x.id === eng.id ? { ...x, domain: val } : x)));
+                    }}
                     style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 11 }}
                   />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <SecondaryButton
                     style={{ height: 24, fontSize: 11 }}
-                    onClick={() => emitToast(t(lang, '正在测试 SearXNG 实例…', 'Testing SearXNG instance…'))}
+                    onClick={async () => {
+                      const res = await safeInvoke<{ message: string }>('test_web_search_engine', { engineId: 'searxng', query: 'ScreenMind' });
+                      emitToast(res?.message || t(lang, '已完成 SearXNG 探测', 'Probed SearXNG'));
+                    }}
                   >
                     {t(lang, '测试搜索', 'Test Search')}
                   </SecondaryButton>
@@ -1538,26 +1892,30 @@ export const SettingsWindow: React.FC<{
                 gap: 8,
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '名称', 'Name')}</span>
-                <input autoComplete="off"
-                  value={t(lang, eng.nameZh, eng.nameEn)}
-                  onChange={(e) =>
-                    setWebEngines((prev) =>
-                      prev.map((x) => (x.id === eng.id ? { ...x, nameZh: e.target.value, nameEn: e.target.value } : x)),
-                    )
-                  }
-                  style={{ ...inputStyle, flex: 1, height: 26, fontSize: 11.2 }}
-                />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, 'URL 模板', 'URL')}</span>
-                <input autoComplete="off"
-                  value={eng.url ?? `https://${eng.domain}/search?q={query}`}
-                  onChange={(e) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, url: e.target.value } : x)))}
-                  style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 10.8 }}
-                />
-              </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '名称', 'Name')}</span>
+                  <input autoComplete="off"
+                    value={t(lang, eng.nameZh, eng.nameEn)}
+                    onChange={(e) =>
+                      syncWebEnginesToSettings(
+                        webEngines.map((x) => (x.id === eng.id ? { ...x, nameZh: e.target.value, nameEn: e.target.value } : x)),
+                      )
+                    }
+                    style={{ ...inputStyle, flex: 1, height: 26, fontSize: 11.2 }}
+                  />
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, 'URL 模板', 'URL')}</span>
+                  <input autoComplete="off"
+                    value={eng.url ?? `https://${eng.domain}/search?q={query}`}
+                    onChange={(e) =>
+                      syncWebEnginesToSettings(
+                        webEngines.map((x) => (x.id === eng.id ? { ...x, url: e.target.value } : x)),
+                      )
+                    }
+                    style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 10.8 }}
+                  />
+                </div>
               <div>
                 <div style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)', marginBottom: 4 }}>
                   {t(lang, 'DOM 抽取脚本（留空使用默认内置脚本）', 'DOM Extraction Script (leave blank for built-in)')}
@@ -1584,7 +1942,10 @@ export const SettingsWindow: React.FC<{
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <SecondaryButton
                   style={{ height: 24, fontSize: 11 }}
-                  onClick={() => emitToast(t(lang, `正在测试 ${eng.nameZh} 搜索…`, `Testing ${eng.nameEn} search…`))}
+                  onClick={async () => {
+                    const res = await safeInvoke<{ message: string }>('test_web_search_engine', { engineId: eng.id, query: 'ScreenMind' });
+                    emitToast(res?.message || t(lang, `已完成 ${eng.nameZh} 搜索探测`, `Tested ${eng.nameEn}`));
+                  }}
                 >
                   {t(lang, '测试搜索', 'Test Search')}
                 </SecondaryButton>
@@ -1607,7 +1968,7 @@ export const SettingsWindow: React.FC<{
               <SettingsRow
                 title={t(lang, '默认开启 AI 联网', 'Enable Web Search by Default')}
                 subtitle={t(lang, '新会话默认启用实时网页检索', 'Auto-enable live web search in new AI chats')}
-                right={<ThemedSwitch checked={defaultWebSearch} onChange={setDefaultWebSearch} />}
+                right={<ThemedSwitch checked={defaultWebSearch} onChange={(v) => onChange({ defaultWebSearch: v })} />}
               />
               <SettingsDivider />
               <SettingsRow
@@ -1652,11 +2013,9 @@ export const SettingsWindow: React.FC<{
                           style={{ color: 'var(--sm-text-tertiary)' }}
                           onClick={() => {
                             if (idx === 0) return;
-                            setWebEngines((prev) => {
-                              const copy = [...prev];
-                              [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                              return copy;
-                            });
+                            const copy = [...webEngines];
+                            [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                            syncWebEnginesToSettings(copy);
                           }}
                         >
                           <SfIcon name="line.3.horizontal" pt={10.5} />
@@ -1697,7 +2056,7 @@ export const SettingsWindow: React.FC<{
                         </button>
                         <ThemedSwitch
                           checked={eng.enabled}
-                          onChange={(v) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, enabled: v } : x)))}
+                          onChange={(v) => syncWebEnginesToSettings(webEngines.map((x) => (x.id === eng.id ? { ...x, enabled: v } : x)))}
                         />
                         <span style={{ position: 'relative', display: 'inline-flex' }}>
                           <button
@@ -1721,9 +2080,9 @@ export const SettingsWindow: React.FC<{
                               type="button"
                               className="sm-pop-row"
                               onClick={() => {
-                                setWebEngines((prev) => [prev[idx], ...prev.filter((_, i) => i !== idx)]);
+                                syncWebEnginesToSettings([webEngines[idx], ...webEngines.filter((_, i) => i !== idx)]);
                                 setEngineMenuId(null);
-                                emitToast(t(lang, `已将 ${eng.nameZh} 设为首选`, `Promoted ${eng.nameEn} to #1`));
+                                emitToast(t(lang, `已将 ${eng.nameZh} 设为首选并保存`, `Promoted ${eng.nameEn} to #1`));
                               }}
                             >
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1737,11 +2096,9 @@ export const SettingsWindow: React.FC<{
                               style={{ opacity: idx === 0 ? 0.4 : 1 }}
                               onClick={() => {
                                 if (idx === 0) return;
-                                setWebEngines((prev) => {
-                                  const copy = [...prev];
-                                  [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                                  return copy;
-                                });
+                                const copy = [...webEngines];
+                                [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                syncWebEnginesToSettings(copy);
                                 setEngineMenuId(null);
                               }}
                             >
@@ -1756,11 +2113,9 @@ export const SettingsWindow: React.FC<{
                               style={{ opacity: idx === webEngines.length - 1 ? 0.4 : 1 }}
                               onClick={() => {
                                 if (idx === webEngines.length - 1) return;
-                                setWebEngines((prev) => {
-                                  const copy = [...prev];
-                                  [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
-                                  return copy;
-                                });
+                                const copy = [...webEngines];
+                                [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+                                syncWebEnginesToSettings(copy);
                                 setEngineMenuId(null);
                               }}
                             >
@@ -1784,9 +2139,10 @@ export const SettingsWindow: React.FC<{
                             <button
                               type="button"
                               className="sm-pop-row"
-                              onClick={() => {
+                              onClick={async () => {
                                 setEngineMenuId(null);
-                                emitToast(t(lang, `正在测试 ${eng.nameZh} 搜索…`, `Testing ${eng.nameEn} search…`));
+                                const res = await safeInvoke<{ message: string }>('test_web_search_engine', { engineId: eng.id, query: 'ScreenMind' });
+                                emitToast(res?.message || t(lang, `已完成 ${eng.nameZh} 搜索探测`, `Tested ${eng.nameEn}`));
                               }}
                             >
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1841,8 +2197,8 @@ export const SettingsWindow: React.FC<{
                       } catch {
                         // keep raw
                       }
-                      setWebEngines((prev) => [
-                        ...prev,
+                      syncWebEnginesToSettings([
+                        ...webEngines,
                         {
                           id: `custom-${Date.now()}`,
                           kind: 'web',
@@ -2007,7 +2363,7 @@ export const SettingsWindow: React.FC<{
                   <SettingsRow
                     title={t(lang, '优先离线识别', 'Prefer On-Device')}
                     subtitle={t(lang, '优先使用本机离线语音模型，减少网络依赖', 'Prefer local offline speech model when installed')}
-                    right={<ThemedSwitch checked={voicePreferOffline} onChange={setVoicePreferOffline} />}
+                    right={<ThemedSwitch checked={voicePreferOffline} onChange={(v) => onChange({ voicePreferOffline: v })} />}
                   />
                 </>
               )}
@@ -2047,13 +2403,29 @@ export const SettingsWindow: React.FC<{
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                     <ThemedSelect
                       ariaLabel={t(lang, '麦克风输入设备', 'Microphone Input Device')}
-                      value="default"
-                      onChange={() => {}}
+                      value={state.voiceMicId || 'default'}
+                      onChange={(v) => onChange({ voiceMicId: v })}
                       width={196}
                       align="right"
-                      options={[{ value: 'default', label: t(lang, '跟随系统默认麦克风', 'System Default Microphone') }]}
+                      options={[
+                        { value: 'default', label: t(lang, '跟随系统默认麦克风', 'System Default Microphone') },
+                        ...micDevices.map((d) => ({
+                          value: d.id,
+                          label: d.isDefault ? `${d.name} (${t(lang, '默认', 'Default')})` : d.name,
+                        })),
+                      ]}
                     />
-                    <button type="button" className="sm-btn-24" style={{ border: '1px solid var(--sm-border-subtle)' }}>
+                    <button
+                      type="button"
+                      className="sm-btn-24"
+                      data-sm-tip={t(lang, '刷新麦克风列表', 'Refresh Microphones')}
+                      aria-label={t(lang, '刷新麦克风列表', 'Refresh Microphones')}
+                      style={{ border: '1px solid var(--sm-border-subtle)' }}
+                      onClick={() => {
+                        refreshAudioDevices();
+                        emitToast(t(lang, '已刷新音频输入设备', 'Refreshed audio devices'));
+                      }}
+                    >
                       <SfIcon name="arrow.clockwise" pt={11.5} />
                     </button>
                   </div>
@@ -2066,11 +2438,15 @@ export const SettingsWindow: React.FC<{
                   className={`sm-secondary-btn ${testingMic ? 'is-danger' : ''}`}
                   onClick={async () => {
                     if (!testingMic) {
-                      await safeInvoke('start_voice_input', { silenceSecs: state.voiceSilenceSecs });
+                      await safeInvoke('start_voice_input', {
+                        silenceSecs: 0,
+                        deviceId: state.voiceMicId === 'default' ? null : state.voiceMicId,
+                      });
                       setTestingMic(true);
                     } else {
-                      await safeInvoke('stop_voice_and_transcribe');
+                      await safeInvoke('stop_voice_test');
                       setTestingMic(false);
+                      setMicLevel(0);
                     }
                   }}
                 >
@@ -2079,7 +2455,7 @@ export const SettingsWindow: React.FC<{
                 </button>
                 <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 3 }}>
                   {Array.from({ length: 18 }, (_, i) => {
-                    const lit = testingMic ? i < litBars : i < 15;
+                    const lit = testingMic ? i < litBars : false;
                     const bg = !lit
                       ? 'var(--sm-meter-off)'
                       : i >= 14
@@ -2096,7 +2472,7 @@ export const SettingsWindow: React.FC<{
               <SettingsCard>
                 <SettingsRow
                   title={t(lang, '复用「大模型」页的 Base URL 与凭据库密钥', 'Reuse AI Provider Base URL & Vault Key')}
-                  right={<ThemedSwitch checked={voiceReuseKey} onChange={setVoiceReuseKey} />}
+                  right={<ThemedSwitch checked={voiceReuseKey} onChange={(v) => onChange({ voiceWhisperReuseKey: v })} />}
                 />
                 {!voiceReuseKey && (
                   <>
@@ -2106,7 +2482,7 @@ export const SettingsWindow: React.FC<{
                       right={
                         <input autoComplete="off"
                           value={whisperBaseUrl}
-                          onChange={(e) => setWhisperBaseUrl(e.target.value)}
+                          onChange={(e) => onChange({ voiceWhisperBaseUrl: e.target.value })}
                           style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                         />
                       }
@@ -2171,7 +2547,7 @@ export const SettingsWindow: React.FC<{
                     </div>
                     <input autoComplete="off"
                       value={whisperModelId}
-                      onChange={(e) => setWhisperModelId(e.target.value)}
+                      onChange={(e) => onChange({ voiceWhisperModel: e.target.value })}
                       style={{ ...inputStyle, width: 196, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                     />
                   </div>
@@ -2182,7 +2558,7 @@ export const SettingsWindow: React.FC<{
                         <button
                           key={m}
                           type="button"
-                          onClick={() => setWhisperModelId(m)}
+                          onClick={() => onChange({ voiceWhisperModel: m })}
                           style={{
                             padding: '2px 7px',
                             borderRadius: 999,
@@ -2236,28 +2612,43 @@ export const SettingsWindow: React.FC<{
               />
               {(
                 [
-                  ['screenshots', t(lang, '截图默认保存路径', 'Default Screenshots Folder'), '%USERPROFILE%\\Pictures\\ScreenMind'],
-                  ['recordings', t(lang, '录屏与 GIF 默认保存路径', 'Default Recordings & GIF Folder'), '%USERPROFILE%\\Videos\\ScreenMind'],
-                  ['ocr', t(lang, 'OCR 与文本默认保存路径', 'Default OCR & Text Folder'), '%USERPROFILE%\\Documents\\ScreenMind'],
+                  ['screenshot', t(lang, '截图默认保存路径', 'Default Screenshots Folder')],
+                  ['recording', t(lang, '录屏与 GIF 默认保存路径', 'Default Recordings & GIF Folder')],
+                  ['ocrText', t(lang, 'OCR 与文本默认保存路径', 'Default OCR & Text Folder')],
                 ] as const
-              ).map(([key, label, defPath]) => (
-                <React.Fragment key={key}>
+              ).map(([cat, label]) => (
+                <React.Fragment key={cat}>
                   <SettingsDivider />
                   <SettingsRow
                     title={label}
-                    subtitle={folderPaths[key]}
+                    subtitle={folderPaths[cat]}
                     right={
                       <div style={{ display: 'flex', gap: 5 }}>
                         <SecondaryButton
                           onClick={async () => {
-                            const resolved = await safeInvoke<string>('resolve_export_directory', { category: key });
-                            if (resolved) setFolderPaths((p) => ({ ...p, [key]: resolved }));
-                            emitToast(t(lang, `已定位 ${label}`, `Located ${label}`));
+                            const picked = await safeInvoke<string | null>('pick_export_directory', { category: cat });
+                            if (picked) {
+                              setFolderPaths((p) => ({ ...p, [cat]: picked }));
+                              emitToast(t(lang, `已更新保存目录：${picked}`, `Updated folder: ${picked}`));
+                            }
                           }}
                         >
                           {t(lang, '更改…', 'Change…')}
                         </SecondaryButton>
-                        <SecondaryButton onClick={() => setFolderPaths((p) => ({ ...p, [key]: defPath }))}>
+                        <SecondaryButton
+                          onClick={async () => {
+                            await safeInvoke('reveal_in_explorer', { path: folderPaths[cat] });
+                          }}
+                        >
+                          {t(lang, '打开', 'Open')}
+                        </SecondaryButton>
+                        <SecondaryButton
+                          onClick={async () => {
+                            const reset = await safeInvoke<string>('reset_export_directory', { category: cat });
+                            if (reset) setFolderPaths((p) => ({ ...p, [cat]: reset }));
+                            emitToast(t(lang, '已恢复默认保存目录', 'Reset export folder to default'));
+                          }}
+                        >
                           {t(lang, '重置', 'Reset')}
                         </SecondaryButton>
                       </div>
@@ -2322,7 +2713,7 @@ export const SettingsWindow: React.FC<{
                   <ThemedSelect
                     ariaLabel={t(lang, '默认导出格式', 'Default Export Format')}
                     value={defaultExportFormat}
-                    onChange={setDefaultExportFormat}
+                    onChange={(v) => onChange({ defaultRecordingFormat: v })}
                     width={214}
                     align="right"
                     options={[
@@ -2422,8 +2813,14 @@ export const SettingsWindow: React.FC<{
                 right={
                   <SecondaryButton
                     onClick={async () => {
-                      await safeInvoke('clear_unpinned_clipboard');
-                      emitToast(t(lang, '已清理全部非置顶剪贴板历史', 'Cleared unpinned clipboard history'));
+                      const removed = await safeInvoke<number>('prune_clipboard_now');
+                      emitToast(
+                        t(
+                          lang,
+                          `已清理 ${removed ?? 0} 条过期/超限剪贴板记录（置顶已保留）`,
+                          `Pruned ${removed ?? 0} expired clipboard item(s)`,
+                        ),
+                      );
                     }}
                   >
                     {t(lang, '立即清理', 'Clean Up')}
@@ -2475,11 +2872,16 @@ export const SettingsWindow: React.FC<{
                 </div>
                 <div className="sm-hdiv" style={{ margin: '4px 0' }} />
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input autoComplete="off"
+                  <ThemedCombobox
+                    ariaLabel={t(lang, '隐私黑名单进程名', 'Privacy Blocklist Process')}
                     value={newBlacklistApp}
-                    onChange={(e) => setNewBlacklistApp(e.target.value)}
-                    placeholder={t(lang, '手动输入进程名 (如 app.exe)', 'Enter process name (e.g. app.exe)')}
-                    style={{ ...inputStyle, flex: 1, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                    options={runningProcs.filter((p) => !state.ignoredApps.includes(p)).slice(0, 40)}
+                    onChange={setNewBlacklistApp}
+                    placeholder={t(lang, '选择运行中进程或输入 (如 app.exe)', 'Pick running app or type (e.g. app.exe)')}
+                    emptyText={t(lang, '可直接输入进程名并点击添加', 'Type any .exe name and click Add')}
+                    width="100%"
+                    align="left"
+                    mono
                   />
                   <SecondaryButton
                     onClick={() => {
@@ -2561,7 +2963,12 @@ export const SettingsWindow: React.FC<{
                             type="button"
                             className="sm-btn-24"
                             data-sm-tip={t(lang, '恢复默认', 'Reset')} aria-label={t(lang, '恢复默认', 'Reset')}
-                            onClick={() => setHotkeyMap((prev) => ({ ...prev, [spec.id]: spec.defaultCombo }))}
+                            onClick={() => {
+                              setHotkeyMap((prev) => ({ ...prev, [spec.id]: spec.defaultCombo }));
+                              const nextCustom = { ...(state.customHotkeys || {}) };
+                              delete nextCustom[spec.id];
+                              onChange({ customHotkeys: nextCustom });
+                            }}
                           >
                             <SfIcon name="arrow.counterclockwise" pt={11} />
                           </button>
@@ -2585,7 +2992,8 @@ export const SettingsWindow: React.FC<{
                   <SecondaryButton
                     onClick={() => {
                       setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])));
-                      emitToast(t(lang, '已恢复全部默认快捷键', 'Reset all shortcuts to defaults'));
+                      onChange({ customHotkeys: {} });
+                      emitToast(t(lang, '已恢复并重注册全部默认快捷键', 'Reset & re-registered all shortcuts'));
                     }}
                   >
                     {t(lang, '恢复默认', 'Reset All')}
@@ -2666,7 +3074,10 @@ export const SettingsWindow: React.FC<{
                   onClick={async () => {
                     const c = await safeInvoke<WindowsCapabilities>('get_capabilities');
                     if (c) setCaps(c);
-                    emitToast(t(lang, '已刷新系统能力检测', 'Refreshed capability status'));
+                    const langs = await safeInvoke<string[]>('list_ocr_languages');
+                    if (langs) setOcrLangs(langs);
+                    refreshAudioDevices();
+                    emitToast(t(lang, '已刷新系统能力与设备检测', 'Refreshed capability & device status'));
                   }}
                 >
                   {t(lang, '刷新', 'Refresh')}
@@ -2681,11 +3092,15 @@ export const SettingsWindow: React.FC<{
                 },
                 {
                   title: t(lang, '自动粘贴与非激活浮窗', 'Direct Paste & Non-Activating Panel'),
-                  sub: t(lang, '剪贴板单击直贴到前一个应用（提权窗口优雅降级）', 'Single-click direct paste into prior app (UIPI fallback)'),
+                  sub: caps?.isElevated
+                    ? t(lang, '当前以管理员运行（可直接粘贴至提权窗口）', 'Running elevated (can paste into admin windows)')
+                    : t(lang, '剪贴板单击直贴到前一个应用（提权窗口优雅降级）', 'Single-click direct paste into prior app (UIPI fallback)'),
                 },
                 {
                   title: t(lang, '麦克风与系统内录 (WASAPI)', 'Microphone & System Audio'),
-                  sub: t(lang, 'AI 语音输入与录屏免虚拟声卡内录解说', 'AI voice dictation & driverless loopback narration'),
+                  sub: micDevices.length > 0
+                    ? t(lang, `已检测到 ${micDevices.length} 台活动麦克风 · 免虚拟声卡内录就绪`, `${micDevices.length} active mic(s) detected · loopback ready`)
+                    : t(lang, 'AI 语音输入与录屏免虚拟声卡内录解说', 'AI voice dictation & driverless loopback narration'),
                 },
                 {
                   title: t(lang, '离线 OCR 与凭据管理器', 'Offline OCR & Credential Store'),
@@ -2704,19 +3119,27 @@ export const SettingsWindow: React.FC<{
             </SettingsCard>
             <SettingsCard>
               <div style={{ padding: '6px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{t(lang, '更新后能力或热键未生效？', 'Capabilities or Hotkeys Stuck?')}</div>
+                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{t(lang, '数据目录与系统隐私设置', 'Data Directory & System Privacy')}</div>
                 <div style={{ fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
                   {t(lang, 'Windows 截屏与全局热键免弹窗即开即用；若遇管理员窗口无法直贴，剪贴板会自动回退为安全复制模式。', 'Screen capture and hotkeys work out-of-the-box on Windows; elevated target apps gracefully fall back to copy-only mode.')}
                 </div>
-                <div style={{ padding: '5px 8px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>
-                  ScreenMind-Portable\ScreenMind.exe
+                <div style={{ padding: '5px 8px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {appDataDir || '%LOCALAPPDATA%\\ScreenMind'}
                 </div>
                 <div style={{ display: 'flex', gap: 8, paddingTop: 2 }}>
-                  <SecondaryButton onClick={() => emitToast(t(lang, '已在当前目录运行便携版', 'Running portable build'))}>
-                    {t(lang, '在资源管理器中显示', 'Reveal in Explorer')}
+                  <SecondaryButton
+                    onClick={async () => {
+                      if (appDataDir) await safeInvoke('reveal_in_explorer', { path: appDataDir });
+                    }}
+                  >
+                    {t(lang, '打开数据目录', 'Open Data Folder')}
                   </SecondaryButton>
-                  <PrimaryButton onClick={() => emitToast(t(lang, '当前所有能力已实时生效', 'All capabilities active'))}>
-                    {t(lang, '重启生效', 'Relaunch')}
+                  <PrimaryButton
+                    onClick={async () => {
+                      await safeInvoke('open_external_url', { url: 'ms-settings:privacy-microphone' });
+                    }}
+                  >
+                    {t(lang, '打开系统麦克风设置', 'Microphone Privacy Settings')}
                   </PrimaryButton>
                 </div>
               </div>
