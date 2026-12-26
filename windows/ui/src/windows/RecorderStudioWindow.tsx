@@ -598,10 +598,10 @@ export const RecorderStudioWindow: React.FC<{
                 </span>
 
                 <div style={{ display: 'inline-flex', gap: 4 }}>
-                  <button type="button" className={`sm-btn-26 ${beautifyPreview ? 'is-active' : ''}`} title="Beautify Preview" onClick={() => setBeautifyPreview((v) => !v)}><SfIcon name="photo.artframe" pt={12.2} /></button>
-                  <button type="button" className={`sm-btn-26 ${loopPreview ? 'is-active' : ''}`} title="Loop" onClick={() => setLoopPreview((v) => !v)}><SfIcon name="repeat" pt={12.2} /></button>
-                  <button type="button" className={`sm-btn-26 ${!mutePreview ? 'is-active' : ''}`} title="Audio" onClick={() => setMutePreview((v) => !v)}><SfIcon name="speaker.wave.2" pt={12.2} /></button>
-                  <button type="button" className={`sm-btn-26 ${cinemaOpen ? 'is-active' : ''}`} aria-label={t(lang, '影院全屏预览', 'Cinema Preview')} title={t(lang, '影院全屏预览 (F)', 'Cinema Preview (F)')} onClick={() => setCinemaOpen(true)}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
+                  <button type="button" className={`sm-btn-26 ${beautifyPreview ? 'is-active' : ''}`} data-sm-tip="Beautify Preview" aria-label="Beautify Preview" onClick={() => setBeautifyPreview((v) => !v)}><SfIcon name="photo.artframe" pt={12.2} /></button>
+                  <button type="button" className={`sm-btn-26 ${loopPreview ? 'is-active' : ''}`} data-sm-tip="Loop" aria-label="Loop" onClick={() => setLoopPreview((v) => !v)}><SfIcon name="repeat" pt={12.2} /></button>
+                  <button type="button" className={`sm-btn-26 ${!mutePreview ? 'is-active' : ''}`} data-sm-tip="Audio" aria-label="Audio" onClick={() => setMutePreview((v) => !v)}><SfIcon name="speaker.wave.2" pt={12.2} /></button>
+                  <button type="button" className={`sm-btn-26 ${cinemaOpen ? 'is-active' : ''}`} aria-label={t(lang, '影院全屏预览', 'Cinema Preview')} data-sm-tip={t(lang, '影院全屏预览 (F)', 'Cinema Preview (F)')} onClick={() => setCinemaOpen(true)}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
                 </div>
               </div>
             </div>
@@ -626,7 +626,7 @@ export const RecorderStudioWindow: React.FC<{
                   <React.Fragment key={seg.id}>
                     {i > 0 && (
                       <span
-                        title={t(lang, '段间切分拉手', 'Segment Boundary Handle')}
+                        data-sm-tip={t(lang, '段间切分拉手', 'Segment Boundary Handle')}
                         style={{ width: 3, height: 36, borderRadius: 2, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize' }}
                       />
                     )}
@@ -682,27 +682,27 @@ export const RecorderStudioWindow: React.FC<{
           <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', background: 'var(--sm-pane-bg)' }}>
             {/* Exact 40px Quick Toolbar */}
             <div className="sm-toolbar-40" style={{ position: 'relative' }}>
-              <button type="button" className="sm-btn-24" title="Undo" onClick={() => setSegments([{ id: 'seg-1', startSec: 0, endSec: 12.3, excluded: false }])}>
+              <button type="button" className="sm-btn-24" data-sm-tip="Undo" aria-label="Undo" onClick={() => setSegments([{ id: 'seg-1', startSec: 0, endSec: 12.3, excluded: false }])}>
                 <SfIcon name="arrow.uturn.backward" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" title="Capture Frame" onClick={() => emitToast(t(lang, '已截取当前视频帧', 'Captured current frame'))}>
+              <button type="button" className="sm-btn-24" data-sm-tip="Capture Frame" aria-label="Capture Frame" onClick={() => emitToast(t(lang, '已截取当前视频帧', 'Captured current frame'))}>
                 <SfIcon name="camera" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" title="Pin Frame" onClick={() => emitToast(t(lang, '已将当前帧置顶贴图', 'Pinned current frame'))}>
+              <button type="button" className="sm-btn-24" data-sm-tip="Pin Frame" aria-label="Pin Frame" onClick={() => emitToast(t(lang, '已将当前帧置顶贴图', 'Pinned current frame'))}>
                 <SfIcon name="pin" pt={12.2} />
               </button>
               <span className="sm-vdiv" style={{ margin: '0 2px' }} />
-              <button type="button" className="sm-btn-24" title="OCR Frame" onClick={() => emitToast(t(lang, '已对当前帧执行 OCR', 'Running OCR on frame'))}>
+              <button type="button" className="sm-btn-24" data-sm-tip="OCR Frame" aria-label="OCR Frame" onClick={() => emitToast(t(lang, '已对当前帧执行 OCR', 'Running OCR on frame'))}>
                 <SfIcon name="text.viewfinder" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" title="Split" onClick={splitSelectedSegment}>
+              <button type="button" className="sm-btn-24" data-sm-tip="Split" aria-label="Split" onClick={splitSelectedSegment}>
                 <SfIcon name="scissors" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" title="Reveal Folder" onClick={() => emitToast(t(lang, '保存目录：%USERPROFILE%\\Videos\\ScreenMind', 'Folder: Videos\\ScreenMind'))}>
+              <button type="button" className="sm-btn-24" data-sm-tip="Reveal Folder" aria-label="Reveal Folder" onClick={() => emitToast(t(lang, '保存目录：%USERPROFILE%\\Videos\\ScreenMind', 'Folder: Videos\\ScreenMind'))}>
                 <SfIcon name="folder" pt={12.2} />
               </button>
               <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} title="Discard" onClick={() => setDeletePopoverOpen((o) => !o)}>
+                <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} data-sm-tip="Discard" aria-label="Discard" onClick={() => setDeletePopoverOpen((o) => !o)}>
                   <SfIcon name="trash" pt={12.2} />
                 </button>
                 <CompactPopover open={deletePopoverOpen} onClose={() => setDeletePopoverOpen(false)} width={268} align="left" style={{ padding: 12 }}>
@@ -724,7 +724,7 @@ export const RecorderStudioWindow: React.FC<{
                 </CompactPopover>
               </span>
               <div style={{ flex: 1 }} />
-              <button type="button" title="Ask AI on Frame" onClick={() => emitToast(t(lang, '已送入 AI 问答', 'Sent frame to AI'))} style={{ width: 28, height: 28, borderRadius: 7, border: 0, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+              <button type="button" data-sm-tip="Ask AI on Frame" aria-label="Ask AI on Frame" onClick={() => emitToast(t(lang, '已送入 AI 问答', 'Sent frame to AI'))} style={{ width: 28, height: 28, borderRadius: 7, border: 0, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
                 <SfIcon name="sparkles" pt={12.5} />
               </button>
             </div>
@@ -860,7 +860,16 @@ export const RecorderStudioWindow: React.FC<{
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '画框留白边距', 'Frame Padding')}</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <input type="range" min={0} max={48} value={paddingPx} onChange={(e) => setPaddingPx(Number(e.target.value))} style={{ width: 112, accentColor: 'var(--sm-accent)' }} />
+                  <input
+                    type="range"
+                    className="sm-range"
+                    aria-label={t(lang, '画框留白边距', 'Frame Padding')}
+                    min={0}
+                    max={48}
+                    value={paddingPx}
+                    onChange={(e) => setPaddingPx(Number(e.target.value))}
+                    style={{ width: 112 }}
+                  />
                   <span className="tabular" style={{ width: 34, textAlign: 'right', fontFamily: 'var(--font-mono)', fontSize: 11.5, color: 'var(--sm-text-secondary)' }}>
                     {paddingPx}px
                   </span>
@@ -1035,11 +1044,13 @@ export const RecorderStudioWindow: React.FC<{
             </button>
             <input
               type="range"
+              className="sm-range"
+              aria-label={t(lang, '影院播放进度', 'Cinema Playback Progress')}
               min={0}
               max={100}
               value={playheadPct}
               onChange={(e) => setPlayheadPct(Number(e.target.value))}
-              style={{ flex: 1, accentColor: theme === 'apple_monochrome' ? '#FFFFFF' : 'var(--sm-accent)' }}
+              style={{ flex: 1 }}
             />
             <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
               00:{((keptDuration * playheadPct) / 100).toFixed(1).padStart(4, '0')} / 00:{keptDuration.toFixed(1).padStart(4, '0')}

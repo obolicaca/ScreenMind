@@ -9,7 +9,16 @@ import {
   SmIcon,
   computeSfOpticalSize,
 } from '../shared/Icons';
-import { ContextMenu, DarkTooltip, ThemedSelect, ToastHUD, UnifiedExportPopover } from '../shared/Primitives';
+import {
+  ContextMenu,
+  DarkTooltip,
+  ThemedCheckbox,
+  ThemedCombobox,
+  ThemedNumberInput,
+  ThemedSelect,
+  ToastHUD,
+  UnifiedExportPopover,
+} from '../shared/Primitives';
 import { isImeComposingEvent } from '../shared/useImeGuard';
 import { TrayPopover } from '../windows/TrayPopover';
 
@@ -118,6 +127,72 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
     fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.keyDown(window, { key: 'Enter' });
     expect(onChange).toHaveBeenCalledWith('claude');
+  });
+
+  it('renders Portal ThemedCombobox (zero <datalist> / input[list]), filters live, handles ArrowDown/Enter/Esc & outside click', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <ThemedCombobox
+        ariaLabel="默认模型"
+        value=""
+        options={['claude-sonnet-4', 'gpt-4.1-mini', 'gemini-2.5-flash', 'qwen3-vl-plus']}
+        onChange={onChange}
+      />,
+    );
+    expect(document.querySelectorAll('datalist').length).toBe(0);
+    expect(document.querySelectorAll('input[list]').length).toBe(0);
+    const input = screen.getByRole('combobox', { name: '默认模型' }) as HTMLInputElement;
+    expect(input.getAttribute('autocomplete')).toBe('off');
+
+    fireEvent.focus(input);
+    expect(screen.getByTestId('themed-combobox-menu')).toBeTruthy();
+    expect(screen.getAllByRole('option').length).toBe(4);
+
+    // Filter live
+    fireEvent.change(input, { target: { value: 'gpt' } });
+    expect(onChange).toHaveBeenCalledWith('gpt');
+    rerender(
+      <ThemedCombobox
+        ariaLabel="默认模型"
+        value="gpt"
+        options={['claude-sonnet-4', 'gpt-4.1-mini', 'gemini-2.5-flash', 'qwen3-vl-plus']}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getAllByRole('option').length).toBe(1);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).toHaveBeenLastCalledWith('gpt-4.1-mini');
+    expect(screen.queryByTestId('themed-combobox-menu')).toBeNull();
+
+    // Reopen via chevron toggle & close on Escape
+    fireEvent.click(screen.getByLabelText('默认模型 列表'));
+    expect(screen.getByTestId('themed-combobox-menu')).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByTestId('themed-combobox-menu')).toBeNull();
+
+    // Reopen & close on outside mousedown
+    fireEvent.click(screen.getByLabelText('默认模型 列表'));
+    expect(screen.getByTestId('themed-combobox-menu')).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId('themed-combobox-menu')).toBeNull();
+  });
+
+  it('renders ThemedCheckbox and ThemedNumberInput with zero native checkboxes', () => {
+    const onCheck = vi.fn();
+    const onNum = vi.fn();
+    render(
+      <>
+        <ThemedCheckbox checked={false} ariaLabel="勾选条目" onChange={onCheck} />
+        <ThemedNumberInput value={3} min={1} max={8} ariaLabel="行数" onChange={onNum} />
+      </>,
+    );
+    expect(document.querySelectorAll('input[type="checkbox"]').length).toBe(0);
+    fireEvent.click(screen.getByRole('checkbox', { name: '勾选条目' }));
+    expect(onCheck).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByLabelText('行数 增加'));
+    expect(onNum).toHaveBeenCalledWith(4);
+    fireEvent.click(screen.getByLabelText('行数 减小'));
+    expect(onNum).toHaveBeenCalledWith(2);
   });
 
   it('blocks IME composition events (isComposing or keyCode 229)', () => {

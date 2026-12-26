@@ -550,7 +550,7 @@ export const SelectionOverlayWindow: React.FC<{
     const dia = Math.max(4, Math.min(16, Math.round(4 + (val / maxVal) * 12)));
     return (
       <span
-        title={t(lang, `滚轮调节粗细 (${val}px)`, `Scroll to adjust (${val}px)`)}
+        data-sm-tip={t(lang, `滚轮调节粗细 (${val}px)`, `Scroll to adjust (${val}px)`)}
         style={{
           width: 26,
           height: 26,
@@ -582,7 +582,7 @@ export const SelectionOverlayWindow: React.FC<{
     const thumbX = Math.round(ratio * 48);
     return (
       <span
-        title={`${t(lang, '不透明度', 'Opacity')} ${clamped}%`}
+        data-sm-tip={`${t(lang, '不透明度', 'Opacity')} ${clamped}%`}
         style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
       >
         <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }}>
@@ -714,7 +714,7 @@ export const SelectionOverlayWindow: React.FC<{
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>HEX</span>
-          <input
+          <input autoComplete="off"
             value={customHex}
             onChange={(e) => setCustomHex(e.target.value)}
             className="sm-input"
@@ -1280,7 +1280,7 @@ export const SelectionOverlayWindow: React.FC<{
               <button
                 type="button"
                 aria-label={t(lang, '系统声音', 'System Audio')}
-                title={t(lang, '录制系统声音（WASAPI 内录）', 'System Audio (WASAPI Loopback)')}
+                data-sm-tip={t(lang, '录制系统声音（WASAPI 内录）', 'System Audio (WASAPI Loopback)')}
                 onClick={() => setRecSysAudio((v) => !v)}
                 style={{
                   width: 28,
@@ -1300,7 +1300,7 @@ export const SelectionOverlayWindow: React.FC<{
               <button
                 type="button"
                 aria-label={t(lang, '麦克风', 'Microphone')}
-                title={t(lang, '录制麦克风声音', 'Record Microphone')}
+                data-sm-tip={t(lang, '录制麦克风声音', 'Record Microphone')}
                 onClick={() => setRecMicAudio((v) => !v)}
                 style={{
                   width: 28,
@@ -1321,7 +1321,7 @@ export const SelectionOverlayWindow: React.FC<{
               <button
                 type="button"
                 aria-label={t(lang, '鼠标点击波纹', 'Click Ripple')}
-                title={t(lang, '鼠标点击波纹特效', 'Mouse Click Ripple')}
+                data-sm-tip={t(lang, '鼠标点击波纹特效', 'Mouse Click Ripple')}
                 onClick={() => setRecClickRipple((v) => !v)}
                 style={{
                   width: 28,
@@ -1341,7 +1341,7 @@ export const SelectionOverlayWindow: React.FC<{
               <button
                 type="button"
                 aria-label={t(lang, '按键气泡', 'Keystroke HUD')}
-                title={t(lang, '实时快捷键气泡显示', 'Keystroke Overlay')}
+                data-sm-tip={t(lang, '实时快捷键气泡显示', 'Keystroke Overlay')}
                 onClick={() => setRecKeystroke((v) => !v)}
                 style={{
                   width: 28,
@@ -1361,7 +1361,7 @@ export const SelectionOverlayWindow: React.FC<{
               <button
                 type="button"
                 aria-label={t(lang, '3 秒倒计时', '3s Countdown')}
-                title={t(lang, '录前 3 秒倒计时', '3s Countdown Before Record')}
+                data-sm-tip={t(lang, '录前 3 秒倒计时', '3s Countdown Before Record')}
                 onClick={() => setRecCountdownOn((v) => !v)}
                 style={{
                   width: 28,
@@ -1647,7 +1647,7 @@ export const SelectionOverlayWindow: React.FC<{
                   }}
                 >
                   {isEditing ? (
-                    <input
+                    <input autoComplete="off"
                       autoFocus
                       value={ann.text || ''}
                       {...ime.compositionProps}

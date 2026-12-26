@@ -94,7 +94,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         <button
           type="button"
           aria-label={t(lang, '录制中实时圈注', 'Live Brush')}
-          title={t(lang, '录制中实时圈注', 'Live Brush')}
+          data-sm-tip={t(lang, '录制中实时圈注', 'Live Brush')}
           style={{
             width: 28,
             height: 28,
@@ -114,7 +114,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         <button
           type="button"
           aria-label={t(lang, '清除实时圈注', 'Clear Live Strokes')}
-          title={t(lang, '清除实时圈注', 'Clear Live Strokes')}
+          data-sm-tip={t(lang, '清除实时圈注', 'Clear Live Strokes')}
           style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
           onClick={() => {
             setDrawing(false);
@@ -125,7 +125,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         </button>
         <button
           type="button"
-          title={t(lang, '重录', 'Restart')}
+          data-sm-tip={t(lang, '重录', 'Restart')} aria-label={t(lang, '重录', 'Restart')}
           style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
           onClick={() => setSecs(0)}
         >

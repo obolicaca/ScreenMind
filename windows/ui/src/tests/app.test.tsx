@@ -262,11 +262,11 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(onCloseLb).toHaveBeenCalledTimes(1);
     uLb();
 
-    // OCRAISplitWindow QuickPromptsManager + Live Markdown + CompactUsageHUD + All Blueprint-1 Popovers + Zero native <select>
+    // OCRAISplitWindow QuickPromptsManager + Live Markdown + CompactUsageHUD + All Blueprint-1 Popovers + Zero native controls
     const { unmount: uSplitAi } = render(<OCRAISplitWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
-    expect(document.querySelectorAll('select').length).toBe(0);
-    fireEvent.click(screen.getByTitle('排版视图'));
+    expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
+    fireEvent.click(screen.getByLabelText('排版视图'));
     expect(screen.getByTestId('ocr-markdown-rendered')).toBeTruthy();
 
     // Model Selector Popover (Provider ThemedSelect + grouped provider headers)
@@ -280,61 +280,70 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(document.querySelectorAll('select').length).toBe(0);
 
     // Web Search Popover
-    fireEvent.click(screen.getByTitle('联网搜索'));
+    fireEvent.click(screen.getByLabelText('联网搜索'));
     expect(screen.getByText('启用 AI 联网融合检索')).toBeTruthy();
 
     // MCP Mount Popover (checkboxes, protocol pill vs auth CTA)
-    fireEvent.click(screen.getByTitle('MCP Tools'));
+    fireEvent.click(screen.getByLabelText('MCP Tools'));
     expect(screen.getByText('挂载 MCP 工具服务器')).toBeTruthy();
     expect(screen.getByText('身份验证')).toBeTruthy();
 
     // Session Persona 5 cases + reset + subtitles
-    fireEvent.click(screen.getByTitle('会话角色'));
+    fireEvent.click(screen.getByLabelText('会话角色'));
     expect(screen.getByText('恢复默认')).toBeTruthy();
     expect(screen.getByText('默认助手')).toBeTruthy();
     expect(screen.getByText('精炼总结')).toBeTruthy();
     expect(screen.getByText('翻译润色')).toBeTruthy();
 
     // QuickPromptsManager Popover
-    fireEvent.click(screen.getByTitle('管理快捷指令'));
+    fireEvent.click(screen.getByLabelText('管理快捷指令'));
     expect(screen.getByText('新增快捷指令')).toBeTruthy();
     expect(screen.getByText('添加指令')).toBeTruthy();
 
     // History Popover with search input
-    fireEvent.click(screen.getByTitle('历史对话'));
+    fireEvent.click(screen.getByLabelText('历史对话'));
     expect(screen.getByPlaceholderText('搜索历史标题或模型…')).toBeTruthy();
 
     // Selection Search Popover (exact blueprint header)
-    fireEvent.click(screen.getByTitle('划词检索'));
+    fireEvent.click(screen.getByLabelText('划词检索'));
     expect(screen.getByText(/搜索：「/)).toBeTruthy();
     uSplitAi();
 
-    // SettingsWindow zero native <select> + Search row overflow popover
+    // SettingsWindow zero native <select>/<datalist>/input[list]/checkbox/[title] + Default Model ThemedCombobox + Search overflow popover
     const { unmount: uSet } = render(<App />);
     fireEvent.click(screen.getByText('大模型'));
-    expect(document.querySelectorAll('select').length).toBe(0);
+    expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
+    const modelCombo = screen.getByRole('combobox', { name: '默认模型' });
+    fireEvent.focus(modelCombo);
+    expect(screen.getByTestId('themed-combobox-menu')).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'gpt-4.1-mini' }));
+    expect((modelCombo as HTMLInputElement).value).toBe('gpt-4.1-mini');
+
     fireEvent.click(screen.getByText('搜索与联网'));
-    expect(document.querySelectorAll('select').length).toBe(0);
+    expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
     const moreBtns = screen.getAllByLabelText(/更多操作/);
     fireEvent.click(moreBtns[0]);
     expect(screen.getByText('设为首选')).toBeTruthy();
     expect(screen.getByText('测试搜索')).toBeTruthy();
     uSet();
 
-    // SelectionOverlayWindow zero native <select> in Text tool
+    // SelectionOverlayWindow zero native <select>/[title] in Text tool
     const { unmount: uCap } = render(<SelectionOverlayWindow lang="zh-Hans" />);
     fireEvent.click(screen.getByLabelText('文字'));
-    expect(document.querySelectorAll('select').length).toBe(0);
+    expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
     uCap();
 
-    // SuperClipboard 已置顶 pill + WindowBrandBadge
+    // SuperClipboard 已置顶 pill + WindowBrandBadge + zero native checkbox in multi-select mode
     const { unmount: uClip } = render(<SuperClipboardWindow lang="zh-Hans" theme="sakura_mist" logo="capture_flame" />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
     expect(screen.getByText('已置顶')).toBeTruthy();
+    fireEvent.click(screen.getByText('多选清空'));
+    expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
     uClip();
 
     // ActiveWindowAI BrandBadge
     render(<ActiveWindowAI lang="zh-Hans" theme="sakura_mist" logo="capture_flame" onExpandToSplit={() => {}} />);
     expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+    expect(document.querySelectorAll('select, datalist, input[list], input[type="checkbox"], [title]').length).toBe(0);
   });
 });

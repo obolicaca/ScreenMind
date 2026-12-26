@@ -12,6 +12,7 @@ import {
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
+  ThemedCheckbox,
   UnifiedExportPopover,
   WindowCaptionControls,
   type ContextMenuEntry,
@@ -367,6 +368,8 @@ export const SuperClipboardWindow: React.FC<{
               <SfIcon name="magnifyingglass" pt={12} />
               <input
                 value={query}
+                autoComplete="off"
+                spellCheck={false}
                 {...ime.compositionProps}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t(lang, '搜索剪贴板历史或图内 OCR 文字…', 'Search clipboard history or image OCR…')}
@@ -381,7 +384,7 @@ export const SuperClipboardWindow: React.FC<{
                   <button
                     key={ft.id}
                     type="button"
-                    title={t(lang, ft.zh, ft.en)}
+                    data-sm-tip={t(lang, ft.zh, ft.en)}
                     aria-label={t(lang, ft.zh, ft.en)}
                     onClick={() => setFilter(ft.id)}
                     style={{
@@ -588,13 +591,13 @@ export const SuperClipboardWindow: React.FC<{
                     }}
                   >
                     {multiSelectMode && (
-                      <input
-                        type="checkbox"
+                      <ThemedCheckbox
                         checked={isChecked}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) =>
+                        stopPropagation
+                        ariaLabel={t(lang, '选择剪贴板条目', 'Select clipboard item')}
+                        onChange={(checked) =>
                           setCheckedIds((prev) =>
-                            e.target.checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
+                            checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
                           )
                         }
                       />
@@ -741,7 +744,7 @@ export const SuperClipboardWindow: React.FC<{
                   </button>
                 </div>
                 <span style={{ position: 'relative', display: 'inline-flex' }}>
-                  <button type="button" className="sm-btn-24" title={t(lang, '导出', 'Export')} onClick={() => setExportOpen((o) => !o)}>
+                  <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '导出', 'Export')} aria-label={t(lang, '导出', 'Export')} onClick={() => setExportOpen((o) => !o)}>
                     <SfIcon name="square.and.arrow.down" pt={11.8} />
                   </button>
                   <UnifiedExportPopover

@@ -311,13 +311,18 @@ impl ChildProcessJob {
 
 /// Acquires a per-user named Win32 mutex so only one ScreenMind instance owns the tray & 8 hotkeys.
 /// Returns `Some(handle)` if this process is the primary instance, or `None` if another instance is already running.
+///
+/// IMPORTANT: When a second launch occurs (e.g. user double-clicks `ScreenMind.exe` while it is already
+/// resident in the system tray), we MUST NEVER `ShowWindow` the hidden `tray-popover` ("ScreenMind")
+/// — doing so would pop an unpositioned control center in the top-left corner without the dismiss watcher.
+/// Only already-open/minimized business windows may be restored; otherwise the duplicate process exits quietly.
 #[cfg(windows)]
 pub fn acquire_single_instance_mutex() -> Option<isize> {
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        FindWindowW, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
 
     let name: Vec<u16> = "Local\\ScreenMind_Windows_SingleInstance_v1"
@@ -327,11 +332,26 @@ pub fn acquire_single_instance_mutex() -> Option<isize> {
     unsafe {
         let handle = CreateMutexW(None, false, PCWSTR(name.as_ptr())).ok()?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            let title: Vec<u16> = "ScreenMind\0".encode_utf16().collect();
-            if let Ok(hwnd) = FindWindowW(None, PCWSTR(title.as_ptr())) {
-                let _ = ShowWindow(hwnd, SW_SHOW);
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-                let _ = SetForegroundWindow(hwnd);
+            let _ = CloseHandle(handle);
+            // Only bring forward an already-open or minimized business window — NEVER touch hidden `tray-popover`.
+            let business_titles = [
+                "ScreenMind 设置\0",
+                "ScreenMind — OCR & AI\0",
+                "ScreenMind — 超级剪贴板\0",
+                "ScreenMind — 录屏回放与导出\0",
+                "ScreenMind — 长图编辑与分割工作台\0",
+            ];
+            for title_str in business_titles {
+                let title: Vec<u16> = title_str.encode_utf16().collect();
+                if let Ok(hwnd) = FindWindowW(None, PCWSTR(title.as_ptr())) {
+                    if !hwnd.0.is_null() && (IsIconic(hwnd).as_bool() || IsWindowVisible(hwnd).as_bool()) {
+                        if IsIconic(hwnd).as_bool() {
+                            let _ = ShowWindow(hwnd, SW_RESTORE);
+                        }
+                        let _ = SetForegroundWindow(hwnd);
+                        break;
+                    }
+                }
             }
             return None;
         }

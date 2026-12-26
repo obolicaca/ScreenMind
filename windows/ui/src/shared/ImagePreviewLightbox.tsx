@@ -208,7 +208,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
               type="button"
               className="sm-tile-28-r7"
               aria-label={t(lang, '复制图片', 'Copy Image')}
-              title={t(lang, '复制图片', 'Copy Image')}
+              data-sm-tip={t(lang, '复制图片', 'Copy Image')}
               onClick={() => {
                 if (onCopy) onCopy();
                 else emitToast(t(lang, '已复制原图到剪贴板', 'Copied image to clipboard'));
@@ -220,7 +220,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
               type="button"
               className="sm-tile-28-r7"
               aria-label={t(lang, '关闭预览', 'Close Preview')}
-              title={t(lang, '关闭 (Esc / Space)', 'Close (Esc / Space)')}
+              data-sm-tip={t(lang, '关闭 (Esc / Space)', 'Close (Esc / Space)')}
               onClick={onClose}
             >
               <SfIcon name="xmark" pt={12} />

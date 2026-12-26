@@ -18,6 +18,7 @@ import {
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
+  ThemedCombobox,
   ThemedSelect,
   WindowCaptionControls,
 } from '../shared/Primitives';
@@ -607,20 +608,17 @@ export const SettingsWindow: React.FC<{
                 title={t(lang, '默认模型', 'Default Model')}
                 subtitle={t(lang, '手动输入或点击下方获取模型列表', 'Type model ID or fetch available models below')}
                 right={
-                  <div style={{ display: 'flex', gap: 5 }}>
-                    <input
-                      list="sm-fetched-models"
-                      value={state.aiModel}
-                      onChange={(e) => onChange({ aiModel: e.target.value })}
-                      placeholder="claude-sonnet-4"
-                      style={{ ...inputStyle, width: 192, fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
-                    />
-                    <datalist id="sm-fetched-models">
-                      {fetchedModels.map((m) => (
-                        <option key={m} value={m} />
-                      ))}
-                    </datalist>
-                  </div>
+                  <ThemedCombobox
+                    ariaLabel={t(lang, '默认模型', 'Default Model')}
+                    value={state.aiModel}
+                    options={fetchedModels}
+                    onChange={(v) => onChange({ aiModel: v })}
+                    placeholder="claude-sonnet-4"
+                    emptyText={t(lang, '暂无匹配模型，可直接回车使用当前输入', 'No matching model — press Enter to use typed ID')}
+                    width={196}
+                    align="right"
+                    mono
+                  />
                 }
               />
               <SettingsDivider />
@@ -641,6 +639,8 @@ export const SettingsWindow: React.FC<{
                 <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
                   <input
                     type={showApiKey ? 'text' : 'password'}
+                    autoComplete="off"
+                    spellCheck={false}
                     value={apiKeyDraft}
                     onChange={(e) => setApiKeyDraft(e.target.value)}
                     placeholder={hasSavedKey ? 'sk-••••••••••••••••' : 'sk-...'}
@@ -677,7 +677,7 @@ export const SettingsWindow: React.FC<{
                 title={t(lang, '自定义 Base URL', 'Custom Base URL')}
                 subtitle={t(lang, '留空使用官方默认地址，支持代理中转', 'Leave blank for official endpoint')}
                 right={
-                  <input
+                  <input autoComplete="off"
                     value={state.aiBaseUrl}
                     onChange={(e) => onChange({ aiBaseUrl: e.target.value })}
                     placeholder="https://api.example.com/v1"
@@ -849,7 +849,7 @@ export const SettingsWindow: React.FC<{
               >
                 <div>
                   <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '名称', 'Name')}</div>
-                  <input
+                  <input autoComplete="off"
                     value={newMcpName}
                     onChange={(e) => setNewMcpName(e.target.value)}
                     placeholder={mcpTransport === 'stdio' ? 'filesystem' : 'github-mcp'}
@@ -868,7 +868,7 @@ export const SettingsWindow: React.FC<{
                   <>
                     <div>
                       <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>URL</div>
-                      <input
+                      <input autoComplete="off"
                         value={newMcpUrlOrCmd}
                         onChange={(e) => setNewMcpUrlOrCmd(e.target.value)}
                         placeholder="https://api.example.com/mcp"
@@ -884,7 +884,7 @@ export const SettingsWindow: React.FC<{
                       </div>
                       {mcpAuth === 'bearer' && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <input
+                          <input autoComplete="off" spellCheck={false}
                             type="password"
                             value={mcpBearerDraft}
                             onChange={(e) => setMcpBearerDraft(e.target.value)}
@@ -907,7 +907,7 @@ export const SettingsWindow: React.FC<{
                   <>
                     <div>
                       <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '命令（Command）', 'Command')}</div>
-                      <input
+                      <input autoComplete="off"
                         value={newMcpUrlOrCmd}
                         onChange={(e) => setNewMcpUrlOrCmd(e.target.value)}
                         placeholder="npx"
@@ -916,7 +916,7 @@ export const SettingsWindow: React.FC<{
                     </div>
                     <div>
                       <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '参数（Args，空格分隔）', 'Arguments (space-separated)')}</div>
-                      <input
+                      <input autoComplete="off"
                         value={newMcpArgs}
                         onChange={(e) => setNewMcpArgs(e.target.value)}
                         placeholder="-y @modelcontextprotocol/server-filesystem"
@@ -1128,7 +1128,7 @@ export const SettingsWindow: React.FC<{
               </button>
               {mcpToolSearchOpen && (
                 <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--sm-border-subtle)' }}>
-                  <input
+                  <input autoComplete="off"
                     value={mcpToolQuery}
                     onChange={(e) => setMcpToolQuery(e.target.value)}
                     placeholder={t(lang, '按名称或描述搜索工具…', 'Search tools…')}
@@ -1206,7 +1206,7 @@ export const SettingsWindow: React.FC<{
                             checked={srv.enabled}
                             onChange={(v) => setMcpServers((prev) => prev.map((x) => (x.id === srv.id ? { ...x, enabled: v } : x)))}
                           />
-                          <button type="button" className="sm-btn-24" title="Reconnect" onClick={() => emitToast(t(lang, `正在重新验证 ${srv.name}…`, `Re-verifying ${srv.name}…`))}>
+                          <button type="button" className="sm-btn-24" data-sm-tip="Reconnect" aria-label="Reconnect" onClick={() => emitToast(t(lang, `正在重新验证 ${srv.name}…`, `Re-verifying ${srv.name}…`))}>
                             <SfIcon name="arrow.clockwise" pt={11.5} />
                           </button>
                           <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
@@ -1214,7 +1214,7 @@ export const SettingsWindow: React.FC<{
                             type="button"
                             className="sm-btn-24"
                             style={{ color: 'var(--sm-status-danger)' }}
-                            title="Delete"
+                            data-sm-tip="Delete" aria-label="Delete"
                             onClick={() => setMcpServers((prev) => prev.filter((x) => x.id !== srv.id))}
                           >
                             <SfIcon name="trash" pt={11.5} />
@@ -1321,7 +1321,7 @@ export const SettingsWindow: React.FC<{
               <SettingsRow
                 title={t(lang, 'AI 增强视觉模型（VLM）', 'AI Vision Model (VLM)')}
                 right={
-                  <input
+                  <input autoComplete="off"
                     value={state.vlmModel ?? ''}
                     onChange={(e) => onChange({ vlmModel: e.target.value })}
                     placeholder={t(lang, '留空则沿用默认对话模型', 'Uses default chat model if blank')}
@@ -1411,7 +1411,7 @@ export const SettingsWindow: React.FC<{
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>API Key</span>
-                  <input
+                  <input autoComplete="off" spellCheck={false}
                     type="password"
                     value={engineApiKeys[eng.id] ?? ''}
                     onChange={(e) => setEngineApiKeys((p) => ({ ...p, [eng.id]: e.target.value }))}
@@ -1433,7 +1433,7 @@ export const SettingsWindow: React.FC<{
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '适用场景', 'When')}</span>
-                  <input
+                  <input autoComplete="off"
                     value={t(lang, eng.hintZh ?? '', eng.hintEn ?? '')}
                     onChange={(e) =>
                       setWebEngines((prev) =>
@@ -1473,7 +1473,7 @@ export const SettingsWindow: React.FC<{
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '实例地址', 'Base URL')}</span>
-                  <input
+                  <input autoComplete="off"
                     value={eng.domain}
                     onChange={(e) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, domain: e.target.value } : x)))}
                     style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 11 }}
@@ -1540,7 +1540,7 @@ export const SettingsWindow: React.FC<{
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '名称', 'Name')}</span>
-                <input
+                <input autoComplete="off"
                   value={t(lang, eng.nameZh, eng.nameEn)}
                   onChange={(e) =>
                     setWebEngines((prev) =>
@@ -1552,7 +1552,7 @@ export const SettingsWindow: React.FC<{
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <span style={{ width: 62, fontSize: 11.4, color: 'var(--sm-text-secondary)' }}>{t(lang, 'URL 模板', 'URL')}</span>
-                <input
+                <input autoComplete="off"
                   value={eng.url ?? `https://${eng.domain}/search?q={query}`}
                   onChange={(e) => setWebEngines((prev) => prev.map((x) => (x.id === eng.id ? { ...x, url: e.target.value } : x)))}
                   style={{ ...inputStyle, flex: 1, height: 26, fontFamily: 'var(--font-mono)', fontSize: 10.8 }}
@@ -1648,7 +1648,7 @@ export const SettingsWindow: React.FC<{
                         <button
                           type="button"
                           className="sm-btn-24"
-                          title={t(lang, '上移优先级', 'Move up')}
+                          data-sm-tip={t(lang, '上移优先级', 'Move up')} aria-label={t(lang, '上移优先级', 'Move up')}
                           style={{ color: 'var(--sm-text-tertiary)' }}
                           onClick={() => {
                             if (idx === 0) return;
@@ -1704,7 +1704,7 @@ export const SettingsWindow: React.FC<{
                             type="button"
                             className={`sm-btn-24 ${engineMenuId === eng.id ? 'is-active' : ''}`}
                             style={{ color: 'var(--sm-text-secondary)' }}
-                            title={t(lang, '更多操作', 'More actions')}
+                            data-sm-tip={t(lang, '更多操作', 'More actions')}
                             aria-label={t(lang, '更多操作', 'More actions')}
                             onClick={() => setEngineMenuId(engineMenuId === eng.id ? null : eng.id)}
                           >
@@ -1811,19 +1811,19 @@ export const SettingsWindow: React.FC<{
                     {t(lang, '同时可用于 AI 联网与划词搜索', 'Works for both AI web search and selection search')}
                   </div>
                 </div>
-                <input
+                <input autoComplete="off"
                   value={newEngineName}
                   onChange={(e) => setNewEngineName(e.target.value)}
                   placeholder={t(lang, '名称（例如：MDN Docs）', 'Name (e.g. MDN Docs)')}
                   style={{ ...inputStyle, width: '100%' }}
                 />
-                <input
+                <input autoComplete="off"
                   value={newEngineUrl}
                   onChange={(e) => setNewEngineUrl(e.target.value)}
                   placeholder="https://developer.mozilla.org/search?q={query}"
                   style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)', fontSize: 11 }}
                 />
-                <input
+                <input autoComplete="off"
                   value={newEngineHint}
                   onChange={(e) => setNewEngineHint(e.target.value)}
                   placeholder={t(lang, '适用场景提示（可选）', 'When to use hint (optional)')}
@@ -2104,7 +2104,7 @@ export const SettingsWindow: React.FC<{
                     <SettingsRow
                       title="Whisper Base URL"
                       right={
-                        <input
+                        <input autoComplete="off"
                           value={whisperBaseUrl}
                           onChange={(e) => setWhisperBaseUrl(e.target.value)}
                           style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
@@ -2117,7 +2117,7 @@ export const SettingsWindow: React.FC<{
                       subtitle={t(lang, '加密存储于 Windows 凭据管理器（本地端点可留空）', 'Stored exclusively in Windows Credential Manager')}
                       right={
                         <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                          <input
+                          <input autoComplete="off"
                             type={showWhisperKey ? 'text' : 'password'}
                             value={whisperKeyDraft}
                             onChange={(e) => setWhisperKeyDraft(e.target.value)}
@@ -2136,7 +2136,7 @@ export const SettingsWindow: React.FC<{
                             type="button"
                             className="sm-btn-26"
                             style={{ color: 'var(--sm-status-danger)' }}
-                            title={t(lang, '删除密钥', 'Delete Key')}
+                            data-sm-tip={t(lang, '删除密钥', 'Delete Key')} aria-label={t(lang, '删除密钥', 'Delete Key')}
                             onClick={async () => {
                               await safeInvoke('delete_secret', { namespace: 'voice', id: 'whisper' });
                               setWhisperKeyDraft('');
@@ -2169,7 +2169,7 @@ export const SettingsWindow: React.FC<{
                         {t(lang, '常用：whisper-1 / gpt-4o-mini-transcribe / whisper-large-v3-turbo', 'Common: whisper-1, gpt-4o-mini-transcribe, whisper-large-v3-turbo')}
                       </div>
                     </div>
-                    <input
+                    <input autoComplete="off"
                       value={whisperModelId}
                       onChange={(e) => setWhisperModelId(e.target.value)}
                       style={{ ...inputStyle, width: 196, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
@@ -2475,7 +2475,7 @@ export const SettingsWindow: React.FC<{
                 </div>
                 <div className="sm-hdiv" style={{ margin: '4px 0' }} />
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                  <input
+                  <input autoComplete="off"
                     value={newBlacklistApp}
                     onChange={(e) => setNewBlacklistApp(e.target.value)}
                     placeholder={t(lang, '手动输入进程名 (如 app.exe)', 'Enter process name (e.g. app.exe)')}
@@ -2560,7 +2560,7 @@ export const SettingsWindow: React.FC<{
                           <button
                             type="button"
                             className="sm-btn-24"
-                            title={t(lang, '恢复默认', 'Reset')}
+                            data-sm-tip={t(lang, '恢复默认', 'Reset')} aria-label={t(lang, '恢复默认', 'Reset')}
                             onClick={() => setHotkeyMap((prev) => ({ ...prev, [spec.id]: spec.defaultCombo }))}
                           >
                             <SfIcon name="arrow.counterclockwise" pt={11} />
@@ -2790,7 +2790,7 @@ export const SettingsWindow: React.FC<{
             </strong>
           </div>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <button type="button" className="sm-tile-28-r7 is-soft-active" onClick={onBack} title={t(lang, '返回识别结果', 'Back to OCR')}>
+            <button type="button" className="sm-tile-28-r7 is-soft-active" onClick={onBack} data-sm-tip={t(lang, '返回识别结果', 'Back to OCR')} aria-label={t(lang, '返回识别结果', 'Back to OCR')}>
               <SfIcon name="gearshape" pt={13} />
             </button>
             {onTogglePin && (
@@ -2798,7 +2798,7 @@ export const SettingsWindow: React.FC<{
                 type="button"
                 className={`sm-tile-28-r7 ${pinned ? 'is-soft-active' : ''}`}
                 onClick={onTogglePin}
-                title={t(lang, '窗口置顶', 'Always on Top')}
+                data-sm-tip={t(lang, '窗口置顶', 'Always on Top')} aria-label={t(lang, '窗口置顶', 'Always on Top')}
               >
                 <SfIcon name={pinned ? 'pin.fill' : 'pin'} pt={12.5} />
               </button>

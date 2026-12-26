@@ -8,6 +8,7 @@ import {
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
+  ThemedNumberInput,
   UnifiedExportPopover,
   WindowCaptionControls,
 } from '../shared/Primitives';
@@ -292,16 +293,16 @@ export const CaptureWorkbenchWindow: React.FC<{
             {totalW} × {totalH}
           </span>
           <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-          <button type="button" className="sm-tile-28-r7" title={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} onClick={handleCaptureScreen}>
+          <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} aria-label={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} onClick={handleCaptureScreen}>
             <SfIcon name="arrow.up.and.down.text.horizontal" pt={12.5} />
           </button>
-          <button type="button" className="sm-tile-28-r7" title={t(lang, '偏好设置', 'Settings')} onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
+          <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '偏好设置', 'Settings')} aria-label={t(lang, '偏好设置', 'Settings')} onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
             <SfIcon name="gearshape" pt={12.5} />
           </button>
           <button
             type="button"
             className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
-            title={t(lang, '置顶', 'Pin')}
+            data-sm-tip={t(lang, '置顶', 'Pin')} aria-label={t(lang, '置顶', 'Pin')}
             onClick={() => {
               const next = !windowPinned;
               setWindowPinned(next);
@@ -351,34 +352,34 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75, cursor: 'grab' }}>
                   <SfIcon name="line.3.horizontal" pt={9.5} />
                 </span>
-                <button type="button" className={`sm-tile-28 ${autoScrolling ? 'is-soft-active' : ''}`} title="Auto Scroll" onClick={() => setAutoScrolling((v) => !v)}>
+                <button type="button" className={`sm-tile-28 ${autoScrolling ? 'is-soft-active' : ''}`} data-sm-tip="Auto Scroll" aria-label="Auto Scroll" onClick={() => setAutoScrolling((v) => !v)}>
                   <SfIcon name={autoScrolling ? 'pause.circle' : 'play.circle'} pt={12.5} />
                 </button>
-                <button type="button" className={`sm-tile-28 ${captureEnabled ? 'is-soft-active' : ''}`} title="Capture Enabled" onClick={() => setCaptureEnabled((v) => !v)}>
+                <button type="button" className={`sm-tile-28 ${captureEnabled ? 'is-soft-active' : ''}`} data-sm-tip="Capture Enabled" aria-label="Capture Enabled" onClick={() => setCaptureEnabled((v) => !v)}>
                   <SfIcon name="camera.viewfinder" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className={`sm-tile-28 ${scrollDirection === 'vertical' ? 'is-soft-active' : ''}`} title="Vertical" onClick={() => setScrollDirection('vertical')}>
+                <button type="button" className={`sm-tile-28 ${scrollDirection === 'vertical' ? 'is-soft-active' : ''}`} data-sm-tip="Vertical" aria-label="Vertical" onClick={() => setScrollDirection('vertical')}>
                   <SfIcon name="arrow.up.and.down" pt={12.5} />
                 </button>
-                <button type="button" className={`sm-tile-28 ${scrollDirection === 'horizontal' ? 'is-soft-active' : ''}`} title="Horizontal" onClick={() => setScrollDirection('horizontal')}>
+                <button type="button" className={`sm-tile-28 ${scrollDirection === 'horizontal' ? 'is-soft-active' : ''}`} data-sm-tip="Horizontal" aria-label="Horizontal" onClick={() => setScrollDirection('horizontal')}>
                   <SfIcon name="arrow.left.and.right" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title={t(lang, '重置', 'Reset')} onClick={() => emitToast(t(lang, '已重置滚动拼接缓存', 'Reset scroll buffer'))}>
+                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '重置', 'Reset')} aria-label={t(lang, '重置', 'Reset')} onClick={() => emitToast(t(lang, '已重置滚动拼接缓存', 'Reset scroll buffer'))}>
                   <SfIcon name="arrow.counterclockwise" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" title={t(lang, '完成并分割', 'Finish & Split')} onClick={() => setStage('studio_split')}>
+                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '完成并分割', 'Finish & Split')} aria-label={t(lang, '完成并分割', 'Finish & Split')} onClick={() => setStage('studio_split')}>
                   <SfIcon name="rectangle.split.2x1" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" title={t(lang, '完成并编辑', 'Finish & Edit')} onClick={() => setStage('studio_edit')}>
+                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '完成并编辑', 'Finish & Edit')} aria-label={t(lang, '完成并编辑', 'Finish & Edit')} onClick={() => setStage('studio_edit')}>
                   <SfIcon name="slider.horizontal.below.rectangle" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title="Cancel" onClick={() => setStage('studio_edit')}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Cancel" aria-label="Cancel" onClick={() => setStage('studio_edit')}>
                   <SfIcon name="xmark" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-30-cta" title="Finish" onClick={() => setScrollCompleted(true)}>
+                <button type="button" className="sm-tile-30-cta" data-sm-tip="Finish" aria-label="Finish" onClick={() => setScrollCompleted(true)}>
                   <SfIcon name="checkmark" pt={12.5} />
                 </button>
               </div>
@@ -399,27 +400,27 @@ export const CaptureWorkbenchWindow: React.FC<{
                   <SfIcon name="arrow.up.left.and.arrow.down.right" pt={9.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title={t(lang, '长图分割', 'Split Long Image')} onClick={() => setStage('studio_split')}>
+                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '长图分割', 'Split Long Image')} aria-label={t(lang, '长图分割', 'Split Long Image')} onClick={() => setStage('studio_split')}>
                   <SfIcon name="rectangle.split.2x1" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title="Pin" onClick={() => emitToast(t(lang, '已置顶为桌面贴图', 'Pinned long image'))}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Pin" aria-label="Pin" onClick={() => emitToast(t(lang, '已置顶为桌面贴图', 'Pinned long image'))}>
                   <SfIcon name="pin" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" title="OCR" onClick={() => onSendToOcr?.(capture?.path || '')}>
+                <button type="button" className="sm-tile-28" data-sm-tip="OCR" aria-label="OCR" onClick={() => onSendToOcr?.(capture?.path || '')}>
                   <SfIcon name="text.viewfinder" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" title="Ask AI" onClick={() => onSendToOcr?.(capture?.path || '')}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Ask AI" aria-label="Ask AI" onClick={() => onSendToOcr?.(capture?.path || '')}>
                   <SfIcon name="sparkles" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" title="Save" onClick={() => emitToast(t(lang, '已保存滚动长图', 'Saved stitched long image'))}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Save" aria-label="Save" onClick={() => emitToast(t(lang, '已保存滚动长图', 'Saved stitched long image'))}>
                   <SfIcon name="arrow.down.to.line" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-30-cta" title="Copy" onClick={() => emitToast(t(lang, '已复制滚动长图', 'Copied stitched long image'))}>
+                <button type="button" className="sm-tile-30-cta" data-sm-tip="Copy" aria-label="Copy" onClick={() => emitToast(t(lang, '已复制滚动长图', 'Copied stitched long image'))}>
                   <CustomIcon name="copy_squares" size={14} />
                 </button>
-                <button type="button" className="sm-tile-28" title="Close" onClick={() => setScrollCompleted(false)}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Close" aria-label="Close" onClick={() => setScrollCompleted(false)}>
                   <SfIcon name="xmark" pt={12.5} />
                 </button>
               </div>
@@ -554,32 +555,32 @@ export const CaptureWorkbenchWindow: React.FC<{
 
             {/* BOTTOM Floating 36px Transform & Zoom Capsule (exact 6 icon buttons + clickable 适配/100%) */}
             <div className="sm-floating-bar" style={{ height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
-              <button type="button" className={`sm-btn-26 ${cropMode ? 'is-active' : ''}`} title="Crop" onClick={() => setCropMode((v) => !v)}>
+              <button type="button" className={`sm-btn-26 ${cropMode ? 'is-active' : ''}`} data-sm-tip="Crop" aria-label="Crop" onClick={() => setCropMode((v) => !v)}>
                 <SfIcon name="crop" pt={12} />
               </button>
-              <button type="button" className="sm-btn-26" title="Rotate Left" onClick={() => setRotation((r) => (r - 90 + 360) % 360)}>
+              <button type="button" className="sm-btn-26" data-sm-tip="Rotate Left" aria-label="Rotate Left" onClick={() => setRotation((r) => (r - 90 + 360) % 360)}>
                 <SfIcon name="rotate.left" pt={12} />
               </button>
-              <button type="button" className="sm-btn-26" title="Rotate Right" onClick={() => setRotation((r) => (r + 90) % 360)}>
+              <button type="button" className="sm-btn-26" data-sm-tip="Rotate Right" aria-label="Rotate Right" onClick={() => setRotation((r) => (r + 90) % 360)}>
                 <SfIcon name="rotate.right" pt={12} />
               </button>
-              <button type="button" className={`sm-btn-26 ${flipH ? 'is-active' : ''}`} title="Flip Horizontal" onClick={() => setFlipH((f) => !f)}>
+              <button type="button" className={`sm-btn-26 ${flipH ? 'is-active' : ''}`} data-sm-tip="Flip Horizontal" aria-label="Flip Horizontal" onClick={() => setFlipH((f) => !f)}>
                 <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
               </button>
               <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
-              <button type="button" className="sm-btn-26" title="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
+              <button type="button" className="sm-btn-26" data-sm-tip="Zoom Out" aria-label="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
                 <SfIcon name="minus.magnifyingglass" pt={12} />
               </button>
               <button
                 type="button"
-                title={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
+                data-sm-tip={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')} aria-label={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
                 onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}
                 className="tabular"
                 style={{ minWidth: 44, height: 24, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
               >
                 {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
               </button>
-              <button type="button" className="sm-btn-26" title="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
+              <button type="button" className="sm-btn-26" data-sm-tip="Zoom In" aria-label="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
                 <SfIcon name="plus.magnifyingglass" pt={12} />
               </button>
             </div>
@@ -605,7 +606,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                   aria-label={t(lang, item.zh, item.en)}
                   className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
                   onClick={() => setTool(item.id)}
-                  title={t(lang, item.zh, item.en)}
+                  data-sm-tip={t(lang, item.zh, item.en)}
                 >
                   {item.glyph ? (
                     <span style={{ fontFamily: 'Georgia, serif', fontSize: 15.5, fontWeight: tool === item.id ? 600 : 400 }}>{item.glyph}</span>
@@ -625,21 +626,21 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <SfIcon name="trash" pt={12.5} />
               </button>
               <span className="sm-vdiv-18" />
-              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已置顶贴图', 'Pinned'))} title="Pin">
+              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已置顶贴图', 'Pinned'))} data-sm-tip="Pin" aria-label="Pin">
                 <SfIcon name="pin" pt={12.5} />
               </button>
-              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} title="OCR">
+              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} data-sm-tip="OCR" aria-label="OCR">
                 <SfIcon name="text.viewfinder" pt={12.5} />
               </button>
-              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} title="Ask AI">
+              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} data-sm-tip="Ask AI" aria-label="Ask AI">
                 <SfIcon name="sparkles" pt={12.5} />
               </button>
               <span className="sm-vdiv-18" />
-              <button type="button" className="sm-tile-28" onClick={() => setItems([])} title="Cancel">
+              <button type="button" className="sm-tile-28" onClick={() => setItems([])} data-sm-tip="Cancel" aria-label="Cancel">
                 <SfIcon name="xmark" pt={12.5} />
               </button>
               <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <button type="button" className="sm-tile-28" onClick={() => setExportOpen((o) => !o)} title={t(lang, '保存', 'Save')}>
+                <button type="button" className="sm-tile-28" onClick={() => setExportOpen((o) => !o)} data-sm-tip={t(lang, '保存', 'Save')} aria-label={t(lang, '保存', 'Save')}>
                   <CustomIcon name="save_tray" size={14.5} />
                 </button>
                 <UnifiedExportPopover
@@ -651,10 +652,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                   onExport={(fmt) => emitToast(t(lang, `已保存长图 (.${fmt})`, `Saved long image (.${fmt})`))}
                 />
               </span>
-              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已复制编辑后的长图', 'Copied annotated long image'))} title="Copy">
+              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已复制编辑后的长图', 'Copied annotated long image'))} data-sm-tip="Copy" aria-label="Copy">
                 <CustomIcon name="copy_squares" size={14.5} />
               </button>
-              <button type="button" className="sm-tile-30-cta" onClick={() => emitToast(t(lang, '已完成编辑并复制', 'Completed edit'))} title="Complete">
+              <button type="button" className="sm-tile-30-cta" onClick={() => emitToast(t(lang, '已完成编辑并复制', 'Completed edit'))} data-sm-tip="Complete" aria-label="Complete">
                 <SfIcon name="checkmark" pt={12.5} />
               </button>
             </div>
@@ -778,28 +779,22 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '行数', 'Rows')}</div>
-                    <input
-                      type="number"
+                    <ThemedNumberInput
                       min={1}
                       max={8}
-                      aria-label="grid-rows"
+                      ariaLabel="grid-rows"
                       value={gridRows}
-                      onChange={(e) => setGridRows(Math.max(1, Math.min(8, Number(e.target.value) || 1)))}
-                      className="sm-input tabular"
-                      style={{ width: '100%', height: 30, fontFamily: 'var(--font-mono)' }}
+                      onChange={setGridRows}
                     />
                   </div>
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '列数', 'Columns')}</div>
-                    <input
-                      type="number"
+                    <ThemedNumberInput
                       min={1}
                       max={8}
-                      aria-label="grid-cols"
+                      ariaLabel="grid-cols"
                       value={gridCols}
-                      onChange={(e) => setGridCols(Math.max(1, Math.min(8, Number(e.target.value) || 1)))}
-                      className="sm-input tabular"
-                      style={{ width: '100%', height: 30, fontFamily: 'var(--font-mono)' }}
+                      onChange={setGridCols}
                     />
                   </div>
                 </div>
@@ -829,28 +824,25 @@ export const CaptureWorkbenchWindow: React.FC<{
                           {t(lang, '百分比 (%)', 'Percent (%)')}
                         </button>
                       </div>
-                      <input
-                        type="number"
+                      <ThemedNumberInput
                         min={exactUnit === 'px' ? 100 : 5}
                         max={exactUnit === 'px' ? 10000 : 100}
+                        step={exactUnit === 'px' ? 50 : 5}
+                        ariaLabel="exact-step"
                         value={exactStep}
-                        onChange={(e) => setExactStep(Number(e.target.value) || 100)}
-                        className="sm-input tabular"
-                        style={{ width: '100%', height: 30, fontFamily: 'var(--font-mono)' }}
+                        onChange={setExactStep}
                       />
                     </div>
                   )}
                   <div>
                     <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
-                    <input
-                      type="number"
+                    <ThemedNumberInput
                       min={1}
                       max={32}
-                      aria-label="split-pieces"
+                      height={32}
+                      ariaLabel="split-pieces"
                       value={splitPieces}
-                      onChange={(e) => setSplitPieces(Math.max(1, Math.min(32, Number(e.target.value) || 1)))}
-                      className="sm-input tabular"
-                      style={{ width: '100%', height: 32, fontFamily: 'var(--font-mono)' }}
+                      onChange={setSplitPieces}
                     />
                   </div>
                 </>
@@ -858,14 +850,14 @@ export const CaptureWorkbenchWindow: React.FC<{
 
               <div>
                 <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '重叠边距（像素）', 'Overlap (px)')}</div>
-                <input
-                  type="number"
+                <ThemedNumberInput
                   min={0}
                   max={500}
+                  step={10}
+                  height={32}
+                  ariaLabel="overlap-px"
                   value={overlapPx}
-                  onChange={(e) => setOverlapPx(Math.max(0, Math.min(500, Number(e.target.value) || 0)))}
-                  className="sm-input tabular"
-                  style={{ width: '100%', height: 32, fontFamily: 'var(--font-mono)' }}
+                  onChange={setOverlapPx}
                 />
               </div>
               <div style={{ marginTop: 'auto', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>

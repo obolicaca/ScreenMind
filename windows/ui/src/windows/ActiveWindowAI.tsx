@@ -271,7 +271,7 @@ export const ActiveWindowAI: React.FC<{
             type="button"
             className="sm-btn-26"
             disabled={!reply}
-            title={t(lang, '复制最新回复', 'Copy Latest Reply')}
+            data-sm-tip={t(lang, '复制最新回复', 'Copy Latest Reply')} aria-label={t(lang, '复制最新回复', 'Copy Latest Reply')}
             style={{ opacity: reply ? 1 : 0.36 }}
             onClick={() => {
               if (!reply) return;
@@ -284,7 +284,7 @@ export const ActiveWindowAI: React.FC<{
           <button
             type="button"
             className="sm-btn-26"
-            title={t(lang, '语音输入', 'Voice')}
+            data-sm-tip={t(lang, '语音输入', 'Voice')} aria-label={t(lang, '语音输入', 'Voice')}
             onClick={() => safeInvoke('start_voice_input', { silenceSecs: 2.5 })}
           >
             <SfIcon name="mic" pt={13} />

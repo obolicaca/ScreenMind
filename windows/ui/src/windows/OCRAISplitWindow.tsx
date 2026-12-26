@@ -683,41 +683,41 @@ export const OCRAISplitWindow: React.FC<{
         >
           {/* Left OCR Toolbar: ALL 16 Icon Buttons + 28×26 VLM CTA = EXACT 17 Controls */}
           <div className="sm-toolbar" data-testid="split-left-toolbar">
-            <button type="button" className={`sm-btn-24 ${ocrMode === 'plain' ? 'is-active' : ''}`} title={t(lang, '纯文本', 'Plain')} onClick={() => setOcrMode('plain')}>
+            <button type="button" className={`sm-btn-24 ${ocrMode === 'plain' ? 'is-active' : ''}`} data-sm-tip={t(lang, '纯文本', 'Plain')} aria-label={t(lang, '纯文本', 'Plain')} onClick={() => setOcrMode('plain')}>
               <SfIcon name="text.alignleft" pt={12.5} />
             </button>
-            <button type="button" className={`sm-btn-24 ${ocrMode === 'layout' ? 'is-active' : ''}`} title={t(lang, '排版视图', 'Layout')} onClick={() => setOcrMode('layout')}>
+            <button type="button" className={`sm-btn-24 ${ocrMode === 'layout' ? 'is-active' : ''}`} data-sm-tip={t(lang, '排版视图', 'Layout')} aria-label={t(lang, '排版视图', 'Layout')} onClick={() => setOcrMode('layout')}>
               <SfIcon name="doc.richtext" pt={12.5} />
             </button>
-            <button type="button" className={`sm-btn-24 ${ocrMode === 'code' ? 'is-active' : ''}`} title={t(lang, '代码等宽', 'Code')} onClick={() => setOcrMode('code')}>
+            <button type="button" className={`sm-btn-24 ${ocrMode === 'code' ? 'is-active' : ''}`} data-sm-tip={t(lang, '代码等宽', 'Code')} aria-label={t(lang, '代码等宽', 'Code')} onClick={() => setOcrMode('code')}>
               <SfIcon name="chevron.left.forwardslash.chevron.right" pt={12.5} />
             </button>
             <span className="sm-vdiv" />
-            <button type="button" className="sm-btn-24" title={t(lang, '合并段落断行', 'Merge Lines')} onClick={mergeLineBreaks}>
+            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '合并段落断行', 'Merge Lines')} aria-label={t(lang, '合并段落断行', 'Merge Lines')} onClick={mergeLineBreaks}>
               <SfIcon name="text.line.first.and.arrowtriangle.forward" pt={12.5} />
             </button>
-            <button type="button" className="sm-btn-24" title={t(lang, '清理多余空格', 'Clean Spaces')} onClick={cleanWhitespace}>
+            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '清理多余空格', 'Clean Spaces')} aria-label={t(lang, '清理多余空格', 'Clean Spaces')} onClick={cleanWhitespace}>
               <SfIcon name="wand.and.rays" pt={12.5} />
             </button>
             <button
               type="button"
               className="sm-btn-24"
-              title={t(lang, `切换字号 (${ocrFontSize}pt)`, `Font Size (${ocrFontSize}pt)`)}
+              data-sm-tip={t(lang, `切换字号 (${ocrFontSize}pt)`, `Font Size (${ocrFontSize}pt)`)} aria-label={t(lang, `切换字号 (${ocrFontSize}pt)`, `Font Size (${ocrFontSize}pt)`)}
               onClick={() => setOcrFontIdx((i) => (i + 1) % OCR_FONT_CYCLE.length)}
             >
               <SfIcon name="textformat.size" pt={12.5} />
             </button>
-            <button type="button" className="sm-btn-24" title={t(lang, '朗读文本', 'Speak')} onClick={() => emitToast(t(lang, '已触发系统朗读', 'Speaking text'))}>
+            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '朗读文本', 'Speak')} aria-label={t(lang, '朗读文本', 'Speak')} onClick={() => emitToast(t(lang, '已触发系统朗读', 'Speaking text'))}>
               <SfIcon name="speaker.wave.2" pt={12.5} />
             </button>
-            <button type="button" className={`sm-btn-24 ${showFind ? 'is-active' : ''}`} title={t(lang, '查找 (Ctrl+F)', 'Find (Ctrl+F)')} onClick={() => setShowFind((v) => !v)}>
+            <button type="button" className={`sm-btn-24 ${showFind ? 'is-active' : ''}`} data-sm-tip={t(lang, '查找 (Ctrl+F)', 'Find (Ctrl+F)')} aria-label={t(lang, '查找 (Ctrl+F)', 'Find (Ctrl+F)')} onClick={() => setShowFind((v) => !v)}>
               <SfIcon name="doc.text.magnifyingglass" pt={12.5} />
             </button>
             <span className="sm-vdiv" />
-            <button type="button" className={`sm-btn-24 ${showOriginalImage ? 'is-active' : ''}`} title={t(lang, '原图对照', 'Original Image')} onClick={() => setShowOriginalImage((v) => !v)}>
+            <button type="button" className={`sm-btn-24 ${showOriginalImage ? 'is-active' : ''}`} data-sm-tip={t(lang, '原图对照', 'Original Image')} aria-label={t(lang, '原图对照', 'Original Image')} onClick={() => setShowOriginalImage((v) => !v)}>
               <SfIcon name="photo" pt={12.5} />
             </button>
-            <button type="button" className="sm-btn-24" title={t(lang, '重新截屏 OCR', 'Re-Capture')} onClick={() => safeInvoke('open_selection_overlay', { mode: 'ocr' })}>
+            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '重新截屏 OCR', 'Re-Capture')} aria-label={t(lang, '重新截屏 OCR', 'Re-Capture')} onClick={() => safeInvoke('open_selection_overlay', { mode: 'ocr' })}>
               <SfIcon name="viewfinder" pt={12.5} />
             </button>
             <span className="sm-vdiv" />
@@ -725,7 +725,7 @@ export const OCRAISplitWindow: React.FC<{
               <button
                 type="button"
                 className={`sm-btn-24 ${activePopover === 'selsearch' ? 'is-active' : ''}`}
-                title={t(lang, '划词检索', 'Selection Search')}
+                data-sm-tip={t(lang, '划词检索', 'Selection Search')} aria-label={t(lang, '划词检索', 'Selection Search')}
                 onClick={() => setActivePopover(activePopover === 'selsearch' ? 'none' : 'selsearch')}
               >
                 <SfIcon name="magnifyingglass" pt={12.5} />
@@ -758,7 +758,7 @@ export const OCRAISplitWindow: React.FC<{
             <button
               type="button"
               className="sm-btn-24"
-              title={t(lang, '复制全部', 'Copy All')}
+              data-sm-tip={t(lang, '复制全部', 'Copy All')} aria-label={t(lang, '复制全部', 'Copy All')}
               onClick={() => {
                 navigator.clipboard?.writeText(ocrText);
                 emitToast(t(lang, '已复制 OCR 文本', 'Copied OCR text'));
@@ -769,7 +769,7 @@ export const OCRAISplitWindow: React.FC<{
             <button
               type="button"
               className="sm-btn-24"
-              title={t(lang, '送去翻译', 'Send Translate')}
+              data-sm-tip={t(lang, '送去翻译', 'Send Translate')} aria-label={t(lang, '送去翻译', 'Send Translate')}
               onClick={() => {
                 setRightOpen(true);
                 setRightMode('translate');
@@ -781,7 +781,7 @@ export const OCRAISplitWindow: React.FC<{
             <button
               type="button"
               className="sm-btn-24"
-              title={t(lang, '送去 AI 问答', 'Send AI')}
+              data-sm-tip={t(lang, '送去 AI 问答', 'Send AI')} aria-label={t(lang, '送去 AI 问答', 'Send AI')}
               onClick={() => {
                 setRightOpen(true);
                 setRightMode('chat');
@@ -790,7 +790,7 @@ export const OCRAISplitWindow: React.FC<{
               <SfIcon name="bubble.left.and.text.bubble.right" pt={12.5} />
             </button>
             <span style={{ position: 'relative', display: 'inline-flex' }}>
-              <button type="button" className="sm-btn-24" title={t(lang, '导出', 'Export')} onClick={() => setOcrExportOpen((o) => !o)}>
+              <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '导出', 'Export')} aria-label={t(lang, '导出', 'Export')} onClick={() => setOcrExportOpen((o) => !o)}>
                 <SfIcon name="square.and.arrow.down" pt={12.5} />
               </button>
               <UnifiedExportPopover
@@ -804,7 +804,7 @@ export const OCRAISplitWindow: React.FC<{
             <button
               type="button"
               className="sm-btn-24"
-              title={t(lang, '打开超级剪贴板', 'Open Clipboard')}
+              data-sm-tip={t(lang, '打开超级剪贴板', 'Open Clipboard')} aria-label={t(lang, '打开超级剪贴板', 'Open Clipboard')}
               onClick={() => safeInvoke('toggle_clipboard_panel')}
             >
               <SfIcon name="clipboard" pt={12.5} />
@@ -842,7 +842,7 @@ export const OCRAISplitWindow: React.FC<{
           {showFind && (
             <div className="sm-card" style={{ padding: '6px 10px', borderRadius: 9, display: 'flex', alignItems: 'center', gap: 8 }}>
               <SfIcon name="magnifyingglass" pt={12} />
-              <input
+              <input autoComplete="off"
                 autoFocus
                 value={findQuery}
                 onChange={(e) => setFindQuery(e.target.value)}
@@ -868,7 +868,7 @@ export const OCRAISplitWindow: React.FC<{
                     type="button"
                     className="sm-btn-24"
                     style={{ width: 20, height: 20 }}
-                    title={t(lang, '点击放大预览', 'Zoom Preview')}
+                    data-sm-tip={t(lang, '点击放大预览', 'Zoom Preview')} aria-label={t(lang, '点击放大预览', 'Zoom Preview')}
                     onClick={() => setLightboxOpen(true)}
                   >
                     <SfIcon name="arrow.up.left.and.arrow.down.right" pt={10.5} />
@@ -1059,21 +1059,21 @@ export const OCRAISplitWindow: React.FC<{
                     ]}
                   />
                   <div style={{ flex: 1 }} />
-                  <button type="button" className="sm-btn-24" onClick={() => emitToast(t(lang, '已触发译文语音朗读', 'Speaking translation'))} title={t(lang, '朗读译文', 'Speak Translation')}>
+                  <button type="button" className="sm-btn-24" onClick={() => emitToast(t(lang, '已触发译文语音朗读', 'Speaking translation'))} data-sm-tip={t(lang, '朗读译文', 'Speak Translation')} aria-label={t(lang, '朗读译文', 'Speak Translation')}>
                     <SfIcon name="speaker.wave.2" pt={12} />
                   </button>
                   <button
                     type="button"
                     className="sm-btn-24"
                     onClick={() => { navigator.clipboard?.writeText(translatedText); emitToast(t(lang, '已复制译文', 'Copied translation')); }}
-                    title={t(lang, '复制译文', 'Copy Translation')}
+                    data-sm-tip={t(lang, '复制译文', 'Copy Translation')} aria-label={t(lang, '复制译文', 'Copy Translation')}
                   >
                     <CustomIcon name="copy_squares" size={13} />
                   </button>
                   <button
                     type="button"
                     onClick={handleTranslate}
-                    title={t(lang, '立即翻译', 'Translate Now')}
+                    data-sm-tip={t(lang, '立即翻译', 'Translate Now')} aria-label={t(lang, '立即翻译', 'Translate Now')}
                     style={{
                       width: 26,
                       height: 26,
@@ -1175,7 +1175,7 @@ export const OCRAISplitWindow: React.FC<{
                             <div style={{ padding: '8px 10px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
                               <div className="sm-input" style={{ height: 34, display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
                                 <SfIcon name="magnifyingglass" pt={12} />
-                                <input
+                                <input autoComplete="off"
                                   value={modelSearch}
                                   onChange={(e) => setModelSearch(e.target.value)}
                                   placeholder={t(lang, '搜索模型（如 qwen、gpt、claude）…', 'Search models (e.g. qwen, gpt, claude)…')}
@@ -1204,7 +1204,7 @@ export const OCRAISplitWindow: React.FC<{
                                   type="button"
                                   className="sm-btn-24"
                                   style={{ border: '1px solid var(--sm-border-subtle)' }}
-                                  title={t(lang, '刷新模型列表', 'Refresh Models')}
+                                  data-sm-tip={t(lang, '刷新模型列表', 'Refresh Models')} aria-label={t(lang, '刷新模型列表', 'Refresh Models')}
                                   onClick={() => emitToast(t(lang, '已刷新可用模型列表', 'Refreshed available models'))}
                                 >
                                   <SfIcon name="arrow.clockwise" pt={11.5} />
@@ -1242,8 +1242,8 @@ export const OCRAISplitWindow: React.FC<{
                                     >
                                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                         <span>{m.id}</span>
-                                        {m.vision && <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }} title="Vision"><SfIcon name="eye" pt={9.5} /></span>}
-                                        {m.reasoning && <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex' }} title="Reasoning"><SfIcon name="sparkles" pt={9.5} /></span>}
+                                        {m.vision && <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }} data-sm-tip="Vision"><SfIcon name="eye" pt={9.5} /></span>}
+                                        {m.reasoning && <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex' }} data-sm-tip="Reasoning"><SfIcon name="sparkles" pt={9.5} /></span>}
                                       </span>
                                       {selectedModel === m.id && (
                                         <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex' }}>
@@ -1281,7 +1281,7 @@ export const OCRAISplitWindow: React.FC<{
                     <button
                       type="button"
                       className={`sm-btn-24 ${webSearchOn ? 'is-active' : ''}`}
-                      title={t(lang, '联网搜索', 'Web Search')}
+                      data-sm-tip={t(lang, '联网搜索', 'Web Search')} aria-label={t(lang, '联网搜索', 'Web Search')}
                       onClick={() => setActivePopover(activePopover === 'web' ? 'none' : 'web')}
                     >
                       <SfIcon name="globe" pt={12.5} />
@@ -1337,7 +1337,7 @@ export const OCRAISplitWindow: React.FC<{
                       type="button"
                       className={`sm-btn-24 ${activeMcpCount > 0 ? 'is-active' : ''}`}
                       style={{ position: 'relative' }}
-                      title="MCP Tools"
+                      data-sm-tip="MCP Tools" aria-label="MCP Tools"
                       onClick={() => setActivePopover(activePopover === 'mcp' ? 'none' : 'mcp')}
                     >
                       <SfIcon name="point.3.connected.trianglepath.dotted" pt={12.5} />
@@ -1391,7 +1391,7 @@ export const OCRAISplitWindow: React.FC<{
                     <button
                       type="button"
                       className={`sm-btn-24 ${persona !== 'default' ? 'is-active' : ''}`}
-                      title={t(lang, '会话角色', 'Persona')}
+                      data-sm-tip={t(lang, '会话角色', 'Persona')} aria-label={t(lang, '会话角色', 'Persona')}
                       onClick={() => setActivePopover(activePopover === 'persona' ? 'none' : 'persona')}
                     >
                       <SfIcon name="sparkles" pt={12.5} />
@@ -1469,7 +1469,7 @@ export const OCRAISplitWindow: React.FC<{
                       key={cmd.id}
                       type="button"
                       className="sm-btn-24"
-                      title={t(lang, cmd.labelZh, cmd.labelEn)}
+                      data-sm-tip={t(lang, cmd.labelZh, cmd.labelEn)} aria-label={t(lang, cmd.labelZh, cmd.labelEn)}
                       onClick={() => handleSend(cmd.body)}
                     >
                       <SfIcon name={cmd.sfIcon} pt={12.5} />
@@ -1479,7 +1479,7 @@ export const OCRAISplitWindow: React.FC<{
                     <button
                       type="button"
                       className={`sm-btn-24 ${activePopover === 'quickprompts' ? 'is-active' : ''}`}
-                      title={t(lang, '管理快捷指令', 'Manage Quick Prompts')}
+                      data-sm-tip={t(lang, '管理快捷指令', 'Manage Quick Prompts')} aria-label={t(lang, '管理快捷指令', 'Manage Quick Prompts')}
                       onClick={() => setActivePopover(activePopover === 'quickprompts' ? 'none' : 'quickprompts')}
                     >
                       <SfIcon name="plus.circle" pt={12.5} />
@@ -1503,7 +1503,7 @@ export const OCRAISplitWindow: React.FC<{
                                 type="button"
                                 className="sm-btn-24"
                                 style={{ width: 20, height: 20, color: 'var(--sm-text-secondary)' }}
-                                title={t(lang, '编辑', 'Edit')}
+                                data-sm-tip={t(lang, '编辑', 'Edit')} aria-label={t(lang, '编辑', 'Edit')}
                                 onClick={() => {
                                   setEditingPromptId(p.id);
                                   setNewPromptName(t(lang, p.labelZh, p.labelEn));
@@ -1517,7 +1517,7 @@ export const OCRAISplitWindow: React.FC<{
                                   type="button"
                                   className="sm-btn-24"
                                   style={{ width: 20, height: 20, color: 'var(--sm-status-danger)' }}
-                                  title={t(lang, '删除', 'Delete')}
+                                  data-sm-tip={t(lang, '删除', 'Delete')} aria-label={t(lang, '删除', 'Delete')}
                                   onClick={() => setCustomPrompts((prev) => prev.filter((x) => x.id !== p.id))}
                                 >
                                   <SfIcon name="trash" pt={10.5} />
@@ -1531,14 +1531,14 @@ export const OCRAISplitWindow: React.FC<{
                       <div style={{ fontSize: 10.8, fontWeight: 600, color: 'var(--sm-text-secondary)', padding: '0 2px' }}>
                         {editingPromptId ? t(lang, '编辑快捷指令', 'Edit Quick Prompt') : t(lang, '新增快捷指令', 'New Quick Prompt')}
                       </div>
-                      <input
+                      <input autoComplete="off"
                         value={newPromptName}
                         onChange={(e) => setNewPromptName(e.target.value)}
                         placeholder={t(lang, '指令名称（如：生成单元测试）', 'Prompt Name (e.g. Unit Tests)')}
                         className="sm-input"
                         style={{ height: 26, fontSize: 11 }}
                       />
-                      <input
+                      <input autoComplete="off"
                         value={newPromptBody}
                         onChange={(e) => setNewPromptBody(e.target.value)}
                         placeholder={t(lang, '输入提示词内容…', 'Prompt instructions…')}
@@ -1598,7 +1598,7 @@ export const OCRAISplitWindow: React.FC<{
 
                   {/* 9–12. History (304px with Search + Pin/Export/Delete), Copy Latest, Regenerate, Clear */}
                   <span style={{ position: 'relative', display: 'inline-flex' }}>
-                    <button type="button" className="sm-btn-24" title={t(lang, '历史对话', 'History')} onClick={() => setActivePopover(activePopover === 'history' ? 'none' : 'history')}>
+                    <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '历史对话', 'History')} aria-label={t(lang, '历史对话', 'History')} onClick={() => setActivePopover(activePopover === 'history' ? 'none' : 'history')}>
                       <SfIcon name="clock.arrow.circlepath" pt={12.5} />
                     </button>
                     <CompactPopover open={activePopover === 'history'} onClose={() => setActivePopover('none')} width={304} align="right">
@@ -1608,7 +1608,7 @@ export const OCRAISplitWindow: React.FC<{
                       </div>
                       <div className="sm-input" style={{ display: 'flex', alignItems: 'center', gap: 5, height: 26, fontSize: 11 }}>
                         <SfIcon name="magnifyingglass" pt={11} />
-                        <input
+                        <input autoComplete="off"
                           value={historySearch}
                           onChange={(e) => setHistorySearch(e.target.value)}
                           placeholder={t(lang, '搜索历史标题或模型…', 'Search title or model…')}
@@ -1637,7 +1637,7 @@ export const OCRAISplitWindow: React.FC<{
                                 type="button"
                                 className="sm-btn-24"
                                 style={{ width: 20, height: 20, color: s.pinned ? 'var(--sm-accent-ink)' : undefined }}
-                                title={t(lang, '置顶', 'Pin')}
+                                data-sm-tip={t(lang, '置顶', 'Pin')} aria-label={t(lang, '置顶', 'Pin')}
                                 onClick={() => setHistorySessions((prev) => prev.map((x) => (x.id === s.id ? { ...x, pinned: !x.pinned } : x)))}
                               >
                                 <SfIcon name="pin.fill" pt={10.5} />
@@ -1646,7 +1646,7 @@ export const OCRAISplitWindow: React.FC<{
                                 type="button"
                                 className="sm-btn-24"
                                 style={{ width: 20, height: 20 }}
-                                title={t(lang, '导出 Markdown', 'Export Markdown')}
+                                data-sm-tip={t(lang, '导出 Markdown', 'Export Markdown')} aria-label={t(lang, '导出 Markdown', 'Export Markdown')}
                                 onClick={() => emitToast(t(lang, `已导出会话「${s.title}」`, `Exported "${s.title}"`))}
                               >
                                 <SfIcon name="arrow.down.doc" pt={10.5} />
@@ -1655,7 +1655,7 @@ export const OCRAISplitWindow: React.FC<{
                                 type="button"
                                 className="sm-btn-24"
                                 style={{ width: 20, height: 20 }}
-                                title={t(lang, '删除', 'Delete')}
+                                data-sm-tip={t(lang, '删除', 'Delete')} aria-label={t(lang, '删除', 'Delete')}
                                 onClick={() => setHistorySessions((prev) => prev.filter((x) => x.id !== s.id))}
                               >
                                 <SfIcon name="trash" pt={10.5} />
@@ -1669,7 +1669,7 @@ export const OCRAISplitWindow: React.FC<{
                   <button
                     type="button"
                     className="sm-btn-24"
-                    title={t(lang, '复制最新回复', 'Copy Latest')}
+                    data-sm-tip={t(lang, '复制最新回复', 'Copy Latest')} aria-label={t(lang, '复制最新回复', 'Copy Latest')}
                     onClick={() => {
                       if (latestAssistantMsg) {
                         navigator.clipboard?.writeText(latestAssistantMsg.text);
@@ -1682,7 +1682,7 @@ export const OCRAISplitWindow: React.FC<{
                   <button
                     type="button"
                     className="sm-btn-24"
-                    title={t(lang, '重新生成', 'Regenerate')}
+                    data-sm-tip={t(lang, '重新生成', 'Regenerate')} aria-label={t(lang, '重新生成', 'Regenerate')}
                     onClick={() => {
                       const lastUser = [...messages].reverse().find((m) => m.role === 'user');
                       if (lastUser) handleSend(lastUser.text);
@@ -1690,7 +1690,7 @@ export const OCRAISplitWindow: React.FC<{
                   >
                     <SfIcon name="arrow.clockwise" pt={12.5} />
                   </button>
-                  <button type="button" className="sm-btn-24" title={t(lang, '清空对话', 'Clear')} onClick={() => { setMessages([]); setPendingApproval(null); }}>
+                  <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '清空对话', 'Clear')} aria-label={t(lang, '清空对话', 'Clear')} onClick={() => { setMessages([]); setPendingApproval(null); }}>
                     <SfIcon name="trash" pt={12.5} />
                   </button>
                 </div>
@@ -1765,11 +1765,11 @@ export const OCRAISplitWindow: React.FC<{
                           </div>
                           {/* OUTSIDE 4-icon User Action Bar (25×25) + Frosted More Popover */}
                           <div style={{ display: 'flex', gap: 2 }}>
-                            <button type="button" className="sm-btn-25" title={t(lang, '复制', 'Copy')} onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制', 'Copied')); }}><CustomIcon name="copy_squares" size={13.5} /></button>
-                            <button type="button" className="sm-btn-25" title={t(lang, '引用', 'Quote')} onClick={() => setComposer(`> ${m.text}\n`)}><CustomIcon name="quote_marks" size={13.5} /></button>
-                            <button type="button" className="sm-btn-25" title={t(lang, '编辑重发', 'Edit')} onClick={() => setComposer(m.text)}><CustomIcon name="edit_pencil" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '复制', 'Copy')} aria-label={t(lang, '复制', 'Copy')} onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制', 'Copied')); }}><CustomIcon name="copy_squares" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '引用', 'Quote')} aria-label={t(lang, '引用', 'Quote')} onClick={() => setComposer(`> ${m.text}\n`)}><CustomIcon name="quote_marks" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '编辑重发', 'Edit')} aria-label={t(lang, '编辑重发', 'Edit')} onClick={() => setComposer(m.text)}><CustomIcon name="edit_pencil" size={13.5} /></button>
                             <span style={{ position: 'relative', display: 'inline-flex' }}>
-                              <button type="button" className="sm-btn-25" title={t(lang, '更多', 'More')} onClick={() => setMoreMsgId(moreMsgId === m.id ? null : m.id)}><CustomIcon name="more_dots" size={13.5} /></button>
+                              <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '更多', 'More')} aria-label={t(lang, '更多', 'More')} onClick={() => setMoreMsgId(moreMsgId === m.id ? null : m.id)}><CustomIcon name="more_dots" size={13.5} /></button>
                               <CompactPopover open={moreMsgId === m.id} onClose={() => setMoreMsgId(null)} width={168} placement="top" align="right" style={{ padding: 5 }}>
                                 <button type="button" className="sm-pop-row" onClick={() => { handleSend(m.text); setMoreMsgId(null); }}>
                                   <span>{t(lang, '重新发送', 'Resend')}</span>
@@ -1881,13 +1881,13 @@ export const OCRAISplitWindow: React.FC<{
 
                           {/* OUTSIDE 7-icon Assistant Action Bar (25×25, Portal Usage HUD & More Popover) */}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }} data-testid="assistant-outside-bar">
-                            <button type="button" className="sm-btn-25" title={t(lang, '复制', 'Copy')} onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制回复', 'Copied reply')); }}><CustomIcon name="copy_squares" size={13.5} /></button>
-                            <button type="button" className="sm-btn-25" title="Copy Markdown" onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制 Markdown', 'Copied Markdown')); }}><CustomIcon name="copy_markdown" size={13.5} /></button>
-                            <button type="button" className="sm-btn-25" title={t(lang, '重新生成', 'Regenerate')} onClick={() => handleSend(m.text)}><CustomIcon name="retry_arc" size={13.5} /></button>
-                            <button type="button" className="sm-btn-25" title={t(lang, '引用', 'Quote')} onClick={() => setComposer(`> ${m.text.slice(0, 80)}\n`)}><CustomIcon name="quote_marks" size={13.5} /></button>
-                            <button type="button" className="sm-btn-25" title={t(lang, '朗读', 'Speak')} onClick={() => emitToast(t(lang, '语音朗读已触发', 'Speaking'))}><CustomIcon name="speaker_wave" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '复制', 'Copy')} aria-label={t(lang, '复制', 'Copy')} onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制回复', 'Copied reply')); }}><CustomIcon name="copy_squares" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip="Copy Markdown" aria-label="Copy Markdown" onClick={() => { navigator.clipboard?.writeText(m.text); emitToast(t(lang, '已复制 Markdown', 'Copied Markdown')); }}><CustomIcon name="copy_markdown" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '重新生成', 'Regenerate')} aria-label={t(lang, '重新生成', 'Regenerate')} onClick={() => handleSend(m.text)}><CustomIcon name="retry_arc" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '引用', 'Quote')} aria-label={t(lang, '引用', 'Quote')} onClick={() => setComposer(`> ${m.text.slice(0, 80)}\n`)}><CustomIcon name="quote_marks" size={13.5} /></button>
+                            <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '朗读', 'Speak')} aria-label={t(lang, '朗读', 'Speak')} onClick={() => emitToast(t(lang, '语音朗读已触发', 'Speaking'))}><CustomIcon name="speaker_wave" size={13.5} /></button>
                             <span style={{ position: 'relative', display: 'inline-flex' }}>
-                              <button type="button" className="sm-btn-25" title={t(lang, '用量统计', 'Usage Metrics')} onClick={() => setUsageMsgId(usageMsgId === m.id ? null : m.id)}><CustomIcon name="pulse_waveform" size={14} /></button>
+                              <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '用量统计', 'Usage Metrics')} aria-label={t(lang, '用量统计', 'Usage Metrics')} onClick={() => setUsageMsgId(usageMsgId === m.id ? null : m.id)}><CustomIcon name="pulse_waveform" size={14} /></button>
                               <CompactPopover
                                 open={usageMsgId === m.id}
                                 onClose={() => setUsageMsgId(null)}
@@ -1919,7 +1919,7 @@ export const OCRAISplitWindow: React.FC<{
                               </CompactPopover>
                             </span>
                             <span style={{ position: 'relative', display: 'inline-flex' }}>
-                              <button type="button" className="sm-btn-25" title={t(lang, '更多', 'More')} onClick={() => setMoreMsgId(moreMsgId === m.id ? null : m.id)}><CustomIcon name="more_dots" size={13.5} /></button>
+                              <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '更多', 'More')} aria-label={t(lang, '更多', 'More')} onClick={() => setMoreMsgId(moreMsgId === m.id ? null : m.id)}><CustomIcon name="more_dots" size={13.5} /></button>
                               <CompactPopover open={moreMsgId === m.id} onClose={() => setMoreMsgId(null)} width={178} placement="top" align="left" style={{ padding: 5 }}>
                                 <button type="button" className="sm-pop-row" onClick={() => { setActivePopover('model'); setMoreMsgId(null); }}>
                                   <span>{t(lang, '切换模型重答…', 'Switch Model…')}</span>
@@ -2109,7 +2109,7 @@ export const OCRAISplitWindow: React.FC<{
                           type="button"
                           className="sm-btn-24"
                           style={{ width: 22, height: 22 }}
-                          title={t(lang, '编辑', 'Edit')}
+                          data-sm-tip={t(lang, '编辑', 'Edit')} aria-label={t(lang, '编辑', 'Edit')}
                           onClick={() => {
                             setComposer(queuedPrompts[0]);
                             setQueuedPrompts((q) => q.slice(1));
@@ -2121,7 +2121,7 @@ export const OCRAISplitWindow: React.FC<{
                           type="button"
                           className="sm-btn-24"
                           style={{ width: 22, height: 22, color: 'var(--sm-status-danger)' }}
-                          title={t(lang, '删除', 'Delete')}
+                          data-sm-tip={t(lang, '删除', 'Delete')} aria-label={t(lang, '删除', 'Delete')}
                           onClick={() => setQueuedPrompts((q) => q.slice(1))}
                         >
                           <SfIcon name="trash" pt={10.5} />
@@ -2192,7 +2192,7 @@ export const OCRAISplitWindow: React.FC<{
                         <button
                           type="button"
                           style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-secondary)', cursor: 'pointer' }}
-                          title={t(lang, '引用剪贴板上下文', 'Attach Clipboard Item')}
+                          data-sm-tip={t(lang, '引用剪贴板上下文', 'Attach Clipboard Item')} aria-label={t(lang, '引用剪贴板上下文', 'Attach Clipboard Item')}
                           onClick={() => setActivePopover(activePopover === 'clipref' ? 'none' : 'clipref')}
                         >
                           <SfIcon name="clipboard" pt={13.5} />
@@ -2280,7 +2280,7 @@ export const OCRAISplitWindow: React.FC<{
                           color: recordingVoice ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
                           cursor: 'pointer',
                         }}
-                        title={t(lang, '语音输入 (Ctrl+Shift+M)', 'Voice Input (Ctrl+Shift+M)')}
+                        data-sm-tip={t(lang, '语音输入 (Ctrl+Shift+M)', 'Voice Input (Ctrl+Shift+M)')} aria-label={t(lang, '语音输入 (Ctrl+Shift+M)', 'Voice Input (Ctrl+Shift+M)')}
                         onClick={handleToggleVoice}
                       >
                         {recordingVoice ? (

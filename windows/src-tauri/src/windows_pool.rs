@@ -174,9 +174,64 @@ pub fn hide_tray_popover(app: &AppHandle) {
     }
 }
 
+#[cfg(windows)]
+fn taskbar_tray_anchor(area: ScreenRect) -> (i32, i32) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect};
+
+    unsafe {
+        let cls: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+        if let Ok(hwnd) = FindWindowW(PCWSTR(cls.as_ptr()), None) {
+            let mut tr = RECT::default();
+            if !hwnd.0.is_null() && GetWindowRect(hwnd, &mut tr).is_ok() {
+                let tw = tr.right - tr.left;
+                let th = tr.bottom - tr.top;
+                // Horizontal taskbar (bottom or top): notification tray is at its right end.
+                if tw >= th {
+                    let ay = if tr.top >= area.y + area.height - 8 {
+                        area.y + area.height
+                    } else {
+                        area.y
+                    };
+                    return ((tr.right - 96).max(area.x + area.width - 180), ay);
+                }
+                // Vertical taskbar (left or right): notification tray is at its bottom end.
+                let ax = if tr.left >= area.x + area.width - 8 {
+                    area.x + area.width
+                } else {
+                    area.x
+                };
+                return (ax, (tr.bottom - 96).max(area.y + area.height - 180));
+            }
+        }
+    }
+    (area.x + area.width - 24, area.y + area.height)
+}
+
+#[cfg(not(windows))]
+fn taskbar_tray_anchor(area: ScreenRect) -> (i32, i32) {
+    (area.x + area.width - 24, area.y + area.height)
+}
+
+/// Ensures an anchor point for the tray control center actually lies near a taskbar / work-area
+/// edge; stray or default top-left coordinates always fall back to the real taskbar tray corner.
+pub(crate) fn sanitize_tray_anchor(anchor_x: i32, anchor_y: i32, area: ScreenRect) -> (i32, i32) {
+    let edge_band = 140;
+    let near_bottom = anchor_y >= area.y + area.height - edge_band;
+    let near_right = anchor_x >= area.x + area.width - edge_band;
+    let near_top = anchor_y <= area.y + edge_band && anchor_x > area.x + edge_band;
+    let near_left = anchor_x <= area.x + edge_band && anchor_y > area.y + edge_band;
+    if (near_bottom || near_right || near_top || near_left) && !(anchor_x <= area.x + 8 && anchor_y <= area.y + 8) {
+        (anchor_x, anchor_y)
+    } else {
+        taskbar_tray_anchor(area)
+    }
+}
+
 /// Pre-warms the hidden `tray-popover` WebView2 at startup without displaying it,
-/// so the Control Center never sits stuck in the bottom-right corner on launch and
-/// opens instantaneously on the user's first tray icon click.
+/// pre-docked to the safe bottom-right tray corner so it never sits at top-left `(304, 304)`
+/// and opens instantaneously on the user's first tray icon click.
 pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
     if app.get_webview_window("tray-popover").is_some() {
         return Ok(());
@@ -198,6 +253,17 @@ pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
     .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
+    let (_, area) = cursor_and_primary_work_area();
+    let scale = win
+        .scale_factor()
+        .unwrap_or(1.0)
+        .clamp(1.0, 4.0);
+    let phys_w = (POP_W_LOGICAL * scale).round() as i32;
+    let phys_h = (POP_H_LOGICAL * scale).round() as i32;
+    let margin = (10.0 * scale).round() as i32;
+    let (ax, ay) = taskbar_tray_anchor(area);
+    let (px, py) = tray_popover_position(ax, ay, area, phys_w, phys_h, margin);
+    let _ = win.set_position(PhysicalPosition::new(px, py));
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
         apply_theme_backdrop(&win, &state);
@@ -326,8 +392,9 @@ pub fn toggle_tray_popover_at(app: &AppHandle, anchor_x: i32, anchor_y: i32) -> 
 }
 
 pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
-    let ((cx, cy), _) = cursor_and_primary_work_area();
-    toggle_tray_popover_at(app, cx, cy)
+    let ((cx, cy), area) = cursor_and_primary_work_area();
+    let (ax, ay) = sanitize_tray_anchor(cx, cy, area);
+    toggle_tray_popover_at(app, ax, ay)
 }
 
 pub fn open_long_image_studio_window(app: &AppHandle) -> Result<(), String> {
@@ -399,7 +466,8 @@ fn open_or_position_tray_popover(
             .map(|s| ((s.width as i32).max(fallback_w), (s.height as i32).max(fallback_h)))
             .unwrap_or((fallback_w, fallback_h));
         let margin = (10.0 * scale).round() as i32;
-        let (px, py) = tray_popover_position(anchor_x, anchor_y, area, phys_w, phys_h, margin);
+        let (safe_ax, safe_ay) = sanitize_tray_anchor(anchor_x, anchor_y, area);
+        let (px, py) = tray_popover_position(safe_ax, safe_ay, area, phys_w, phys_h, margin);
         let max_x = (area.x + area.width - phys_w - margin).max(area.x);
         let max_y = (area.y + area.height - phys_h - margin).max(area.y);
         let clamped_x = px.clamp(area.x + margin, max_x);
@@ -868,4 +936,32 @@ pub fn expand_active_ai_to_split(app: &AppHandle, payload: SplitHandoffPayload) 
         let _ = active.hide();
     }
     open_ocr_split_window(app, Some(payload))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_tray_anchor_snaps_top_left_stray_coordinates_to_edge() {
+        let area = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1032,
+        };
+        let (sx, sy) = sanitize_tray_anchor(304, 304, area);
+        assert!(
+            sx >= area.width - 260 || sy >= area.height - 200 || sy <= 140,
+            "stray top-left anchor (304,304) must snap to taskbar edge, got ({sx},{sy})"
+        );
+        let (z_x, z_y) = sanitize_tray_anchor(0, 0, area);
+        assert!(
+            !(z_x <= 8 && z_y <= 8),
+            "origin anchor (0,0) must never stay at top-left, got ({z_x},{z_y})"
+        );
+        // Legitimate bottom-right tray icon click coordinate is preserved verbatim
+        let (bx, by) = sanitize_tray_anchor(1820, 1052, area);
+        assert_eq!((bx, by), (1820, 1052));
+    }
 }

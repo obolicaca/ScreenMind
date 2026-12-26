@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ToastHUD } from './shared/Primitives';
+import { GlobalDarkTooltipLayer, ToastHUD } from './shared/Primitives';
 import { safeInvoke, safeListen } from './shared/tauriBridge';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
@@ -85,7 +85,8 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute('lang', settings.lang);
   }, [settings.theme, settings.lang]);
 
-  // Suppress default WebView2 browser context menu everywhere except editable text inputs
+  // Suppress default WebView2 browser context menu everywhere except editable text inputs,
+  // and guarantee autocomplete="off" on all focused inputs to suppress Edge autofill popups.
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
@@ -93,8 +94,18 @@ export const App: React.FC = () => {
       if (target?.closest('input, textarea, [contenteditable="true"]')) return;
       e.preventDefault();
     };
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target instanceof HTMLInputElement && !target.hasAttribute('autocomplete')) {
+        target.setAttribute('autocomplete', 'off');
+      }
+    };
     window.addEventListener('contextmenu', onContextMenu);
-    return () => window.removeEventListener('contextmenu', onContextMenu);
+    window.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      window.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('focusin', onFocusIn, true);
+    };
   }, []);
 
   useEffect(() => {
@@ -323,6 +334,7 @@ export const App: React.FC = () => {
     <>
       {renderSurface()}
       <ToastHUD />
+      <GlobalDarkTooltipLayer />
     </>
   );
 };

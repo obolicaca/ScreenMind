@@ -64,8 +64,37 @@ export const ToastHUD: React.FC<{
 };
 
 /* ==========================================================================
-   DarkTooltip (charcoal rgba(26,26,30,0.94), r=7px, 120ms hover delay)
+   DarkTooltip (Portal-rendered charcoal rgba(26,26,30,0.94), r=7px, 120ms/35ms/0ms)
    ========================================================================== */
+
+let sharedTooltipLastHideAt = 0;
+
+function computeTooltipCoords(
+  anchorRect: DOMRect,
+  tipW: number,
+  tipH: number,
+  placement: 'top' | 'bottom',
+  align: 'center' | 'right',
+): { left: number; top: number } {
+  const vw = typeof window !== 'undefined' ? window.innerWidth || 1080 : 1080;
+  const vh = typeof window !== 'undefined' ? window.innerHeight || 700 : 700;
+  const margin = 8;
+  const gap = 6;
+  let left =
+    align === 'right'
+      ? anchorRect.right - tipW
+      : anchorRect.left + anchorRect.width / 2 - tipW / 2;
+  left = Math.max(margin, Math.min(vw - tipW - margin, left));
+
+  let top = placement === 'top' ? anchorRect.top - tipH - gap : anchorRect.bottom + gap;
+  if (placement === 'bottom' && top + tipH > vh - margin && anchorRect.top - tipH - gap >= margin) {
+    top = anchorRect.top - tipH - gap;
+  } else if (placement === 'top' && top < margin && anchorRect.bottom + tipH + gap <= vh - margin) {
+    top = anchorRect.bottom + gap;
+  }
+  top = Math.max(margin, Math.min(vh - tipH - margin, top));
+  return { left: Math.round(left), top: Math.round(top) };
+}
 
 export const DarkTooltip: React.FC<{
   text: string;
@@ -75,45 +104,181 @@ export const DarkTooltip: React.FC<{
 }> = ({ text, children, placement = 'bottom', align = 'center' }) => {
   const [open, setOpen] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hostRef = useRef<HTMLSpanElement>(null);
+  const tipRef = useRef<HTMLSpanElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number; ready: boolean }>({
+    left: 8,
+    top: 8,
+    ready: false,
+  });
 
   const show = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setOpen(true), 120);
+    const delay = Date.now() - sharedTooltipLastHideAt < 350 ? 35 : 120;
+    timerRef.current = setTimeout(() => setOpen(true), delay);
   };
   const hide = () => {
     if (timerRef.current) clearTimeout(timerRef.current);
+    if (open) sharedTooltipLastHideAt = Date.now();
     setOpen(false);
   };
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
 
+  useLayoutEffect(() => {
+    if (!open || !hostRef.current) {
+      setCoords((c) => (c.ready ? { ...c, ready: false } : c));
+      return;
+    }
+    const ar = hostRef.current.getBoundingClientRect();
+    const tw = tipRef.current?.offsetWidth || Math.max(64, text.length * 9 + 18);
+    const th = tipRef.current?.offsetHeight || 26;
+    const pos = computeTooltipCoords(ar, tw, th, placement, align);
+    setCoords({ ...pos, ready: true });
+  }, [open, text, placement, align]);
+
+  const tipEl = open && text ? (
+    <span
+      ref={tipRef}
+      role="tooltip"
+      className="sm-tooltip"
+      style={{
+        position: 'fixed',
+        zIndex: 9950,
+        left: coords.left,
+        top: coords.top,
+        visibility: coords.ready || typeof window === 'undefined' ? 'visible' : 'hidden',
+      }}
+    >
+      {text}
+    </span>
+  ) : null;
+
   return (
     <span
+      ref={hostRef}
       style={{ position: 'relative', display: 'inline-flex' }}
       onMouseEnter={show}
       onMouseLeave={hide}
+      onMouseDown={hide}
       onFocus={show}
       onBlur={hide}
     >
       {children}
-      {open && text && (
-        <span
-          role="tooltip"
-          className="sm-tooltip"
-          style={{
-            position: 'absolute',
-            zIndex: 400,
-            ...(placement === 'top' ? { bottom: 'calc(100% + 6px)' } : { top: 'calc(100% + 6px)' }),
-            ...(align === 'right'
-              ? { right: 0 }
-              : { left: '50%', transform: 'translateX(-50%)' }),
-          }}
-        >
-          {text}
-        </span>
-      )}
+      {tipEl && (typeof document !== 'undefined' ? createPortal(tipEl, document.body) : tipEl)}
     </span>
   );
+};
+
+/* ==========================================================================
+   GlobalDarkTooltipLayer — Replaces ALL native browser grey `title="..."` tips
+   with Blueprint-1 Portal Charcoal DarkTooltip via `[data-sm-tip]`
+   ========================================================================== */
+
+export const GlobalDarkTooltipLayer: React.FC = () => {
+  const [state, setState] = useState<{
+    text: string;
+    rect: DOMRect;
+    placement: 'top' | 'bottom';
+  } | null>(null);
+  const tipRef = useRef<HTMLSpanElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeElRef = useRef<Element | null>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number; ready: boolean }>({
+    left: 8,
+    top: 8,
+    ready: false,
+  });
+
+  useEffect(() => {
+    const clearPending = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+    const dismiss = () => {
+      clearPending();
+      if (activeElRef.current) {
+        sharedTooltipLastHideAt = Date.now();
+        activeElRef.current = null;
+      }
+      setState(null);
+    };
+    const onOver = (e: PointerEvent) => {
+      const target = (e.target as Element | null)?.closest?.('[data-sm-tip]');
+      if (!target) {
+        if (activeElRef.current) dismiss();
+        return;
+      }
+      if (target === activeElRef.current) return;
+      const text = target.getAttribute('data-sm-tip')?.trim();
+      if (!text) {
+        dismiss();
+        return;
+      }
+      clearPending();
+      activeElRef.current = target;
+      const placement = target.getAttribute('data-sm-tip-pos') === 'top' ? 'top' : 'bottom';
+      const delay = Date.now() - sharedTooltipLastHideAt < 350 ? 35 : 120;
+      timerRef.current = setTimeout(() => {
+        if (activeElRef.current !== target) return;
+        setState({ text, rect: target.getBoundingClientRect(), placement });
+      }, delay);
+    };
+    const onOut = (e: PointerEvent) => {
+      if (!activeElRef.current) return;
+      const rel = e.relatedTarget as Element | null;
+      if (rel && activeElRef.current.contains(rel)) return;
+      dismiss();
+    };
+    window.addEventListener('pointerover', onOver, true);
+    window.addEventListener('pointerout', onOut, true);
+    window.addEventListener('pointerdown', dismiss, true);
+    window.addEventListener('wheel', dismiss, true);
+    window.addEventListener('keydown', dismiss, true);
+    window.addEventListener('blur', dismiss);
+    return () => {
+      clearPending();
+      window.removeEventListener('pointerover', onOver, true);
+      window.removeEventListener('pointerout', onOut, true);
+      window.removeEventListener('pointerdown', dismiss, true);
+      window.removeEventListener('wheel', dismiss, true);
+      window.removeEventListener('keydown', dismiss, true);
+      window.removeEventListener('blur', dismiss);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!state) {
+      setCoords((c) => (c.ready ? { ...c, ready: false } : c));
+      return;
+    }
+    const tw = tipRef.current?.offsetWidth || Math.max(64, state.text.length * 9 + 18);
+    const th = tipRef.current?.offsetHeight || 26;
+    const pos = computeTooltipCoords(state.rect, tw, th, state.placement, 'center');
+    setCoords({ ...pos, ready: true });
+  }, [state]);
+
+  if (!state) return null;
+  const el = (
+    <span
+      ref={tipRef}
+      role="tooltip"
+      data-testid="global-dark-tooltip"
+      className="sm-tooltip"
+      style={{
+        position: 'fixed',
+        zIndex: 9950,
+        left: coords.left,
+        top: coords.top,
+        visibility: coords.ready || typeof window === 'undefined' ? 'visible' : 'hidden',
+      }}
+    >
+      {state.text}
+    </span>
+  );
+  return typeof document !== 'undefined' ? createPortal(el, document.body) : el;
 };
 
 /* ==========================================================================
@@ -496,6 +661,340 @@ export const ThemedSelect: React.FC<{
 };
 
 /* ==========================================================================
+   ThemedCombobox — Blueprint-1 Frosted Editable Dropdown (Replaces native <datalist>)
+   ========================================================================== */
+
+export const ThemedCombobox: React.FC<{
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+  emptyText?: string;
+  width?: number | string;
+  height?: number;
+  menuWidth?: number;
+  align?: 'left' | 'right';
+  mono?: boolean;
+}> = ({
+  value,
+  options,
+  onChange,
+  placeholder,
+  ariaLabel,
+  emptyText = '暂无匹配模型，可直接回车使用当前输入',
+  width = 196,
+  height = 26,
+  menuWidth,
+  align = 'right',
+  mono = true,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{ left: number; top: number; minW: number; ready: boolean }>({
+    left: 10,
+    top: 10,
+    minW: 180,
+    ready: false,
+  });
+
+  const normalized = value.trim().toLowerCase();
+  const filtered =
+    showAll || !normalized || options.some((o) => o.toLowerCase() === normalized)
+      ? options
+      : options.filter((o) => o.toLowerCase().includes(normalized));
+
+  useEffect(() => {
+    if (!open) return;
+    const activeIdx = filtered.findIndex((o) => o === value);
+    setHighlightIdx(activeIdx >= 0 ? activeIdx : 0);
+  }, [open, value, filtered.length]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setCoords((c) => (c.ready ? { ...c, ready: false } : c));
+      return;
+    }
+    const compute = () => {
+      const hr = hostRef.current?.getBoundingClientRect();
+      if (!hr || typeof window === 'undefined') return;
+      const vw = window.innerWidth || 1080;
+      const vh = window.innerHeight || 700;
+      const minW = Math.max(menuWidth || 0, Math.round(hr.width), 196);
+      const pw = Math.max(menuRef.current?.offsetWidth || 0, minW);
+      const ph = menuRef.current?.offsetHeight || Math.min(260, Math.max(1, filtered.length) * 30 + 18);
+      const margin = 10;
+      const gap = 5;
+
+      let left = align === 'right' ? hr.right - pw : hr.left;
+      left = Math.max(margin, Math.min(vw - pw - margin, left));
+      let top = hr.bottom + gap;
+      if (top + ph > vh - margin && hr.top - ph - gap >= margin) {
+        top = hr.top - ph - gap;
+      }
+      top = Math.max(margin, Math.min(vh - ph - margin, top));
+      setCoords({ left: Math.round(left), top: Math.round(top), minW, ready: true });
+    };
+    compute();
+    window.addEventListener('resize', compute);
+    window.addEventListener('scroll', compute, true);
+    return () => {
+      window.removeEventListener('resize', compute);
+      window.removeEventListener('scroll', compute, true);
+    };
+  }, [open, align, menuWidth, filtered.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (menuRef.current?.contains(target) || hostRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    window.addEventListener('mousedown', onDown, true);
+    return () => window.removeEventListener('mousedown', onDown, true);
+  }, [open]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!open) {
+        setShowAll(false);
+        setOpen(true);
+      } else if (filtered.length > 0) {
+        setHighlightIdx((i) => (i + 1) % filtered.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) {
+        setShowAll(false);
+        setOpen(true);
+      } else if (filtered.length > 0) {
+        setHighlightIdx((i) => (i - 1 + filtered.length) % filtered.length);
+      }
+    } else if (e.key === 'Enter') {
+      if (open && filtered[highlightIdx]) {
+        e.preventDefault();
+        onChange(filtered[highlightIdx]);
+        setOpen(false);
+      }
+    } else if (e.key === 'Escape') {
+      if (open) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+      }
+    }
+  };
+
+  const menuEl = open ? (
+    <div
+      ref={menuRef}
+      role="listbox"
+      data-testid="themed-combobox-menu"
+      data-sm-select-menu="true"
+      className="sm-popover"
+      style={{
+        position: 'fixed',
+        zIndex: 9700,
+        left: coords.left,
+        top: coords.top,
+        minWidth: coords.minW,
+        width: menuWidth,
+        maxWidth: 'calc(100vw - 20px)',
+        maxHeight: 256,
+        overflowY: 'auto',
+        padding: 5,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1.5,
+        visibility: coords.ready || typeof window === 'undefined' ? 'visible' : 'hidden',
+      }}
+    >
+      {filtered.length === 0 ? (
+        <div style={{ padding: '7px 9px', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
+          {emptyText}
+        </div>
+      ) : (
+        filtered.map((opt, idx) => {
+          const isSelected = opt === value;
+          const isHighlighted = idx === highlightIdx;
+          return (
+            <button
+              key={opt}
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              className={`sm-pop-row ${isSelected ? 'is-active' : ''}`}
+              onMouseEnter={() => setHighlightIdx(idx)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onChange(opt);
+                setOpen(false);
+              }}
+              style={{
+                padding: '5px 8px',
+                fontWeight: isSelected ? 600 : 400,
+                fontFamily: mono ? 'var(--font-mono)' : undefined,
+                fontSize: 11.6,
+                background:
+                  !isSelected && isHighlighted
+                    ? 'color-mix(in srgb, var(--sm-accent) 14%, transparent)'
+                    : undefined,
+              }}
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {opt}
+              </span>
+              {isSelected && (
+                <span style={{ color: 'var(--sm-accent-ink)', display: 'inline-flex', flexShrink: 0 }}>
+                  <SfIcon name="checkmark" pt={10.5} />
+                </span>
+              )}
+            </button>
+          );
+        })
+      )}
+    </div>
+  ) : null;
+
+  return (
+    <>
+      <div
+        ref={hostRef}
+        className="sm-combobox"
+        data-open={open ? 'true' : 'false'}
+        style={{ width, height }}
+      >
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-label={ariaLabel}
+          aria-expanded={open}
+          aria-autocomplete="list"
+          autoComplete="off"
+          spellCheck={false}
+          className="sm-combobox-input"
+          value={value}
+          placeholder={placeholder}
+          style={{ fontFamily: mono ? 'var(--font-mono)' : undefined, fontSize: mono ? 11.5 : 11.8 }}
+          onFocus={() => {
+            setShowAll(false);
+            setOpen(true);
+          }}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setShowAll(false);
+            setOpen(true);
+          }}
+          onKeyDown={handleKeyDown}
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={ariaLabel ? `${ariaLabel} 列表` : '展开候选列表'}
+          className="sm-combobox-toggle"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            if (open) {
+              setOpen(false);
+            } else {
+              setShowAll(true);
+              setOpen(true);
+              inputRef.current?.focus();
+            }
+          }}
+        >
+          <SfIcon name="chevron.down" pt={9} />
+        </button>
+      </div>
+      {menuEl && (typeof document !== 'undefined' ? createPortal(menuEl, document.body) : menuEl)}
+    </>
+  );
+};
+
+/* ==========================================================================
+   ThemedCheckbox — Blueprint-1 SF Icon Checkbox (Replaces native <input type="checkbox">)
+   ========================================================================== */
+
+export const ThemedCheckbox: React.FC<{
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  ariaLabel?: string;
+  stopPropagation?: boolean;
+}> = ({ checked, onChange, ariaLabel, stopPropagation = false }) => (
+  <button
+    type="button"
+    role="checkbox"
+    aria-checked={checked}
+    aria-label={ariaLabel}
+    className="sm-checkbox-btn"
+    style={{ color: checked ? 'var(--sm-accent)' : 'var(--sm-text-tertiary)' }}
+    onClick={(e) => {
+      if (stopPropagation) e.stopPropagation();
+      onChange(!checked);
+    }}
+  >
+    <SfIcon name={checked ? 'checkmark.square.fill' : 'square'} pt={13.5} />
+  </button>
+);
+
+/* ==========================================================================
+   ThemedNumberInput — Blueprint-1 Numeric Field with Stepper (Zero OS Spinners)
+   ========================================================================== */
+
+export const ThemedNumberInput: React.FC<{
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  ariaLabel?: string;
+  height?: number;
+  onChange: (value: number) => void;
+}> = ({ value, min = 0, max = 99999, step = 1, ariaLabel, height = 30, onChange }) => {
+  const clamp = (n: number) => Math.max(min, Math.min(max, n));
+  return (
+    <div className="sm-number-stepper" style={{ width: '100%', height }}>
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        aria-label={ariaLabel}
+        autoComplete="off"
+        className="tabular"
+        value={value}
+        onChange={(e) => onChange(clamp(Number(e.target.value) || min))}
+      />
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={ariaLabel ? `${ariaLabel} 减小` : '减小'}
+        className="sm-number-step-btn"
+        onClick={() => onChange(clamp(value - step))}
+      >
+        <SfIcon name="minus" pt={9} />
+      </button>
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label={ariaLabel ? `${ariaLabel} 增加` : '增加'}
+        className="sm-number-step-btn"
+        onClick={() => onChange(clamp(value + step))}
+      >
+        <SfIcon name="plus" pt={9} />
+      </button>
+    </div>
+  );
+};
+
+/* ==========================================================================
    UnifiedExportPopover (218px Scheme-3 Quick Save | Save As… + format rows)
    ========================================================================== */
 
@@ -632,7 +1131,7 @@ export const UnifiedExportPopover: React.FC<{
           overflow: 'hidden',
           textOverflow: 'ellipsis',
         }}
-        title={defaultDir}
+        data-sm-tip={defaultDir}
       >
         {defaultDir}
       </div>
@@ -858,7 +1357,7 @@ export const WindowCaptionControls: React.FC<{
         type="button"
         className="sm-caption-btn"
         aria-label={t(lang, '最小化', 'Minimize')}
-        title={t(lang, '最小化', 'Minimize')}
+        data-sm-tip={t(lang, '最小化', 'Minimize')}
         onClick={() => {
           if (isTauriRuntime()) getCurrentWindow().minimize().catch(() => {});
         }}
@@ -872,7 +1371,7 @@ export const WindowCaptionControls: React.FC<{
           type="button"
           className="sm-caption-btn"
           aria-label={maximized ? t(lang, '还原', 'Restore') : t(lang, '最大化', 'Maximize')}
-          title={maximized ? t(lang, '还原', 'Restore') : t(lang, '最大化', 'Maximize')}
+          data-sm-tip={maximized ? t(lang, '还原', 'Restore') : t(lang, '最大化', 'Maximize')}
           onClick={() => {
             if (isTauriRuntime()) {
               getCurrentWindow()
@@ -900,7 +1399,7 @@ export const WindowCaptionControls: React.FC<{
         type="button"
         className="sm-caption-btn is-close"
         aria-label={t(lang, '关闭', 'Close')}
-        title={t(lang, '关闭', 'Close')}
+        data-sm-tip={t(lang, '关闭', 'Close')}
         onClick={() => {
           if (onClose) {
             onClose();
