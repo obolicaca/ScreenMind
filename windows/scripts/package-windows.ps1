@@ -1,7 +1,10 @@
-# ScreenMind Windows build, test, portable ZIP & NSIS setup.exe packaging script
+# ScreenMind Windows build, test & portable-first packaging script
+# Default (-BuildRelease): outputs clickable windows/dist/ScreenMind-Portable/ScreenMind.exe + .zip + .sha256
+# Opt-in (-BuildInstaller): also builds NSIS setup.exe after testing is complete
 param(
     [switch]$SkipTests,
-    [switch]$BuildRelease
+    [switch]$BuildRelease,
+    [switch]$BuildInstaller
 )
 $ErrorActionPreference = "Stop"
 
@@ -50,40 +53,57 @@ if (-not $SkipTests) {
 }
 
 if ($BuildRelease) {
-    Write-Output "==> [4/4] Building Release executable, portable ZIP & NSIS installer..."
-    & $Cargo --config "http.proxy=''" build --manifest-path "$Root\Cargo.toml" --release -p screenmind-windows
+    Write-Output "==> [4/4] Building Release executable with embedded UI (custom-protocol)..."
+    & $Cargo --config "http.proxy=''" build --manifest-path "$Root\Cargo.toml" --release -p screenmind-windows --features custom-protocol
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $DistDir = Join-Path $Root "dist"
     New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
     $Exe = Join-Path $Root "target\release\screenmind-windows.exe"
-    $PortableStage = Join-Path $DistDir "ScreenMind-0.1.0-x64-portable"
-    if (Test-Path $PortableStage) { Remove-Item -Recurse -Force $PortableStage }
-    New-Item -ItemType Directory -Force -Path $PortableStage | Out-Null
-    Copy-Item $Exe (Join-Path $PortableStage "ScreenMind.exe") -Force
 
+    # Keep unpacked portable click-and-run folder for direct testing
+    $PortableDir = Join-Path $DistDir "ScreenMind-Portable"
+    if (Test-Path $PortableDir) { Remove-Item -Recurse -Force $PortableDir }
+    New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
+    $PortableExe = Join-Path $PortableDir "ScreenMind.exe"
+    Copy-Item $Exe $PortableExe -Force
+
+    # Also produce portable ZIP + SHA-256 (with brief retry for transient antivirus scans)
     $ZipPath = Join-Path $DistDir "ScreenMind-0.1.0-x64-portable.zip"
     if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-    Compress-Archive -Path "$PortableStage\*" -DestinationPath $ZipPath -Force
-    Remove-Item -Recurse -Force $PortableStage
+    $zipped = $false
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            Compress-Archive -Path "$PortableDir\*" -DestinationPath $ZipPath -Force
+            $zipped = $true
+            break
+        } catch {
+            if ($attempt -eq 5) { throw }
+            Start-Sleep -Seconds 2
+        }
+    }
+    if ($zipped) {
+        $ZipHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLower()
+        "$ZipHash  ScreenMind-0.1.0-x64-portable.zip" | Set-Content -Path "$ZipPath.sha256" -Encoding ASCII
+        Write-Output "PORTABLE_EXE: $PortableExe"
+        Write-Output "PORTABLE_ZIP: $ZipPath"
+        Write-Output "PORTABLE_SHA256: $ZipHash"
+    }
 
-    $ZipHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLower()
-    "$ZipHash  ScreenMind-0.1.0-x64-portable.zip" | Set-Content -Path "$ZipPath.sha256" -Encoding ASCII
-    Write-Output "PORTABLE: $ZipPath"
-    Write-Output "PORTABLE_SHA256: $ZipHash"
-
-    $MakeNsis = Find-MakeNsis
-    if ($MakeNsis) {
-        Write-Output "==> Building NSIS setup installer with: $MakeNsis"
-        $NsiScript = Join-Path $PSScriptRoot "installer.nsi"
-        & $MakeNsis $NsiScript
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $SetupPath = Join-Path $DistDir "ScreenMind-0.1.0-x64-setup.exe"
-        $SetupHash = (Get-FileHash -Path $SetupPath -Algorithm SHA256).Hash.ToLower()
-        "$SetupHash  ScreenMind-0.1.0-x64-setup.exe" | Set-Content -Path "$SetupPath.sha256" -Encoding ASCII
-        Write-Output "INSTALLER: $SetupPath"
-        Write-Output "INSTALLER_SHA256: $SetupHash"
-    } else {
-        Write-Output "WARN: makensis.exe not found; skipped NSIS setup.exe build."
+    if ($BuildInstaller) {
+        $MakeNsis = Find-MakeNsis
+        if ($MakeNsis) {
+            Write-Output "==> Building NSIS setup installer with: $MakeNsis"
+            $NsiScript = Join-Path $PSScriptRoot "installer.nsi"
+            & $MakeNsis $NsiScript
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $SetupPath = Join-Path $DistDir "ScreenMind-0.1.0-x64-setup.exe"
+            $SetupHash = (Get-FileHash -Path $SetupPath -Algorithm SHA256).Hash.ToLower()
+            "$SetupHash  ScreenMind-0.1.0-x64-setup.exe" | Set-Content -Path "$SetupPath.sha256" -Encoding ASCII
+            Write-Output "INSTALLER: $SetupPath"
+            Write-Output "INSTALLER_SHA256: $SetupHash"
+        } else {
+            Write-Output "WARN: makensis.exe not found; skipped NSIS setup.exe build."
+        }
     }
 }

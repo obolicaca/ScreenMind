@@ -1137,3 +1137,18 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running ScreenMind Windows");
 }
+
+#[cfg(test)]
+mod tests {
+    #[cfg(feature = "custom-protocol")]
+    #[test]
+    fn custom_protocol_embeds_frontend_index_html() {
+        use tauri::utils::assets::AssetKey;
+        let ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let asset = ctx.assets().get(&AssetKey::from("index.html"));
+        assert!(
+            asset.is_some(),
+            "expected index.html to be embedded in Release binary via custom-protocol"
+        );
+    }
+}
