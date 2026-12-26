@@ -1,3 +1,4 @@
+pub mod onnx_download;
 pub mod windows_ocr;
 
 use serde::{Deserialize, Serialize};

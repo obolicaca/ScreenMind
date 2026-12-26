@@ -175,6 +175,118 @@ pub async fn call_streamable_http_jsonrpc(
     Ok(val.get("result").cloned().unwrap_or(serde_json::Value::Null))
 }
 
+/// Real async STDIO JSON-RPC 2.0 MCP client (piped stdin/stdout, line-delimited JSON).
+pub struct StdioMcpClient {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
+    next_id: u64,
+}
+
+impl StdioMcpClient {
+    pub fn spawn(
+        command: &str,
+        args: &[String],
+        env: &HashMap<String, String>,
+    ) -> Result<Self, String> {
+        use std::process::Stdio;
+        let mut cmd = tokio::process::Command::new(command);
+        cmd.args(args)
+            .envs(env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let stdin = child.stdin.take().ok_or_else(|| "missing child stdin".to_string())?;
+        let stdout = tokio::io::BufReader::new(
+            child.stdout.take().ok_or_else(|| "missing child stdout".to_string())?,
+        );
+        Ok(Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 1,
+        })
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    pub async fn request(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let id = self.next_id;
+        self.next_id += 1;
+        let msg = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        let line = format!("{}\n", serde_json::to_string(&msg).map_err(|e| e.to_string())?);
+        self.stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        self.stdin.flush().await.map_err(|e| e.to_string())?;
+
+        let mut resp_line = String::new();
+        let n = self
+            .stdout
+            .read_line(&mut resp_line)
+            .await
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("STDIO MCP process closed stdout".into());
+        }
+        let val: serde_json::Value =
+            serde_json::from_str(resp_line.trim()).map_err(|e| e.to_string())?;
+        if let Some(err) = val.get("error") {
+            return Err(err.to_string());
+        }
+        Ok(val.get("result").cloned().unwrap_or(serde_json::Value::Null))
+    }
+
+    pub async fn initialize(&mut self) -> Result<serde_json::Value, String> {
+        use tokio::io::AsyncWriteExt;
+        let res = self
+            .request(
+                "initialize",
+                serde_json::json!({
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": { "name": "ScreenMind", "version": "0.1.0" }
+                }),
+            )
+            .await?;
+        let notif = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+        let _ = self.stdin.write_all(notif.as_bytes()).await;
+        let _ = self.stdin.flush().await;
+        Ok(res)
+    }
+
+    pub async fn list_tools(&mut self) -> Result<serde_json::Value, String> {
+        self.request("tools/list", serde_json::json!({})).await
+    }
+
+    pub async fn call_tool(
+        &mut self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.request(
+            "tools/call",
+            serde_json::json!({ "name": name, "arguments": arguments }),
+        )
+        .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

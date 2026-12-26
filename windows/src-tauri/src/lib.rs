@@ -1,5 +1,6 @@
 pub mod hotkeys_win32;
 pub mod icon_renderer;
+pub mod web_search_worker;
 pub mod win32_window;
 pub mod windows_pool;
 
@@ -33,8 +34,10 @@ use screenmind_ocr::{
 use screenmind_ai::{
     mcp::{generate_oauth_pkce, preview_mcp_json_import, McpServerPreview, OAuthPkcePair},
     providers::{build_translation_prompt, fetch_models, stream_chat, ChatMessageInput, ChatRequestSpec},
-    web_search::extract_script_for_engine,
+    voice_win32::{transcribe_whisper_wav, VoiceRecorder},
+    web_search::{extract_script_for_engine, SearchResultItem},
 };
+use web_search_worker::WebSearchBroker;
 use screenmind_recorder::{
     capture_loop::RecordingSession,
     estimate_output_bytes,
@@ -66,6 +69,8 @@ pub struct AppState {
     pub hotkeys: HotkeyService,
     pub clipboard: ClipboardService,
     pub recording: Mutex<Option<RecordingSession>>,
+    pub voice: Mutex<Option<VoiceRecorder>>,
+    pub search_broker: WebSearchBroker,
     pub pins: Mutex<Vec<String>>,
     pub pins_visible: AtomicBool,
     pub last_capture_rect: Mutex<Option<(i32, i32, u32, u32)>>,
@@ -351,6 +356,30 @@ fn delete_onnx_model_cmd(state: State<'_, AppState>) -> Result<OnnxModelStatus, 
     Ok(inspect_onnx_model(&dir, "rapidocr-v4"))
 }
 
+#[tauri::command]
+async fn download_onnx_model(
+    state: State<'_, AppState>,
+    url: String,
+    file_name: String,
+    expected_sha256: String,
+) -> Result<u64, String> {
+    let dir = default_onnx_model_dir(&state.app_data);
+    let safe_name = std::path::Path::new(&file_name)
+        .file_name()
+        .ok_or_else(|| "invalid model filename".to_string())?;
+    let dest = dir.join(safe_name);
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    screenmind_ocr::onnx_download::download_and_verify_onnx_file(
+        &url,
+        &dest,
+        &expected_sha256,
+        &cancel,
+        |_, _| {},
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
 // MARK: - Super Clipboard & Prompts
 
 #[tauri::command]
@@ -519,6 +548,79 @@ fn create_oauth_pkce() -> OAuthPkcePair {
 #[tauri::command]
 fn get_web_search_extract_script(engine_id: String) -> &'static str {
     extract_script_for_engine(&engine_id)
+}
+
+#[tauri::command]
+async fn run_web_search(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<SearchResultItem>, String> {
+    let settings = state.settings.lock().unwrap().clone();
+    Ok(state.search_broker.execute_order(&app, &query, &settings).await)
+}
+
+#[tauri::command]
+fn submit_web_search_results(state: State<'_, AppState>, items: Vec<SearchResultItem>) {
+    state.search_broker.submit(items);
+}
+
+// MARK: - Voice Input (WASAPI 16kHz WAV + Whisper)
+
+#[tauri::command]
+fn start_voice_input(state: State<'_, AppState>, silence_secs: Option<f32>) -> Result<(), String> {
+    let mut slot = state.voice.lock().unwrap();
+    if slot.is_some() {
+        return Err("voice capture already running".into());
+    }
+    *slot = Some(VoiceRecorder::start(silence_secs.unwrap_or(2.5)));
+    Ok(())
+}
+
+#[tauri::command]
+fn get_voice_rms(state: State<'_, AppState>) -> f32 {
+    state
+        .voice
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|v| v.current_rms())
+        .unwrap_or(0.0)
+}
+
+#[tauri::command]
+async fn stop_voice_and_transcribe(state: State<'_, AppState>) -> Result<String, String> {
+    let recorder = state
+        .voice
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or_else(|| "no active voice capture".to_string())?;
+    let (base_url, model, locale) = {
+        let s = state.settings.lock().unwrap();
+        (
+            s.voice_whisper_base_url.clone(),
+            s.voice_whisper_model_name.clone(),
+            s.voice_input_locale_id.clone(),
+        )
+    };
+    let api_key = state
+        .secrets
+        .read(&SecretKey::VoiceApiKey)
+        .ok()
+        .flatten()
+        .or_else(|| {
+            let pid = state.settings.lock().unwrap().default_ai_provider_id.clone();
+            state.secrets.read(&SecretKey::AiProviderApiKey(pid)).ok().flatten()
+        });
+    let capture = tokio::task::spawn_blocking(move || recorder.stop())
+        .await
+        .map_err(|e| e.to_string())?;
+    if capture.wav_bytes.len() <= 44 {
+        return Ok(String::new());
+    }
+    let lang = locale.split('-').next().map(str::to_string);
+    transcribe_whisper_wav(&base_url, api_key.as_deref(), &model, lang.as_deref(), capture.wav_bytes).await
 }
 
 // MARK: - Recorder Studio Export
@@ -899,6 +1001,8 @@ pub fn run() {
                 hotkeys,
                 clipboard,
                 recording: Mutex::new(None),
+                voice: Mutex::new(None),
+                search_broker: WebSearchBroker::default(),
                 pins: Mutex::new(Vec::new()),
                 pins_visible: AtomicBool::new(true),
                 last_capture_rect: Mutex::new(None),
@@ -948,6 +1052,7 @@ pub fn run() {
             run_ocr_on_file,
             get_onnx_model_status,
             delete_onnx_model_cmd,
+            download_onnx_model,
             search_clipboard_items,
             set_clipboard_item_pinned,
             delete_clipboard_item,
@@ -963,6 +1068,11 @@ pub fn run() {
             preview_mcp_import,
             create_oauth_pkce,
             get_web_search_extract_script,
+            run_web_search,
+            submit_web_search_results,
+            start_voice_input,
+            get_voice_rms,
+            stop_voice_and_transcribe,
             estimate_recording_size,
             start_screen_recording,
             pause_screen_recording,

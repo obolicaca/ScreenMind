@@ -1,5 +1,7 @@
+pub mod agent_loop;
 pub mod mcp;
 pub mod providers;
+pub mod voice_win32;
 pub mod web_search;
 
 use serde::{Deserialize, Serialize};

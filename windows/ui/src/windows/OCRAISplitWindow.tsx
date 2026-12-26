@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Columns2, Copy, Globe, Send, Sparkles } from 'lucide-react';
+import { Columns2, Copy, Globe, Mic, MicOff, Send, Sparkles } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from '../shared/components';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
 import { safeInvoke, safeListen } from '../shared/tauriBridge';
@@ -13,9 +13,37 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
   );
   const [composer, setComposer] = useState('');
   const [webSearchOn, setWebSearchOn] = useState(false);
+  const [recordingVoice, setRecordingVoice] = useState(false);
   const [showSlash, setShowSlash] = useState(false);
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([]);
   const [translateStyle, setTranslateStyle] = useState<'technical' | 'natural' | 'academic'>('technical');
+
+  useEffect(() => {
+    let unlistenSplit: (() => void) | undefined;
+    safeListen<{ ocrText?: string; prompt?: string | null }>(
+      'screenmind://open-split-with-context',
+      (ctx) => {
+        if (ctx.ocrText) setOcrText(ctx.ocrText);
+        if (ctx.prompt) setComposer(ctx.prompt);
+      },
+    ).then((fn) => {
+      unlistenSplit = fn;
+    });
+    return () => {
+      if (unlistenSplit) unlistenSplit();
+    };
+  }, []);
+
+  const handleToggleVoice = async () => {
+    if (!recordingVoice) {
+      await safeInvoke('start_voice_input', { silenceSecs: 2.5 });
+      setRecordingVoice(true);
+    } else {
+      setRecordingVoice(false);
+      const text = await safeInvoke<string>('stop_voice_and_transcribe');
+      if (text) setComposer((prev) => (prev ? `${prev} ${text}` : text));
+    }
+  };
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -345,11 +373,18 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
                   }}
                 />
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <SecondaryButton active={webSearchOn} onClick={() => setWebSearchOn(!webSearchOn)}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <Globe size={12} /> {t(lang, '联网', 'Web')}
-                    </span>
-                  </SecondaryButton>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <SecondaryButton active={webSearchOn} onClick={() => setWebSearchOn(!webSearchOn)}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Globe size={12} /> {t(lang, '联网', 'Web')}
+                      </span>
+                    </SecondaryButton>
+                    <SecondaryButton active={recordingVoice} onClick={handleToggleVoice}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {recordingVoice ? <MicOff size={12} /> : <Mic size={12} />} {recordingVoice ? t(lang, '停止', 'Stop') : t(lang, '语音', 'Voice')}
+                      </span>
+                    </SecondaryButton>
+                  </div>
                   <PrimaryButton onClick={handleSend}>
                     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                       <Send size={12} /> {t(lang, '发送', 'Send')}
