@@ -399,7 +399,19 @@ pub fn toggle_tray_popover(app: &AppHandle) -> Result<(), String> {
     toggle_tray_popover_at(app, ax, ay)
 }
 
-pub fn open_long_image_studio_window(app: &AppHandle) -> Result<(), String> {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LongImageContextPayload {
+    pub image_path: Option<String>,
+    pub source_kind: Option<String>,
+    pub source_id: Option<String>,
+    pub start_scroll: Option<bool>,
+}
+
+pub fn open_long_image_studio_window(
+    app: &AppHandle,
+    context: Option<LongImageContextPayload>,
+) -> Result<(), String> {
     hide_tray_popover(app);
     let win = if let Some(existing) = app.get_webview_window("long-image-studio") {
         existing
@@ -423,6 +435,12 @@ pub fn open_long_image_studio_window(app: &AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
         apply_theme_backdrop(&win, &state);
+    }
+    if let Some(ctx) = context {
+        if let Some(state) = app.try_state::<AppState>() {
+            *state.last_long_image_context.lock().unwrap() = Some(ctx.clone());
+        }
+        let _ = app.emit("screenmind://long-image-context", &ctx);
     }
     let _ = win.show();
     let _ = win.unminimize();

@@ -1,6 +1,18 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import {
+  compositeImageWithAnnotationsToDataUrl,
+  constrainShapeBox,
+  hitTestAnnotation,
+  nextStepNumber,
+  pushAnnotationHistory,
+  renderAnnotationsOntoCanvas,
+  snapLineEndpoint,
+  WheelStepperFilter,
+  type AnnotationToolId,
+  type VectorAnnotation,
+} from '../shared/AnnotationEngine';
 import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
@@ -12,18 +24,10 @@ import {
   UnifiedExportPopover,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
-
-type ToolId =
-  | 'shape'
-  | 'lineArrow'
-  | 'pen'
-  | 'highlighter'
-  | 'gaussianBlur'
-  | 'stepCounter'
-  | 'text'
-  | 'eraser';
+import { useImeGuard } from '../shared/useImeGuard';
+import { SWATCHES_5 } from './SelectionOverlayWindow';
 
 type StudioStage = 'capturing' | 'studio_edit' | 'studio_split';
 
@@ -36,25 +40,41 @@ interface CaptureResult {
   title?: string | null;
 }
 
-interface AnnotationStroke {
-  id: string;
-  tool: ToolId;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  color: string;
-  label?: string;
+interface LongImageContext {
+  imagePath?: string | null;
+  sourceKind?: string | null;
+  sourceId?: string | null;
+  startScroll?: boolean | null;
+}
+
+interface ScrollProgressPayload {
+  path: string;
+  width: number;
+  height: number;
+  frameCount: number;
+  completed: boolean;
+}
+
+interface SplitCutsResult {
+  yCuts: number[];
+  xCuts: number[];
+  width: number;
+  height: number;
+}
+
+interface CropNorm {
+  left: number; // 0..1
+  top: number;
+  right: number;
+  bottom: number;
 }
 
 /**
  * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 07:
- * - Click-through scrolling capture with 4×12px L-corner brackets, shadowless 178px side live preview,
- *   38px Capturing HUD + Completed HUD (22×22 thumb & `arrow.down.to.line` save)
+ * - Real mouse-pass-through Scroll Capture (SendInput auto/manual wheel + live ScrollStitcher preview)
  * - 920×620 `LongImageStudio`:
- *   - Edit tab: bottom 36px transform/zoom capsule, optional crop confirm bar, full 18-button AnnotationToolbarView
- *   - Split tab: 28px top & left pixel rulers, dark 22×22 slice index badges, 4-button bottom capsule,
- *     280px split inspector (`pad 18`), and 30px height footer CTAs (`doc.text` PDF + `square.and.arrow.down` Save All).
+ *   - Edit tab: real 90° rotate/flip, anchored 4-corner crop, full 8-tool AnnotationEngine canvas, lossless composite export/Pin/OCR/AI & write-back
+ *   - Split tab: Smart Seam / Equal / Exact (px/%) / Grid (rows×cols), draggable cut lines on canvas, real multi-page PDF & batch PNG slice export.
  */
 export const CaptureWorkbenchWindow: React.FC<{
   lang: AppLanguageId;
@@ -69,21 +89,37 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [captureEnabled, setCaptureEnabled] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(true);
   const [scrollCompleted, setScrollCompleted] = useState(false);
+  const [scrollRunning, setScrollRunning] = useState(false);
+  const [scrollFrames, setScrollFrames] = useState(0);
+  const [sourceContext, setSourceContext] = useState<LongImageContext | null>(null);
+  const [defaultDir, setDefaultDir] = useState('%USERPROFILE%\\Pictures\\ScreenMind');
 
-  // Edit studio state
-  const [tool, setTool] = useState<ToolId>('shape');
-  const [color] = useState('#E30000');
+  // Edit studio state (shared AnnotationEngine)
+  const [tool, setTool] = useState<AnnotationToolId>('shape');
+  const [color, setColor] = useState('#E30000');
+  const [strokeWidth, setStrokeWidth] = useState(4);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [cropMode, setCropMode] = useState(false);
+  const [cropBox, setCropBox] = useState<CropNorm>({ left: 0.08, top: 0.08, right: 0.92, bottom: 0.92 });
+  const [cropDrag, setCropDrag] = useState<{
+    handle: 'nw' | 'ne' | 'sw' | 'se' | 'move';
+    ox: number;
+    oy: number;
+    init: CropNorm;
+  } | null>(null);
+
   const [capture, setCapture] = useState<CaptureResult | null>(null);
-  const [items, setItems] = useState<AnnotationStroke[]>([]);
-  const [undoStack, setUndoStack] = useState<AnnotationStroke[][]>([]);
-  const [redoStack, setRedoStack] = useState<AnnotationStroke[][]>([]);
+  const [annotations, setAnnotations] = useState<VectorAnnotation[]>([]);
+  const [draftAnn, setDraftAnn] = useState<VectorAnnotation | null>(null);
+  const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
+  const [undoStack, setUndoStack] = useState<VectorAnnotation[][]>([]);
+  const [redoStack, setRedoStack] = useState<VectorAnnotation[][]>([]);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
 
-  // Split inspector state (280px right pane — supports vertical / horizontal / grid & exact px/%)
+  // Split inspector state (280px right pane — supports vertical / horizontal / grid & smart / equal / exact px/%)
   const [splitDir, setSplitDir] = useState<'vertical' | 'horizontal' | 'grid'>('vertical');
   const [splitMode, setSplitMode] = useState<'smart' | 'equal' | 'exact'>('smart');
   const [exactUnit, setExactUnit] = useState<'px' | 'percent'>('px');
@@ -92,9 +128,19 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [gridCols, setGridCols] = useState(2);
   const [overlapPx, setOverlapPx] = useState(0);
   const [splitPieces, setSplitPieces] = useState<number>(3);
-  const [splitCuts, setSplitCuts] = useState<number[]>([333, 666]);
+  const [yCuts, setYCuts] = useState<number[]>([333, 666]);
+  const [xCuts, setXCuts] = useState<number[]>([]);
+  const [draggingCut, setDraggingCut] = useState<{ axis: 'y' | 'x'; index: number } | null>(null);
 
-  const tools: { id: ToolId; zh: string; en: string; sfName?: string; glyph?: string }[] = [
+  const editImgRef = useRef<HTMLImageElement | null>(null);
+  const editBoxRef = useRef<HTMLDivElement | null>(null);
+  const editCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const splitBoxRef = useRef<HTMLDivElement | null>(null);
+  const wheelFilterRef = useRef(new WheelStepperFilter());
+  const ime = useImeGuard();
+  const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
+
+  const tools: { id: AnnotationToolId; zh: string; en: string; sfName?: string; glyph?: string }[] = [
     { id: 'shape', zh: '形状', en: 'Shape', sfName: 'square.on.circle' },
     { id: 'lineArrow', zh: '箭头', en: 'Arrow', sfName: 'arrow.up.right' },
     { id: 'pen', zh: '画笔', en: 'Pen', sfName: 'highlighter' },
@@ -108,72 +154,412 @@ export const CaptureWorkbenchWindow: React.FC<{
   const totalW = capture?.width || 1080;
   const totalH = capture?.height || 5420;
   const numericZoom = zoom === 'fit' ? 1.0 : zoom;
+  const imgUrl = capture?.path && isTauriRuntime() ? convertFileSrc(capture.path) : null;
+
+  const loadContext = async (ctx: LongImageContext) => {
+    setSourceContext(ctx);
+    if (ctx.imagePath) {
+      const dims = await safeInvoke<[number, number]>('get_image_dimensions', { path: ctx.imagePath });
+      setCapture({
+        path: ctx.imagePath,
+        originX: 0,
+        originY: 0,
+        width: dims?.[0] || 1080,
+        height: dims?.[1] || 1440,
+      });
+      setAnnotations([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setRotation(0);
+      setFlipH(false);
+      setStage('studio_edit');
+    } else if (ctx.startScroll) {
+      setStage('capturing');
+      void startRealScrollCapture();
+    }
+  };
 
   useEffect(() => {
-    const baseTotal = capture?.height || 1000;
-    safeInvoke<number[]>('compute_long_image_cuts', { totalPx: baseTotal, pieces: splitPieces }).then(
-      (cuts) => {
-        if (cuts) {
-          setSplitCuts(cuts);
+    safeInvoke<string>('resolve_export_directory', { category: 'screenshot' }).then((p) => {
+      if (p) setDefaultDir(p);
+    });
+    safeInvoke<LongImageContext | null>('get_long_image_context').then((ctx) => {
+      if (ctx) void loadContext(ctx);
+    });
+    let unlistenCtx: (() => void) | undefined;
+    let unlistenScroll: (() => void) | undefined;
+    safeListen<LongImageContext>('screenmind://long-image-context', (ctx) => {
+      if (ctx) void loadContext(ctx);
+    }).then((fn) => {
+      unlistenCtx = fn;
+    });
+    safeListen<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
+      if (!p) return;
+      setCapture({ path: p.path, originX: 0, originY: 0, width: p.width, height: p.height });
+      setScrollFrames(p.frameCount);
+      if (p.completed) {
+        setScrollRunning(false);
+        setScrollCompleted(true);
+      }
+    }).then((fn) => {
+      unlistenScroll = fn;
+    });
+    return () => {
+      if (unlistenCtx) unlistenCtx();
+      if (unlistenScroll) unlistenScroll();
+    };
+  }, []);
+
+  // Recompute real Smart Seam / Equal / Exact / Grid cuts from backend
+  useEffect(() => {
+    safeInvoke<SplitCutsResult>('compute_smart_split_cuts', {
+      imagePath: capture?.path || null,
+      fallbackWidth: totalW,
+      fallbackHeight: totalH,
+      direction: splitDir,
+      mode: splitMode,
+      pieces: splitPieces,
+      exactUnit,
+      exactStep,
+      gridRows,
+      gridCols,
+    }).then((res) => {
+      if (res) {
+        setYCuts(res.yCuts);
+        setXCuts(res.xCuts);
+      } else {
+        const n = Math.max(1, Math.min(32, splitPieces));
+        const baseTotal = splitDir === 'horizontal' ? (capture?.width || 1000) : (capture?.height || 1000);
+        const cuts = Array.from({ length: n - 1 }, (_, i) => Math.floor((baseTotal * (i + 1)) / n));
+        if (splitDir === 'horizontal') {
+          setXCuts(cuts);
+          setYCuts([]);
+        } else if (splitDir === 'grid') {
+          setYCuts(Array.from({ length: gridRows - 1 }, (_, i) => Math.floor((totalH * (i + 1)) / gridRows)));
+          setXCuts(Array.from({ length: gridCols - 1 }, (_, i) => Math.floor((totalW * (i + 1)) / gridCols)));
         } else {
-          const n = Math.max(1, Math.min(32, splitPieces));
-          setSplitCuts(Array.from({ length: n - 1 }, (_, i) => Math.floor((baseTotal * (i + 1)) / n)));
+          setYCuts(cuts);
+          setXCuts([]);
         }
-      },
-    );
-  }, [splitPieces, capture?.height]);
+      }
+    });
+  }, [capture?.path, totalW, totalH, splitDir, splitMode, splitPieces, exactUnit, exactStep, gridRows, gridCols]);
+
+  // Live dual-layer annotation canvas inside Edit Studio
+  useEffect(() => {
+    const canvas = editCanvasRef.current;
+    const box = editBoxRef.current;
+    if (!canvas || !box || stage !== 'studio_edit') return;
+    const all = draftAnn ? [...annotations, draftAnn] : annotations;
+    if (all.length === 0) {
+      let ctx: CanvasRenderingContext2D | null = null;
+      try {
+        ctx = canvas.getContext('2d');
+      } catch {
+        return;
+      }
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+    const cw = Math.max(1, Math.round(box.clientWidth * dpr));
+    const ch = Math.max(1, Math.round(box.clientHeight * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) return;
+    ctx.clearRect(0, 0, cw, ch);
+    let backdrop: HTMLCanvasElement | null = null;
+    if (editImgRef.current && editImgRef.current.complete && all.some((a) => a.tool === 'gaussianBlur')) {
+      const tmp = document.createElement('canvas');
+      tmp.width = cw;
+      tmp.height = ch;
+      const tctx = tmp.getContext('2d');
+      if (tctx) {
+        tctx.drawImage(editImgRef.current, 0, 0, cw, ch);
+        backdrop = tmp;
+      }
+    }
+    renderAnnotationsOntoCanvas(ctx, cw, ch, all, dpr, dpr, backdrop, editingTextId);
+  }, [annotations, draftAnn, editingTextId, stage, dpr, zoom, rotation]);
+
+  const startRealScrollCapture = async () => {
+    setScrollCompleted(false);
+    setScrollRunning(true);
+    const res = await safeInvoke<ScrollProgressPayload>('start_scroll_capture', {
+      x: null,
+      y: null,
+      width: null,
+      height: null,
+      direction: scrollDirection,
+      autoScroll: autoScrolling,
+    });
+    if (res) {
+      setCapture({ path: res.path, originX: 0, originY: 0, width: res.width, height: res.height });
+      setScrollFrames(res.frameCount);
+    }
+  };
+
+  const finishRealScrollCapture = async (targetStage?: StudioStage) => {
+    setScrollRunning(false);
+    const res = await safeInvoke<CaptureResult | null>('finish_scroll_capture');
+    if (res) setCapture(res);
+    if (targetStage) {
+      setStage(targetStage);
+    } else {
+      setScrollCompleted(true);
+    }
+  };
 
   const handleCaptureScreen = async () => {
     const res = await safeInvoke<CaptureResult>('capture_virtual_screen');
     if (res) {
       setCapture(res);
+      setAnnotations([]);
+      setUndoStack([]);
+      setRedoStack([]);
+      setRotation(0);
+      setFlipH(false);
       emitToast(`${t(lang, '已捕获画面', 'Captured')} ${res.width}×${res.height}`);
     }
   };
 
-  const addQuickAnnotation = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.round(e.clientX - rect.left);
-    const y = Math.round(e.clientY - rect.top);
-    setUndoStack((u) => [...u.slice(-59), items]);
+  const pushHistory = (next: VectorAnnotation[]) => {
+    setUndoStack((u) => pushAnnotationHistory(u, annotations));
     setRedoStack([]);
-    if (tool === 'eraser') {
-      setItems((prev) => prev.filter((it) => Math.hypot(it.x - x, it.y - y) > 40));
-      return;
-    }
-    const stepNum = items.filter((it) => it.tool === 'stepCounter').length + 1;
-    setItems((prev) => [
-      ...prev,
-      {
-        id: `${Date.now()}-${prev.length}`,
-        tool,
-        x,
-        y,
-        w: tool === 'stepCounter' ? 24 : 90,
-        h: tool === 'stepCounter' ? 24 : 44,
-        color,
-        label: tool === 'stepCounter' ? String(stepNum) : tool === 'text' ? 'Note' : undefined,
-      },
-    ]);
+    setAnnotations(next);
   };
 
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
-    setRedoStack((r) => [...r, items]);
+    setRedoStack((r) => [...r, annotations]);
     setUndoStack((u) => u.slice(0, -1));
-    setItems(prev);
+    setAnnotations(prev);
   };
 
   const handleRedo = () => {
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
-    setUndoStack((u) => [...u, items]);
+    setUndoStack((u) => pushAnnotationHistory(u, annotations));
     setRedoStack((r) => r.slice(0, -1));
-    setItems(next);
+    setAnnotations(next);
   };
 
-  const imgUrl = capture?.path && isTauriRuntime() ? convertFileSrc(capture.path) : null;
+  const compositeEditedImage = async (): Promise<{ path: string; pngDataUrl: string | null } | null> => {
+    setEditingTextId(null);
+    const img = editImgRef.current;
+    const box = editBoxRef.current;
+    const hasEdits = annotations.length > 0 || rotation !== 0 || flipH;
+    if (img && img.complete && img.naturalWidth > 0 && hasEdits) {
+      const dataUrl = compositeImageWithAnnotationsToDataUrl(
+        img,
+        { sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight },
+        box?.clientWidth || img.naturalWidth,
+        box?.clientHeight || img.naturalHeight,
+        annotations,
+        { rotation, flipH },
+      );
+      if (dataUrl) {
+        const saved = await safeInvoke<string>('save_base64_png_temp', { pngBase64: dataUrl });
+        if (saved) return { path: saved, pngDataUrl: dataUrl };
+      }
+    }
+    if (capture?.path) return { path: capture.path, pngDataUrl: null };
+    return null;
+  };
+
+  const applyRealCrop = async () => {
+    const img = editImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      const sx = Math.round(cropBox.left * img.naturalWidth);
+      const sy = Math.round(cropBox.top * img.naturalHeight);
+      const sw = Math.max(16, Math.round((cropBox.right - cropBox.left) * img.naturalWidth));
+      const sh = Math.max(16, Math.round((cropBox.bottom - cropBox.top) * img.naturalHeight));
+      const dataUrl = compositeImageWithAnnotationsToDataUrl(
+        img,
+        { sx, sy, sw, sh },
+        sw,
+        sh,
+        [],
+        { rotation, flipH },
+      );
+      if (dataUrl) {
+        const saved = await safeInvoke<string>('save_base64_png_temp', { pngBase64: dataUrl });
+        if (saved) {
+          setCapture({ path: saved, originX: 0, originY: 0, width: sw, height: sh });
+          setRotation(0);
+          setFlipH(false);
+          setAnnotations([]);
+          setCropMode(false);
+          emitToast(t(lang, `已裁剪为 ${sw} × ${sh}`, `Cropped to ${sw} × ${sh}`));
+          return;
+        }
+      }
+    }
+    setCropMode(false);
+    emitToast(t(lang, '请先捕获或加载图像后再裁剪', 'Capture or load an image before cropping'));
+  };
+
+  const handlePinOutput = async () => {
+    const out = await compositeEditedImage();
+    if (!out) {
+      emitToast(t(lang, '暂无可贴图的图像', 'No image to pin'));
+      return;
+    }
+    await safeInvoke('create_pin_window', {
+      imagePath: out.path,
+      x: null,
+      y: null,
+      width: Math.min(720, Math.round(totalW / dpr)),
+      height: Math.min(720, Math.round(totalH / dpr)),
+    });
+    emitToast(t(lang, '已置顶为桌面贴图', 'Pinned to desktop'));
+  };
+
+  const handleCopyOutput = async () => {
+    const out = await compositeEditedImage();
+    if (!out) {
+      emitToast(t(lang, '暂无可复制的图像', 'No image to copy'));
+      return;
+    }
+    await safeInvoke('ingest_capture_to_clipboard', {
+      imagePath: out.path,
+      ocrText: null,
+      copyImageToSystem: true,
+    });
+    emitToast(t(lang, '已复制合成长图至剪贴板', 'Copied composite image to clipboard'));
+  };
+
+  const handleCompleteEdit = async () => {
+    const out = await compositeEditedImage();
+    if (!out) {
+      emitToast(t(lang, '暂无可提交的图像', 'No image to save'));
+      return;
+    }
+    if (sourceContext?.sourceKind) {
+      await safeInvoke('apply_long_image_writeback', {
+        imagePath: out.path,
+        sourceKind: sourceContext.sourceKind,
+        sourceId: sourceContext.sourceId || null,
+      });
+    }
+    await safeInvoke('ingest_capture_to_clipboard', {
+      imagePath: out.path,
+      ocrText: null,
+      copyImageToSystem: true,
+    });
+    setCapture((prev) => (prev ? { ...prev, path: out.path } : prev));
+    setAnnotations([]);
+    setRotation(0);
+    setFlipH(false);
+    emitToast(
+      sourceContext?.sourceKind
+        ? t(lang, '已完成编辑并同步回写来源视图与剪贴板', 'Applied edit and synced back to source')
+        : t(lang, '已完成编辑并复制至剪贴板', 'Completed edit and copied to clipboard'),
+    );
+  };
+
+  const handleExportOutput = async (fmt: string, mode: 'quick' | 'save_as') => {
+    const out = await compositeEditedImage();
+    if (!out) {
+      emitToast(t(lang, '暂无可导出的图像', 'No image to export'));
+      return;
+    }
+    const saved = await safeInvoke<string | null>('export_payload', {
+      req: {
+        category: 'screenshot',
+        format: fmt === 'jpg' ? 'jpg' : 'png',
+        mode,
+        sourcePath: out.pngDataUrl ? null : out.path,
+        textContent: null,
+        pngBase64: out.pngDataUrl,
+        suggestedName: null,
+      },
+    });
+    if (saved) emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
+  };
+
+  const handleSendOcrAi = async (focusAi: boolean) => {
+    const out = await compositeEditedImage();
+    if (!out) return;
+    if (onSendToOcr && !focusAi) {
+      onSendToOcr(out.path);
+      return;
+    }
+    const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: out.path });
+    await safeInvoke('expand_active_ai_to_split', {
+      payload: { imagePath: out.path, ocrText: ocr?.text || '', prompt: null, messages: [], focusAi },
+    });
+  };
+
+  const beginEditDraw = (lx: number, ly: number) => {
+    if (cropMode) return;
+    if (tool === 'eraser') {
+      const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, lx, ly, 12));
+      if (hitIdx >= 0) {
+        const idx = annotations.length - 1 - hitIdx;
+        pushHistory(annotations.filter((_, i) => i !== idx));
+      }
+      return;
+    }
+    if (tool === 'text') {
+      const id = `lann-${Date.now()}`;
+      pushHistory([
+        ...annotations,
+        { id, tool: 'text', x: lx, y: ly, w: 140, h: 28, color, strokeWidth, opacity: 100, text: '', fontSize: 16, bold: true },
+      ]);
+      setEditingTextId(id);
+      return;
+    }
+    if (tool === 'stepCounter') {
+      const id = `lann-${Date.now()}`;
+      pushHistory([
+        ...annotations,
+        { id, tool: 'stepCounter', x: lx, y: ly, w: 26, h: 26, color, strokeWidth, opacity: 100, stepNum: nextStepNumber(annotations), stepSize: 'M' },
+      ]);
+      return;
+    }
+    const id = `lann-${Date.now()}`;
+    setDragOrigin({ x: lx, y: ly });
+    if (tool === 'pen' || tool === 'highlighter') {
+      setDraftAnn({ id, tool, x: lx, y: ly, w: 0, h: 0, points: [{ x: lx, y: ly }], color, strokeWidth, opacity: tool === 'highlighter' ? 40 : 100 });
+    } else if (tool === 'lineArrow') {
+      setDraftAnn({ id, tool: 'lineArrow', x: lx, y: ly, x2: lx, y2: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, lineKind: 'arrow' });
+    } else if (tool === 'gaussianBlur') {
+      setDraftAnn({ id, tool: 'gaussianBlur', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, blurRadius: 16, blurShape: 'rect', maskStyle: 'frosted_gaussian' });
+    } else {
+      setDraftAnn({ id, tool: 'shape', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, shapeKind: 'rect', shapeFill: 'outline' });
+    }
+  };
+
+  const moveEditDraw = (lx: number, ly: number, shiftKey: boolean) => {
+    if (!dragOrigin || !draftAnn) return;
+    if (draftAnn.tool === 'pen' || draftAnn.tool === 'highlighter') {
+      setDraftAnn({ ...draftAnn, points: [...(draftAnn.points || []), { x: lx, y: ly }] });
+    } else if (draftAnn.tool === 'lineArrow') {
+      const end = snapLineEndpoint(dragOrigin.x, dragOrigin.y, lx, ly, shiftKey);
+      setDraftAnn({ ...draftAnn, x2: end.x, y2: end.y, w: end.x - dragOrigin.x, h: end.y - dragOrigin.y });
+    } else if (draftAnn.tool === 'shape' || draftAnn.tool === 'gaussianBlur') {
+      setDraftAnn({ ...draftAnn, ...constrainShapeBox(dragOrigin.x, dragOrigin.y, lx, ly, shiftKey) });
+    }
+  };
+
+  const endEditDraw = () => {
+    if (draftAnn) {
+      pushHistory([...annotations, draftAnn]);
+      setDraftAnn(null);
+    }
+    setDragOrigin(null);
+  };
+
+  const splitCuts = splitDir === 'horizontal' ? xCuts : yCuts;
 
   return (
     <div
@@ -307,7 +693,6 @@ export const CaptureWorkbenchWindow: React.FC<{
               const next = !windowPinned;
               setWindowPinned(next);
               if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
-              emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
             }}
           >
             <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
@@ -317,11 +702,10 @@ export const CaptureWorkbenchWindow: React.FC<{
         </div>
       </div>
 
-      {/* Stage 1: Scroll Capturing + Completed HUD + Shadowless 178px Side Live Preview */}
+      {/* Stage 1: Real Scroll Capturing + Completed HUD + Shadowless 178px Side Live Preview */}
       {stage === 'capturing' && (
         <div style={{ flex: 1, padding: 20, display: 'flex', gap: 16, alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto', background: 'rgba(0,0,0,0.28)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
-            {/* Click-Through Selection Border (2.5px, r=3) + 4×12px L-Shaped Corner Brackets (3.5px) */}
             <div
               style={{
                 position: 'relative',
@@ -331,8 +715,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                 borderRadius: 3,
                 background: 'rgba(255,255,255,0.04)',
                 display: 'flex',
+                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
+                gap: 10,
                 color: 'var(--sm-text-primary)',
                 fontSize: 12.5,
                 padding: 16,
@@ -343,48 +729,106 @@ export const CaptureWorkbenchWindow: React.FC<{
               <span style={{ position: 'absolute', top: -2.5, right: -2.5, width: 12, height: 12, borderTop: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderTopRightRadius: 3 }} />
               <span style={{ position: 'absolute', bottom: -2.5, left: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderBottomLeftRadius: 3 }} />
               <span style={{ position: 'absolute', bottom: -2.5, right: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderBottomRightRadius: 3 }} />
-              {t(lang, '透明鼠标穿透选区（直接滚轮 / 触控板滚动下方窗口）', 'Click-Through Region (Scroll target window directly)')}
+              <div>
+                {scrollRunning
+                  ? t(lang, `正在拼接滚动帧（已合成 ${scrollFrames} 帧 · ${totalW}×${totalH}）`, `Stitching frames (${scrollFrames} frames · ${totalW}×${totalH})`)
+                  : t(lang, '透明鼠标穿透选区（直接滚轮 / 自动滚轮拼接下方窗口）', 'Click-Through Region (Auto or manual scroll stitching)')}
+              </div>
+              {!scrollRunning && !scrollCompleted && (
+                <button type="button" className="sm-primary-btn" onClick={() => void startRealScrollCapture()}>
+                  {t(lang, '开始滚动拼接', 'Start Scroll Stitch')}
+                </button>
+              )}
             </div>
 
-            {/* Live Capturing HUD (38px, 14×24 grip, exact Group 3 order: Reset, Split, Edit) */}
             {!scrollCompleted ? (
               <div className="sm-floating-bar">
                 <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75, cursor: 'grab' }}>
                   <SfIcon name="line.3.horizontal" pt={9.5} />
                 </span>
-                <button type="button" className={`sm-tile-28 ${autoScrolling ? 'is-soft-active' : ''}`} data-sm-tip="Auto Scroll" aria-label="Auto Scroll" onClick={() => setAutoScrolling((v) => !v)}>
+                <button
+                  type="button"
+                  className={`sm-tile-28 ${autoScrolling ? 'is-soft-active' : ''}`}
+                  data-sm-tip="Auto Scroll"
+                  aria-label="Auto Scroll"
+                  onClick={() => {
+                    const next = !autoScrolling;
+                    setAutoScrolling(next);
+                    void safeInvoke('set_scroll_capture_options', { autoScroll: next, paused: null, direction: null });
+                  }}
+                >
                   <SfIcon name={autoScrolling ? 'pause.circle' : 'play.circle'} pt={12.5} />
                 </button>
-                <button type="button" className={`sm-tile-28 ${captureEnabled ? 'is-soft-active' : ''}`} data-sm-tip="Capture Enabled" aria-label="Capture Enabled" onClick={() => setCaptureEnabled((v) => !v)}>
+                <button
+                  type="button"
+                  className={`sm-tile-28 ${captureEnabled ? 'is-soft-active' : ''}`}
+                  data-sm-tip="Capture Enabled"
+                  aria-label="Capture Enabled"
+                  onClick={() => {
+                    const next = !captureEnabled;
+                    setCaptureEnabled(next);
+                    void safeInvoke('set_scroll_capture_options', { autoScroll: null, paused: !next, direction: null });
+                  }}
+                >
                   <SfIcon name="camera.viewfinder" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className={`sm-tile-28 ${scrollDirection === 'vertical' ? 'is-soft-active' : ''}`} data-sm-tip="Vertical" aria-label="Vertical" onClick={() => setScrollDirection('vertical')}>
+                <button
+                  type="button"
+                  className={`sm-tile-28 ${scrollDirection === 'vertical' ? 'is-soft-active' : ''}`}
+                  data-sm-tip="Vertical"
+                  aria-label="Vertical"
+                  onClick={() => {
+                    setScrollDirection('vertical');
+                    void safeInvoke('set_scroll_capture_options', { autoScroll: null, paused: null, direction: 'vertical' });
+                  }}
+                >
                   <SfIcon name="arrow.up.and.down" pt={12.5} />
                 </button>
-                <button type="button" className={`sm-tile-28 ${scrollDirection === 'horizontal' ? 'is-soft-active' : ''}`} data-sm-tip="Horizontal" aria-label="Horizontal" onClick={() => setScrollDirection('horizontal')}>
+                <button
+                  type="button"
+                  className={`sm-tile-28 ${scrollDirection === 'horizontal' ? 'is-soft-active' : ''}`}
+                  data-sm-tip="Horizontal"
+                  aria-label="Horizontal"
+                  onClick={() => {
+                    setScrollDirection('horizontal');
+                    void safeInvoke('set_scroll_capture_options', { autoScroll: null, paused: null, direction: 'horizontal' });
+                  }}
+                >
                   <SfIcon name="arrow.left.and.right" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '重置', 'Reset')} aria-label={t(lang, '重置', 'Reset')} onClick={() => emitToast(t(lang, '已重置滚动拼接缓存', 'Reset scroll buffer'))}>
+                <button
+                  type="button"
+                  className="sm-tile-28"
+                  data-sm-tip={t(lang, '重置', 'Reset')}
+                  aria-label={t(lang, '重置', 'Reset')}
+                  onClick={async () => {
+                    const r = await safeInvoke<ScrollProgressPayload | null>('reset_scroll_capture');
+                    if (r) {
+                      setCapture({ path: r.path, originX: 0, originY: 0, width: r.width, height: r.height });
+                      setScrollFrames(1);
+                    }
+                    emitToast(t(lang, '已重置滚动拼接缓存', 'Reset scroll buffer'));
+                  }}
+                >
                   <SfIcon name="arrow.counterclockwise" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '完成并分割', 'Finish & Split')} aria-label={t(lang, '完成并分割', 'Finish & Split')} onClick={() => setStage('studio_split')}>
+                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '完成并分割', 'Finish & Split')} aria-label={t(lang, '完成并分割', 'Finish & Split')} onClick={() => void finishRealScrollCapture('studio_split')}>
                   <SfIcon name="rectangle.split.2x1" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '完成并编辑', 'Finish & Edit')} aria-label={t(lang, '完成并编辑', 'Finish & Edit')} onClick={() => setStage('studio_edit')}>
+                <button type="button" className="sm-tile-28" data-sm-tip={t(lang, '完成并编辑', 'Finish & Edit')} aria-label={t(lang, '完成并编辑', 'Finish & Edit')} onClick={() => void finishRealScrollCapture('studio_edit')}>
                   <SfIcon name="slider.horizontal.below.rectangle" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" data-sm-tip="Cancel" aria-label="Cancel" onClick={() => setStage('studio_edit')}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Cancel" aria-label="Cancel" onClick={() => void finishRealScrollCapture('studio_edit')}>
                   <SfIcon name="xmark" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-30-cta" data-sm-tip="Finish" aria-label="Finish" onClick={() => setScrollCompleted(true)}>
+                <button type="button" className="sm-tile-30-cta" data-sm-tip="Finish" aria-label="Finish" onClick={() => void finishRealScrollCapture()}>
                   <SfIcon name="checkmark" pt={12.5} />
                 </button>
               </div>
             ) : (
-              /* Completed HUD: exact Blueprint-1 right order (thumb pill | Split | Pin/OCR/AI | Save, Copy CTA, Close) */
               <div className="sm-floating-bar">
                 <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75 }}>
                   <SfIcon name="line.3.horizontal" pt={9.5} />
@@ -395,7 +839,11 @@ export const CaptureWorkbenchWindow: React.FC<{
                   className="tabular"
                   style={{ height: 28, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px 2px 3px', borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'inherit', cursor: 'pointer' }}
                 >
-                  <span style={{ width: 22, height: 22, borderRadius: 4, background: 'linear-gradient(180deg,#38bdf8,#1e293b)', display: 'inline-block' }} />
+                  {imgUrl ? (
+                    <img src={imgUrl} alt="thumb" style={{ width: 22, height: 22, borderRadius: 4, objectFit: 'cover' }} />
+                  ) : (
+                    <span style={{ width: 22, height: 22, borderRadius: 4, background: 'linear-gradient(180deg,#38bdf8,#1e293b)', display: 'inline-block' }} />
+                  )}
                   {totalW} × {totalH}
                   <SfIcon name="arrow.up.left.and.arrow.down.right" pt={9.5} />
                 </button>
@@ -404,20 +852,20 @@ export const CaptureWorkbenchWindow: React.FC<{
                   <SfIcon name="rectangle.split.2x1" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" data-sm-tip="Pin" aria-label="Pin" onClick={() => emitToast(t(lang, '已置顶为桌面贴图', 'Pinned long image'))}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Pin" aria-label="Pin" onClick={() => void handlePinOutput()}>
                   <SfIcon name="pin" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" data-sm-tip="OCR" aria-label="OCR" onClick={() => onSendToOcr?.(capture?.path || '')}>
+                <button type="button" className="sm-tile-28" data-sm-tip="OCR" aria-label="OCR" onClick={() => void handleSendOcrAi(false)}>
                   <SfIcon name="text.viewfinder" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-28" data-sm-tip="Ask AI" aria-label="Ask AI" onClick={() => onSendToOcr?.(capture?.path || '')}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Ask AI" aria-label="Ask AI" onClick={() => void handleSendOcrAi(true)}>
                   <SfIcon name="sparkles" pt={12.5} />
                 </button>
                 <span className="sm-vdiv-18" />
-                <button type="button" className="sm-tile-28" data-sm-tip="Save" aria-label="Save" onClick={() => emitToast(t(lang, '已保存滚动长图', 'Saved stitched long image'))}>
+                <button type="button" className="sm-tile-28" data-sm-tip="Save" aria-label="Save" onClick={() => void handleExportOutput('png', 'quick')}>
                   <SfIcon name="arrow.down.to.line" pt={12.5} />
                 </button>
-                <button type="button" className="sm-tile-30-cta" data-sm-tip="Copy" aria-label="Copy" onClick={() => emitToast(t(lang, '已复制滚动长图', 'Copied stitched long image'))}>
+                <button type="button" className="sm-tile-30-cta" data-sm-tip="Copy" aria-label="Copy" onClick={() => void handleCopyOutput()}>
                   <CustomIcon name="copy_squares" size={14} />
                 </button>
                 <button type="button" className="sm-tile-28" data-sm-tip="Close" aria-label="Close" onClick={() => setScrollCompleted(false)}>
@@ -427,7 +875,6 @@ export const CaptureWorkbenchWindow: React.FC<{
             )}
           </div>
 
-          {/* 178px Shadowless Side Live Preview */}
           {previewOpen && (
             <div className="sm-floating-panel" style={{ width: 178, flexShrink: 0 }}>
               <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -442,7 +889,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>
-                    {scrollCompleted ? t(lang, '已完成', 'Completed') : t(lang, '拼接中…', 'Stitching…')}
+                    {scrollCompleted ? t(lang, '已完成', 'Completed') : scrollRunning ? t(lang, '拼接中…', 'Stitching…') : t(lang, '就绪', 'Ready')}
                   </span>
                   <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 9.8, color: 'var(--sm-text-tertiary)' }}>
                     {totalW} × {totalH}
@@ -450,110 +897,219 @@ export const CaptureWorkbenchWindow: React.FC<{
                 </div>
               </div>
               <div style={{ padding: 8 }}>
-                <div style={{ height: 178, borderRadius: 4, background: 'linear-gradient(180deg,rgba(56,189,248,0.22) 0%,rgba(255,255,255,0.08) 45%,rgba(56,189,248,0.16) 100%)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--sm-text-secondary)', textAlign: 'center', padding: 8 }}>
-                  {t(lang, '连续实时拼接长图流', 'Continuous Live Stitched Strip')}
-                </div>
+                {imgUrl ? (
+                  <div style={{ maxHeight: 220, overflowY: 'auto', borderRadius: 4, border: '1px solid var(--sm-border-subtle)' }}>
+                    <img src={imgUrl} alt="live-scroll" style={{ width: '100%', display: 'block' }} />
+                  </div>
+                ) : (
+                  <div style={{ height: 178, borderRadius: 4, background: 'linear-gradient(180deg,rgba(56,189,248,0.22) 0%,rgba(255,255,255,0.08) 45%,rgba(56,189,248,0.16) 100%)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--sm-text-secondary)', textAlign: 'center', padding: 8 }}>
+                    {t(lang, '连续实时拼接长图流', 'Continuous Live Stitched Strip')}
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
       )}
 
-      {/* Stage 2: 920×620 Long Image Edit Studio (BOTTOM 36px Transform Capsule + Full 18-Btn Bar) */}
+      {/* Stage 2: 920×620 Long Image Edit Studio (BOTTOM 36px Transform Capsule + Full 18-Btn Bar + Shared AnnotationEngine) */}
       {stage === 'studio_edit' && (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           <div
             className="sm-checker"
             onWheel={(e) => {
+              const step = wheelFilterRef.current.feed(e.deltaY);
+              if (step === 0) return;
               if (e.ctrlKey) {
                 setZoom((z) => {
                   const cur = z === 'fit' ? 1.0 : z;
-                  return Math.max(0.25, Math.min(3, Number((cur + (e.deltaY < 0 ? 0.1 : -0.1)).toFixed(2))));
+                  return Math.max(0.25, Math.min(3, Number((cur + step * 0.1).toFixed(2))));
                 });
+              } else {
+                setStrokeWidth((w) => Math.max(1, Math.min(20, w + step)));
               }
             }}
             style={{ flex: 1, minHeight: 0, padding: '16px 14px 12px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
           >
-            <div style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
+            <div style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0, overflow: 'auto' }}>
               <div
-                onClick={addQuickAnnotation}
+                ref={editBoxRef}
+                onMouseDown={(e) => {
+                  if (cropMode) return;
+                  if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  beginEditDraw(e.clientX - rect.left, e.clientY - rect.top);
+                }}
+                onMouseMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  if (cropDrag) {
+                    const dx = (e.clientX - cropDrag.ox) / Math.max(1, rect.width);
+                    const dy = (e.clientY - cropDrag.oy) / Math.max(1, rect.height);
+                    const c = { ...cropDrag.init };
+                    if (cropDrag.handle === 'nw') {
+                      c.left = Math.max(0, Math.min(c.right - 0.1, c.left + dx));
+                      c.top = Math.max(0, Math.min(c.bottom - 0.1, c.top + dy));
+                    } else if (cropDrag.handle === 'ne') {
+                      c.right = Math.min(1, Math.max(c.left + 0.1, c.right + dx));
+                      c.top = Math.max(0, Math.min(c.bottom - 0.1, c.top + dy));
+                    } else if (cropDrag.handle === 'sw') {
+                      c.left = Math.max(0, Math.min(c.right - 0.1, c.left + dx));
+                      c.bottom = Math.min(1, Math.max(c.top + 0.1, c.bottom + dy));
+                    } else if (cropDrag.handle === 'se') {
+                      c.right = Math.min(1, Math.max(c.left + 0.1, c.right + dx));
+                      c.bottom = Math.min(1, Math.max(c.top + 0.1, c.bottom + dy));
+                    } else {
+                      const w = c.right - c.left;
+                      const h = c.bottom - c.top;
+                      c.left = Math.max(0, Math.min(1 - w, c.left + dx));
+                      c.top = Math.max(0, Math.min(1 - h, c.top + dy));
+                      c.right = c.left + w;
+                      c.bottom = c.top + h;
+                    }
+                    setCropBox(c);
+                    return;
+                  }
+                  if (dragOrigin) {
+                    moveEditDraw(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey);
+                  }
+                }}
+                onMouseUp={() => {
+                  if (cropDrag) setCropDrag(null);
+                  if (dragOrigin) endEditDraw();
+                }}
                 style={{
                   position: 'relative',
-                  width: 420,
+                  width: Math.round(480 * numericZoom),
                   maxWidth: '100%',
-                  height: 300,
+                  height: Math.round(330 * numericZoom),
                   borderRadius: 6,
-                  border: cropMode ? '2px dashed var(--sm-accent)' : '1px solid var(--sm-border-strong)',
+                  border: '1px solid var(--sm-border-strong)',
                   background: 'var(--sm-bg-window)',
                   overflow: 'hidden',
-                  cursor: 'crosshair',
+                  cursor: cropMode ? 'default' : 'crosshair',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  padding: 16,
                   textAlign: 'center',
                 }}
               >
-                {cropMode && (
-                  <>
-                    <span style={{ position: 'absolute', top: -6, left: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
-                    <span style={{ position: 'absolute', top: -6, right: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
-                    <span style={{ position: 'absolute', bottom: -6, left: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
-                    <span style={{ position: 'absolute', bottom: -6, right: -6, width: 12, height: 12, borderRadius: '50%', background: '#fff', border: '2px solid var(--sm-accent)' }} />
-                  </>
-                )}
                 {imgUrl ? (
                   <img
+                    ref={editImgRef}
                     src={imgUrl}
                     alt="long-image"
+                    crossOrigin="anonymous"
+                    draggable={false}
                     style={{
-                      maxWidth: '100%',
-                      maxHeight: '100%',
+                      width: '100%',
+                      height: '100%',
                       objectFit: 'contain',
-                      transform: `scale(${numericZoom}) rotate(${rotation}deg) scaleX(${flipH ? -1 : 1})`,
+                      transform: `rotate(${rotation}deg) scaleX(${flipH ? -1 : 1})`,
                     }}
                   />
                 ) : (
-                  <span style={{ fontSize: 12, color: 'var(--sm-text-secondary)' }}>
-                    {t(lang, '画布支持左键拖拽平移与滚轮智能分流：浏览=缩放 / 标注=调粗细 / Ctrl+滚轮=强制缩放', 'Left-drag pan + smart wheel: Browse=Zoom / Markup=Size / Ctrl+Scroll=Force Zoom')}
-                  </span>
+                  <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, color: 'var(--sm-text-secondary)' }}>
+                      {t(lang, '画布支持 8 工具实时拖拽标注、裁剪旋转、智能分流滚轮与原图回写', 'Supports 8-tool drag markup, crop/rotate, smart wheel & source write-back')}
+                    </span>
+                    <button type="button" className="sm-secondary-btn" onClick={handleCaptureScreen}>
+                      {t(lang, '捕获当前桌面以编辑', 'Capture Desktop to Edit')}
+                    </button>
+                  </div>
                 )}
-                {items.map((it) => (
+
+                <canvas
+                  ref={editCanvasRef}
+                  style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
+                />
+
+                {annotations
+                  .filter((a) => a.tool === 'text' && editingTextId === a.id)
+                  .map((ann) => (
+                    <textarea
+                      key={ann.id}
+                      autoFocus
+                      rows={Math.max(1, (ann.text || '').split('\n').length)}
+                      value={ann.text || ''}
+                      {...ime.compositionProps}
+                      onChange={(e) =>
+                        setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))
+                      }
+                      onKeyDown={(e) => {
+                        if (ime.isComposing(e)) return;
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          setEditingTextId(null);
+                        }
+                      }}
+                      style={{
+                        position: 'absolute',
+                        left: ann.x,
+                        top: ann.y,
+                        background: 'transparent',
+                        border: '1px dashed var(--sm-accent)',
+                        borderRadius: 4,
+                        outline: 'none',
+                        color: ann.color,
+                        fontSize: ann.fontSize || 16,
+                        fontWeight: 700,
+                        minWidth: 110,
+                        zIndex: 25,
+                      }}
+                    />
+                  ))}
+
+                {/* Interactive Anchored 4-Corner Crop Overlay */}
+                {cropMode && (
                   <div
-                    key={it.id}
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      setCropDrag({ handle: 'move', ox: e.clientX, oy: e.clientY, init: cropBox });
+                    }}
                     style={{
                       position: 'absolute',
-                      left: it.x - it.w / 2,
-                      top: it.y - it.h / 2,
-                      width: it.w,
-                      height: it.h,
-                      borderRadius: it.tool === 'stepCounter' ? 999 : 6,
-                      border: it.tool === 'stepCounter' ? 'none' : `2px solid ${it.color}`,
-                      background:
-                        it.tool === 'stepCounter'
-                          ? it.color
-                          : it.tool === 'gaussianBlur'
-                            ? 'rgba(128,128,128,0.45)'
-                            : it.tool === 'highlighter'
-                              ? `${it.color}44`
-                              : 'transparent',
-                      backdropFilter: it.tool === 'gaussianBlur' ? 'blur(8px)' : undefined,
-                      color: '#fff',
-                      fontSize: 11.5,
-                      fontWeight: 700,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      pointerEvents: 'none',
+                      left: `${cropBox.left * 100}%`,
+                      top: `${cropBox.top * 100}%`,
+                      width: `${(cropBox.right - cropBox.left) * 100}%`,
+                      height: `${(cropBox.bottom - cropBox.top) * 100}%`,
+                      border: '2px dashed var(--sm-accent)',
+                      boxShadow: '0 0 0 9999px rgba(0,0,0,0.38)',
+                      cursor: 'move',
+                      zIndex: 30,
                     }}
                   >
-                    {it.label}
+                    {(
+                      [
+                        ['nw', { top: -6, left: -6 }, 'nwse-resize'],
+                        ['ne', { top: -6, right: -6 }, 'nesw-resize'],
+                        ['sw', { bottom: -6, left: -6 }, 'nesw-resize'],
+                        ['se', { bottom: -6, right: -6 }, 'nwse-resize'],
+                      ] as const
+                    ).map(([h, pos, cur]) => (
+                      <span
+                        key={h}
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          setCropDrag({ handle: h, ox: e.clientX, oy: e.clientY, init: cropBox });
+                        }}
+                        style={{
+                          position: 'absolute',
+                          ...pos,
+                          width: 12,
+                          height: 12,
+                          borderRadius: '50%',
+                          background: '#fff',
+                          border: '2px solid var(--sm-accent)',
+                          cursor: cur,
+                        }}
+                      />
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             </div>
 
-            {/* BOTTOM Floating 36px Transform & Zoom Capsule (exact 6 icon buttons + clickable 适配/100%) */}
+            {/* BOTTOM Floating 36px Transform & Zoom Capsule */}
             <div className="sm-floating-bar" style={{ height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
               <button type="button" className={`sm-btn-26 ${cropMode ? 'is-active' : ''}`} data-sm-tip="Crop" aria-label="Crop" onClick={() => setCropMode((v) => !v)}>
                 <SfIcon name="crop" pt={12} />
@@ -583,15 +1139,37 @@ export const CaptureWorkbenchWindow: React.FC<{
               <button type="button" className="sm-btn-26" data-sm-tip="Zoom In" aria-label="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
                 <SfIcon name="plus.magnifyingglass" pt={12} />
               </button>
+              <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0 4px' }}>
+                {SWATCHES_5.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`Edit color ${c}`}
+                    onClick={() => setColor(c)}
+                    style={{
+                      width: 13,
+                      height: 13,
+                      borderRadius: '50%',
+                      background: c,
+                      border: color === c ? '2px solid var(--sm-accent)' : '1px solid rgba(255,255,255,0.4)',
+                      padding: 0,
+                      cursor: 'pointer',
+                    }}
+                  />
+                ))}
+              </div>
             </div>
           </div>
 
           {cropMode && (
             <div style={{ padding: '8px 14px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: 12, color: 'var(--sm-text-secondary)' }}>{t(lang, '拖动边框调整裁剪范围', 'Drag edges to adjust crop frame')}</span>
+              <span style={{ fontSize: 12, color: 'var(--sm-text-secondary)' }}>
+                {t(lang, '拖动四角与裁剪框调整范围', 'Drag corners or box to adjust crop frame')}
+              </span>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button type="button" className="sm-secondary-btn" onClick={() => setCropMode(false)}>{t(lang, '取消裁剪', 'Cancel Crop')}</button>
-                <button type="button" className="sm-primary-btn" onClick={() => { setCropMode(false); emitToast(t(lang, '已应用裁剪区域', 'Applied crop region')); }}>{t(lang, '应用裁剪', 'Apply Crop')}</button>
+                <button type="button" className="sm-primary-btn" onClick={() => void applyRealCrop()}>{t(lang, '应用裁剪', 'Apply Crop')}</button>
               </div>
             </div>
           )}
@@ -622,21 +1200,21 @@ export const CaptureWorkbenchWindow: React.FC<{
               <button type="button" className={`sm-tile-28 ${redoStack.length === 0 ? 'is-disabled' : ''}`} onClick={handleRedo} disabled={redoStack.length === 0}>
                 <SfIcon name="arrow.uturn.forward" pt={12.5} />
               </button>
-              <button type="button" className={`sm-tile-28 ${items.length === 0 ? 'is-disabled' : ''}`} onClick={() => setItems([])} disabled={items.length === 0}>
+              <button type="button" className={`sm-tile-28 ${annotations.length === 0 ? 'is-disabled' : ''}`} onClick={() => pushHistory([])} disabled={annotations.length === 0}>
                 <SfIcon name="trash" pt={12.5} />
               </button>
               <span className="sm-vdiv-18" />
-              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已置顶贴图', 'Pinned'))} data-sm-tip="Pin" aria-label="Pin">
+              <button type="button" className="sm-tile-28" onClick={() => void handlePinOutput()} data-sm-tip="Pin" aria-label="Pin">
                 <SfIcon name="pin" pt={12.5} />
               </button>
-              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} data-sm-tip="OCR" aria-label="OCR">
+              <button type="button" className="sm-tile-28" onClick={() => void handleSendOcrAi(false)} data-sm-tip="OCR" aria-label="OCR">
                 <SfIcon name="text.viewfinder" pt={12.5} />
               </button>
-              <button type="button" className="sm-tile-28" onClick={() => onSendToOcr?.(capture?.path || '')} data-sm-tip="Ask AI" aria-label="Ask AI">
+              <button type="button" className="sm-tile-28" onClick={() => void handleSendOcrAi(true)} data-sm-tip="Ask AI" aria-label="Ask AI">
                 <SfIcon name="sparkles" pt={12.5} />
               </button>
               <span className="sm-vdiv-18" />
-              <button type="button" className="sm-tile-28" onClick={() => setItems([])} data-sm-tip="Cancel" aria-label="Cancel">
+              <button type="button" className="sm-tile-28" onClick={() => { setAnnotations([]); setRotation(0); setFlipH(false); }} data-sm-tip="Cancel" aria-label="Cancel">
                 <SfIcon name="xmark" pt={12.5} />
               </button>
               <span style={{ position: 'relative', display: 'inline-flex' }}>
@@ -646,16 +1224,16 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <UnifiedExportPopover
                   open={exportOpen}
                   lang={lang}
-                  defaultDir="%USERPROFILE%\Pictures\ScreenMind"
+                  defaultDir={defaultDir}
                   placement="top"
                   onClose={() => setExportOpen(false)}
-                  onExport={(fmt) => emitToast(t(lang, `已保存长图 (.${fmt})`, `Saved long image (.${fmt})`))}
+                  onExport={(fmt, mode) => void handleExportOutput(fmt, mode)}
                 />
               </span>
-              <button type="button" className="sm-tile-28" onClick={() => emitToast(t(lang, '已复制编辑后的长图', 'Copied annotated long image'))} data-sm-tip="Copy" aria-label="Copy">
+              <button type="button" className="sm-tile-28" onClick={() => void handleCopyOutput()} data-sm-tip="Copy" aria-label="Copy">
                 <CustomIcon name="copy_squares" size={14.5} />
               </button>
-              <button type="button" className="sm-tile-30-cta" onClick={() => emitToast(t(lang, '已完成编辑并复制', 'Completed edit'))} data-sm-tip="Complete" aria-label="Complete">
+              <button type="button" className="sm-tile-30-cta" onClick={() => void handleCompleteEdit()} data-sm-tip="Complete" aria-label="Complete">
                 <SfIcon name="checkmark" pt={12.5} />
               </button>
             </div>
@@ -663,227 +1241,318 @@ export const CaptureWorkbenchWindow: React.FC<{
         </div>
       )}
 
-      {/* Stage 3: 920×620 Split Studio (Tick-Marked 28px Top/Left Rulers + 3 Directions incl. Grid + Exact px/% + 50px Text-Only Footer) */}
+      {/* Stage 3: 920×620 Split Studio (Smart Seam / Equal / Exact / Grid + Draggable Cut Lines + Real PDF/PNG Export) */}
       {stage === 'studio_split' && (() => {
-        const effectiveTiles = splitDir === 'grid' ? gridRows * gridCols : splitPieces;
+        const tileRows = yCuts.length + 1;
+        const tileCols = xCuts.length + 1;
+        const effectiveTiles = tileRows * tileCols;
         return (
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-          <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', background: 'var(--sm-bg-pane-alt)' }}>
-              {/* Tick-Marked 28px Top Pixel Ruler */}
-              <div className="tabular" style={{ height: 28, paddingLeft: 28, borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--sm-text-tertiary)', position: 'relative' }}>
-                {[0, 0.25, 0.5, 0.75, 1].map((f) => (
-                  <span key={f} style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
-                    <span>{Math.round(totalW * f)}</span>
-                    <i style={{ width: 1, height: 6, background: 'var(--sm-border-strong)' }} />
-                  </span>
-                ))}
-              </div>
-              <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
-                {/* Tick-Marked 28px Left Pixel Ruler */}
-                <div className="tabular" style={{ width: 28, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--sm-text-tertiary)' }}>
-                  {[0, 1 / 3, 2 / 3, 1].map((f, i) => (
-                    <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                      <span>{Math.round(totalH * f)}</span>
-                      <i style={{ width: 5, height: 1, background: 'var(--sm-border-strong)' }} />
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+            <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', background: 'var(--sm-bg-pane-alt)' }}>
+                {/* Tick-Marked 28px Top Pixel Ruler */}
+                <div className="tabular" style={{ height: 28, paddingLeft: 28, borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--sm-text-tertiary)' }}>
+                  {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+                    <span key={f} style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                      <span>{Math.round(totalW * f)}</span>
+                      <i style={{ width: 1, height: 6, background: 'var(--sm-border-strong)' }} />
                     </span>
                   ))}
                 </div>
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflowY: 'auto' }}>
-                  {splitDir === 'grid' ? (
+                <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+                  {/* Tick-Marked 28px Left Pixel Ruler */}
+                  <div className="tabular" style={{ width: 28, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--sm-text-tertiary)' }}>
+                    {[0, 1 / 3, 2 / 3, 1].map((f, i) => (
+                      <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                        <span>{Math.round(totalH * f)}</span>
+                        <i style={{ width: 5, height: 1, background: 'var(--sm-border-strong)' }} />
+                      </span>
+                    ))}
+                  </div>
+                  <div
+                    style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflowY: 'auto' }}
+                    onMouseMove={(e) => {
+                      if (!draggingCut || !splitBoxRef.current) return;
+                      const rect = splitBoxRef.current.getBoundingClientRect();
+                      if (draggingCut.axis === 'y') {
+                        const pct = Math.max(0.03, Math.min(0.97, (e.clientY - rect.top) / Math.max(1, rect.height)));
+                        const px = Math.round(pct * totalH);
+                        setYCuts((prev) => prev.map((v, i) => (i === draggingCut.index ? px : v)).sort((a, b) => a - b));
+                      } else {
+                        const pct = Math.max(0.03, Math.min(0.97, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                        const px = Math.round(pct * totalW);
+                        setXCuts((prev) => prev.map((v, i) => (i === draggingCut.index ? px : v)).sort((a, b) => a - b));
+                      }
+                    }}
+                    onMouseUp={() => setDraggingCut(null)}
+                  >
                     <div
-                      data-testid="split-grid-preview"
+                      ref={splitBoxRef}
+                      data-testid={splitDir === 'grid' ? 'split-grid-preview' : 'split-preview'}
                       style={{
+                        position: 'relative',
                         width: 260,
                         height: 340,
                         borderRadius: 6,
                         background: 'var(--sm-card-surface)',
                         border: '1px solid var(--sm-border-card)',
                         overflow: 'hidden',
-                        display: 'grid',
-                        gridTemplateRows: `repeat(${gridRows}, 1fr)`,
-                        gridTemplateColumns: `repeat(${gridCols}, 1fr)`,
                       }}
                     >
-                      {Array.from({ length: gridRows * gridCols }, (_, idx) => (
+                      {imgUrl && (
+                        <img
+                          src={imgUrl}
+                          alt="split-base"
+                          draggable={false}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', opacity: 0.72 }}
+                        />
+                      )}
+                      {/* Tile index badges */}
+                      {(() => {
+                        const ys = [0, ...yCuts, totalH];
+                        const xs = [0, ...xCuts, totalW];
+                        const badges: React.ReactNode[] = [];
+                        let num = 1;
+                        for (let r = 0; r < ys.length - 1; r++) {
+                          for (let c = 0; c < xs.length - 1; c++) {
+                            badges.push(
+                              <span
+                                key={`b-${r}-${c}`}
+                                className="tabular"
+                                style={{
+                                  position: 'absolute',
+                                  left: `${(xs[c] / Math.max(1, totalW)) * 100}%`,
+                                  top: `${(ys[r] / Math.max(1, totalH)) * 100}%`,
+                                  margin: 6,
+                                  width: 22,
+                                  height: 22,
+                                  borderRadius: 5,
+                                  background: 'rgba(0,0,0,0.62)',
+                                  color: '#fff',
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: 11.5,
+                                  fontWeight: 600,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  pointerEvents: 'none',
+                                }}
+                              >
+                                {num++}
+                              </span>,
+                            );
+                          }
+                        }
+                        return badges;
+                      })()}
+
+                      {/* Draggable Horizontal (Y) Cut Lines */}
+                      {yCuts.map((yPx, i) => (
                         <div
-                          key={idx}
-                          style={{
-                            borderRight: (idx + 1) % gridCols !== 0 ? '1.5px dashed var(--sm-accent)' : 'none',
-                            borderBottom: idx < (gridRows - 1) * gridCols ? '1.5px dashed var(--sm-accent)' : 'none',
-                            padding: 7,
+                          key={`ycut-${i}`}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            setDraggingCut({ axis: 'y', index: i });
                           }}
-                        >
-                          <span className="tabular" style={{ width: 22, height: 22, borderRadius: 5, background: 'rgba(0,0,0,0.62)', color: '#fff', fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                            {idx + 1}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div style={{ width: 260, height: 340, borderRadius: 6, background: 'var(--sm-card-surface)', border: '1px solid var(--sm-border-card)', overflow: 'hidden', display: 'flex', flexDirection: splitDir === 'vertical' ? 'column' : 'row' }}>
-                      {Array.from({ length: Math.max(1, splitPieces) }, (_, idx) => (
-                        <div
-                          key={idx}
                           style={{
-                            flex: 1,
-                            position: 'relative',
-                            borderBottom: splitDir === 'vertical' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
-                            borderRight: splitDir === 'horizontal' && idx < splitPieces - 1 ? '1.5px dashed var(--sm-accent)' : 'none',
+                            position: 'absolute',
+                            left: 0,
+                            right: 0,
+                            top: `${(yPx / Math.max(1, totalH)) * 100}%`,
+                            height: 10,
+                            marginTop: -5,
+                            cursor: 'ns-resize',
                             display: 'flex',
-                            alignItems: 'flex-start',
-                            padding: 7,
+                            alignItems: 'center',
+                            zIndex: 10,
                           }}
                         >
-                          <span className="tabular" style={{ width: 22, height: 22, borderRadius: 5, background: 'rgba(0,0,0,0.62)', color: '#fff', fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                            {idx + 1}
-                          </span>
+                          <div style={{ width: '100%', borderTop: '1.5px dashed var(--sm-accent)' }} />
+                        </div>
+                      ))}
+
+                      {/* Draggable Vertical (X) Cut Lines */}
+                      {xCuts.map((xPx, i) => (
+                        <div
+                          key={`xcut-${i}`}
+                          onMouseDown={(e) => {
+                            e.stopPropagation();
+                            setDraggingCut({ axis: 'x', index: i });
+                          }}
+                          style={{
+                            position: 'absolute',
+                            top: 0,
+                            bottom: 0,
+                            left: `${(xPx / Math.max(1, totalW)) * 100}%`,
+                            width: 10,
+                            marginLeft: -5,
+                            cursor: 'ew-resize',
+                            display: 'flex',
+                            justifyContent: 'center',
+                            zIndex: 10,
+                          }}
+                        >
+                          <div style={{ height: '100%', borderLeft: '1.5px dashed var(--sm-accent)' }} />
                         </div>
                       ))}
                     </div>
-                  )}
-                  <div className="tabular" style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)', marginTop: 8 }}>
-                    {splitDir === 'grid'
-                      ? t(lang, `网格切割：${gridRows} 行 × ${gridCols} 列`, `Grid Split: ${gridRows} × ${gridCols}`)
-                      : t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines y = [${splitCuts.join(', ')}]`)}
-                  </div>
-                </div>
-                {/* 4-Button Floating Bottom Split Capsule */}
-                <div className="sm-floating-bar" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
-                  <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.max(1, p - 1))}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
-                  <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.min(32, p + 1))}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
-                  <button type="button" className="sm-btn-26" onClick={() => setZoom('fit')}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
-                  <button type="button" className="sm-btn-26" onClick={() => { setSplitPieces(3); setGridRows(2); setGridCols(2); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
-                </div>
-              </div>
-            </div>
-
-            {/* 280px Split Inspector (3 Directions incl. Grid + 3 Modes incl. Exact px/%) */}
-            <div style={{ width: 280, borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
-              <div>
-                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割方向', 'Split Direction')}</div>
-                <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'vertical' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('vertical')}>
-                    {t(lang, '垂直', 'Vertical')}
-                  </button>
-                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'horizontal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('horizontal')}>
-                    {t(lang, '水平', 'Horizontal')}
-                  </button>
-                  <button type="button" className={`sm-seg-clean-btn ${splitDir === 'grid' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('grid')}>
-                    {t(lang, '网格', 'Grid')}
-                  </button>
-                </div>
-              </div>
-
-              {splitDir === 'grid' ? (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '行数', 'Rows')}</div>
-                    <ThemedNumberInput
-                      min={1}
-                      max={8}
-                      ariaLabel="grid-rows"
-                      value={gridRows}
-                      onChange={setGridRows}
-                    />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '列数', 'Columns')}</div>
-                    <ThemedNumberInput
-                      min={1}
-                      max={8}
-                      ariaLabel="grid-cols"
-                      value={gridCols}
-                      onChange={setGridCols}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割模式', 'Split Mode')}</div>
-                    <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                      <button type="button" className={`sm-seg-clean-btn ${splitMode === 'smart' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('smart')}>
-                        {t(lang, '智能分割', 'Smart')}
-                      </button>
-                      <button type="button" className={`sm-seg-clean-btn ${splitMode === 'equal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('equal')}>
-                        {t(lang, '均等分割', 'Equal')}
-                      </button>
-                      <button type="button" className={`sm-seg-clean-btn ${splitMode === 'exact' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('exact')}>
-                        {t(lang, '精确分割', 'Exact')}
-                      </button>
+                    <div className="tabular" style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--sm-text-secondary)', marginTop: 8 }}>
+                      {splitDir === 'grid'
+                        ? t(lang, `网格切割：${gridRows} 行 × ${gridCols} 列`, `Grid Split: ${gridRows} × ${gridCols}`)
+                        : t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines = [${splitCuts.join(', ')}]`)}
                     </div>
                   </div>
-                  {splitMode === 'exact' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {/* 4-Button Floating Bottom Split Capsule */}
+                  <div className="sm-floating-bar" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
+                    <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.max(1, p - 1))}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" onClick={() => setSplitPieces((p) => Math.min(32, p + 1))}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" onClick={() => setZoom('fit')}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" onClick={() => { setSplitPieces(3); setGridRows(2); setGridCols(2); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 280px Split Inspector */}
+              <div style={{ width: 280, borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
+                <div>
+                  <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割方向', 'Split Direction')}</div>
+                  <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
+                    <button type="button" className={`sm-seg-clean-btn ${splitDir === 'vertical' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('vertical')}>
+                      {t(lang, '垂直', 'Vertical')}
+                    </button>
+                    <button type="button" className={`sm-seg-clean-btn ${splitDir === 'horizontal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('horizontal')}>
+                      {t(lang, '水平', 'Horizontal')}
+                    </button>
+                    <button type="button" className={`sm-seg-clean-btn ${splitDir === 'grid' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('grid')}>
+                      {t(lang, '网格', 'Grid')}
+                    </button>
+                  </div>
+                </div>
+
+                {splitDir === 'grid' ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '行数', 'Rows')}</div>
+                      <ThemedNumberInput min={1} max={16} ariaLabel="grid-rows" value={gridRows} onChange={setGridRows} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{t(lang, '列数', 'Columns')}</div>
+                      <ThemedNumberInput min={1} max={16} ariaLabel="grid-cols" value={gridCols} onChange={setGridCols} />
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割模式', 'Split Mode')}</div>
                       <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                        <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'px' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('px')}>
-                          {t(lang, '像素 (px)', 'Pixels (px)')}
+                        <button type="button" className={`sm-seg-clean-btn ${splitMode === 'smart' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('smart')}>
+                          {t(lang, '智能分割', 'Smart')}
                         </button>
-                        <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'percent' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('percent')}>
-                          {t(lang, '百分比 (%)', 'Percent (%)')}
+                        <button type="button" className={`sm-seg-clean-btn ${splitMode === 'equal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('equal')}>
+                          {t(lang, '均等分割', 'Equal')}
+                        </button>
+                        <button type="button" className={`sm-seg-clean-btn ${splitMode === 'exact' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('exact')}>
+                          {t(lang, '精确分割', 'Exact')}
                         </button>
                       </div>
-                      <ThemedNumberInput
-                        min={exactUnit === 'px' ? 100 : 5}
-                        max={exactUnit === 'px' ? 10000 : 100}
-                        step={exactUnit === 'px' ? 50 : 5}
-                        ariaLabel="exact-step"
-                        value={exactStep}
-                        onChange={setExactStep}
-                      />
                     </div>
-                  )}
-                  <div>
-                    <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
-                    <ThemedNumberInput
-                      min={1}
-                      max={32}
-                      height={32}
-                      ariaLabel="split-pieces"
-                      value={splitPieces}
-                      onChange={setSplitPieces}
-                    />
-                  </div>
-                </>
-              )}
+                    {splitMode === 'exact' && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
+                          <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'px' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('px')}>
+                            {t(lang, '像素 (px)', 'Pixels (px)')}
+                          </button>
+                          <button type="button" className={`sm-seg-clean-btn ${exactUnit === 'percent' ? 'is-active' : ''}`} style={{ flex: 1, height: 26, borderRadius: 6 }} onClick={() => setExactUnit('percent')}>
+                            {t(lang, '百分比 (%)', 'Percent (%)')}
+                          </button>
+                        </div>
+                        <ThemedNumberInput
+                          min={exactUnit === 'px' ? 100 : 5}
+                          max={exactUnit === 'px' ? 10000 : 100}
+                          step={exactUnit === 'px' ? 50 : 5}
+                          ariaLabel="exact-step"
+                          value={exactStep}
+                          onChange={setExactStep}
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '分割张数', 'Split Count')}</div>
+                      <ThemedNumberInput min={1} max={32} height={32} ariaLabel="split-pieces" value={splitPieces} onChange={setSplitPieces} />
+                    </div>
+                  </>
+                )}
 
-              <div>
-                <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '重叠边距（像素）', 'Overlap (px)')}</div>
-                <ThemedNumberInput
-                  min={0}
-                  max={500}
-                  step={10}
-                  height={32}
-                  ariaLabel="overlap-px"
-                  value={overlapPx}
-                  onChange={setOverlapPx}
-                />
+                <div>
+                  <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 6 }}>{t(lang, '重叠边距（像素）', 'Overlap (px)')}</div>
+                  <ThemedNumberInput min={0} max={500} step={10} height={32} ariaLabel="overlap-px" value={overlapPx} onChange={setOverlapPx} />
+                </div>
+                <div style={{ marginTop: 'auto', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
+                  {t(lang, '提示：可直接拖动左侧画布中的虚线微调每处分割位置。', 'Tip: Drag dashed cut lines on the canvas to fine-tune splits.')}
+                </div>
               </div>
-              <div style={{ marginTop: 'auto', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
-                {t(lang, '提示：可直接拖动左侧画布中的虚线微调每处分割位置。', 'Tip: Drag dashed cut lines on the canvas to fine-tune splits.')}
+            </div>
+
+            {/* 50px Pure Text-Only Footer Bar — Real Multi-Page PDF & Batch PNG Slice Export */}
+            <div style={{ height: 50, padding: '0 16px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--sm-text-secondary)' }}>
+                {totalW} × {totalH} {t(lang, `像素 · 共 ${effectiveTiles} 张图像`, `px · ${effectiveTiles} tiles`)}
+              </span>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => setStage('studio_edit')}>
+                  {t(lang, '取消', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="sm-secondary-btn"
+                  style={{ height: 30, fontSize: 12.2 }}
+                  onClick={async () => {
+                    const out = await compositeEditedImage();
+                    if (!out) {
+                      emitToast(t(lang, '请先捕获或加载图像后再导出 PDF', 'Capture or load an image first'));
+                      return;
+                    }
+                    const saved = await safeInvoke<string | null>('export_long_image_pdf', {
+                      imagePath: out.path,
+                      yCuts,
+                      xCuts,
+                      overlapPx,
+                      mode: 'quick',
+                    });
+                    if (saved) {
+                      emitToast(t(lang, `已导出 ${effectiveTiles} 页 PDF：${saved}`, `Exported ${effectiveTiles}-page PDF: ${saved}`));
+                    }
+                  }}
+                >
+                  {t(lang, '拼接为 PDF', 'Export PDF')}
+                </button>
+                <button
+                  type="button"
+                  className="sm-primary-btn"
+                  style={{ height: 30, fontSize: 12.2 }}
+                  onClick={async () => {
+                    const out = await compositeEditedImage();
+                    if (!out) {
+                      emitToast(t(lang, '请先捕获或加载图像后再批量保存', 'Capture or load an image first'));
+                      return;
+                    }
+                    const res = await safeInvoke<{ dir: string; count: number }>('export_long_image_slices', {
+                      imagePath: out.path,
+                      yCuts,
+                      xCuts,
+                      overlapPx,
+                    });
+                    if (res) {
+                      emitToast(t(lang, `已批量保存 ${res.count} 张切片至 ${res.dir}`, `Saved ${res.count} slices to ${res.dir}`));
+                      await safeInvoke('reveal_in_explorer', { path: res.dir });
+                    }
+                  }}
+                >
+                  {t(lang, '全部保存', 'Save All')}
+                </button>
               </div>
             </div>
           </div>
-
-          {/* 50px Pure Text-Only Footer Bar (Blueprint-1 exact: zero phantom icons) */}
-          <div style={{ height: 50, padding: '0 16px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--sm-text-secondary)' }}>
-              {totalW} × {totalH} {t(lang, `像素 · 共 ${effectiveTiles} 张图像`, `px · ${effectiveTiles} tiles`)}
-            </span>
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => setStage('studio_edit')}>
-                {t(lang, '取消', 'Cancel')}
-              </button>
-              <button type="button" className="sm-secondary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已拼接导出 ${effectiveTiles} 页 PDF`, `Exported ${effectiveTiles}-page PDF`))}>
-                {t(lang, '拼接为 PDF', 'Export PDF')}
-              </button>
-              <button type="button" className="sm-primary-btn" style={{ height: 30, fontSize: 12.2 }} onClick={() => emitToast(t(lang, `已批量保存 ${effectiveTiles} 张切片`, `Saved ${effectiveTiles} split images`))}>
-                {t(lang, '全部保存', 'Save All')}
-              </button>
-            </div>
-          </div>
-        </div>
         );
       })()}
     </div>

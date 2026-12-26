@@ -11,10 +11,15 @@ use icon_renderer::{render_taskbar_icon_rgba, render_theme_icon_rgba};
 use screenmind_capture::{
     capture_win32::{
         capture_frontmost_window_png, capture_region_rgba, capture_virtual_screen_png,
-        encode_rgba_to_png, enumerate_monitors, enumerate_visible_windows, sample_pixel_and_loupe,
-        LoupeSample, MonitorInfo,
+        decode_png_to_rgba, encode_rgba_to_png, enumerate_monitors, enumerate_visible_windows,
+        sample_pixel_and_loupe, LoupeSample, MonitorInfo,
     },
-    compute_equal_split_cuts, DetectedWindow,
+    compute_equal_split_cuts,
+    scroll_stitch::{
+        build_multipage_pdf, compute_exact_split_cuts, compute_smart_seam_cuts,
+        send_scroll_wheel_at, slice_image_tiles, ScrollDirection, ScrollStitcher,
+    },
+    DetectedWindow,
 };
 use screenmind_clipboard::{
     build_ai_context_from_clipboard,
@@ -73,7 +78,19 @@ use tauri::{
 };
 use uuid::Uuid;
 use win32_window::WindowsCapabilities;
-use windows_pool::{ActiveWindowReadyPayload, SelectionReadyPayload, SplitHandoffPayload};
+use windows_pool::{
+    ActiveWindowReadyPayload, LongImageContextPayload, SelectionReadyPayload, SplitHandoffPayload,
+};
+
+pub struct ActiveScrollSession {
+    pub rect: (i32, i32, u32, u32),
+    pub direction: Arc<Mutex<ScrollDirection>>,
+    pub running: Arc<AtomicBool>,
+    pub auto_scroll: Arc<AtomicBool>,
+    pub paused: Arc<AtomicBool>,
+    pub stitcher: Arc<Mutex<ScrollStitcher>>,
+    pub latest_path: Arc<Mutex<PathBuf>>,
+}
 
 pub struct AppState {
     pub app_data: PathBuf,
@@ -98,6 +115,8 @@ pub struct AppState {
     pub last_selection_payload: Mutex<Option<SelectionReadyPayload>>,
     pub last_active_window_payload: Mutex<Option<ActiveWindowReadyPayload>>,
     pub last_split_payload: Mutex<Option<SplitHandoffPayload>>,
+    pub last_long_image_context: Mutex<Option<LongImageContextPayload>>,
+    pub scroll_session: Mutex<Option<ActiveScrollSession>>,
     pub last_recording_info: Mutex<Option<RecordingFinishedPayload>>,
     pub tray_popover_last_show: Mutex<Option<std::time::Instant>>,
     pub tray_popover_last_blur: Mutex<Option<std::time::Instant>>,
@@ -231,8 +250,51 @@ fn exit_all_click_through_pins(app: tauri::AppHandle) -> usize {
 }
 
 #[tauri::command]
-async fn open_long_image_studio_window(app: tauri::AppHandle) -> Result<(), String> {
-    windows_pool::open_long_image_studio_window(&app)
+async fn open_long_image_studio_window(
+    app: tauri::AppHandle,
+    context: Option<LongImageContextPayload>,
+) -> Result<(), String> {
+    windows_pool::open_long_image_studio_window(&app, context)
+}
+
+#[tauri::command]
+fn get_long_image_context(state: State<'_, AppState>) -> Option<LongImageContextPayload> {
+    state.last_long_image_context.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn apply_long_image_writeback(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    image_path: String,
+    source_kind: String,
+    source_id: Option<String>,
+) -> Result<(), String> {
+    if source_kind == "clipboard" {
+        if let Some(id) = source_id {
+            let png_bytes = std::fs::read(&image_path).map_err(|e| e.to_string())?;
+            let hash = format!("edit-{}-{}", png_bytes.len(), Uuid::new_v4().simple());
+            let dims = get_image_dimensions(image_path.clone()).unwrap_or((0, 0));
+            let meta = if dims.0 > 0 && dims.1 > 0 {
+                format!("{} × {} PNG", dims.0, dims.1)
+            } else {
+                "Edited PNG".to_string()
+            };
+            state
+                .store
+                .update_clipboard_media(&id, &image_path, None, &hash, &meta)
+                .map_err(|e| e.to_string())?;
+            if let Ok(ocr) = recognize_png_bytes(&png_bytes, None) {
+                if !ocr.text.trim().is_empty() {
+                    let _ = state.store.update_clipboard_ocr_text(&id, &ocr.text);
+                }
+            }
+            let _ = app.emit("clipboard-updated", id);
+        }
+    } else if source_kind == "ocr" {
+        let _ = app.emit("screenmind://ocr-image-updated", &image_path);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -674,6 +736,389 @@ fn sample_eyedropper(x: Option<i32>, y: Option<i32>) -> Result<LoupeSample, Stri
 #[tauri::command]
 fn compute_long_image_cuts(total_px: u32, pieces: u32) -> Vec<u32> {
     compute_equal_split_cuts(total_px, pieces)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitCutsResult {
+    pub y_cuts: Vec<u32>,
+    pub x_cuts: Vec<u32>,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[tauri::command]
+fn compute_smart_split_cuts(
+    image_path: Option<String>,
+    fallback_width: Option<u32>,
+    fallback_height: Option<u32>,
+    direction: String,
+    mode: String,
+    pieces: u32,
+    exact_unit: String,
+    exact_step: u32,
+    grid_rows: u32,
+    grid_cols: u32,
+) -> Result<SplitCutsResult, String> {
+    let loaded = image_path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|bytes| decode_png_to_rgba(&bytes).ok());
+
+    let w = loaded
+        .as_ref()
+        .map(|i| i.width)
+        .unwrap_or_else(|| fallback_width.unwrap_or(1080).max(16));
+    let h = loaded
+        .as_ref()
+        .map(|i| i.height)
+        .unwrap_or_else(|| fallback_height.unwrap_or(2400).max(16));
+
+    if direction == "grid" {
+        return Ok(SplitCutsResult {
+            y_cuts: compute_equal_split_cuts(h, grid_rows.clamp(1, 16)),
+            x_cuts: compute_equal_split_cuts(w, grid_cols.clamp(1, 16)),
+            width: w,
+            height: h,
+        });
+    }
+
+    let is_horiz = direction == "horizontal";
+    let total = if is_horiz { w } else { h };
+    let cuts = match mode.as_str() {
+        "exact" => compute_exact_split_cuts(total, &exact_unit, exact_step),
+        "smart" => {
+            if let Some(ref img) = loaded {
+                compute_smart_seam_cuts(
+                    img,
+                    if is_horiz {
+                        ScrollDirection::Horizontal
+                    } else {
+                        ScrollDirection::Vertical
+                    },
+                    pieces,
+                )
+            } else {
+                compute_equal_split_cuts(total, pieces)
+            }
+        }
+        _ => compute_equal_split_cuts(total, pieces),
+    };
+
+    Ok(SplitCutsResult {
+        y_cuts: if is_horiz { Vec::new() } else { cuts.clone() },
+        x_cuts: if is_horiz { cuts } else { Vec::new() },
+        width: w,
+        height: h,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSlicesResult {
+    pub dir: String,
+    pub count: usize,
+    pub files: Vec<String>,
+}
+
+#[tauri::command]
+fn export_long_image_pdf(
+    state: State<'_, AppState>,
+    image_path: String,
+    y_cuts: Vec<u32>,
+    x_cuts: Vec<u32>,
+    overlap_px: u32,
+    mode: Option<String>,
+) -> Result<Option<String>, String> {
+    let bytes = std::fs::read(&image_path).map_err(|e| format!("读取图像失败: {e}"))?;
+    let img = decode_png_to_rgba(&bytes)?;
+    let tiles = slice_image_tiles(&img, &y_cuts, &x_cuts, overlap_px);
+    let pdf_bytes = build_multipage_pdf(&tiles)?;
+
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let out_dir = state
+        .settings
+        .lock()
+        .unwrap()
+        .resolved_export_dir(ExportCategory::Screenshot, &profile);
+    let _ = std::fs::create_dir_all(&out_dir);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let suggested = format!("ScreenMind-Split-{stamp}.pdf");
+    let dest = if mode.as_deref() == Some("save_as") {
+        let Some(chosen) = win32_shell::show_save_file_dialog(
+            Some(&out_dir),
+            &suggested,
+            "PDF Document (*.pdf)",
+            "*.pdf",
+            "pdf",
+        ) else {
+            return Ok(None);
+        };
+        chosen
+    } else {
+        win32_shell::unique_export_path(&out_dir, &format!("ScreenMind-Split-{stamp}"), "pdf")
+    };
+    std::fs::write(&dest, &pdf_bytes).map_err(|e| format!("写入 PDF 失败: {e}"))?;
+    Ok(Some(dest.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+fn export_long_image_slices(
+    state: State<'_, AppState>,
+    image_path: String,
+    y_cuts: Vec<u32>,
+    x_cuts: Vec<u32>,
+    overlap_px: u32,
+) -> Result<ExportSlicesResult, String> {
+    let bytes = std::fs::read(&image_path).map_err(|e| format!("读取图像失败: {e}"))?;
+    let img = decode_png_to_rgba(&bytes)?;
+    let tiles = slice_image_tiles(&img, &y_cuts, &x_cuts, overlap_px);
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let base_dir = state
+        .settings
+        .lock()
+        .unwrap()
+        .resolved_export_dir(ExportCategory::Screenshot, &profile);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let batch_dir = base_dir.join(format!("ScreenMind-Slices-{stamp}"));
+    std::fs::create_dir_all(&batch_dir).map_err(|e| format!("创建切片目录失败: {e}"))?;
+    let mut files = Vec::with_capacity(tiles.len());
+    for (idx, tile) in tiles.iter().enumerate() {
+        let png = encode_rgba_to_png(&tile.data, tile.width, tile.height)?;
+        let fpath = batch_dir.join(format!("slice_{:02}.png", idx + 1));
+        std::fs::write(&fpath, &png).map_err(|e| format!("写入切片失败: {e}"))?;
+        files.push(fpath.to_string_lossy().to_string());
+    }
+    Ok(ExportSlicesResult {
+        dir: batch_dir.to_string_lossy().to_string(),
+        count: files.len(),
+        files,
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScrollProgressPayload {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub frame_count: u32,
+    pub completed: bool,
+}
+
+#[tauri::command]
+fn start_scroll_capture(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    x: Option<i32>,
+    y: Option<i32>,
+    width: Option<u32>,
+    height: Option<u32>,
+    direction: Option<String>,
+    auto_scroll: Option<bool>,
+) -> Result<ScrollProgressPayload, String> {
+    // Stop any previous session cleanly
+    if let Some(prev) = state.scroll_session.lock().unwrap().take() {
+        prev.running.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    let rect = match (x, y, width, height) {
+        (Some(rx), Some(ry), Some(rw), Some(rh)) if rw >= 64 && rh >= 64 => (rx, ry, rw, rh),
+        _ => state
+            .last_capture_rect
+            .lock()
+            .unwrap()
+            .unwrap_or((160, 120, 900, 620)),
+    };
+    let dir = if direction.as_deref() == Some("horizontal") {
+        ScrollDirection::Horizontal
+    } else {
+        ScrollDirection::Vertical
+    };
+    let first = capture_region_rgba(rect.0, rect.1, rect.2 as i32, rect.3 as i32)?;
+    let stitcher = ScrollStitcher::new(dir, &first);
+    let first_png = stitcher.to_png()?;
+    let preview_path = save_capture_png(&state.app_data, &first_png)?;
+
+    let running = Arc::new(AtomicBool::new(true));
+    let auto_flag = Arc::new(AtomicBool::new(auto_scroll.unwrap_or(true)));
+    let paused_flag = Arc::new(AtomicBool::new(false));
+    let dir_arc = Arc::new(Mutex::new(dir));
+    let stitch_arc = Arc::new(Mutex::new(stitcher));
+    let path_arc = Arc::new(Mutex::new(preview_path.clone()));
+
+    let session = ActiveScrollSession {
+        rect,
+        direction: Arc::clone(&dir_arc),
+        running: Arc::clone(&running),
+        auto_scroll: Arc::clone(&auto_flag),
+        paused: Arc::clone(&paused_flag),
+        stitcher: Arc::clone(&stitch_arc),
+        latest_path: Arc::clone(&path_arc),
+    };
+    *state.scroll_session.lock().unwrap() = Some(session);
+
+    let app_data = state.app_data.clone();
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        let mut frame_count = 1u32;
+        let mut static_streak = 0u32;
+        while running.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(280));
+            if !running.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+            if paused_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                continue;
+            }
+            let cur_dir = *dir_arc.lock().unwrap();
+            if auto_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                let cx = rect.0 + (rect.2 as i32) / 2;
+                let cy = rect.1 + (rect.3 as i32) / 2;
+                send_scroll_wheel_at(cx, cy, cur_dir, 3);
+                std::thread::sleep(std::time::Duration::from_millis(180));
+            }
+            if let Ok(next_frame) =
+                capture_region_rgba(rect.0, rect.1, rect.2 as i32, rect.3 as i32)
+            {
+                let added_res = {
+                    let mut st = stitch_arc.lock().unwrap();
+                    st.direction = cur_dir;
+                    st.append_frame(&next_frame)
+                };
+                if let Ok(added) = added_res {
+                    if added > 0 {
+                        static_streak = 0;
+                        frame_count += 1;
+                        let snap = {
+                            let st = stitch_arc.lock().unwrap();
+                            let img = st.current_image();
+                            (img.width, img.height, st.to_png().ok())
+                        };
+                        if let (w, h, Some(png)) = snap {
+                            if let Ok(p) = save_capture_png(&app_data, &png) {
+                                *path_arc.lock().unwrap() = p.clone();
+                                let _ = app_clone.emit(
+                                    "screenmind://scroll-progress",
+                                    ScrollProgressPayload {
+                                        path: p.to_string_lossy().to_string(),
+                                        width: w,
+                                        height: h,
+                                        frame_count,
+                                        completed: false,
+                                    },
+                                );
+                            }
+                            if h >= 18000 || w >= 18000 {
+                                running.store(false, std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                    } else if auto_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                        static_streak += 1;
+                        if static_streak >= 6 {
+                            running.store(false, std::sync::atomic::Ordering::SeqCst);
+                            let p = path_arc.lock().unwrap().to_string_lossy().to_string();
+                            let img = stitch_arc.lock().unwrap().current_image();
+                            let _ = app_clone.emit(
+                                "screenmind://scroll-progress",
+                                ScrollProgressPayload {
+                                    path: p,
+                                    width: img.width,
+                                    height: img.height,
+                                    frame_count,
+                                    completed: true,
+                                },
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    Ok(ScrollProgressPayload {
+        path: preview_path.to_string_lossy().to_string(),
+        width: first.width,
+        height: first.height,
+        frame_count: 1,
+        completed: false,
+    })
+}
+
+#[tauri::command]
+fn set_scroll_capture_options(
+    state: State<'_, AppState>,
+    auto_scroll: Option<bool>,
+    paused: Option<bool>,
+    direction: Option<String>,
+) {
+    if let Some(ref sess) = *state.scroll_session.lock().unwrap() {
+        if let Some(a) = auto_scroll {
+            sess.auto_scroll.store(a, std::sync::atomic::Ordering::SeqCst);
+        }
+        if let Some(p) = paused {
+            sess.paused.store(p, std::sync::atomic::Ordering::SeqCst);
+        }
+        if let Some(d) = direction {
+            *sess.direction.lock().unwrap() = if d == "horizontal" {
+                ScrollDirection::Horizontal
+            } else {
+                ScrollDirection::Vertical
+            };
+        }
+    }
+}
+
+#[tauri::command]
+fn reset_scroll_capture(state: State<'_, AppState>) -> Result<Option<ScrollProgressPayload>, String> {
+    let guard = state.scroll_session.lock().unwrap();
+    let Some(ref sess) = *guard else {
+        return Ok(None);
+    };
+    let dir = *sess.direction.lock().unwrap();
+    let frame = capture_region_rgba(sess.rect.0, sess.rect.1, sess.rect.2 as i32, sess.rect.3 as i32)?;
+    let fresh = ScrollStitcher::new(dir, &frame);
+    let png = fresh.to_png()?;
+    let path = save_capture_png(&state.app_data, &png)?;
+    *sess.stitcher.lock().unwrap() = fresh;
+    *sess.latest_path.lock().unwrap() = path.clone();
+    Ok(Some(ScrollProgressPayload {
+        path: path.to_string_lossy().to_string(),
+        width: frame.width,
+        height: frame.height,
+        frame_count: 1,
+        completed: false,
+    }))
+}
+
+#[tauri::command]
+fn finish_scroll_capture(state: State<'_, AppState>) -> Result<Option<CaptureResult>, String> {
+    let Some(sess) = state.scroll_session.lock().unwrap().take() else {
+        return Ok(None);
+    };
+    sess.running.store(false, std::sync::atomic::Ordering::SeqCst);
+    let img = sess.stitcher.lock().unwrap().current_image();
+    let png = encode_rgba_to_png(&img.data, img.width, img.height)?;
+    let path = save_capture_png(&state.app_data, &png)?;
+    Ok(Some(CaptureResult {
+        path: path.to_string_lossy().to_string(),
+        origin_x: sess.rect.0,
+        origin_y: sess.rect.1,
+        width: img.width,
+        height: img.height,
+        title: Some("Scroll Capture".into()),
+    }))
 }
 
 // MARK: - OCR & Opt-in ONNX Model Lifecycle
@@ -2062,6 +2507,8 @@ pub fn run() {
                 last_selection_payload: Mutex::new(None),
                 last_active_window_payload: Mutex::new(None),
                 last_split_payload: Mutex::new(None),
+                last_long_image_context: Mutex::new(None),
+                scroll_session: Mutex::new(None),
                 last_recording_info: Mutex::new(None),
                 tray_popover_last_show: Mutex::new(None),
                 tray_popover_last_blur: Mutex::new(None),
@@ -2151,6 +2598,8 @@ pub fn run() {
             get_tray_status,
             exit_all_click_through_pins,
             open_long_image_studio_window,
+            get_long_image_context,
+            apply_long_image_writeback,
             get_last_selection_payload,
             get_last_active_window_payload,
             get_last_split_payload,
@@ -2179,6 +2628,13 @@ pub fn run() {
             capture_frontmost_window,
             sample_eyedropper,
             compute_long_image_cuts,
+            compute_smart_split_cuts,
+            export_long_image_pdf,
+            export_long_image_slices,
+            start_scroll_capture,
+            set_scroll_capture_options,
+            reset_scroll_capture,
+            finish_scroll_capture,
             list_ocr_languages,
             run_ocr_on_file,
             get_onnx_model_status,

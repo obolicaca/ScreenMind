@@ -668,7 +668,9 @@ export const SelectionOverlayWindow: React.FC<{
       });
     }
     await hideOverlay();
-    await safeInvoke('open_long_image_studio_window');
+    await safeInvoke('open_long_image_studio_window', {
+      context: { imagePath: null, sourceKind: null, sourceId: null, startScroll: true },
+    });
   };
 
   // Escape priority unwind (macOS 0a55747) + keyboard shortcuts
