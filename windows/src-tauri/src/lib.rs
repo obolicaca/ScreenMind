@@ -39,9 +39,14 @@ use screenmind_ai::{
 };
 use web_search_worker::WebSearchBroker;
 use screenmind_recorder::{
+    audio_wasapi::WasapiLoopbackCapture,
     capture_loop::RecordingSession,
     estimate_output_bytes,
-    export::{export_frames_to_gif, export_frames_to_mp4_mf, generate_synthetic_frames, GifExportStats},
+    export::{
+        export_av_to_mp4_mf, export_frames_to_gif, export_frames_to_mp4_mf,
+        generate_synthetic_frames, GifExportStats,
+    },
+    FrameBeautifyBackdrop, FrameBeautifyOptions,
 };
 use screenmind_storage::{AiPromptTemplate, ClipboardFilterKind, ClipboardRecord, SqliteStore};
 use serde::Serialize;
@@ -69,6 +74,7 @@ pub struct AppState {
     pub hotkeys: HotkeyService,
     pub clipboard: ClipboardService,
     pub recording: Mutex<Option<RecordingSession>>,
+    pub recording_audio: Mutex<Option<WasapiLoopbackCapture>>,
     pub voice: Mutex<Option<VoiceRecorder>>,
     pub search_broker: WebSearchBroker,
     pub pins: Mutex<Vec<String>>,
@@ -652,6 +658,9 @@ fn start_screen_recording(
     let session = RecordingSession::start_region(x, y, width, height, fps);
     let dims = session.dimensions();
     *slot = Some(session);
+    if state.settings.lock().unwrap().capture_system_audio_by_default {
+        *state.recording_audio.lock().unwrap() = Some(WasapiLoopbackCapture::start());
+    }
     Ok(dims)
 }
 
@@ -679,6 +688,8 @@ fn resume_screen_recording(state: State<'_, AppState>) -> bool {
 async fn stop_and_export_recording(
     state: State<'_, AppState>,
     format: String,
+    rate: Option<f64>,
+    backdrop: Option<String>,
 ) -> Result<String, String> {
     let session = state
         .recording
@@ -686,6 +697,7 @@ async fn stop_and_export_recording(
         .unwrap()
         .take()
         .ok_or_else(|| "no active recording session".to_string())?;
+    let audio_cap = state.recording_audio.lock().unwrap().take();
     let profile = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
@@ -700,8 +712,31 @@ async fn stop_and_export_recording(
         if format == "gif" { "gif" } else { "mp4" }
     );
     let out_path = out_dir.join(file_name);
+    let beautify_opts = backdrop.as_deref().and_then(|b| match b {
+        "soft_gray" => Some(FrameBeautifyOptions {
+            backdrop: FrameBeautifyBackdrop::SoftGray,
+            padding_px: 24,
+            corner_radius_px: 12,
+            shadow_enabled: true,
+        }),
+        "obsidian" => Some(FrameBeautifyOptions {
+            backdrop: FrameBeautifyBackdrop::Obsidian,
+            padding_px: 24,
+            corner_radius_px: 12,
+            shadow_enabled: true,
+        }),
+        "warm_apricot" => Some(FrameBeautifyOptions {
+            backdrop: FrameBeautifyBackdrop::WarmApricot,
+            padding_px: 24,
+            corner_radius_px: 12,
+            shadow_enabled: true,
+        }),
+        _ => None,
+    });
+    let speed = rate.unwrap_or(1.0);
     tokio::task::spawn_blocking(move || {
         let clip = session.stop();
+        let pcm16 = audio_cap.map(|a| a.stop()).unwrap_or_default();
         if clip.frames_rgba.is_empty() {
             return Err("no frames captured".into());
         }
@@ -715,11 +750,15 @@ async fn stop_and_export_recording(
             )?;
             Ok(stats.path)
         } else {
-            let _bytes = export_frames_to_mp4_mf(
+            let _bytes = export_av_to_mp4_mf(
                 &clip.frames_rgba,
+                &pcm16,
                 clip.width,
                 clip.height,
                 clip.fps,
+                beautify_opts.as_ref(),
+                None,
+                speed,
                 &out_path,
             )?;
             Ok(out_path.to_string_lossy().to_string())
@@ -1001,6 +1040,7 @@ pub fn run() {
                 hotkeys,
                 clipboard,
                 recording: Mutex::new(None),
+                recording_audio: Mutex::new(None),
                 voice: Mutex::new(None),
                 search_broker: WebSearchBroker::default(),
                 pins: Mutex::new(Vec::new()),

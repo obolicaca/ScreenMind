@@ -52,6 +52,8 @@ export const RecorderStudioWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
     try {
       const path = await safeInvoke<string>('stop_and_export_recording', {
         format: format === 'gif' ? 'gif' : 'mp4',
+        rate,
+        backdrop,
       });
       setRecState('idle');
       if (path) {

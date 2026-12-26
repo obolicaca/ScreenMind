@@ -11,7 +11,10 @@ import {
 import { ALL_LOGOS, ALL_THEMES } from '../shared/types';
 import { CaptureWorkbenchWindow } from '../windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from '../windows/OCRAISplitWindow';
+import { PinWindow } from '../windows/PinWindow';
+import { RecorderHudWindow } from '../windows/RecorderHudWindow';
 import { RecorderStudioWindow } from '../windows/RecorderStudioWindow';
+import { SelectionOverlayWindow } from '../windows/SelectionOverlayWindow';
 import { SuperClipboardWindow } from '../windows/SuperClipboardWindow';
 
 describe('ScreenMind Windows 1:1 macOS Parity UI', () => {
@@ -106,5 +109,22 @@ describe('ScreenMind Windows 1:1 macOS Parity UI', () => {
     expect(await screen.findByText('继续')).toBeTruthy();
     fireEvent.click(screen.getByText('停止并导出'));
     expect(await screen.findByText('开始录制')).toBeTruthy();
+  });
+
+  it('exercises SelectionOverlay actions, Pin Space inline edit, and RecorderHUD pause/resume', async () => {
+    render(<SelectionOverlayWindow lang="zh-Hans" />);
+    expect(screen.getByText('贴图')).toBeTruthy();
+    expect(screen.getByText('OCR')).toBeTruthy();
+    expect(screen.getByText('录屏')).toBeTruthy();
+    expect(screen.getByText('长图')).toBeTruthy();
+
+    render(<PinWindow lang="zh-Hans" label="pin-test" imagePath="" />);
+    expect(screen.getByText(/置顶贴图/)).toBeTruthy();
+    fireEvent.keyDown(window, { code: 'Space' });
+
+    render(<RecorderHudWindow lang="zh-Hans" />);
+    expect(screen.getByText('00:00')).toBeTruthy();
+    fireEvent.click(screen.getByText('暂停'));
+    expect(await screen.findByText('继续')).toBeTruthy();
   });
 });

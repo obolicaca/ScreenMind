@@ -1,3 +1,5 @@
+pub mod audio_wasapi;
+pub mod beautify;
 pub mod capture_loop;
 pub mod export;
 
