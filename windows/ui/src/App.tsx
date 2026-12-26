@@ -6,6 +6,7 @@ import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
 import { PinWindow } from './windows/PinWindow';
 import { RecorderHudWindow } from './windows/RecorderHudWindow';
+import { RecorderLiveOverlayWindow } from './windows/RecorderLiveOverlayWindow';
 import { RecorderStudioWindow } from './windows/RecorderStudioWindow';
 import { SelectionOverlayWindow } from './windows/SelectionOverlayWindow';
 import { SettingsWindow, type SettingsState } from './windows/SettingsWindow';
@@ -424,6 +425,7 @@ export const App: React.FC = () => {
       );
     }
     if (surface === 'recorder-hud') return <RecorderHudWindow lang={lang} />;
+    if (surface === 'recorder-live-overlay') return <RecorderLiveOverlayWindow />;
 
     return (
       <SettingsWindow

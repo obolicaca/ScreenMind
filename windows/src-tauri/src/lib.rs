@@ -57,14 +57,15 @@ use screenmind_ai::{
 };
 use web_search_worker::WebSearchBroker;
 use screenmind_recorder::{
-    audio_wasapi::WasapiLoopbackCapture,
+    audio_wasapi::{mix_pcm16_stereo, WasapiLoopbackCapture, WasapiMicStereoCapture},
     capture_loop::RecordingSession,
     estimate_output_bytes,
     export::{
-        export_av_to_mp4_mf, export_frames_to_gif, export_frames_to_mp4_mf,
-        generate_synthetic_frames, GifExportStats,
+        export_av_to_mp4_mf, export_av_to_video_mf, export_frames_to_gif_with_options,
+        extract_frame_to_png, GifExportOptions, GifExportStats, VideoExportFormat,
+        VideoQualityPreset,
     },
-    FrameBeautifyBackdrop, FrameBeautifyOptions,
+    FrameBeautifyBackdrop, FrameBeautifyOptions, TimelineDocument, TimelineSegment,
 };
 use screenmind_storage::{
     AiConversationRecord, AiMessageRecord, AiPromptTemplate, ClipboardFilterKind, ClipboardRecord,
@@ -97,6 +98,33 @@ pub struct ActiveScrollSession {
     pub latest_path: Arc<Mutex<PathBuf>>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ActiveRecordingConfig {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub include_system_audio: bool,
+    pub include_mic_audio: bool,
+    pub click_ripple: bool,
+    pub keystroke_hud: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CompletedRecordingBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub duration_secs: f64,
+    pub frames_rgba: Vec<Vec<u8>>,
+    pub pcm16_stereo_48k: Vec<i16>,
+    pub preview_path: PathBuf,
+    pub last_exported_path: Option<PathBuf>,
+    pub click_ripple_captured: bool,
+    pub keystroke_hud_captured: bool,
+}
+
 pub struct AppState {
     pub app_data: PathBuf,
     pub settings: Mutex<AppSettings>,
@@ -110,6 +138,10 @@ pub struct AppState {
     pub recording_started_at: Mutex<Option<std::time::Instant>>,
     pub recording_paused: AtomicBool,
     pub recording_audio: Mutex<Option<WasapiLoopbackCapture>>,
+    pub recording_mic: Mutex<Option<WasapiMicStereoCapture>>,
+    pub recording_config: Mutex<Option<ActiveRecordingConfig>>,
+    pub completed_recording: Mutex<Option<CompletedRecordingBuffer>>,
+    pub recording_live_brush: AtomicBool,
     pub voice: Mutex<Option<VoiceRecorder>>,
     pub search_broker: WebSearchBroker,
     pub ai_cancel_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
@@ -158,6 +190,9 @@ pub struct RecordingFinishedPayload {
     pub height: u32,
     pub fps: u32,
     pub duration_secs: f64,
+    pub has_audio: bool,
+    pub click_ripple: bool,
+    pub keystroke_hud: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2613,7 +2648,65 @@ async fn stop_voice_and_transcribe(state: State<'_, AppState>) -> Result<String,
     transcribe_whisper_wav(&base_url, api_key.as_deref(), &model, lang.as_deref(), capture.wav_bytes).await
 }
 
-// MARK: - Recorder Studio Export
+// MARK: - Recorder Studio (Real 3-Stage Capture, Live Brush Overlay, Frame Extraction & Hardware Multi-Segment Export)
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingLiveStatus {
+    pub active: bool,
+    pub paused: bool,
+    pub elapsed_secs: f64,
+    pub estimated_bytes: u64,
+    pub audio_rms: f32,
+    pub frame_count: usize,
+    pub drawing: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSegmentInput {
+    pub id: String,
+    pub start_sec: f64,
+    pub end_sec: f64,
+    pub excluded: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportRecordedClipRequest {
+    pub format: String,
+    pub quality: Option<String>,
+    pub fps: Option<u32>,
+    pub rate: Option<f64>,
+    pub include_audio: Option<bool>,
+    pub backdrop: Option<String>,
+    pub padding_px: Option<u32>,
+    pub segments: Option<Vec<ExportSegmentInput>>,
+    pub gif_scale: Option<u32>,
+    pub gif_palette: Option<u16>,
+    pub gif_loop_forever: Option<bool>,
+    pub gif_dedup: Option<bool>,
+    pub export_mode: Option<String>,
+}
+
+fn parse_beautify_options(backdrop: Option<&str>, padding_px: Option<u32>) -> Option<FrameBeautifyOptions> {
+    let kind = match backdrop? {
+        "soft_gray" => FrameBeautifyBackdrop::SoftGray,
+        "obsidian" => FrameBeautifyBackdrop::Obsidian,
+        "warm_apricot" => FrameBeautifyBackdrop::WarmApricot,
+        _ => return None,
+    };
+    let pad = padding_px.unwrap_or(24).min(48);
+    if pad == 0 {
+        return None;
+    }
+    Some(FrameBeautifyOptions {
+        backdrop: kind,
+        padding_px: pad,
+        corner_radius_px: 12,
+        shadow_enabled: true,
+    })
+}
 
 #[tauri::command]
 fn estimate_recording_size(
@@ -2627,6 +2720,7 @@ fn estimate_recording_size(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn start_screen_recording(
     state: State<'_, AppState>,
     x: i32,
@@ -2634,20 +2728,100 @@ fn start_screen_recording(
     width: u32,
     height: u32,
     fps: u32,
+    include_system_audio: Option<bool>,
+    include_mic_audio: Option<bool>,
+    click_ripple: Option<bool>,
+    keystroke_hud: Option<bool>,
 ) -> Result<(u32, u32, u32), String> {
     let mut slot = state.recording.lock().unwrap();
     if slot.is_some() {
         return Err("recording already in progress".into());
     }
+    let (default_sys, mic_uid) = {
+        let s = state.settings.lock().unwrap();
+        (
+            s.capture_system_audio_by_default,
+            s.voice_preferred_microphone_uid.clone(),
+        )
+    };
+    let use_sys = include_system_audio.unwrap_or(default_sys);
+    let use_mic = include_mic_audio.unwrap_or(false);
     let session = RecordingSession::start_region(x, y, width, height, fps);
     let dims = session.dimensions();
+    let (rx, ry, rw, rh) = session.region();
     *slot = Some(session);
+    *state.recording_config.lock().unwrap() = Some(ActiveRecordingConfig {
+        x: rx,
+        y: ry,
+        width: rw,
+        height: rh,
+        fps: dims.2,
+        include_system_audio: use_sys,
+        include_mic_audio: use_mic,
+        click_ripple: click_ripple.unwrap_or(false),
+        keystroke_hud: keystroke_hud.unwrap_or(false),
+    });
     *state.recording_started_at.lock().unwrap() = Some(std::time::Instant::now());
     state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
-    if state.settings.lock().unwrap().capture_system_audio_by_default {
+    state.recording_live_brush.store(false, std::sync::atomic::Ordering::Relaxed);
+    if use_sys {
         *state.recording_audio.lock().unwrap() = Some(WasapiLoopbackCapture::start());
     }
+    if use_mic {
+        *state.recording_mic.lock().unwrap() = Some(WasapiMicStereoCapture::start(mic_uid));
+    }
     Ok(dims)
+}
+
+#[tauri::command]
+fn get_recording_live_status(state: State<'_, AppState>) -> RecordingLiveStatus {
+    let sess_guard = state.recording.lock().unwrap();
+    let Some(sess) = sess_guard.as_ref() else {
+        return RecordingLiveStatus {
+            active: false,
+            paused: false,
+            elapsed_secs: 0.0,
+            estimated_bytes: 0,
+            audio_rms: 0.0,
+            frame_count: 0,
+            drawing: false,
+        };
+    };
+    let (w, h, fps) = sess.dimensions();
+    let frame_count = sess.captured_frame_count();
+    let paused = state.recording_paused.load(std::sync::atomic::Ordering::Relaxed);
+    let wall_secs = state
+        .recording_started_at
+        .lock()
+        .unwrap()
+        .map(|s| s.elapsed().as_secs_f64())
+        .unwrap_or(0.0);
+    let elapsed_secs = (frame_count as f64 / fps.max(1) as f64).max(if paused { 0.0 } else { wall_secs.min(1.0) });
+    let estimated_bytes = estimate_output_bytes(elapsed_secs, w, h, fps, false);
+    let sys_rms = state
+        .recording_audio
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|a| a.current_rms())
+        .unwrap_or(0.0);
+    let mic_rms = state
+        .recording_mic
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|m| m.current_rms())
+        .unwrap_or(0.0);
+    let drawing = state.recording_live_brush.load(std::sync::atomic::Ordering::Relaxed);
+    RecordingLiveStatus {
+        active: true,
+        paused,
+        elapsed_secs,
+        estimated_bytes,
+        audio_rms: sys_rms.max(mic_rms),
+        frame_count,
+        drawing,
+    }
 }
 
 #[tauri::command]
@@ -2655,6 +2829,12 @@ fn pause_screen_recording(state: State<'_, AppState>) -> bool {
     if let Some(sess) = state.recording.lock().unwrap().as_ref() {
         sess.pause();
         state.recording_paused.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(a) = state.recording_audio.lock().unwrap().as_ref() {
+            a.set_paused(true);
+        }
+        if let Some(m) = state.recording_mic.lock().unwrap().as_ref() {
+            m.set_paused(true);
+        }
         true
     } else {
         false
@@ -2666,6 +2846,12 @@ fn resume_screen_recording(state: State<'_, AppState>) -> bool {
     if let Some(sess) = state.recording.lock().unwrap().as_ref() {
         sess.resume();
         state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
+        if let Some(a) = state.recording_audio.lock().unwrap().as_ref() {
+            a.set_paused(false);
+        }
+        if let Some(m) = state.recording_mic.lock().unwrap().as_ref() {
+            m.set_paused(false);
+        }
         true
     } else {
         false
@@ -2673,10 +2859,85 @@ fn resume_screen_recording(state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
+async fn restart_screen_recording(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(u32, u32, u32), String> {
+    let cfg = state
+        .recording_config
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "no active recording config to restart".to_string())?;
+    let old_sess = state.recording.lock().unwrap().take();
+    let old_sys = state.recording_audio.lock().unwrap().take();
+    let old_mic = state.recording_mic.lock().unwrap().take();
+    tokio::task::spawn_blocking(move || {
+        if let Some(s) = old_sess {
+            let _ = s.stop();
+        }
+        if let Some(a) = old_sys {
+            let _ = a.stop();
+        }
+        if let Some(m) = old_mic {
+            let _ = m.stop();
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    windows_pool::clear_recorder_live_strokes(&app);
+    state.recording_live_brush.store(false, std::sync::atomic::Ordering::Relaxed);
+    let mic_uid = state
+        .settings
+        .lock()
+        .unwrap()
+        .voice_preferred_microphone_uid
+        .clone();
+    let session = RecordingSession::start_region(cfg.x, cfg.y, cfg.width, cfg.height, cfg.fps);
+    let dims = session.dimensions();
+    *state.recording.lock().unwrap() = Some(session);
+    *state.recording_started_at.lock().unwrap() = Some(std::time::Instant::now());
+    state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
+    if cfg.include_system_audio {
+        *state.recording_audio.lock().unwrap() = Some(WasapiLoopbackCapture::start());
+    }
+    if cfg.include_mic_audio {
+        *state.recording_mic.lock().unwrap() = Some(WasapiMicStereoCapture::start(mic_uid));
+    }
+    Ok(dims)
+}
+
+#[tauri::command]
+async fn toggle_recorder_live_brush(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    state
+        .recording_live_brush
+        .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    windows_pool::set_recorder_live_brush(&app, enabled)?;
+    Ok(enabled)
+}
+
+#[tauri::command]
+async fn clear_recorder_live_strokes(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    state
+        .recording_live_brush
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    windows_pool::clear_recorder_live_strokes(&app);
+    Ok(())
+}
+
+#[tauri::command]
 async fn stop_and_export_recording(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
-    format: String,
+    format: Option<String>,
     rate: Option<f64>,
     backdrop: Option<String>,
 ) -> Result<String, String> {
@@ -2693,121 +2954,285 @@ async fn stop_and_export_recording(
         .take()
         .map(|s| s.elapsed().as_secs_f64())
         .unwrap_or(1.0);
+    let cfg = state.recording_config.lock().unwrap().take();
     state.recording_paused.store(false, std::sync::atomic::Ordering::Relaxed);
-    let audio_cap = state.recording_audio.lock().unwrap().take();
-    let profile = std::env::var_os("USERPROFILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    let out_dir = state
-        .settings
-        .lock()
-        .unwrap()
-        .resolved_export_dir(ExportCategory::Recording, &profile);
-    let file_name = format!(
-        "ScreenMind-{}.{}",
-        Uuid::new_v4().simple(),
-        if format == "gif" { "gif" } else { "mp4" }
-    );
-    let out_path = out_dir.join(file_name);
-    let beautify_opts = backdrop.as_deref().and_then(|b| match b {
-        "soft_gray" => Some(FrameBeautifyOptions {
-            backdrop: FrameBeautifyBackdrop::SoftGray,
-            padding_px: 24,
-            corner_radius_px: 12,
-            shadow_enabled: true,
-        }),
-        "obsidian" => Some(FrameBeautifyOptions {
-            backdrop: FrameBeautifyBackdrop::Obsidian,
-            padding_px: 24,
-            corner_radius_px: 12,
-            shadow_enabled: true,
-        }),
-        "warm_apricot" => Some(FrameBeautifyOptions {
-            backdrop: FrameBeautifyBackdrop::WarmApricot,
-            padding_px: 24,
-            corner_radius_px: 12,
-            shadow_enabled: true,
-        }),
-        _ => None,
-    });
+    state.recording_live_brush.store(false, std::sync::atomic::Ordering::Relaxed);
+    windows_pool::close_recorder_live_overlay(&app);
+    let sys_cap = state.recording_audio.lock().unwrap().take();
+    let mic_cap = state.recording_mic.lock().unwrap().take();
+
+    let preview_dir = state.app_data.join("media").join("recordings");
+    let preview_path = preview_dir.join(format!("preview-{}.mp4", Uuid::new_v4().simple()));
+    let _ = format;
+    let beautify_opts = parse_beautify_options(backdrop.as_deref(), Some(24));
     let speed = rate.unwrap_or(1.0);
-    let finished = tokio::task::spawn_blocking(move || {
+    let click_ripple = cfg.as_ref().map(|c| c.click_ripple).unwrap_or(false);
+    let keystroke_hud = cfg.as_ref().map(|c| c.keystroke_hud).unwrap_or(false);
+
+    let (buffer, finished) = tokio::task::spawn_blocking(move || {
         let clip = session.stop();
-        let pcm16 = audio_cap.map(|a| a.stop()).unwrap_or_default();
+        let sys_pcm = sys_cap.map(|a| a.stop()).unwrap_or_default();
+        let mic_pcm = mic_cap.map(|m| m.stop()).unwrap_or_default();
+        let pcm16 = if !sys_pcm.is_empty() && !mic_pcm.is_empty() {
+            mix_pcm16_stereo(&sys_pcm, &mic_pcm)
+        } else if !sys_pcm.is_empty() {
+            sys_pcm
+        } else {
+            mic_pcm
+        };
         if clip.frames_rgba.is_empty() {
             return Err("no frames captured".into());
         }
-        let duration_secs = (clip.frames_rgba.len() as f64 / clip.fps.max(1) as f64).max(elapsed_secs.min(0.5));
-        let path = if format == "gif" {
-            let stats: GifExportStats = export_frames_to_gif(
-                &clip.frames_rgba,
-                clip.width.min(u16::MAX as u32) as u16,
-                clip.height.min(u16::MAX as u32) as u16,
-                clip.fps,
-                &out_path,
-            )?;
-            stats.path
-        } else {
-            let _bytes = export_av_to_mp4_mf(
-                &clip.frames_rgba,
-                &pcm16,
-                clip.width,
-                clip.height,
-                clip.fps,
-                beautify_opts.as_ref(),
-                None,
-                speed,
-                &out_path,
-            )?;
-            out_path.to_string_lossy().to_string()
-        };
-        Ok::<RecordingFinishedPayload, String>(RecordingFinishedPayload {
-            path,
+        let duration_secs = (clip.frames_rgba.len() as f64 / clip.fps.max(1) as f64)
+            .max(elapsed_secs.min(0.5));
+        let _bytes = export_av_to_mp4_mf(
+            &clip.frames_rgba,
+            &pcm16,
+            clip.width,
+            clip.height,
+            clip.fps,
+            beautify_opts.as_ref(),
+            None,
+            speed,
+            &preview_path,
+        )?;
+        let path_str = preview_path.to_string_lossy().to_string();
+        let has_audio = !pcm16.is_empty();
+        let buf = CompletedRecordingBuffer {
             width: clip.width,
             height: clip.height,
             fps: clip.fps,
             duration_secs,
-        })
+            frames_rgba: clip.frames_rgba,
+            pcm16_stereo_48k: pcm16,
+            preview_path,
+            last_exported_path: None,
+            click_ripple_captured: click_ripple,
+            keystroke_hud_captured: keystroke_hud,
+        };
+        let payload = RecordingFinishedPayload {
+            path: path_str,
+            width: buf.width,
+            height: buf.height,
+            fps: buf.fps,
+            duration_secs,
+            has_audio,
+            click_ripple,
+            keystroke_hud,
+        };
+        Ok::<(CompletedRecordingBuffer, RecordingFinishedPayload), String>((buf, payload))
     })
     .await
     .map_err(|e| e.to_string())??;
+
+    *state.completed_recording.lock().unwrap() = Some(buffer);
     *state.last_recording_info.lock().unwrap() = Some(finished.clone());
     let _ = app.emit("screenmind://recording-finished", &finished);
     Ok(finished.path)
 }
 
 #[tauri::command]
-async fn export_demo_recording(
+async fn export_recorded_clip(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
-    format: String,
-    fps: u32,
-) -> Result<String, String> {
+    req: ExportRecordedClipRequest,
+) -> Result<Option<String>, String> {
+    let buffer = state
+        .completed_recording
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "当前没有可导出的录制缓存，请先录制一段视频".to_string())?;
+
+    let is_gif = req.format.eq_ignore_ascii_case("gif");
+    let (ext, filter_name, filter_pattern) = match req.format.as_str() {
+        "gif" => ("gif", "GIF 动图 (*.gif)", "*.gif"),
+        "mov" => ("mov", "QuickTime 视频 (*.mov)", "*.mov"),
+        _ => ("mp4", "MP4 视频 (*.mp4)", "*.mp4"),
+    };
+
     let profile = std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let out_dir = state
+    let default_dir = state
         .settings
         .lock()
         .unwrap()
         .resolved_export_dir(ExportCategory::Recording, &profile);
-    let file_name = format!(
-        "ScreenMind-{}.{}",
-        Uuid::new_v4().simple(),
-        if format == "gif" { "gif" } else { "mp4" }
-    );
-    let out_path = out_dir.join(file_name);
-    tokio::task::spawn_blocking(move || {
-        let frames = generate_synthetic_frames(160, 120, 8);
-        if format == "gif" {
-            let stats: GifExportStats = export_frames_to_gif(&frames, 160, 120, fps, &out_path)?;
-            Ok(stats.path)
+    let default_target = win32_shell::unique_export_path(&default_dir, "ScreenMind-Recording", ext);
+    let suggested = default_target
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| format!("ScreenMind-Recording.{ext}"));
+
+    let dest_path = if req.export_mode.as_deref() == Some("save_as") {
+        let dir_clone = default_dir.clone();
+        let name_clone = suggested.clone();
+        let picked = tokio::task::spawn_blocking(move || {
+            win32_shell::show_save_file_dialog(
+                Some(&dir_clone),
+                &name_clone,
+                filter_name,
+                filter_pattern,
+                ext,
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some(p) = picked else {
+            return Ok(None);
+        };
+        p
+    } else {
+        std::fs::create_dir_all(&default_dir).map_err(|e| e.to_string())?;
+        default_target
+    };
+
+    let timeline = req.segments.and_then(|segs| {
+        if segs.is_empty() {
+            None
         } else {
-            let _bytes = export_frames_to_mp4_mf(&frames, 160, 120, fps, &out_path)?;
-            Ok(out_path.to_string_lossy().to_string())
+            Some(TimelineDocument {
+                total_duration_secs: buffer.duration_secs,
+                segments: segs
+                    .into_iter()
+                    .map(|s| TimelineSegment {
+                        id: s.id,
+                        start_secs: s.start_sec,
+                        end_secs: s.end_sec,
+                        excluded: s.excluded,
+                    })
+                    .collect(),
+            })
+        }
+    });
+
+    let beautify = parse_beautify_options(req.backdrop.as_deref(), req.padding_px);
+    let rate = req.rate.unwrap_or(1.0).clamp(0.5, 4.0);
+    let include_audio = req.include_audio.unwrap_or(true);
+    let out_fps = req.fps.unwrap_or(buffer.fps).clamp(1, 60);
+    let vid_format = match req.format.as_str() {
+        "mp4_hevc" => VideoExportFormat::Mp4Hevc,
+        "mov" => VideoExportFormat::Mov,
+        _ => VideoExportFormat::Mp4H264,
+    };
+    let quality = match req.quality.as_deref() {
+        Some("original") => VideoQualityPreset::Original,
+        Some("compact") => VideoQualityPreset::Compact,
+        _ => VideoQualityPreset::Standard,
+    };
+    let gif_opts = GifExportOptions {
+        fps: req.fps.unwrap_or(15).clamp(1, 30),
+        scale_percent: req.gif_scale.unwrap_or(100),
+        palette_colors: req.gif_palette.unwrap_or(256),
+        loop_forever: req.gif_loop_forever.unwrap_or(true),
+        dedup_static_frames: req.gif_dedup.unwrap_or(true),
+    };
+
+    let out_clone = dest_path.clone();
+    let exported_bytes = tokio::task::spawn_blocking(move || -> Result<u64, String> {
+        if is_gif {
+            let stats: GifExportStats = export_frames_to_gif_with_options(
+                &buffer.frames_rgba,
+                buffer.width,
+                buffer.height,
+                buffer.fps,
+                beautify.as_ref(),
+                timeline.as_ref(),
+                rate,
+                &gif_opts,
+                &out_clone,
+            )?;
+            Ok(stats.file_size_bytes)
+        } else {
+            export_av_to_video_mf(
+                &buffer.frames_rgba,
+                &buffer.pcm16_stereo_48k,
+                buffer.width,
+                buffer.height,
+                buffer.fps,
+                out_fps,
+                vid_format,
+                quality,
+                include_audio,
+                beautify.as_ref(),
+                timeline.as_ref(),
+                rate,
+                &out_clone,
+            )
         }
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+
+    let path_str = dest_path.to_string_lossy().to_string();
+    if let Some(buf) = state.completed_recording.lock().unwrap().as_mut() {
+        buf.last_exported_path = Some(dest_path.clone());
+    }
+    let summary = format!(
+        "{} · {:.1} MB",
+        ext.to_uppercase(),
+        exported_bytes as f64 / 1_000_000.0
+    );
+    if let Ok(item_id) =
+        state
+            .clipboard
+            .ingest_file_entry(&state.store, &path_str, &summary, "ScreenMind")
+    {
+        let _ = app.emit("clipboard-updated", item_id);
+    }
+    Ok(Some(path_str))
+}
+
+#[tauri::command]
+fn extract_recording_frame(
+    state: State<'_, AppState>,
+    timestamp_secs: f64,
+) -> Result<String, String> {
+    let guard = state.completed_recording.lock().unwrap();
+    let buf = guard
+        .as_ref()
+        .ok_or_else(|| "当前没有可截帧的录制缓存".to_string())?;
+    let out_path = state
+        .app_data
+        .join("media")
+        .join("captures")
+        .join(format!("frame-{}.png", Uuid::new_v4().simple()));
+    extract_frame_to_png(
+        &buf.frames_rgba,
+        buf.width,
+        buf.height,
+        buf.fps,
+        timestamp_secs,
+        &out_path,
+    )
+}
+
+#[tauri::command]
+fn discard_recording(
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<Option<String>, String> {
+    if mode == "exported" {
+        let mut guard = state.completed_recording.lock().unwrap();
+        let Some(buf) = guard.as_mut() else {
+            return Ok(None);
+        };
+        let Some(exported) = buf.last_exported_path.take() else {
+            return Ok(None);
+        };
+        let s = exported.to_string_lossy().to_string();
+        win32_shell::move_to_recycle_bin(&exported)?;
+        return Ok(Some(s));
+    }
+    let prev = state.completed_recording.lock().unwrap().take();
+    *state.last_recording_info.lock().unwrap() = None;
+    if let Some(buf) = prev {
+        let p = buf.preview_path.to_string_lossy().to_string();
+        let _ = win32_shell::move_to_recycle_bin(&buf.preview_path);
+        return Ok(Some(p));
+    }
+    Ok(None)
 }
 
 #[tauri::command]
@@ -3190,6 +3615,10 @@ pub fn run() {
                 recording_started_at: Mutex::new(None),
                 recording_paused: AtomicBool::new(false),
                 recording_audio: Mutex::new(None),
+                recording_mic: Mutex::new(None),
+                recording_config: Mutex::new(None),
+                completed_recording: Mutex::new(None),
+                recording_live_brush: AtomicBool::new(false),
                 voice: Mutex::new(None),
                 search_broker: WebSearchBroker::default(),
                 ai_cancel_flags: Mutex::new(HashMap::new()),
@@ -3387,10 +3816,16 @@ pub fn run() {
             stop_voice_and_transcribe,
             estimate_recording_size,
             start_screen_recording,
+            get_recording_live_status,
             pause_screen_recording,
             resume_screen_recording,
+            restart_screen_recording,
+            toggle_recorder_live_brush,
+            clear_recorder_live_strokes,
             stop_and_export_recording,
-            export_demo_recording,
+            export_recorded_clip,
+            extract_recording_frame,
+            discard_recording,
             minimize_main_window,
             restore_main_window,
             quit_app,

@@ -46,6 +46,18 @@ interface RecordingClipMeta {
   height: number;
   fps: number;
   durationSecs: number;
+  hasAudio?: boolean;
+  clickRipple?: boolean;
+  keystrokeHud?: boolean;
+}
+
+const MIN_SEG_SECS = 0.15;
+
+function formatClock(secs: number): string {
+  const s = Math.max(0, secs);
+  const mins = Math.floor(s / 60);
+  const rem = s - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')}`;
 }
 
 export const RecorderStudioWindow: React.FC<{
@@ -57,6 +69,7 @@ export const RecorderStudioWindow: React.FC<{
   const [windowPinned, setWindowPinned] = useState(false);
   const [clipMeta, setClipMeta] = useState<RecordingClipMeta | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const timelineTrackRef = useRef<HTMLDivElement | null>(null);
   const [aspectPreset, setAspectPreset] = useState<string>('自由框选');
   const [sysAudio, setSysAudio] = useState(true);
   const [micAudio, setMicAudio] = useState(false);
@@ -68,7 +81,7 @@ export const RecorderStudioWindow: React.FC<{
 
   // Stage 3 Studio state
   const [playing, setPlaying] = useState(false);
-  const [playheadPct, setPlayheadPct] = useState(18);
+  const [playheadPct, setPlayheadPct] = useState(0);
   const [cinemaOpen, setCinemaOpen] = useState(false);
   const [rate, setRate] = useState<number>(1.0);
   const [speedPopoverOpen, setSpeedPopoverOpen] = useState(false);
@@ -91,24 +104,44 @@ export const RecorderStudioWindow: React.FC<{
   const [segments, setSegments] = useState<TimelineSegment[]>([
     { id: 'seg-1', startSec: 0, endSec: 12.3, excluded: false },
   ]);
+  const [timelineUndoStack, setTimelineUndoStack] = useState<TimelineSegment[][]>([]);
   const [selectedSegId, setSelectedSegId] = useState('seg-1');
+  const [draggingBoundary, setDraggingBoundary] = useState<number | null>(null);
 
+  const [defaultRecordingDir, setDefaultRecordingDir] = useState('%USERPROFILE%\\Videos\\ScreenMind');
+  const [lastExportedPath, setLastExportedPath] = useState<string | null>(null);
   const [exportStatus, setExportStatus] = useState('');
   const [exporting, setExporting] = useState(false);
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [estimatedBytes, setEstimatedBytes] = useState<number>(10_400_000);
 
+  const totalSourceDuration = Math.max(
+    0.5,
+    clipMeta?.durationSecs ?? segments[segments.length - 1]?.endSec ?? 12.3,
+  );
+  const currentTimeSec = (playheadPct / 100) * totalSourceDuration;
   const keptDuration =
-    segments.filter((s) => !s.excluded).reduce((acc, s) => acc + Math.max(0.1, s.endSec - s.startSec), 0) / rate;
+    segments.filter((s) => !s.excluded).reduce((acc, s) => acc + Math.max(0.05, s.endSec - s.startSec), 0) / rate;
+
+  useEffect(() => {
+    safeInvoke<string>('resolve_export_directory', { category: 'recording' }).then((p) => {
+      if (p) setDefaultRecordingDir(p);
+    });
+  }, []);
 
   useEffect(() => {
     const applyMeta = (meta: RecordingClipMeta | null) => {
       if (!meta) return;
       setClipMeta(meta);
       setStage('studio_video');
-      const dur = Math.max(0.5, Number(meta.durationSecs.toFixed(1)));
+      setRecState('idle');
+      setLastExportedPath(null);
+      setExportStatus('');
+      const dur = Math.max(0.5, Number(meta.durationSecs.toFixed(2)));
       setSegments([{ id: 'seg-1', startSec: 0, endSec: dur, excluded: false }]);
+      setTimelineUndoStack([]);
       setSelectedSegId('seg-1');
+      setPlayheadPct(0);
       if (meta.fps === 30 || meta.fps === 60) setFps(meta.fps);
     };
     safeInvoke<RecordingClipMeta | null>('get_last_recording_info').then(applyMeta);
@@ -134,6 +167,106 @@ export const RecorderStudioWindow: React.FC<{
     }
   }, [playing, rate, loopPreview, mutePreview]);
 
+  const commitSegments = (updater: (prev: TimelineSegment[]) => TimelineSegment[] | null) => {
+    setSegments((prev) => {
+      const next = updater(prev);
+      if (!next) return prev;
+      setTimelineUndoStack((st) => [...st.slice(-29), prev]);
+      return next;
+    });
+  };
+
+  const handleUndoTimeline = () => {
+    setTimelineUndoStack((st) => {
+      if (st.length === 0) return st;
+      const last = st[st.length - 1];
+      setSegments(last);
+      if (last.length > 0) setSelectedSegId(last[0].id);
+      return st.slice(0, -1);
+    });
+  };
+
+  const splitAtPlayheadOrSelected = () => {
+    commitSegments((prev) => {
+      // First try exact playhead position
+      const t = Number(currentTimeSec.toFixed(2));
+      const hitIdx = prev.findIndex(
+        (s) => t - s.startSec >= MIN_SEG_SECS && s.endSec - t >= MIN_SEG_SECS,
+      );
+      if (hitIdx >= 0) {
+        const seg = prev[hitIdx];
+        const next = [...prev];
+        const rightId = `seg-${Date.now()}-${hitIdx}`;
+        next.splice(
+          hitIdx,
+          1,
+          { id: seg.id, startSec: seg.startSec, endSec: t, excluded: seg.excluded },
+          { id: rightId, startSec: t, endSec: seg.endSec, excluded: seg.excluded },
+        );
+        setSelectedSegId(rightId);
+        return next;
+      }
+      // Fallback: split selected segment at midpoint (with >= 0.15s protection)
+      const idx = prev.findIndex((s) => s.id === selectedSegId);
+      if (idx < 0) return null;
+      const seg = prev[idx];
+      if (seg.endSec - seg.startSec < MIN_SEG_SECS * 2) return null;
+      const mid = Number(((seg.startSec + seg.endSec) / 2).toFixed(2));
+      const next = [...prev];
+      const rightId = `seg-${Date.now()}-${idx}`;
+      next.splice(
+        idx,
+        1,
+        { id: seg.id, startSec: seg.startSec, endSec: mid, excluded: seg.excluded },
+        { id: rightId, startSec: mid, endSec: seg.endSec, excluded: seg.excluded },
+      );
+      setSelectedSegId(rightId);
+      return next;
+    });
+  };
+
+  const toggleExcludeSegment = (segId: string) => {
+    commitSegments((prev) => {
+      const target = prev.find((s) => s.id === segId);
+      if (!target) return null;
+      const keptCount = prev.filter((s) => !s.excluded).length;
+      if (!target.excluded && keptCount <= 1) {
+        emitToast(t(lang, '至少保留 1 个有效视频片段', 'At least 1 segment must remain kept'));
+        return null;
+      }
+      return prev.map((s) => (s.id === segId ? { ...s, excluded: !s.excluded } : s));
+    });
+  };
+
+  // Drag segment boundary handle to trim adjacent segments cleanly (>= 0.15s min duration)
+  useEffect(() => {
+    if (draggingBoundary === null) return;
+    const onMove = (e: MouseEvent) => {
+      const track = timelineTrackRef.current;
+      if (!track) return;
+      const rect = track.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const t = Number((pct * totalSourceDuration).toFixed(2));
+      setSegments((prev) => {
+        if (draggingBoundary <= 0 || draggingBoundary >= prev.length) return prev;
+        const left = prev[draggingBoundary - 1];
+        const right = prev[draggingBoundary];
+        const clamped = Math.max(left.startSec + MIN_SEG_SECS, Math.min(right.endSec - MIN_SEG_SECS, t));
+        const next = [...prev];
+        next[draggingBoundary - 1] = { ...left, endSec: clamped };
+        next[draggingBoundary] = { ...right, startSec: clamped };
+        return next;
+      });
+    };
+    const onUp = () => setDraggingBoundary(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [draggingBoundary, totalSourceDuration]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
@@ -142,37 +275,89 @@ export const RecorderStudioWindow: React.FC<{
       } else if (e.key.toLowerCase() === 'f' && stage !== 'setup') {
         e.preventDefault();
         setCinemaOpen((v) => !v);
+      } else if (e.key === ' ' && stage !== 'setup') {
+        e.preventDefault();
+        setPlaying((p) => !p);
+      } else if (e.key.toLowerCase() === 's' && !e.ctrlKey && stage !== 'setup') {
+        e.preventDefault();
+        splitAtPlayheadOrSelected();
+      } else if ((e.key === 'Backspace' || e.key === 'Delete') && stage !== 'setup') {
+        e.preventDefault();
+        toggleExcludeSegment(selectedSegId);
+      } else if (e.ctrlKey && e.key.toLowerCase() === 'z' && stage !== 'setup') {
+        e.preventDefault();
+        handleUndoTimeline();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [cinemaOpen, stage]);
+  }, [cinemaOpen, stage, selectedSegId, currentTimeSec, segments]);
 
   useEffect(() => {
     const isGif = stage === 'studio_gif' || format === 'gif';
+    const w = clipMeta?.width || 1920;
+    const h = clipMeta?.height || 1080;
     safeInvoke<number>('estimate_recording_size', {
       durationSecs: keptDuration,
-      width: 1920,
-      height: 1080,
+      width: isGif ? Math.round((w * gifScale) / 100) : w,
+      height: isGif ? Math.round((h * gifScale) / 100) : h,
       fps: isGif ? gifFps : fps,
       isGif,
     }).then((bytes) => {
       if (typeof bytes === 'number' && bytes > 0) setEstimatedBytes(bytes);
       else setEstimatedBytes(Math.round(keptDuration * (isGif ? 845_000 : 1_150_000)));
     });
-  }, [keptDuration, stage, format, gifFps, fps]);
+  }, [keptDuration, stage, format, gifFps, gifScale, fps, clipMeta?.width, clipMeta?.height]);
+
+  const computeSetupCaptureRegion = () => {
+    const sw = typeof window !== 'undefined' && window.screen?.width ? window.screen.width : 1920;
+    const sh = typeof window !== 'undefined' && window.screen?.height ? window.screen.height : 1080;
+    if (aspectPreset === '全屏') return { x: 0, y: 0, width: 0, height: 0 };
+    const ratioMap: Record<string, number> = {
+      '16:9': 16 / 9,
+      '9:16': 9 / 16,
+      '4:3': 4 / 3,
+      '3:4': 3 / 4,
+      '1:1': 1,
+      '21:9': 21 / 9,
+    };
+    const r = ratioMap[aspectPreset];
+    if (!r) return { x: 0, y: 0, width: 0, height: 0 };
+    let w = Math.round(sw * 0.72);
+    let h = Math.round(w / r);
+    if (h > Math.round(sh * 0.75)) {
+      h = Math.round(sh * 0.75);
+      w = Math.round(h * r);
+    }
+    return {
+      x: Math.max(0, Math.round((sw - w) / 2)),
+      y: Math.max(0, Math.round((sh - h) / 2)),
+      width: Math.max(160, w),
+      height: Math.max(120, h),
+    };
+  };
 
   const handleStartRecording = async () => {
     try {
+      const region = computeSetupCaptureRegion();
+      if (isTauriRuntime()) {
+        await getCurrentWindow().hide().catch(() => {});
+        await new Promise((r) => window.setTimeout(r, 140));
+      }
       const dims = await safeInvoke<[number, number, number]>('start_screen_recording', {
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
+        x: region.x,
+        y: region.y,
+        width: region.width,
+        height: region.height,
         fps: format === 'gif' ? gifFps : fps,
+        includeSystemAudio: sysAudio,
+        includeMicAudio: micAudio,
+        clickRipple,
+        keystrokeHud,
       });
       setRecState('recording');
       if (dims) {
+        await safeInvoke('open_recorder_hud');
         setExportStatus(t(lang, `录制中 ${dims[0]}×${dims[1]} @ ${dims[2]}fps`, `Recording ${dims[0]}×${dims[1]} @ ${dims[2]}fps`));
       } else {
         setExportStatus(t(lang, '预览模式：录制已模拟启动', 'Preview mode: recording simulated'));
@@ -182,51 +367,135 @@ export const RecorderStudioWindow: React.FC<{
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (mode: 'quick' | 'save_as' = 'quick'): Promise<string | null> => {
     setExporting(true);
     setExportStatus(t(lang, '正在硬件编码导出…', 'Exporting…'));
     try {
       const isGif = stage === 'studio_gif' || format === 'gif';
-      const path = await safeInvoke<string>('export_demo_recording', {
-        format: isGif ? 'gif' : 'mp4',
-        fps: isGif ? gifFps : fps,
+      const path = await safeInvoke<string | null>('export_recorded_clip', {
+        req: {
+          format: isGif ? 'gif' : format,
+          quality,
+          fps: isGif ? gifFps : fps,
+          rate,
+          includeAudio,
+          backdrop,
+          paddingPx: backdrop === 'none' ? 0 : Math.max(12, paddingPx || 24),
+          segments,
+          gifScale,
+          gifPalette,
+          gifLoopForever,
+          gifDedup: dedupGif,
+          exportMode: mode,
+        },
       });
       if (path) {
+        setLastExportedPath(path);
         setExportStatus(t(lang, `已导出：${path}`, `Exported: ${path}`));
         emitToast(t(lang, '导出成功并已入库剪贴板', 'Exported & added to Clipboard'));
-      } else {
-        setExportStatus(t(lang, '预览模式（导出需在 Windows 客户端运行）', 'Preview mode (requires Windows runtime)'));
+        return path;
       }
+      if (mode === 'save_as') {
+        setExportStatus(t(lang, '已取消另存为', 'Save cancelled'));
+      } else {
+        setExportStatus(t(lang, '请先完成一段录屏再导出', 'Record a clip first to export'));
+      }
+      return null;
     } catch (e) {
-      setExportStatus(String(e));
+      const msg = String(e);
+      setExportStatus(msg);
+      emitToast(msg);
+      return null;
     } finally {
       setExporting(false);
     }
   };
 
-  const splitSelectedSegment = () => {
-    setSegments((prev) => {
-      const idx = prev.findIndex((s) => s.id === selectedSegId);
-      if (idx < 0) return prev;
-      const seg = prev[idx];
-      if (seg.endSec - seg.startSec < 1.5) return prev;
-      const mid = Number(((seg.startSec + seg.endSec) / 2).toFixed(1));
-      const next = [...prev];
-      next.splice(
-        idx,
-        1,
-        { id: `${seg.id}a`, startSec: seg.startSec, endSec: mid, excluded: seg.excluded },
-        { id: `${seg.id}b`, startSec: mid, endSec: seg.endSec, excluded: seg.excluded },
-      );
-      return next;
-    });
+  const handleCopyExportedFile = async () => {
+    let target = lastExportedPath;
+    if (!target) {
+      target = await handleExport('quick');
+    }
+    if (!target) return;
+    await safeInvoke('write_files_to_clipboard', { paths: [target] });
+    emitToast(t(lang, '已复制录屏文件至剪贴板（可直接粘贴文件）', 'Copied recording file to clipboard'));
   };
 
-  const toggleExcludeSelected = () => {
-    setSegments((prev) =>
-      prev.map((s) => (s.id === selectedSegId ? { ...s, excluded: !s.excluded } : s)),
-    );
+  const handleFrameAction = async (action: 'copy' | 'pin' | 'ocr' | 'ai') => {
+    const framePath = await safeInvoke<string>('extract_recording_frame', {
+      timestampSecs: currentTimeSec,
+    });
+    if (!framePath) {
+      emitToast(t(lang, '当前没有可截帧的录制缓存', 'No recording buffer available'));
+      return;
+    }
+    if (action === 'copy') {
+      await safeInvoke('write_image_to_clipboard', {
+        path: framePath,
+        alsoIngestHistory: true,
+        sourceName: 'ScreenMind Recorder',
+      });
+      emitToast(t(lang, '已截取当前视频帧并复制入库剪贴板', 'Captured frame & copied to clipboard'));
+    } else if (action === 'pin') {
+      await safeInvoke('create_pin_window', {
+        imagePath: framePath,
+        x: null,
+        y: null,
+        width: Math.min(720, Math.round((clipMeta?.width || 960) * 0.6)),
+        height: Math.min(480, Math.round((clipMeta?.height || 540) * 0.6)),
+      });
+      emitToast(t(lang, '已将当前视频帧置顶贴图', 'Pinned current frame'));
+    } else {
+      const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: framePath });
+      const text = ocr?.text || '';
+      await safeInvoke('ingest_capture_to_clipboard', {
+        imagePath: framePath,
+        ocrText: text || null,
+        copyImageToSystem: false,
+      });
+      await safeInvoke('expand_active_ai_to_split', {
+        payload: {
+          imagePath: framePath,
+          ocrText: text,
+          prompt: null,
+          messages: [],
+          focusAi: action === 'ai',
+        },
+      });
+    }
   };
+
+  const handleVideoTimeUpdate = () => {
+    const v = videoRef.current;
+    if (!v || !totalSourceDuration) return;
+    const cur = v.currentTime;
+    // Automatically skip excluded timeline segments during playback
+    const inExcluded = segments.find((s) => s.excluded && cur >= s.startSec && cur < s.endSec);
+    if (inExcluded) {
+      const nextKept = segments.find((s) => !s.excluded && s.startSec >= inExcluded.endSec - 0.02);
+      if (nextKept) {
+        v.currentTime = nextKept.startSec;
+        setPlayheadPct((nextKept.startSec / totalSourceDuration) * 100);
+        return;
+      }
+      if (loopPreview) {
+        const firstKept = segments.find((s) => !s.excluded);
+        if (firstKept) {
+          v.currentTime = firstKept.startSec;
+          setPlayheadPct((firstKept.startSec / totalSourceDuration) * 100);
+          return;
+        }
+      } else {
+        v.pause();
+        setPlaying(false);
+        return;
+      }
+    }
+    setPlayheadPct(Math.max(0, Math.min(100, (cur / totalSourceDuration) * 100)));
+  };
+
+  const splitSelectedSegment = splitAtPlayheadOrSelected;
+  const toggleExcludeSelected = () => toggleExcludeSegment(selectedSegId);
 
   const isGIF = stage === 'studio_gif' || format === 'gif';
   const estMb = (estimatedBytes / 1_000_000).toFixed(1);
@@ -492,6 +761,7 @@ export const RecorderStudioWindow: React.FC<{
                     src={convertFileSrc(clipMeta.path)}
                     controls={false}
                     playsInline
+                    onTimeUpdate={handleVideoTimeUpdate}
                     style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 5, background: '#0f172a', border: '1px solid var(--sm-border-subtle)' }}
                   />
                 ) : (
@@ -537,7 +807,7 @@ export const RecorderStudioWindow: React.FC<{
                   <SfIcon name={playing ? 'pause.fill' : 'play.fill'} pt={11} />
                 </button>
                 <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11.4 }}>
-                  00:00.0 <span style={{ color: 'var(--sm-text-secondary)' }}>/ 00:{keptDuration.toFixed(1).padStart(4, '0')}</span>
+                  {formatClock(currentTimeSec)} <span style={{ color: 'var(--sm-text-secondary)' }}>/ {formatClock(keptDuration)}</span>
                 </span>
               </div>
 
@@ -621,21 +891,52 @@ export const RecorderStudioWindow: React.FC<{
                   </button>
                 </div>
               </div>
-              <div style={{ height: 46, borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', padding: 3, position: 'relative', display: 'flex', gap: 4, alignItems: 'center' }}>
+              <div
+                ref={timelineTrackRef}
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+                  setPlayheadPct(pct);
+                  if (videoRef.current && totalSourceDuration > 0) {
+                    videoRef.current.currentTime = (pct / 100) * totalSourceDuration;
+                  }
+                }}
+                style={{ height: 46, borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', padding: 3, position: 'relative', display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}
+              >
                 {segments.map((seg, i) => (
                   <React.Fragment key={seg.id}>
                     {i > 0 && (
                       <span
-                        data-sm-tip={t(lang, '段间切分拉手', 'Segment Boundary Handle')}
-                        style={{ width: 3, height: 36, borderRadius: 2, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize' }}
+                        data-sm-tip={t(lang, '拖动调整段间切分点', 'Drag Segment Boundary Handle')}
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          setTimelineUndoStack((st) => [...st.slice(-29), segments]);
+                          setDraggingBoundary(i);
+                        }}
+                        style={{ width: 4, height: 36, borderRadius: 2, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize' }}
                       />
                     )}
                     <button
                       type="button"
-                      onClick={() => setSelectedSegId(seg.id)}
-                      onDoubleClick={() => setSegments((prev) => prev.map((s) => (s.id === seg.id ? { ...s, excluded: !s.excluded } : s)))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedSegId(seg.id);
+                        const track = timelineTrackRef.current;
+                        if (track) {
+                          const rect = track.getBoundingClientRect();
+                          const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
+                          setPlayheadPct(pct);
+                          if (videoRef.current && totalSourceDuration > 0) {
+                            videoRef.current.currentTime = (pct / 100) * totalSourceDuration;
+                          }
+                        }
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        toggleExcludeSegment(seg.id);
+                      }}
                       style={{
-                        flex: Math.max(1, seg.endSec - seg.startSec),
+                        flex: Math.max(0.2, seg.endSec - seg.startSec),
                         height: 40,
                         borderRadius: 5,
                         background: seg.excluded ? 'color-mix(in srgb,var(--sm-status-danger) 12%,transparent)' : 'var(--sm-accent-soft)',
@@ -680,29 +981,43 @@ export const RecorderStudioWindow: React.FC<{
 
           {/* Right 50%: 40px Quick Toolbar + Encoding + Beautify + Pinned Export Card */}
           <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', background: 'var(--sm-pane-bg)' }}>
-            {/* Exact 40px Quick Toolbar */}
+            {/* Exact 40px Quick Toolbar (all wired to real backend commands) */}
             <div className="sm-toolbar-40" style={{ position: 'relative' }}>
-              <button type="button" className="sm-btn-24" data-sm-tip="Undo" aria-label="Undo" onClick={() => setSegments([{ id: 'seg-1', startSec: 0, endSec: 12.3, excluded: false }])}>
+              <button
+                type="button"
+                className="sm-btn-24"
+                data-sm-tip={t(lang, '撤销时间轴编辑 (Ctrl+Z)', 'Undo Timeline (Ctrl+Z)')}
+                aria-label="Undo"
+                disabled={timelineUndoStack.length === 0}
+                style={{ opacity: timelineUndoStack.length === 0 ? 0.45 : 1 }}
+                onClick={handleUndoTimeline}
+              >
                 <SfIcon name="arrow.uturn.backward" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" data-sm-tip="Capture Frame" aria-label="Capture Frame" onClick={() => emitToast(t(lang, '已截取当前视频帧', 'Captured current frame'))}>
+              <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '截取当前视频帧', 'Capture Frame')} aria-label="Capture Frame" onClick={() => void handleFrameAction('copy')}>
                 <SfIcon name="camera" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" data-sm-tip="Pin Frame" aria-label="Pin Frame" onClick={() => emitToast(t(lang, '已将当前帧置顶贴图', 'Pinned current frame'))}>
+              <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '当前帧置顶贴图', 'Pin Frame')} aria-label="Pin Frame" onClick={() => void handleFrameAction('pin')}>
                 <SfIcon name="pin" pt={12.2} />
               </button>
               <span className="sm-vdiv" style={{ margin: '0 2px' }} />
-              <button type="button" className="sm-btn-24" data-sm-tip="OCR Frame" aria-label="OCR Frame" onClick={() => emitToast(t(lang, '已对当前帧执行 OCR', 'Running OCR on frame'))}>
+              <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '当前帧 OCR 识字', 'OCR Frame')} aria-label="OCR Frame" onClick={() => void handleFrameAction('ocr')}>
                 <SfIcon name="text.viewfinder" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" data-sm-tip="Split" aria-label="Split" onClick={splitSelectedSegment}>
+              <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '在播放头分割 (S)', 'Split at Playhead (S)')} aria-label="Split" onClick={splitSelectedSegment}>
                 <SfIcon name="scissors" pt={12.2} />
               </button>
-              <button type="button" className="sm-btn-24" data-sm-tip="Reveal Folder" aria-label="Reveal Folder" onClick={() => emitToast(t(lang, '保存目录：%USERPROFILE%\\Videos\\ScreenMind', 'Folder: Videos\\ScreenMind'))}>
+              <button
+                type="button"
+                className="sm-btn-24"
+                data-sm-tip={t(lang, '在资源管理器中显示', 'Reveal in Explorer')}
+                aria-label="Reveal Folder"
+                onClick={() => void safeInvoke('reveal_in_explorer', { path: lastExportedPath || defaultRecordingDir })}
+              >
                 <SfIcon name="folder" pt={12.2} />
               </button>
               <span style={{ position: 'relative', display: 'inline-flex' }}>
-                <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} data-sm-tip="Discard" aria-label="Discard" onClick={() => setDeletePopoverOpen((o) => !o)}>
+                <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} data-sm-tip={t(lang, '丢弃或删除录屏', 'Discard or Delete')} aria-label="Discard" onClick={() => setDeletePopoverOpen((o) => !o)}>
                   <SfIcon name="trash" pt={12.2} />
                 </button>
                 <CompactPopover open={deletePopoverOpen} onClose={() => setDeletePopoverOpen(false)} width={268} align="left" style={{ padding: 12 }}>
@@ -714,17 +1029,45 @@ export const RecorderStudioWindow: React.FC<{
                     </svg>
                     <strong style={{ fontSize: 12 }}>{t(lang, '放弃当前录制？', 'Discard Recording?')}</strong>
                   </div>
-                  <p style={{ margin: '5px 0 10px', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
-                    {t(lang, '将删除临时录制缓存并关闭回放工作台，已导出的文件不受影响。', 'Deletes temp recording buffer and closes Studio. Exported files remain safe.')}
+                  <p style={{ margin: '5px 0 10px', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
+                    {t(lang, '可仅清理临时录制缓存，或将刚导出的成品文件移入 Windows 回收站。', 'Clear temp buffer or move the last exported file to the Recycle Bin.')}
                   </p>
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                    <button type="button" className="sm-secondary-btn" onClick={() => setDeletePopoverOpen(false)}>{t(lang, '取消', 'Cancel')}</button>
-                    <button type="button" className="sm-secondary-btn is-danger" onClick={() => { setDeletePopoverOpen(false); setStage('setup'); }}>{t(lang, '确认放弃', 'Discard')}</button>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="sm-secondary-btn is-danger"
+                      onClick={async () => {
+                        await safeInvoke('discard_recording', { mode: 'buffer' });
+                        setClipMeta(null);
+                        setDeletePopoverOpen(false);
+                        setStage('setup');
+                        emitToast(t(lang, '已清理临时录制缓存', 'Cleared temporary recording buffer'));
+                      }}
+                    >
+                      {t(lang, '放弃临时录制缓存（不影响已导出）', 'Discard Temp Buffer')}
+                    </button>
+                    {lastExportedPath && (
+                      <button
+                        type="button"
+                        className="sm-secondary-btn is-danger"
+                        onClick={async () => {
+                          await safeInvoke('discard_recording', { mode: 'exported' });
+                          setLastExportedPath(null);
+                          setDeletePopoverOpen(false);
+                          emitToast(t(lang, '已将导出文件移入回收站', 'Moved exported file to Recycle Bin'));
+                        }}
+                      >
+                        {t(lang, '将已导出成品移入回收站', 'Move Exported File to Recycle Bin')}
+                      </button>
+                    )}
+                    <button type="button" className="sm-secondary-btn" onClick={() => setDeletePopoverOpen(false)}>
+                      {t(lang, '取消', 'Cancel')}
+                    </button>
                   </div>
                 </CompactPopover>
               </span>
               <div style={{ flex: 1 }} />
-              <button type="button" data-sm-tip="Ask AI on Frame" aria-label="Ask AI on Frame" onClick={() => emitToast(t(lang, '已送入 AI 问答', 'Sent frame to AI'))} style={{ width: 28, height: 28, borderRadius: 7, border: 0, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
+              <button type="button" data-sm-tip={t(lang, '当前帧问 AI', 'Ask AI on Frame')} aria-label="Ask AI on Frame" onClick={() => void handleFrameAction('ai')} style={{ width: 28, height: 28, borderRadius: 7, border: 0, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}>
                 <SfIcon name="sparkles" pt={12.5} />
               </button>
             </div>
@@ -913,24 +1256,41 @@ export const RecorderStudioWindow: React.FC<{
                 <button
                   type="button"
                   className="sm-secondary-btn"
-                  style={{ height: 36, fontSize: 12 }}
-                  onClick={() => emitToast(t(lang, '已复制录屏成品至剪贴板', 'Copied recording to clipboard'))}
+                  disabled={exporting}
+                  style={{ height: 36, fontSize: 12, opacity: exporting ? 0.6 : 1 }}
+                  onClick={() => void handleCopyExportedFile()}
                 >
-                  <CustomIcon name="copy_squares" size={13.5} /> {isGIF ? t(lang, '复制 GIF', 'Copy GIF') : t(lang, '复制 MP4 (H.264)', 'Copy MP4 (H.264)')}
+                  <CustomIcon name="copy_squares" size={13.5} />{' '}
+                  {isGIF
+                    ? t(lang, '复制 GIF', 'Copy GIF')
+                    : format === 'mp4_hevc'
+                      ? t(lang, '复制 MP4 (HEVC)', 'Copy MP4 (HEVC)')
+                      : format === 'mov'
+                        ? t(lang, '复制 MOV', 'Copy MOV')
+                        : t(lang, '复制 MP4 (H.264)', 'Copy MP4 (H.264)')}
                 </button>
                 <button
                   type="button"
                   className="sm-primary-btn"
                   disabled={exporting}
                   style={{ height: 36, fontSize: 12.2, opacity: exporting ? 0.6 : 1 }}
-                  onClick={handleExport}
+                  onClick={() => void handleExport('quick')}
                 >
-                  <SfIcon name="arrow.down.to.line" pt={11.5} /> {isGIF ? t(lang, '导出 GIF 文件', 'Export GIF') : t(lang, '导出 MP4 (H.264) 文件', 'Export MP4 (H.264)')}
+                  <SfIcon name="arrow.down.to.line" pt={11.5} />{' '}
+                  {isGIF
+                    ? t(lang, '导出 GIF 文件', 'Export GIF')
+                    : format === 'mp4_hevc'
+                      ? t(lang, '导出 MP4 (HEVC) 文件', 'Export MP4 (HEVC)')
+                      : format === 'mov'
+                        ? t(lang, '导出 MOV 文件', 'Export MOV')
+                        : t(lang, '导出 MP4 (H.264) 文件', 'Export MP4 (H.264)')}
                 </button>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
-                <span>{t(lang, '保存路径：%USERPROFILE%\\Videos\\ScreenMind\\', 'Path: Videos\\ScreenMind\\')}</span>
-                <button type="button" onClick={handleExport} style={{ border: 0, background: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: 10.8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.8, color: 'var(--sm-text-secondary)', gap: 8 }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {t(lang, `保存路径：${defaultRecordingDir}`, `Path: ${defaultRecordingDir}`)}
+                </span>
+                <button type="button" onClick={() => void handleExport('save_as')} style={{ border: 0, background: 'none', color: 'inherit', textDecoration: 'underline', cursor: 'pointer', padding: 0, fontSize: 10.8, flexShrink: 0 }}>
                   {t(lang, '另存到其他位置…', 'Save As…')}
                 </button>
               </div>

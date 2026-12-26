@@ -2,13 +2,13 @@
 //! with monotonic zero-drift `PauseTimestampRetimer` and bounded frame buffer.
 
 use crate::PauseTimestampRetimer;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-/// Upper bound to keep in-memory raw RGBA frames bounded (~600 frames).
-pub const MAX_CAPTURE_FRAMES: usize = 600;
+/// Upper bound to keep in-memory raw RGBA frames bounded (~900 frames).
+pub const MAX_CAPTURE_FRAMES: usize = 900;
 
 #[derive(Debug, Clone)]
 pub struct RecordedClip {
@@ -22,7 +22,9 @@ pub struct RecordedClip {
 pub struct RecordingSession {
     stop_flag: Arc<AtomicBool>,
     paused_flag: Arc<AtomicBool>,
+    frame_count: Arc<AtomicUsize>,
     join: Option<JoinHandle<RecordedClip>>,
+    region: (i32, i32, u32, u32),
     width: u32,
     height: u32,
     fps: u32,
@@ -40,8 +42,10 @@ impl RecordingSession {
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let paused_flag = Arc::new(AtomicBool::new(false));
+        let frame_count = Arc::new(AtomicUsize::new(0));
         let stop_bg = Arc::clone(&stop_flag);
         let paused_bg = Arc::clone(&paused_flag);
+        let count_bg = Arc::clone(&frame_count);
 
         let handle = thread::Builder::new()
             .name("sm-recorder-loop".into())
@@ -71,6 +75,7 @@ impl RecordingSession {
 
                     if let Ok(rgba) = capture_gdi_rgba(rx, ry, ew as i32, eh as i32) {
                         frames.push(rgba);
+                        count_bg.store(frames.len(), Ordering::Relaxed);
                         last_pts_ns = retimer.retime(now_ns);
                     }
 
@@ -100,7 +105,9 @@ impl RecordingSession {
         Self {
             stop_flag,
             paused_flag,
+            frame_count,
             join: Some(handle),
+            region: (rx, ry, ew, eh),
             width: ew,
             height: eh,
             fps: clamped_fps,
@@ -117,6 +124,14 @@ impl RecordingSession {
 
     pub fn is_paused(&self) -> bool {
         self.paused_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn captured_frame_count(&self) -> usize {
+        self.frame_count.load(Ordering::Relaxed)
+    }
+
+    pub fn region(&self) -> (i32, i32, u32, u32) {
+        self.region
     }
 
     pub fn dimensions(&self) -> (u32, u32, u32) {

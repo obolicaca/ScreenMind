@@ -481,6 +481,548 @@ pub fn export_av_to_mp4_mf(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoExportFormat {
+    Mp4H264,
+    Mp4Hevc,
+    Mov,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoQualityPreset {
+    Original,
+    Standard,
+    Compact,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GifExportOptions {
+    pub fps: u32,
+    pub scale_percent: u32,
+    pub palette_colors: u16,
+    pub loop_forever: bool,
+    pub dedup_static_frames: bool,
+}
+
+impl Default for GifExportOptions {
+    fn default() -> Self {
+        Self {
+            fps: 15,
+            scale_percent: 100,
+            palette_colors: 256,
+            loop_forever: true,
+            dedup_static_frames: true,
+        }
+    }
+}
+
+fn scale_rgba_nearest(rgba: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
+    if src_w == dst_w && src_h == dst_h {
+        return rgba.to_vec();
+    }
+    let mut out = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
+    for y in 0..dst_h {
+        let sy = ((y as u64 * src_h as u64) / dst_h.max(1) as u64).min(src_h.saturating_sub(1) as u64) as usize;
+        for x in 0..dst_w {
+            let sx = ((x as u64 * src_w as u64) / dst_w.max(1) as u64).min(src_w.saturating_sub(1) as u64) as usize;
+            let si = (sy * src_w as usize + sx) * 4;
+            let di = (y as usize * dst_w as usize + x as usize) * 4;
+            if si + 3 < rgba.len() {
+                out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+            }
+        }
+    }
+    out
+}
+
+/// Encodes RGBA8 frames into an animated GIF honoring timeline exclusions, playback speed,
+/// beautification framing, scaling (`100/75/50%`), loop mode, and static-frame deduplication.
+#[allow(clippy::too_many_arguments)]
+pub fn export_frames_to_gif_with_options(
+    frames_rgba: &[Vec<u8>],
+    width: u32,
+    height: u32,
+    src_fps: u32,
+    beautify: Option<&FrameBeautifyOptions>,
+    timeline: Option<&TimelineDocument>,
+    playback_rate: f64,
+    options: &GifExportOptions,
+    out_path: &Path,
+) -> Result<GifExportStats, String> {
+    let processed = apply_timeline_and_speed(frames_rgba, src_fps, timeline, playback_rate);
+    if processed.is_empty() {
+        return Err("no kept frames after timeline filtering".into());
+    }
+    let target_fps = options.fps.clamp(1, 30);
+    // Downsample temporal rate if target_fps < src_fps
+    let step = (src_fps.max(1) as f64 / target_fps as f64).max(1.0);
+    let mut sampled: Vec<Vec<u8>> = Vec::new();
+    let mut cursor = 0.0f64;
+    while (cursor.floor() as usize) < processed.len() {
+        sampled.push(processed[cursor.floor() as usize].clone());
+        cursor += step;
+    }
+    if sampled.is_empty() {
+        sampled.push(processed[0].clone());
+    }
+
+    let mut cur_w = width;
+    let mut cur_h = height;
+    let framed: Vec<Vec<u8>> = if let Some(opts) = beautify {
+        sampled
+            .iter()
+            .map(|f| {
+                let (b, bw, bh) = apply_frame_beautification(f, width, height, opts);
+                cur_w = bw;
+                cur_h = bh;
+                b
+            })
+            .collect()
+    } else {
+        sampled
+    };
+
+    let scale = options.scale_percent.clamp(25, 100);
+    let dst_w = (((cur_w as u64 * scale as u64) / 100).max(16) as u32).min(u16::MAX as u32);
+    let dst_h = (((cur_h as u64 * scale as u64) / 100).max(16) as u32).min(u16::MAX as u32);
+    let scaled: Vec<Vec<u8>> = if scale < 100 {
+        framed
+            .iter()
+            .map(|f| scale_rgba_nearest(f, cur_w, cur_h, dst_w, dst_h))
+            .collect()
+    } else {
+        framed
+    };
+
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    let delay_cs = ((100.0 / target_fps as f64).round() as u16).max(2);
+    let mut grouped: Vec<(usize, u16)> = Vec::new();
+    let mut prev_hash: Option<u64> = None;
+
+    for (idx, buf) in scaled.iter().enumerate() {
+        if options.dedup_static_frames {
+            let h = frame_hash(buf);
+            if prev_hash == Some(h) {
+                if let Some(last) = grouped.last_mut() {
+                    last.1 = last.1.saturating_add(delay_cs);
+                }
+                continue;
+            }
+            prev_hash = Some(h);
+        }
+        grouped.push((idx, delay_cs));
+    }
+
+    let file = File::create(out_path).map_err(|e| e.to_string())?;
+    let mut encoder =
+        Encoder::new(file, dst_w as u16, dst_h as u16, &[]).map_err(|e| e.to_string())?;
+    encoder
+        .set_repeat(if options.loop_forever {
+            Repeat::Infinite
+        } else {
+            Repeat::Finite(0)
+        })
+        .map_err(|e| e.to_string())?;
+
+    let speed_q = if options.palette_colors <= 64 {
+        20
+    } else if options.palette_colors <= 128 {
+        15
+    } else {
+        10
+    };
+
+    for (idx, delay) in &grouped {
+        let mut copy = scaled[*idx].clone();
+        let mut frame = Frame::from_rgba_speed(dst_w as u16, dst_h as u16, &mut copy, speed_q);
+        frame.delay = *delay;
+        encoder.write_frame(&frame).map_err(|e| e.to_string())?;
+    }
+    drop(encoder);
+
+    let file_size_bytes = std::fs::metadata(out_path).map(|m| m.len()).unwrap_or(0);
+    Ok(GifExportStats {
+        path: out_path.to_string_lossy().to_string(),
+        total_input_frames: scaled.len(),
+        encoded_frames: grouped.len(),
+        deduplicated_frames: scaled.len().saturating_sub(grouped.len()),
+        file_size_bytes,
+    })
+}
+
+/// Filters interleaved stereo 48kHz PCM16 audio according to excluded timeline segments and playback speed.
+pub fn apply_timeline_and_speed_audio(
+    pcm16_stereo_48k: &[i16],
+    timeline: Option<&TimelineDocument>,
+    playback_rate: f64,
+) -> Vec<i16> {
+    if pcm16_stereo_48k.len() < 2 {
+        return Vec::new();
+    }
+    let total_frames = pcm16_stereo_48k.len() / 2;
+    let kept: Vec<i16> = match timeline {
+        Some(tl) => {
+            let mut out = Vec::new();
+            for seg in &tl.segments {
+                if seg.excluded {
+                    continue;
+                }
+                let start_f = ((seg.start_secs.max(0.0) * 48_000.0).floor() as usize).min(total_frames);
+                let end_f = ((seg.end_secs.max(0.0) * 48_000.0).ceil() as usize).min(total_frames);
+                if end_f > start_f {
+                    out.extend_from_slice(&pcm16_stereo_48k[start_f * 2..end_f * 2]);
+                }
+            }
+            out
+        }
+        None => pcm16_stereo_48k.to_vec(),
+    };
+    let rate = playback_rate.clamp(0.5, 4.0);
+    if (rate - 1.0).abs() < 0.01 || kept.len() < 2 {
+        return kept;
+    }
+    let src_frames = kept.len() / 2;
+    let dst_frames = ((src_frames as f64) / rate).round().max(1.0) as usize;
+    let mut out = Vec::with_capacity(dst_frames * 2);
+    for i in 0..dst_frames {
+        let si = ((i as f64 * rate).floor() as usize).min(src_frames - 1);
+        out.push(kept[si * 2]);
+        out.push(kept[si * 2 + 1]);
+    }
+    out
+}
+
+/// Encodes the closest recorded RGBA frame at `timestamp_secs` into a lossless PNG file.
+pub fn extract_frame_to_png(
+    frames_rgba: &[Vec<u8>],
+    width: u32,
+    height: u32,
+    fps: u32,
+    timestamp_secs: f64,
+    out_path: &Path,
+) -> Result<String, String> {
+    if frames_rgba.is_empty() {
+        return Err("no recorded frames available".into());
+    }
+    let idx = ((timestamp_secs.max(0.0) * fps.max(1) as f64).round() as usize)
+        .min(frames_rgba.len() - 1);
+    let rgba = &frames_rgba[idx];
+    let expected = (width as usize) * (height as usize) * 4;
+    if rgba.len() < expected {
+        return Err("recorded frame buffer size mismatch".into());
+    }
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let file = File::create(out_path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+    writer
+        .write_image_data(&rgba[..expected])
+        .map_err(|e| e.to_string())?;
+    Ok(out_path.to_string_lossy().to_string())
+}
+
+/// Dual-stream H.264/HEVC MP4/MOV export with quality presets, framing beautification,
+/// timeline segment exclusion, audio trim/speed sync, and Media Foundation hardware fallback.
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+pub fn export_av_to_video_mf(
+    frames_rgba: &[Vec<u8>],
+    pcm16_stereo_48k: &[i16],
+    width: u32,
+    height: u32,
+    src_fps: u32,
+    out_fps: u32,
+    format: VideoExportFormat,
+    quality: VideoQualityPreset,
+    include_audio: bool,
+    beautify: Option<&FrameBeautifyOptions>,
+    timeline: Option<&TimelineDocument>,
+    playback_rate: f64,
+    out_path: &Path,
+) -> Result<u64, String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Media::MediaFoundation::{
+        IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateMediaType,
+        MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFMediaType_Audio,
+        MFMediaType_Video, MFShutdown, MFStartup, MFVideoFormat_H264, MFVideoFormat_HEVC,
+        MFVideoFormat_RGB32, MFVideoInterlace_Progressive, MFSTARTUP_FULL, MF_API_VERSION,
+        MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
+        MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
+        MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
+        MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+    };
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+
+    let processed_frames = apply_timeline_and_speed(frames_rgba, src_fps, timeline, playback_rate);
+    if processed_frames.is_empty() {
+        return Err("no kept frames after timeline filtering".into());
+    }
+    let filtered_audio = if include_audio {
+        apply_timeline_and_speed_audio(pcm16_stereo_48k, timeline, playback_rate)
+    } else {
+        Vec::new()
+    };
+
+    let beautified: Vec<Vec<u8>>;
+    let (final_frames, fw, fh) = if let Some(opts) = beautify {
+        let mut out_w = width;
+        let mut out_h = height;
+        beautified = processed_frames
+            .iter()
+            .map(|f| {
+                let (b, bw, bh) = apply_frame_beautification(f, width, height, opts);
+                out_w = bw;
+                out_h = bh;
+                b
+            })
+            .collect();
+        (beautified.as_slice(), (out_w & !1).max(2), (out_h & !1).max(2))
+    } else {
+        (processed_frames.as_slice(), (width & !1).max(2), (height & !1).max(2))
+    };
+
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let fps_val = out_fps.clamp(1, 60);
+    let q_mult = match quality {
+        VideoQualityPreset::Original => 1.8f64,
+        VideoQualityPreset::Standard => 1.0f64,
+        VideoQualityPreset::Compact => 0.5f64,
+    };
+    let bitrate = (((fw as f64) * (fh as f64) * (fps_val as f64) / 6.0) * q_mult)
+        .clamp(600_000.0, 22_000_000.0) as u32;
+
+    let pack_u64 = |hi: u32, lo: u32| -> u64 { ((hi as u64) << 32) | (lo as u64) };
+
+    // Media Foundation SinkWriter requires `.mp4` URL for reliable ISO BMFF container detection;
+    // when exporting `.mov`, write to a sibling `.mp4` temp path and move to `.mov` cleanly.
+    let write_path: PathBuf = if format == VideoExportFormat::Mov {
+        out_path.with_extension("sm_tmp.mp4")
+    } else {
+        out_path.to_path_buf()
+    };
+
+    let try_encode = |use_hevc: bool| -> Result<u64, String> {
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            MFStartup(MF_API_VERSION, MFSTARTUP_FULL).map_err(|e| e.to_string())?;
+
+            let result = (|| -> Result<u64, String> {
+                let url = HSTRING::from(write_path.to_string_lossy().as_ref());
+                let writer: IMFSinkWriter =
+                    MFCreateSinkWriterFromURL(&url, None, None).map_err(|e| e.to_string())?;
+
+                let out_v = MFCreateMediaType().map_err(|e| e.to_string())?;
+                out_v.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
+                out_v
+                    .SetGUID(
+                        &MF_MT_SUBTYPE,
+                        if use_hevc {
+                            &MFVideoFormat_HEVC
+                        } else {
+                            &MFVideoFormat_H264
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                out_v.SetUINT32(&MF_MT_AVG_BITRATE, bitrate).map_err(|e| e.to_string())?;
+                out_v
+                    .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+                    .map_err(|e| e.to_string())?;
+                out_v
+                    .SetUINT64(&MF_MT_FRAME_SIZE, pack_u64(fw, fh))
+                    .map_err(|e| e.to_string())?;
+                out_v
+                    .SetUINT64(&MF_MT_FRAME_RATE, pack_u64(fps_val, 1))
+                    .map_err(|e| e.to_string())?;
+                out_v
+                    .SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u64(1, 1))
+                    .map_err(|e| e.to_string())?;
+                let video_stream = writer.AddStream(&out_v).map_err(|e| e.to_string())?;
+
+                let in_v = MFCreateMediaType().map_err(|e| e.to_string())?;
+                in_v.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).map_err(|e| e.to_string())?;
+                in_v.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).map_err(|e| e.to_string())?;
+                in_v
+                    .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+                    .map_err(|e| e.to_string())?;
+                in_v
+                    .SetUINT64(&MF_MT_FRAME_SIZE, pack_u64(fw, fh))
+                    .map_err(|e| e.to_string())?;
+                in_v
+                    .SetUINT64(&MF_MT_FRAME_RATE, pack_u64(fps_val, 1))
+                    .map_err(|e| e.to_string())?;
+                in_v
+                    .SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u64(1, 1))
+                    .map_err(|e| e.to_string())?;
+                writer
+                    .SetInputMediaType(video_stream, &in_v, None)
+                    .map_err(|e| e.to_string())?;
+
+                let audio_stream = if !filtered_audio.is_empty() {
+                    if let Ok(out_a) = MFCreateMediaType() {
+                        let _ = out_a.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
+                        let _ = out_a.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC);
+                        let _ = out_a.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000);
+                        let _ = out_a.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2);
+                        let _ = out_a.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                        let _ = out_a.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16_000);
+                        if let Ok(a_idx) = writer.AddStream(&out_a) {
+                            if let Ok(in_a) = MFCreateMediaType() {
+                                let _ = in_a.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
+                                let _ = in_a.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM);
+                                let _ = in_a.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, 48_000);
+                                let _ = in_a.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 2);
+                                let _ = in_a.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+                                let _ = in_a.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 4);
+                                let _ = in_a.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 48_000 * 4);
+                                if writer.SetInputMediaType(a_idx, &in_a, None).is_ok() {
+                                    Some(a_idx)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                writer.BeginWriting().map_err(|e| e.to_string())?;
+
+                let frame_dur_100ns = 10_000_000i64 / fps_val as i64;
+                let row_bytes = (fw as usize) * 4;
+                let total_bytes = row_bytes * (fh as usize);
+                for (idx, rgba) in final_frames.iter().enumerate() {
+                    let mf_buf =
+                        MFCreateMemoryBuffer(total_bytes as u32).map_err(|e| e.to_string())?;
+                    let mut ptr = std::ptr::null_mut();
+                    mf_buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
+                    let dst = std::slice::from_raw_parts_mut(ptr, total_bytes);
+                    for y in 0..fh as usize {
+                        let src_y = (fh as usize - 1) - y;
+                        let src_row = src_y * (fw as usize) * 4;
+                        let dst_row = y * row_bytes;
+                        for x in 0..fw as usize {
+                            let si = src_row + x * 4;
+                            let di = dst_row + x * 4;
+                            if si + 3 < rgba.len() {
+                                dst[di] = rgba[si + 2];
+                                dst[di + 1] = rgba[si + 1];
+                                dst[di + 2] = rgba[si];
+                                dst[di + 3] = 255;
+                            }
+                        }
+                    }
+                    mf_buf.Unlock().map_err(|e| e.to_string())?;
+                    mf_buf
+                        .SetCurrentLength(total_bytes as u32)
+                        .map_err(|e| e.to_string())?;
+                    let sample = MFCreateSample().map_err(|e| e.to_string())?;
+                    sample.AddBuffer(&mf_buf).map_err(|e| e.to_string())?;
+                    sample
+                        .SetSampleTime(idx as i64 * frame_dur_100ns)
+                        .map_err(|e| e.to_string())?;
+                    sample
+                        .SetSampleDuration(frame_dur_100ns)
+                        .map_err(|e| e.to_string())?;
+                    writer
+                        .WriteSample(video_stream, &sample)
+                        .map_err(|e| e.to_string())?;
+                }
+
+                if let Some(a_idx) = audio_stream {
+                    let raw_bytes: Vec<u8> =
+                        filtered_audio.iter().flat_map(|s| s.to_le_bytes()).collect();
+                    let mf_buf =
+                        MFCreateMemoryBuffer(raw_bytes.len() as u32).map_err(|e| e.to_string())?;
+                    let mut ptr = std::ptr::null_mut();
+                    mf_buf.Lock(&mut ptr, None, None).map_err(|e| e.to_string())?;
+                    std::ptr::copy_nonoverlapping(raw_bytes.as_ptr(), ptr, raw_bytes.len());
+                    mf_buf.Unlock().map_err(|e| e.to_string())?;
+                    mf_buf
+                        .SetCurrentLength(raw_bytes.len() as u32)
+                        .map_err(|e| e.to_string())?;
+                    let frames_audio = (filtered_audio.len() / 2) as i64;
+                    let dur_100ns = frames_audio * 10_000_000 / 48_000;
+                    let sample = MFCreateSample().map_err(|e| e.to_string())?;
+                    sample.AddBuffer(&mf_buf).map_err(|e| e.to_string())?;
+                    sample.SetSampleTime(0).map_err(|e| e.to_string())?;
+                    sample
+                        .SetSampleDuration(dur_100ns)
+                        .map_err(|e| e.to_string())?;
+                    let _ = writer.WriteSample(a_idx, &sample);
+                }
+
+                writer.Finalize().map_err(|e| e.to_string())?;
+                Ok(std::fs::metadata(&write_path).map(|m| m.len()).unwrap_or(0))
+            })();
+
+            let _ = MFShutdown();
+            if com_ok {
+                CoUninitialize();
+            }
+            result
+        }
+    };
+
+    let encoded_size = if format == VideoExportFormat::Mp4Hevc {
+        match try_encode(true) {
+            Ok(sz) => sz,
+            Err(_) => {
+                let _ = std::fs::remove_file(&write_path);
+                try_encode(false)?
+            }
+        }
+    } else {
+        try_encode(false)?
+    };
+
+    if write_path != out_path {
+        if out_path.exists() {
+            let _ = std::fs::remove_file(out_path);
+        }
+        std::fs::rename(&write_path, out_path).map_err(|e| e.to_string())?;
+    }
+    Ok(encoded_size)
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
+pub fn export_av_to_video_mf(
+    _frames_rgba: &[Vec<u8>],
+    _pcm16_stereo_48k: &[i16],
+    _width: u32,
+    _height: u32,
+    _src_fps: u32,
+    _out_fps: u32,
+    _format: VideoExportFormat,
+    _quality: VideoQualityPreset,
+    _include_audio: bool,
+    _beautify: Option<&FrameBeautifyOptions>,
+    _timeline: Option<&TimelineDocument>,
+    _playback_rate: f64,
+    _out_path: &Path,
+) -> Result<u64, String> {
+    Err("Media Foundation video export requires Windows".into())
+}
+
 /// Generates a compact synthetic demo clip (animated gradient frames) for verifying export pipelines.
 pub fn generate_synthetic_frames(width: u32, height: u32, count: usize) -> Vec<Vec<u8>> {
     (0..count)
@@ -573,5 +1115,39 @@ mod tests {
         assert_eq!(kept.len(), 5);
         let fast = apply_timeline_and_speed(&frames, 10, Some(&tl), 2.0);
         assert_eq!(fast.len(), 3);
+    }
+
+    #[test]
+    fn gif_with_options_honors_scale_timeline_and_frame_extraction() {
+        let frames = generate_synthetic_frames(64, 48, 12);
+        let mut tl = TimelineDocument::new(1.2);
+        assert!(tl.split_at(0.6));
+        let first = tl.segments[0].id.clone();
+        assert!(tl.toggle_exclude(&first));
+
+        let gif_out = std::env::temp_dir().join(format!("sm-opt-{}.gif", uuid::Uuid::new_v4()));
+        let opts = GifExportOptions {
+            fps: 10,
+            scale_percent: 50,
+            palette_colors: 128,
+            loop_forever: false,
+            dedup_static_frames: true,
+        };
+        let stats = export_frames_to_gif_with_options(
+            &frames, 64, 48, 10, None, Some(&tl), 1.0, &opts, &gif_out,
+        )
+        .unwrap();
+        assert!(stats.file_size_bytes > 50);
+        let _ = std::fs::remove_file(&gif_out);
+
+        let png_out = std::env::temp_dir().join(format!("sm-frm-{}.png", uuid::Uuid::new_v4()));
+        extract_frame_to_png(&frames, 64, 48, 10, 0.5, &png_out).unwrap();
+        let bytes = std::fs::read(&png_out).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG"));
+        let _ = std::fs::remove_file(&png_out);
+
+        let audio = crate::audio_wasapi::generate_sine_stereo_48k(1.2, 440.0);
+        let trimmed = apply_timeline_and_speed_audio(&audio, Some(&tl), 2.0);
+        assert!(trimmed.len() > 1000 && trimmed.len() < audio.len() / 2);
     }
 }

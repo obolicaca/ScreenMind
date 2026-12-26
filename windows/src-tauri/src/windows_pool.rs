@@ -1038,6 +1038,83 @@ pub fn close_recorder_hud(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("recorder-hud") {
         let _ = win.hide();
     }
+    close_recorder_live_overlay(app);
+}
+
+/// Opens or updates the capturable transparent overlay over the active recording region
+/// (intentionally NOT excluded from capture so live brush strokes record into the video).
+pub fn open_recorder_live_overlay(
+    app: &AppHandle,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    drawing_enabled: bool,
+) -> Result<(), String> {
+    let win = if let Some(existing) = app.get_webview_window("recorder-live-overlay") {
+        existing
+    } else {
+        WebviewWindowBuilder::new(
+            app,
+            "recorder-live-overlay",
+            WebviewUrl::App("index.html#surface=recorder-live-overlay".into()),
+        )
+        .title("ScreenMind Live Annotation")
+        .inner_size(width.max(64) as f64, height.max(64) as f64)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?
+    };
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let _ = win.set_size(tauri::PhysicalSize::new(width.max(64), height.max(64)));
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_window::set_click_through(hwnd.0 as isize, !drawing_enabled);
+    }
+    let _ = win.show();
+    if drawing_enabled {
+        let _ = win.set_focus();
+    }
+    let _ = app.emit("screenmind://recorder-live-brush", drawing_enabled);
+    Ok(())
+}
+
+pub fn set_recorder_live_brush(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    let region = app
+        .try_state::<AppState>()
+        .and_then(|s| s.recording.lock().unwrap().as_ref().map(|r| r.region()));
+    if let Some((x, y, w, h)) = region {
+        open_recorder_live_overlay(app, x, y, w, h, enabled)?;
+    } else if let Some(win) = app.get_webview_window("recorder-live-overlay") {
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win32_window::set_click_through(hwnd.0 as isize, !enabled);
+        }
+        let _ = app.emit("screenmind://recorder-live-brush", enabled);
+    }
+    Ok(())
+}
+
+pub fn clear_recorder_live_strokes(app: &AppHandle) {
+    let _ = app.emit("screenmind://recorder-live-clear", true);
+    if let Some(win) = app.get_webview_window("recorder-live-overlay") {
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win32_window::set_click_through(hwnd.0 as isize, true);
+        }
+    }
+}
+
+pub fn close_recorder_live_overlay(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("recorder-live-overlay") {
+        let _ = win.emit("screenmind://recorder-live-clear", true);
+        let _ = win.hide();
+    }
 }
 
 pub fn expand_active_ai_to_split(app: &AppHandle, payload: SplitHandoffPayload) -> Result<(), String> {

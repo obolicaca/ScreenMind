@@ -29,6 +29,7 @@ export interface ClipboardItemRecord {
   ocrText?: string | null;
   mediaPath?: string | null;
   thumbPath?: string | null;
+  sourceAppId?: string | null;
   sourceAppName: string;
   metaSummary: string;
   isPinned: boolean;
@@ -69,6 +70,9 @@ export const SuperClipboardWindow: React.FC<{
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [lastPastedId, setLastPastedId] = useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [singleClickPaste, setSingleClickPaste] = useState(true);
+  const [defaultExportDir, setDefaultExportDir] = useState('%USERPROFILE%\\Documents\\ScreenMind');
+  const [exeIcons, setExeIcons] = useState<Record<string, string>>({});
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'image' | 'text' | 'code' | 'pinned'>('all');
@@ -77,6 +81,24 @@ export const SuperClipboardWindow: React.FC<{
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const [menuState, setMenuState] = useState<{ x: number; y: number; item: ClipboardItemRecord } | null>(null);
   const ime = useImeGuard();
+
+  useEffect(() => {
+    safeInvoke<string>('resolve_export_directory', { category: 'screenshot' }).then((p) => {
+      if (p) setDefaultExportDir(p);
+    });
+    safeInvoke<Record<string, unknown>>('get_settings').then((remote) => {
+      if (!remote) return;
+      if (typeof remote.clipboardSingleClickCopies === 'boolean') {
+        setSingleClickPaste(remote.clipboardSingleClickCopies);
+      }
+      if (remote.clipboardSortOrder === 'added_time' || remote.clipboardSortOrder === 'recent_used') {
+        setSortOrder(remote.clipboardSortOrder);
+      }
+      if (remote.clipboardInitialLayout === 'compact_list') {
+        setExpanded(false);
+      }
+    });
+  }, []);
 
   const refresh = useCallback(async () => {
     const res = await safeInvoke<ClipboardItemRecord[]>('search_clipboard_items', {
@@ -97,6 +119,36 @@ export const SuperClipboardWindow: React.FC<{
     refresh();
   }, [refresh]);
 
+  // Lazily extract and cache real Windows .exe icons via ExtractIconExW
+  useEffect(() => {
+    if (!isTauriRuntime() || items.length === 0) return;
+    const missing = new Set<string>();
+    for (const item of items) {
+      const key = item.sourceAppId || (item.sourceAppName ? `${item.sourceAppName}.exe` : '');
+      if (key && !(key in exeIcons)) {
+        missing.add(key);
+      }
+    }
+    if (missing.size === 0) return;
+    let cancelled = false;
+    Promise.all(
+      Array.from(missing).map(async (exeName) => {
+        const iconPath = await safeInvoke<string | null>('extract_app_icon', { exeName });
+        return [exeName, iconPath || ''] as const;
+      }),
+    ).then((entries) => {
+      if (cancelled) return;
+      setExeIcons((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of entries) next[k] = v;
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [items, exeIcons]);
+
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     safeListen<string>('clipboard-updated', () => {
@@ -109,13 +161,39 @@ export const SuperClipboardWindow: React.FC<{
     };
   }, [refresh]);
 
+  const handleCopyItem = useCallback(
+    async (item: ClipboardItemRecord, plainOnly = false) => {
+      if (!plainOnly && item.contentType === 'image' && item.mediaPath) {
+        await safeInvoke('write_image_to_clipboard', {
+          path: item.mediaPath,
+          alsoIngestHistory: false,
+          sourceName: item.sourceAppName || 'ScreenMind',
+        });
+        emitToast(t(lang, '已复制原图位图到剪贴板', 'Copied image bitmap to clipboard'));
+        return;
+      }
+      if (!plainOnly && item.contentType === 'file' && item.mediaPath) {
+        await safeInvoke('write_files_to_clipboard', { paths: [item.mediaPath] });
+        emitToast(t(lang, '已复制文件到剪贴板', 'Copied file to clipboard'));
+        return;
+      }
+      const text = item.textContent || item.ocrText || item.mediaPath || '';
+      if (!text) return;
+      await safeInvoke('write_text_to_clipboard', { text });
+      emitToast(plainOnly ? t(lang, '已复制纯文本', 'Copied plain text') : t(lang, '已复制', 'Copied'));
+    },
+    [lang],
+  );
+
   const handlePasteItem = useCallback(
     async (item: ClipboardItemRecord, plainOnly = false) => {
       const text = item.textContent || item.ocrText || '';
-      if (!text) return;
+      if (!text && !item.mediaPath) return;
       const outcome = await safeInvoke<string>('paste_clipboard_item', {
         text,
         id: item.id,
+        mediaPath: !plainOnly && item.contentType === 'image' ? item.mediaPath ?? null : null,
+        plainTextOnly: plainOnly,
       });
       if (outcome === 'copiedOnlyUipiFallback') {
         emitToast(t(lang, '目标为提权窗口，已复制到剪贴板', 'Elevated target; copied to clipboard'));
@@ -124,9 +202,52 @@ export const SuperClipboardWindow: React.FC<{
         setTimeout(() => setLastPastedId((cur) => (cur === item.id ? null : cur)), 2200);
         emitToast(plainOnly ? t(lang, '已纯文本粘贴', 'Pasted as plain text') : t(lang, '已直接粘贴至原光标处', 'Pasted at active cursor'));
       }
+      refresh();
+    },
+    [lang, refresh],
+  );
+
+  const handleExportItem = useCallback(
+    async (item: ClipboardItemRecord, fmt: string, mode: 'quick' | 'save_as') => {
+      const isImgFmt = fmt === 'png' || fmt === 'jpg';
+      if (isImgFmt && !item.mediaPath) {
+        emitToast(t(lang, '该条目不是图片，无法导出为图像格式', 'This item has no image to export'));
+        return;
+      }
+      const textBody = item.ocrText || item.textContent || '';
+      if (!isImgFmt && !textBody.trim()) {
+        emitToast(t(lang, '该条目暂无可导出的文本内容', 'No text content to export'));
+        return;
+      }
+      const saved = await safeInvoke<string | null>('export_payload', {
+        req: {
+          category: isImgFmt ? 'screenshot' : 'ocr',
+          format: fmt,
+          mode,
+          sourcePath: isImgFmt ? item.mediaPath : null,
+          textContent: isImgFmt ? null : textBody,
+          pngBase64: null,
+          suggestedName: null,
+        },
+      });
+      if (saved) {
+        emitToast(t(lang, `已导出至 ${saved}`, `Exported to ${saved}`));
+      }
     },
     [lang],
   );
+
+  const handleEditOriginalImage = useCallback(async (item: ClipboardItemRecord) => {
+    if (!item.mediaPath) return;
+    await safeInvoke('open_long_image_studio_window', {
+      context: {
+        imagePath: item.mediaPath,
+        sourceKind: 'clipboard',
+        sourceId: item.id,
+        startScroll: false,
+      },
+    });
+  }, []);
 
   const toggleExpanded = useCallback(() => {
     setExpanded((prev) => {
@@ -147,16 +268,59 @@ export const SuperClipboardWindow: React.FC<{
     });
   }, []);
 
+  const handleTogglePin = useCallback(async (item: ClipboardItemRecord) => {
+    await safeInvoke('set_clipboard_item_pinned', { id: item.id, isPinned: !item.isPinned });
+    refresh();
+  }, [refresh]);
+
+  const handleDelete = useCallback(async (item: ClipboardItemRecord) => {
+    await safeInvoke('delete_clipboard_item', { id: item.id });
+    setCheckedIds((prev) => prev.filter((id) => id !== item.id));
+    refresh();
+  }, [refresh]);
+
+  const handleDeleteChecked = useCallback(async () => {
+    if (checkedIds.length === 0) return;
+    await Promise.all(checkedIds.map((id) => safeInvoke('delete_clipboard_item', { id })));
+    const count = checkedIds.length;
+    setCheckedIds([]);
+    setMultiSelectMode(false);
+    refresh();
+    emitToast(t(lang, `已删除 ${count} 条剪贴板记录`, `Deleted ${count} items`));
+  }, [checkedIds, lang, refresh]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isTauriRuntime()) {
-        getCurrentWindow().hide().catch(() => {});
+      const inInput = (e.target as HTMLElement).tagName === 'INPUT';
+      if (e.key === 'Escape') {
+        if (lightboxOpen) {
+          setLightboxOpen(false);
+        } else if (isTauriRuntime()) {
+          getCurrentWindow().hide().catch(() => {});
+        }
       } else if (e.ctrlKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         toggleExpanded();
-      } else if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'INPUT') {
+      } else if (e.key === 'ArrowDown' && items.length > 0) {
+        e.preventDefault();
+        const curIdx = items.findIndex((i) => i.id === selectedId);
+        const nextIdx = curIdx < 0 ? 0 : Math.min(items.length - 1, curIdx + 1);
+        setSelectedId(items[nextIdx].id);
+      } else if (e.key === 'ArrowUp' && items.length > 0) {
+        e.preventDefault();
+        const curIdx = items.findIndex((i) => i.id === selectedId);
+        const nextIdx = curIdx <= 0 ? 0 : curIdx - 1;
+        setSelectedId(items[nextIdx].id);
+      } else if (e.key === 'Enter' && !inInput) {
         const cur = items.find((i) => i.id === selectedId);
-        if (cur) handlePasteItem(cur);
+        if (cur) handlePasteItem(cur, e.shiftKey);
+      } else if (e.altKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        const cur = items.find((i) => i.id === selectedId);
+        if (cur) handleTogglePin(cur);
+      } else if ((e.key === 'Delete' || (e.key === 'Backspace' && e.ctrlKey)) && !inInput) {
+        const cur = items.find((i) => i.id === selectedId);
+        if (cur) handleDelete(cur);
       } else if (e.altKey && /^[1-9]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         if (items[idx]) handlePasteItem(items[idx]);
@@ -164,20 +328,9 @@ export const SuperClipboardWindow: React.FC<{
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items, selectedId, handlePasteItem, toggleExpanded]);
+  }, [items, selectedId, lightboxOpen, handlePasteItem, handleTogglePin, handleDelete, toggleExpanded]);
 
-  const handleTogglePin = async (item: ClipboardItemRecord) => {
-    await safeInvoke('set_clipboard_item_pinned', { id: item.id, isPinned: !item.isPinned });
-    refresh();
-  };
-
-  const handleDelete = async (item: ClipboardItemRecord) => {
-    await safeInvoke('delete_clipboard_item', { id: item.id });
-    setCheckedIds((prev) => prev.filter((id) => id !== item.id));
-    refresh();
-  };
-
-  const handleSendToAi = async (picked: ClipboardItemRecord[]) => {
+  const handleSendToAi = async (picked: ClipboardItemRecord[], focusAi = true) => {
     if (picked.length === 0) return;
     const tuples = picked.map((i) => [i.contentType, i.textContent || i.metaSummary || '', i.ocrText ?? null]);
     const context = await safeInvoke<string>('build_clipboard_ai_context', { items: tuples });
@@ -187,9 +340,17 @@ export const SuperClipboardWindow: React.FC<{
         ocrText: context || picked[0].textContent || picked[0].ocrText || '',
         prompt: null,
         messages: [],
+        focusAi,
       },
     });
     setCheckedIds([]);
+  };
+
+  const getAppIconUrl = (item: ClipboardItemRecord | null): string | null => {
+    if (!item || !isTauriRuntime()) return null;
+    const key = item.sourceAppId || (item.sourceAppName ? `${item.sourceAppName}.exe` : '');
+    const p = key ? exeIcons[key] : '';
+    return p ? convertFileSrc(p) : null;
   };
 
   const selected = items.find((i) => i.id === selectedId) || null;
@@ -205,25 +366,29 @@ export const SuperClipboardWindow: React.FC<{
     { id: 'pinned', sfName: 'pin', zh: '置顶', en: 'Pinned' },
   ];
 
-  // Exact 10-Action + 3-Separator Clipboard Context Menu
+  // Exact 10-Action + 3-Separator Clipboard Context Menu (all wired to real backend commands)
   const buildContextItems = (item: ClipboardItemRecord): ContextMenuEntry[] => [
-    { id: 'copy', label: t(lang, '复制', 'Copy'), shortcut: 'Ctrl+C', onSelect: () => { safeInvoke('write_text_to_clipboard', { text: item.textContent || item.ocrText || '' }); emitToast(t(lang, '已复制', 'Copied')); } },
-    { id: 'plain', label: t(lang, '复制纯文本', 'Copy Plain Text'), onSelect: () => handlePasteItem(item, true) },
-    { id: 'paste', label: t(lang, '直接粘贴', 'Direct Paste'), shortcut: '↵', onSelect: () => handlePasteItem(item) },
+    { id: 'copy', label: t(lang, '复制', 'Copy'), shortcut: 'Ctrl+C', onSelect: () => void handleCopyItem(item, false) },
+    { id: 'plain', label: t(lang, '复制纯文本', 'Copy Plain Text'), onSelect: () => void handleCopyItem(item, true) },
+    { id: 'paste', label: t(lang, '直接粘贴', 'Direct Paste'), shortcut: '↵', onSelect: () => void handlePasteItem(item) },
     { type: 'sep' },
-    { id: 'download', label: t(lang, '下载到本地', 'Download'), onSelect: () => emitToast(t(lang, '已保存到默认目录', 'Saved to default folder')) },
+    {
+      id: 'download',
+      label: t(lang, '下载到本地', 'Download'),
+      onSelect: () => void handleExportItem(item, item.mediaPath ? 'png' : 'txt', 'quick'),
+    },
     {
       id: 'save-as',
       label: t(lang, '另存为…', 'Save As…'),
       children: [
-        { id: 'save-png', label: t(lang, '无损原图', 'Original PNG'), shortcut: '.png', onSelect: () => emitToast(t(lang, '已另存为 .png', 'Saved as .png')) },
-        { id: 'save-jpg', label: t(lang, '压缩图', 'Compressed JPG'), shortcut: '.jpg', onSelect: () => emitToast(t(lang, '已另存为 .jpg', 'Saved as .jpg')) },
-        { id: 'save-md', label: 'OCR Markdown', shortcut: '.md', onSelect: () => emitToast(t(lang, '已另存为 .md', 'Saved as .md')) },
-        { id: 'save-txt', label: t(lang, 'OCR 纯文本', 'OCR Text'), shortcut: '.txt', onSelect: () => emitToast(t(lang, '已另存为 .txt', 'Saved as .txt')) },
+        { id: 'save-png', label: t(lang, '无损原图', 'Original PNG'), shortcut: '.png', disabled: !item.mediaPath, onSelect: () => void handleExportItem(item, 'png', 'save_as') },
+        { id: 'save-jpg', label: t(lang, '压缩图', 'Compressed JPG'), shortcut: '.jpg', disabled: !item.mediaPath, onSelect: () => void handleExportItem(item, 'jpg', 'save_as') },
+        { id: 'save-md', label: 'OCR Markdown', shortcut: '.md', onSelect: () => void handleExportItem(item, 'md', 'save_as') },
+        { id: 'save-txt', label: t(lang, 'OCR 纯文本', 'OCR Text'), shortcut: '.txt', onSelect: () => void handleExportItem(item, 'txt', 'save_as') },
       ],
     },
     { type: 'sep' },
-    { id: 'pin', label: item.isPinned ? t(lang, '取消置顶', 'Unpin') : t(lang, '置顶 / 取消置顶', 'Pin / Unpin'), onSelect: () => handleTogglePin(item) },
+    { id: 'pin', label: item.isPinned ? t(lang, '取消置顶', 'Unpin') : t(lang, '置顶 / 取消置顶', 'Pin / Unpin'), onSelect: () => void handleTogglePin(item) },
     {
       id: 'desk-pin',
       label: t(lang, '贴图', 'Pin to Desktop'),
@@ -234,10 +399,13 @@ export const SuperClipboardWindow: React.FC<{
         }
       },
     },
-    { id: 'ocr-translate', label: t(lang, 'OCR / 翻译', 'OCR / Translate'), onSelect: () => handleSendToAi([item]) },
-    { id: 'ask-ai', label: t(lang, '问 AI', 'Ask AI'), onSelect: () => handleSendToAi([item]) },
+    ...(item.mediaPath
+      ? [{ id: 'edit-img', label: t(lang, '编辑原图', 'Edit Image'), onSelect: () => void handleEditOriginalImage(item) }]
+      : []),
+    { id: 'ocr-translate', label: t(lang, 'OCR / 翻译', 'OCR / Translate'), onSelect: () => void handleSendToAi([item], false) },
+    { id: 'ask-ai', label: t(lang, '问 AI', 'Ask AI'), onSelect: () => void handleSendToAi([item], true) },
     { type: 'sep' },
-    { id: 'delete', label: t(lang, '删除', 'Delete'), shortcut: '⌫', danger: true, onSelect: () => handleDelete(item) },
+    { id: 'delete', label: t(lang, '删除', 'Delete'), shortcut: '⌫', danger: true, onSelect: () => void handleDelete(item) },
   ];
 
   return (
@@ -468,7 +636,13 @@ export const SuperClipboardWindow: React.FC<{
 
               <button
                 type="button"
-                onClick={() => setMultiSelectMode((v) => !v)}
+                onClick={() => {
+                  if (checkedIds.length > 0) {
+                    void handleDeleteChecked();
+                  } else {
+                    setMultiSelectMode((v) => !v);
+                  }
+                }}
                 style={{
                   height: 25,
                   padding: '0 7.5px',
@@ -540,10 +714,11 @@ export const SuperClipboardWindow: React.FC<{
                       className="sm-secondary-btn is-danger"
                       style={{ height: 'auto', padding: '6px 10px', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}
                       onClick={async () => {
-                        await safeInvoke('clear_unpinned_clipboard');
+                        await safeInvoke('clear_all_clipboard');
                         setClearPopoverOpen(false);
+                        setCheckedIds([]);
                         refresh();
-                        emitToast(t(lang, '已执行彻底清理', 'Erased clipboard history'));
+                        emitToast(t(lang, '已彻底清空全部记录（含置顶）', 'Erased all clipboard history'));
                       }}
                     >
                       <span style={{ fontSize: 11.6, fontWeight: 600 }}>{t(lang, '彻底清空全部（含置顶）', 'Erase All History (Including Pinned)')}</span>
@@ -564,6 +739,7 @@ export const SuperClipboardWindow: React.FC<{
             <div style={{ flex: 1, overflowY: 'auto', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
               {items.map((item, idx) => {
                 const thumbSrc = item.thumbPath && isTauriRuntime() ? convertFileSrc(item.thumbPath) : null;
+                const appIconSrc = getAppIconUrl(item);
                 const isSelected = selectedId === item.id;
                 const isChecked = checkedIds.includes(item.id);
                 const hasOcr = Boolean(item.ocrText);
@@ -572,8 +748,13 @@ export const SuperClipboardWindow: React.FC<{
                 return (
                   <div
                     key={item.id}
-                    onClick={() => setSelectedId(item.id)}
-                    onDoubleClick={() => handlePasteItem(item)}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      if (singleClickPaste && !multiSelectMode && isTauriRuntime()) {
+                        void handlePasteItem(item, false);
+                      }
+                    }}
+                    onDoubleClick={() => void handlePasteItem(item)}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       setSelectedId(item.id);
@@ -602,8 +783,12 @@ export const SuperClipboardWindow: React.FC<{
                         }
                       />
                     )}
-                    <span style={{ width: 20, height: 20, borderRadius: 4.5, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                      <SfIcon name={item.contentType === 'image' ? 'photo' : item.contentType === 'code' ? 'chevron.left.forwardslash.chevron.right' : 'doc.plaintext'} pt={11} />
+                    <span style={{ width: 20, height: 20, borderRadius: 4.5, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                      {appIconSrc ? (
+                        <img src={appIconSrc} alt={item.sourceAppName} style={{ width: 16, height: 16, objectFit: 'contain' }} />
+                      ) : (
+                        <SfIcon name={item.contentType === 'image' ? 'photo' : item.contentType === 'code' ? 'chevron.left.forwardslash.chevron.right' : 'doc.plaintext'} pt={11} />
+                      )}
                     </span>
                     {thumbSrc && (
                       <img src={thumbSrc} alt="thumb" style={{ width: 44, height: 28, objectFit: 'cover', borderRadius: 5, border: '0.7px solid var(--sm-border-card)', flexShrink: 0 }} />
@@ -694,8 +879,12 @@ export const SuperClipboardWindow: React.FC<{
             {/* 40px Detail Header */}
             <div style={{ height: 40, padding: '0 12px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                <span style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                  <SfIcon name="macwindow" pt={10.5} />
+                <span style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                  {getAppIconUrl(selected) ? (
+                    <img src={getAppIconUrl(selected)!} alt={selected?.sourceAppName || ''} style={{ width: 15, height: 15, objectFit: 'contain' }} />
+                  ) : (
+                    <SfIcon name="macwindow" pt={10.5} />
+                  )}
                 </span>
                 <strong style={{ fontSize: 12.2, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {selected?.sourceAppName || 'ScreenMind'}
@@ -750,9 +939,24 @@ export const SuperClipboardWindow: React.FC<{
                   <UnifiedExportPopover
                     open={exportOpen}
                     lang={lang}
-                    defaultDir="%USERPROFILE%\Documents\ScreenMind"
+                    defaultDir={defaultExportDir}
+                    formats={
+                      selected?.mediaPath
+                        ? [
+                            { id: 'png', icon: 'photo', sfIcon: 'photo', label: t(lang, '无损原图', 'Original PNG'), ext: '.png' },
+                            { id: 'jpg', icon: 'photo', sfIcon: 'photo.stack', label: t(lang, '压缩图', 'Compressed JPG'), ext: '.jpg' },
+                            { id: 'md', icon: 'text', sfIcon: 'doc.text', label: 'OCR Markdown', ext: '.md' },
+                            { id: 'txt', icon: 'text', sfIcon: 'doc.plaintext', label: t(lang, '纯文本', 'Plain Text'), ext: '.txt' },
+                          ]
+                        : [
+                            { id: 'md', icon: 'text', sfIcon: 'doc.text', label: 'Markdown', ext: '.md' },
+                            { id: 'txt', icon: 'text', sfIcon: 'doc.plaintext', label: t(lang, '纯文本', 'Plain Text'), ext: '.txt' },
+                          ]
+                    }
                     onClose={() => setExportOpen(false)}
-                    onExport={(fmt) => emitToast(t(lang, `已导出剪贴板条目 (.${fmt})`, `Exported item (.${fmt})`))}
+                    onExport={(fmt, mode) => {
+                      if (selected) void handleExportItem(selected, fmt, mode);
+                    }}
                   />
                 </span>
                 {selected && (
@@ -782,13 +986,25 @@ export const SuperClipboardWindow: React.FC<{
                       style={{ flex: 1, background: 'color-mix(in srgb,var(--sm-code-bg) 65%,transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden', cursor: 'zoom-in' }}
                     >
                       <img src={selectedImgUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                      <button
-                        type="button"
-                        onClick={(e) => { e.stopPropagation(); setLightboxOpen(true); }}
-                        style={{ position: 'absolute', right: 10, bottom: 10, border: 0, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 999, background: 'color-mix(in srgb,var(--sm-accent) 92%,transparent)', color: 'var(--sm-accent-fg)', fontSize: 10.5, fontWeight: 500, cursor: 'pointer' }}
-                      >
-                        <SfIcon name="magnifyingglass" pt={10} /> {t(lang, '点击放大预览', 'Click to Preview')}
-                      </button>
+                      <div style={{ position: 'absolute', right: 10, bottom: 10, display: 'inline-flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (selected) void handleEditOriginalImage(selected);
+                          }}
+                          style={{ border: '1px solid var(--sm-border-card)', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 999, background: 'var(--sm-card-surface)', color: 'var(--sm-text-primary)', fontSize: 10.5, fontWeight: 500, cursor: 'pointer' }}
+                        >
+                          <SfIcon name="pencil" pt={10} /> {t(lang, '编辑原图', 'Edit Image')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); setLightboxOpen(true); }}
+                          style={{ border: 0, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 999, background: 'color-mix(in srgb,var(--sm-accent) 92%,transparent)', color: 'var(--sm-accent-fg)', fontSize: 10.5, fontWeight: 500, cursor: 'pointer' }}
+                        >
+                          <SfIcon name="magnifyingglass" pt={10} /> {t(lang, '点击放大预览', 'Click to Preview')}
+                        </button>
+                      </div>
                     </div>
                     {selected.ocrText && (
                       <>
@@ -819,7 +1035,10 @@ export const SuperClipboardWindow: React.FC<{
                           type="button"
                           className="sm-primary-btn"
                           style={{ height: 24, padding: '0 9px', borderRadius: 6, fontSize: 11 }}
-                          onClick={() => { navigator.clipboard?.writeText(selected.ocrText || ''); emitToast(t(lang, '已复制 OCR 全文', 'Copied OCR text')); }}
+                          onClick={() => {
+                            safeInvoke('write_text_to_clipboard', { text: selected.ocrText || '' });
+                            emitToast(t(lang, '已复制 OCR 全文', 'Copied OCR text'));
+                          }}
                         >
                           <CustomIcon name="copy_squares" size={12} /> {t(lang, '复制 OCR 全文', 'Copy OCR')}
                         </button>
@@ -834,8 +1053,12 @@ export const SuperClipboardWindow: React.FC<{
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '应用', 'Application')}</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ width: 14, height: 14, borderRadius: 3, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <SfIcon name="macwindow" pt={9.5} />
+                    <span style={{ width: 14, height: 14, borderRadius: 3, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                      {getAppIconUrl(selected) ? (
+                        <img src={getAppIconUrl(selected)!} alt={selected?.sourceAppName || ''} style={{ width: 13, height: 13, objectFit: 'contain' }} />
+                      ) : (
+                        <SfIcon name="macwindow" pt={9.5} />
+                      )}
                     </span>
                     <span style={{ fontWeight: 500 }}>{selected?.sourceAppName || '—'}</span>
                     {selected && <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>· {selected.metaSummary || selected.contentType}</span>}
@@ -878,7 +1101,7 @@ export const SuperClipboardWindow: React.FC<{
                   className="sm-secondary-btn"
                   style={{ height: 26, padding: '0 8px', fontSize: 11, borderColor: 'var(--sm-border-card)' }}
                   disabled={!selected}
-                  onClick={() => selected && handleSendToAi([selected])}
+                  onClick={() => selected && handleSendToAi([selected], false)}
                 >
                   <SfIcon name="character.book.closed" pt={10.5} /> {t(lang, 'OCR / 翻译', 'OCR / Translate')}
                 </button>
@@ -896,7 +1119,7 @@ export const SuperClipboardWindow: React.FC<{
                   className="sm-secondary-btn"
                   style={{ height: 26, padding: '0 8px', fontSize: 11, borderColor: 'var(--sm-border-card)' }}
                   disabled={!selected}
-                  onClick={() => selected && handleSendToAi([selected])}
+                  onClick={() => selected && handleSendToAi([selected], true)}
                 >
                   <SfIcon name="sparkles" pt={10.5} /> {t(lang, '送入 AI', 'Send AI')}
                 </button>
@@ -933,7 +1156,7 @@ export const SuperClipboardWindow: React.FC<{
         logo={logo}
         onClose={() => setLightboxOpen(false)}
         onCopy={() => {
-          if (selected) handlePasteItem(selected);
+          if (selected) void handleCopyItem(selected, false);
         }}
       />
     </div>
