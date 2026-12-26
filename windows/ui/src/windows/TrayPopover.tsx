@@ -420,7 +420,7 @@ export const TrayPopover: React.FC<{
         </div>
       )}
 
-      <div className="sm-hdiv" style={{ marginTop: 'auto', flexShrink: 0 }} />
+      <div className="sm-hdiv" style={{ flexShrink: 0 }} />
 
       {/* 5. Minimal Footer (always anchored and visible at bottom) */}
       <div

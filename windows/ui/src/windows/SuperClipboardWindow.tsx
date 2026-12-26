@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
   CompactPopover,
   ContextMenu,
+  DarkTooltip,
   emitToast,
+  handleTitlebarDoubleClick,
+  handleTitlebarMouseDown,
   UnifiedExportPopover,
+  WindowCaptionControls,
   type ContextMenuEntry,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, safeListen } from '../shared/tauriBridge';
@@ -49,6 +53,7 @@ function formatTs(ts: number): string {
  */
 export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [expanded, setExpanded] = useState(true);
+  const [windowPinned, setWindowPinned] = useState(true);
   const [detailTab, setDetailTab] = useState<'image' | 'ocr'>('image');
   const [sortOrder, setSortOrder] = useState<'added_time' | 'recent_used'>('added_time');
   const [sortPopoverOpen, setSortPopoverOpen] = useState(false);
@@ -112,13 +117,32 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
     [lang],
   );
 
+  const toggleExpanded = useCallback(() => {
+    setExpanded((prev) => {
+      const next = !prev;
+      if (isTauriRuntime()) {
+        const win = getCurrentWindow();
+        win
+          .isMaximized()
+          .then(async (max) => {
+            if (max) return;
+            const [size, scale] = await Promise.all([win.innerSize(), win.scaleFactor()]);
+            const logicalH = Math.max(460, Math.round(size.height / (scale || 1)));
+            await win.setSize(new LogicalSize(next ? 960 : 480, logicalH));
+          })
+          .catch(() => {});
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isTauriRuntime()) {
         getCurrentWindow().hide().catch(() => {});
       } else if (e.ctrlKey && e.key.toLowerCase() === 'i') {
         e.preventDefault();
-        setExpanded((v) => !v);
+        toggleExpanded();
       } else if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'INPUT') {
         const cur = items.find((i) => i.id === selectedId);
         if (cur) handlePasteItem(cur);
@@ -129,7 +153,7 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [items, selectedId, handlePasteItem]);
+  }, [items, selectedId, handlePasteItem, toggleExpanded]);
 
   const handleTogglePin = async (item: ClipboardItemRecord) => {
     await safeInvoke('set_clipboard_item_pinned', { id: item.id, isPinned: !item.isPinned });
@@ -197,28 +221,35 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
   ];
 
   return (
-    <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 44px Titlebar + Privacy Guard */}
+    <div
+      className="sm-win"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100%',
+        height: '100%',
+        borderRadius: 8,
+        overflow: 'hidden',
+      }}
+    >
+      {/* 44px Unified Single-Row Titlebar + Privacy Guard + Consistent Window Controls */}
       <div
         data-tauri-drag-region
-        onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest('button')) return;
-          if (isTauriRuntime()) getCurrentWindow().startDragging().catch(() => {});
-        }}
+        onMouseDown={handleTitlebarMouseDown}
+        onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 44,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '0 10px 0 12px',
+          padding: '0 10px 0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-titlebar-bg)',
           flexShrink: 0,
-          cursor: 'move',
         }}
       >
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ fontSize: 13, fontWeight: 600 }}>{t(lang, '超级剪贴板', 'Super Clipboard')}</strong>
+          <strong style={{ fontSize: 13.2, fontWeight: 600 }}>{t(lang, '超级剪贴板', 'Super Clipboard')}</strong>
           <span
             style={{
               display: 'inline-flex',
@@ -242,26 +273,40 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
               <SfIcon name="sparkles" pt={11} /> {t(lang, `送入 AI (${checkedIds.length})`, `AI (${checkedIds.length})`)}
             </button>
           )}
-          <button
-            type="button"
-            aria-label={t(lang, '切换双栏预览', 'Toggle Split Preview')}
-            className={`sm-tile-28-r7 ${expanded ? 'is-soft-active' : ''}`}
-            onClick={() => setExpanded((v) => !v)}
-          >
-            <SfIcon name="sidebar.right" pt={13} />
-          </button>
+          <DarkTooltip text={t(lang, '收起 / 展开预览栏 (Ctrl+I)', 'Toggle Preview Pane (Ctrl+I)')} align="right">
+            <button
+              type="button"
+              aria-label={t(lang, '切换双栏预览', 'Toggle Split Preview')}
+              className={`sm-tile-28-r7 ${expanded ? 'is-soft-active' : ''}`}
+              onClick={toggleExpanded}
+            >
+              <SfIcon name="sidebar.right" pt={13} />
+            </button>
+          </DarkTooltip>
           <span className="sm-vdiv" />
-          <button type="button" className="sm-tile-28-r7" onClick={() => safeInvoke('open_settings_window', { tab: 'clipboard' })}>
-            <SfIcon name="gearshape" pt={12.6} />
-          </button>
           <button
             type="button"
             className="sm-tile-28-r7"
-            aria-label={t(lang, '关闭', 'Close')}
-            onClick={() => isTauriRuntime() && getCurrentWindow().hide().catch(() => {})}
+            aria-label={t(lang, '偏好设置', 'Settings')}
+            onClick={() => safeInvoke('open_settings_window', { tab: 'clipboard' })}
           >
-            <SfIcon name="xmark" pt={12.2} />
+            <SfIcon name="gearshape" pt={13} />
           </button>
+          <button
+            type="button"
+            className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
+            aria-label={t(lang, '置顶窗口', 'Pin Window')}
+            onClick={() => {
+              const next = !windowPinned;
+              setWindowPinned(next);
+              if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+              emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
+            }}
+          >
+            <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
+          </button>
+          <span className="sm-vdiv" />
+          <WindowCaptionControls lang={lang} />
         </div>
       </div>
 

@@ -185,7 +185,8 @@ pub fn render_theme_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32) -
     render_icon_rgba_inner(theme, style, size, false)
 }
 
-/// Renders an RGBA8 square bitmap with 824/1024 (~80.5%) HIG squircle inset for Windows Taskbar `WM_SETICON`.
+/// Renders an RGBA8 square bitmap with Windows-standard full-bleed squircle sizing (~98.5% fill)
+/// so the running taskbar icon matches adjacent Windows 11 taskbar icons in visual size and weight.
 pub fn render_taskbar_icon_rgba(theme: AppTheme, style: AppLogoStyle, size: u32) -> Vec<u8> {
     render_icon_rgba_inner(theme, style, size, true)
 }
@@ -194,14 +195,14 @@ fn render_icon_rgba_inner(
     theme: AppTheme,
     style: AppLogoStyle,
     size: u32,
-    hig_inset: bool,
+    taskbar_bleed_guard: bool,
 ) -> Vec<u8> {
     let pal = icon_palette(theme);
     let outer = outer_flame_poly();
     let inner = inner_flame_poly();
     let swisp = s_wisp_poly();
     let mut buf = vec![0u8; (size * size * 4) as usize];
-    let ss = if size <= 64 { 2u32 } else { 1u32 };
+    let ss = if size <= 64 { 3u32 } else { 1u32 };
     let inv = 1.0 / (ss * ss) as f32;
 
     for py in 0..size {
@@ -209,11 +210,12 @@ fn render_icon_rgba_inner(
             let (mut r_acc, mut g_acc, mut b_acc, mut a_acc) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
             for sy in 0..ss {
                 for sx in 0..ss {
-                    let (gx, gy) = if hig_inset {
-                        // 80x80 canvas with 64x64 squircle translated to (8, 7.5) ≈ 824/1024 HIG grid
-                        let cx = (px as f32 + (sx as f32 + 0.5) / ss as f32) * (80.0 / size as f32);
-                        let cy = (py as f32 + (sy as f32 + 0.5) / ss as f32) * (80.0 / size as f32);
-                        (cx - 8.0, cy - 7.5)
+                    let (gx, gy) = if taskbar_bleed_guard {
+                        // Windows 11 taskbar icons fill ~98% of the canvas (unlike macOS Dock's 80% HIG inset);
+                        // keep only a subtle 0.5-unit anti-aliasing edge guard so the icon matches neighbor apps.
+                        let cx = (px as f32 + (sx as f32 + 0.5) / ss as f32) * (65.0 / size as f32);
+                        let cy = (py as f32 + (sy as f32 + 0.5) / ss as f32) * (65.0 / size as f32);
+                        (cx - 0.5, cy - 0.5)
                     } else {
                         (
                             (px as f32 + (sx as f32 + 0.5) / ss as f32) * (64.0 / size as f32),

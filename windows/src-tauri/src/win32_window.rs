@@ -146,18 +146,19 @@ pub fn set_exclude_from_capture(hwnd_raw: isize, exclude: bool) -> bool {
     unsafe { SetWindowDisplayAffinity(HWND(hwnd_raw as *mut _), affinity).is_ok() }
 }
 
-/// Applies `WS_EX_NOACTIVATE` for Super Clipboard floating panel so clicks paste back to the previous cursor.
+/// Applies `WS_EX_NOACTIVATE` for Super Clipboard floating panel so clicks paste back to the previous cursor
+/// while keeping normal taskbar presence for minimize / maximize / restore.
 #[cfg(windows)]
 pub fn set_no_activate(hwnd_raw: isize, enabled: bool) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
     };
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let flags = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
-        let next = if enabled { style | flags } else { style & !(WS_EX_NOACTIVATE.0 as isize) };
+        let flag = WS_EX_NOACTIVATE.0 as isize;
+        let next = if enabled { style | flag } else { style & !flag };
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
     }
 }

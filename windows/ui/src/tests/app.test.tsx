@@ -171,8 +171,12 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(screen.getByText(/展开至双栏问答/)).toBeTruthy();
   });
 
-  it('Stage 6: renders SuperClipboard 5 solid filters, Sort/Clear popovers, 4-row metadata & 3-Stage RecorderStudio', async () => {
+  it('Stage 6: renders SuperClipboard 5 solid filters, unified caption controls, Sort/Clear popovers, 4-row metadata & 3-Stage RecorderStudio', async () => {
     render(<SuperClipboardWindow lang="zh-Hans" />);
+    expect(screen.getByTestId('window-caption-controls').querySelectorAll('button').length).toBe(3);
+    expect(screen.getByLabelText('置顶窗口')).toBeTruthy();
+    expect(screen.getByLabelText('偏好设置')).toBeTruthy();
+    expect(screen.getByLabelText('切换双栏预览')).toBeTruthy();
     expect(screen.getByText('首次复制时间')).toBeTruthy();
     expect(screen.getByText('复制次数')).toBeTruthy();
     fireEvent.click(screen.getByText('加入时间'));

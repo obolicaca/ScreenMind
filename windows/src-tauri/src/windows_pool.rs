@@ -297,7 +297,7 @@ fn open_or_position_tray_popover(
             )
         })
         .unwrap_or((false, false));
-    let pop_h_logical: f64 = 384.0
+    let pop_h_logical: f64 = 356.0
         + if is_recording { 54.0 } else { 0.0 }
         + if has_click_through { 40.0 } else { 0.0 };
     let (_, area) = cursor_and_primary_work_area();
@@ -515,7 +515,8 @@ pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionRe
 pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
     hide_tray_popover(app);
     if let Some(win) = app.get_webview_window("clipboard-panel") {
-        if win.is_visible().unwrap_or(false) {
+        let is_min = win.is_minimized().unwrap_or(false);
+        if win.is_visible().unwrap_or(false) && !is_min {
             let _ = win.hide();
             return Ok(());
         }
@@ -524,6 +525,7 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
         if let Ok(hwnd) = win.hwnd() {
             win32_window::set_no_activate(hwnd.0 as isize, true);
         }
+        let _ = win.unminimize();
         let _ = win.show();
         return Ok(());
     }
