@@ -131,6 +131,13 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
   const ime = useImeGuard();
 
   useEffect(() => {
+    // Immediately hydrate latest selection snapshot on first window mount (prevents emit-before-listen race).
+    safeInvoke<SelectionPayload>('get_last_selection_payload').then((initial) => {
+      if (initial) {
+        setPayload(initial);
+        setSel(null);
+      }
+    });
     let unlisten: (() => void) | undefined;
     safeListen<SelectionPayload>('screenmind://selection-ready', (data) => {
       setPayload(data);
@@ -181,15 +188,16 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
   }, [pickedColor, hexMode, sel, editingTextId, undoStack, redoStack, annotations, lang]);
 
   const bgSrc = payload?.path && isTauriRuntime() ? convertFileSrc(payload.path) : null;
+  const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
 
   const hoverWindow =
     !dragging && !sel && payload
       ? payload.windows.find(
           (w) =>
-            cursor.x + payload.originX >= w.left &&
-            cursor.x + payload.originX <= w.right &&
-            cursor.y + payload.originY >= w.top &&
-            cursor.y + payload.originY <= w.bottom,
+            cursor.x * dpr + payload.originX >= w.left &&
+            cursor.x * dpr + payload.originX <= w.right &&
+            cursor.y * dpr + payload.originY >= w.top &&
+            cursor.y * dpr + payload.originY <= w.bottom,
         )
       : undefined;
 
@@ -219,10 +227,10 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
     if (!payload) return null;
     const rect = sel
       ? {
-          x: Math.round(payload.originX + sel.x),
-          y: Math.round(payload.originY + sel.y),
-          w: Math.max(16, Math.round(sel.w)),
-          h: Math.max(16, Math.round(sel.h)),
+          x: Math.round(payload.originX + sel.x * dpr),
+          y: Math.round(payload.originY + sel.y * dpr),
+          w: Math.max(16, Math.round(sel.w * dpr)),
+          h: Math.max(16, Math.round(sel.h * dpr)),
         }
       : hoverWindow
         ? {
@@ -280,10 +288,10 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
   const handleDirectRecord = async () => {
     const rect = sel
       ? {
-          x: Math.round((payload?.originX ?? 0) + sel.x),
-          y: Math.round((payload?.originY ?? 0) + sel.y),
-          w: Math.max(64, Math.round(sel.w)),
-          h: Math.max(64, Math.round(sel.h)),
+          x: Math.round((payload?.originX ?? 0) + sel.x * dpr),
+          y: Math.round((payload?.originY ?? 0) + sel.y * dpr),
+          w: Math.max(64, Math.round(sel.w * dpr)),
+          h: Math.max(64, Math.round(sel.h * dpr)),
         }
       : { x: 0, y: 0, w: 0, h: 0 };
     await hideOverlay();
@@ -694,8 +702,50 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
           setSel({ x, y, w, h });
         }
       }}
-      onMouseUp={() => setDragging(null)}
+      onMouseUp={async () => {
+        const wasDragging = dragging !== null;
+        setDragging(null);
+        if (!wasDragging) return;
+        if (payload?.mode === 'colorPicker') {
+          const sample = await safeInvoke<{ hex: string }>('sample_eyedropper');
+          const finalHex = sample?.hex || pickedColor;
+          await safeInvoke('write_text_to_clipboard', { text: hexMode ? finalHex : `rgb(${hexToRgbString(finalHex)})` });
+          await hideOverlay();
+          return;
+        }
+        // PRD: OCR mode auto-runs offline OCR & opens 1080x700 Split Workbench immediately on mouse release.
+        if (payload?.mode === 'ocr' && sel && sel.w > 10 && sel.h > 10) {
+          await handleOcr();
+        }
+      }}
     >
+      {/* Top Mode Hint Pill matching PRD & Blueprint */}
+      <div
+        data-sm-toolbar
+        style={{
+          position: 'fixed',
+          top: 16,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          padding: '5px 14px',
+          borderRadius: 999,
+          background: 'var(--sm-tooltip-bg)',
+          color: '#FFFFFF',
+          fontSize: 11.8,
+          fontWeight: 500,
+          boxShadow: '0 8px 24px rgba(0,0,0,0.32)',
+          zIndex: 60,
+          pointerEvents: 'none',
+        }}
+      >
+        {payload?.mode === 'ocr'
+          ? t(lang, '十字框选识别区域 · 松手自动离线 OCR 并打开双栏问答 · Esc 取消', 'Drag to OCR region · Auto opens Split AI on release · Esc cancel')
+          : payload?.mode === 'record'
+            ? t(lang, '拖拽框选录制区域 · 点击右下角「开始录制」· 空格全屏 · Esc 取消', 'Drag to select recording region · Click Start Record · Esc cancel')
+            : payload?.mode === 'colorPicker'
+              ? t(lang, '移动十字取色 · 单击复制色值 · Tab 切换 HEX/RGB · Esc 取消', 'Move crosshair to sample · Click to copy · Tab HEX/RGB · Esc cancel')
+              : t(lang, '拖拽框选截图区域 · 单击吸附窗口 · 支持双层矢量标注 · Esc 取消', 'Drag to capture · Click window to snap · Esc cancel')}
+      </div>
       {bgSrc && (
         <img
           src={bgSrc}
@@ -712,15 +762,15 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
         />
       )}
 
-      {/* Window Snap Highlight */}
+      {/* Window Snap Highlight (converted from physical Win32 coords to CSS logical pixels) */}
       {hoverWindow && payload && (
         <div
           style={{
             position: 'fixed',
-            left: hoverWindow.left - payload.originX,
-            top: hoverWindow.top - payload.originY,
-            width: hoverWindow.right - hoverWindow.left,
-            height: hoverWindow.bottom - hoverWindow.top,
+            left: (hoverWindow.left - payload.originX) / dpr,
+            top: (hoverWindow.top - payload.originY) / dpr,
+            width: (hoverWindow.right - hoverWindow.left) / dpr,
+            height: (hoverWindow.bottom - hoverWindow.top) / dpr,
             border: '2px solid var(--sm-selection)',
             boxShadow: '0 0 0 9999px rgba(0,0,0,0.32)',
             pointerEvents: 'none',
@@ -1049,10 +1099,10 @@ export const SelectionOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
           <button
             type="button"
             className="sm-tile-30-cta"
-            aria-label={t(lang, '完成', 'Done')}
-            onClick={handlePin}
+            aria-label={payload?.mode === 'record' ? t(lang, '开始录制', 'Start Record') : t(lang, '完成', 'Done')}
+            onClick={payload?.mode === 'record' ? handleDirectRecord : payload?.mode === 'ocr' ? handleOcr : handlePin}
           >
-            <SmIcon name="check" size={14} />
+            <SmIcon name={payload?.mode === 'record' ? 'record' : 'check'} size={14} />
           </button>
         </div>
 

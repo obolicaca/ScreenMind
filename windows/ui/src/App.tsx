@@ -227,8 +227,8 @@ export const App: React.FC = () => {
           hotkeyConflictCount={Object.keys(hotkeyConflicts).length}
           onOpenWindow={(w) => {
             if (w === 'capture') safeInvoke('open_selection_overlay', { mode: 'capture' });
-            else if (w === 'ocr') safeInvoke('open_ocr_split_window', { payload: null });
-            else if (w === 'recorder') safeInvoke('open_recorder_studio_window');
+            else if (w === 'ocr') safeInvoke('open_selection_overlay', { mode: 'ocr' });
+            else if (w === 'recorder') safeInvoke('open_selection_overlay', { mode: 'record' });
             else if (w === 'clipboard') safeInvoke('toggle_clipboard_panel');
             else if (w === 'active-ai') safeInvoke('open_active_window_ai');
             else if (w === 'pins') safeInvoke('toggle_all_pins');

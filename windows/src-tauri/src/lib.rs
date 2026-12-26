@@ -83,6 +83,9 @@ pub struct AppState {
     pub click_through_pins: Mutex<Vec<String>>,
     pub pins_visible: AtomicBool,
     pub last_capture_rect: Mutex<Option<(i32, i32, u32, u32)>>,
+    pub last_selection_payload: Mutex<Option<SelectionReadyPayload>>,
+    pub last_active_window_payload: Mutex<Option<ActiveWindowReadyPayload>>,
+    pub last_split_payload: Mutex<Option<SplitHandoffPayload>>,
     pub tray: Mutex<Option<TrayIcon>>,
     #[cfg(windows)]
     pub _job: Option<win32_window::ChildProcessJob>,
@@ -201,8 +204,23 @@ fn exit_all_click_through_pins(app: tauri::AppHandle) -> usize {
 }
 
 #[tauri::command]
-fn open_long_image_studio_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_long_image_studio_window(app: tauri::AppHandle) -> Result<(), String> {
     windows_pool::open_long_image_studio_window(&app)
+}
+
+#[tauri::command]
+fn get_last_selection_payload(state: State<'_, AppState>) -> Option<SelectionReadyPayload> {
+    state.last_selection_payload.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_last_active_window_payload(state: State<'_, AppState>) -> Option<ActiveWindowReadyPayload> {
+    state.last_active_window_payload.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_last_split_payload(state: State<'_, AppState>) -> Option<SplitHandoffPayload> {
+    state.last_split_payload.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -891,10 +909,10 @@ fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
 
-// MARK: - Multi-HWND Floating Window Pool
+// MARK: - Multi-HWND Floating Window Pool (ALL async fn to avoid Tauri 2 Windows WebView2 main-thread deadlock!)
 
 #[tauri::command]
-fn open_selection_overlay(
+async fn open_selection_overlay(
     app: tauri::AppHandle,
     mode: Option<String>,
 ) -> Result<SelectionReadyPayload, String> {
@@ -902,17 +920,17 @@ fn open_selection_overlay(
 }
 
 #[tauri::command]
-fn toggle_clipboard_panel(app: tauri::AppHandle) -> Result<(), String> {
+async fn toggle_clipboard_panel(app: tauri::AppHandle) -> Result<(), String> {
     windows_pool::toggle_clipboard_panel(&app)
 }
 
 #[tauri::command]
-fn open_active_window_ai(app: tauri::AppHandle) -> Result<ActiveWindowReadyPayload, String> {
+async fn open_active_window_ai(app: tauri::AppHandle) -> Result<ActiveWindowReadyPayload, String> {
     windows_pool::open_active_window_ai(&app)
 }
 
 #[tauri::command]
-fn create_pin_window(
+async fn create_pin_window(
     app: tauri::AppHandle,
     image_path: String,
     x: Option<i32>,
@@ -924,32 +942,32 @@ fn create_pin_window(
 }
 
 #[tauri::command]
-fn toggle_all_pins(app: tauri::AppHandle) -> bool {
+async fn toggle_all_pins(app: tauri::AppHandle) -> bool {
     windows_pool::toggle_all_pins(&app)
 }
 
 #[tauri::command]
-fn set_pin_click_through(app: tauri::AppHandle, label: String, enabled: bool) -> Result<(), String> {
+async fn set_pin_click_through(app: tauri::AppHandle, label: String, enabled: bool) -> Result<(), String> {
     windows_pool::set_pin_click_through(&app, &label, enabled)
 }
 
 #[tauri::command]
-fn close_pin_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+async fn close_pin_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
     windows_pool::close_pin_window(&app, &label)
 }
 
 #[tauri::command]
-fn open_recorder_hud(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_recorder_hud(app: tauri::AppHandle) -> Result<(), String> {
     windows_pool::open_recorder_hud(&app)
 }
 
 #[tauri::command]
-fn close_recorder_hud(app: tauri::AppHandle) {
+async fn close_recorder_hud(app: tauri::AppHandle) {
     windows_pool::close_recorder_hud(&app)
 }
 
 #[tauri::command]
-fn expand_active_ai_to_split(
+async fn expand_active_ai_to_split(
     app: tauri::AppHandle,
     payload: SplitHandoffPayload,
 ) -> Result<(), String> {
@@ -957,12 +975,12 @@ fn expand_active_ai_to_split(
 }
 
 #[tauri::command]
-fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
+async fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Result<(), String> {
     windows_pool::open_settings_window(&app, tab.as_deref())
 }
 
 #[tauri::command]
-fn open_ocr_split_window(
+async fn open_ocr_split_window(
     app: tauri::AppHandle,
     payload: Option<SplitHandoffPayload>,
 ) -> Result<(), String> {
@@ -970,17 +988,17 @@ fn open_ocr_split_window(
 }
 
 #[tauri::command]
-fn open_recorder_studio_window(app: tauri::AppHandle) -> Result<(), String> {
+async fn open_recorder_studio_window(app: tauri::AppHandle) -> Result<(), String> {
     windows_pool::open_recorder_studio_window(&app)
 }
 
 #[tauri::command]
-fn hide_tray_popover(app: tauri::AppHandle) {
+async fn hide_tray_popover(app: tauri::AppHandle) {
     windows_pool::hide_tray_popover(&app);
 }
 
 #[tauri::command]
-fn trigger_repeat_last_capture(app: tauri::AppHandle) -> Result<(), String> {
+async fn trigger_repeat_last_capture(app: tauri::AppHandle) -> Result<(), String> {
     let rect = app
         .try_state::<AppState>()
         .and_then(|s| *s.last_capture_rect.lock().unwrap());
@@ -1014,6 +1032,11 @@ fn save_last_capture_rect(state: State<'_, AppState>, x: i32, y: i32, width: u32
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _single_instance = match win32_window::acquire_single_instance_mutex() {
+        Some(guard) => guard,
+        None => return,
+    };
+
     let app_data = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -1168,6 +1191,9 @@ pub fn run() {
                 click_through_pins: Mutex::new(Vec::new()),
                 pins_visible: AtomicBool::new(true),
                 last_capture_rect: Mutex::new(None),
+                last_selection_payload: Mutex::new(None),
+                last_active_window_payload: Mutex::new(None),
+                last_split_payload: Mutex::new(None),
                 tray: Mutex::new(Some(tray)),
                 #[cfg(windows)]
                 _job: win32_window::ChildProcessJob::new().ok(),
@@ -1195,11 +1221,33 @@ pub fn run() {
             let _ = windows_pool::show_tray_popover_near_corner(app.handle());
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let label = window.label();
+                if matches!(
+                    label,
+                    "main"
+                        | "tray-popover"
+                        | "ocr-split"
+                        | "recorder-studio"
+                        | "long-image-studio"
+                        | "clipboard-panel"
+                        | "active-window-ai"
+                        | "selection-overlay"
+                ) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_info,
             get_tray_status,
             exit_all_click_through_pins,
             open_long_image_studio_window,
+            get_last_selection_payload,
+            get_last_active_window_payload,
+            get_last_split_payload,
             get_settings,
             save_settings,
             get_hotkey_conflicts,

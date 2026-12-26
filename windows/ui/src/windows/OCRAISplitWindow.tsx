@@ -72,6 +72,17 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
   const ime = useImeGuard();
 
   useEffect(() => {
+    safeInvoke<{ imagePath?: string | null; ocrText?: string; prompt?: string | null }>(
+      'get_last_split_payload',
+    ).then((initial) => {
+      if (!initial) return;
+      if (initial.imagePath) {
+        setCapturedImagePath(initial.imagePath);
+        setShowOriginalImage(true);
+      }
+      if (initial.ocrText) setOcrText(initial.ocrText);
+      if (initial.prompt) setComposer(initial.prompt);
+    });
     let unlistenSplit: (() => void) | undefined;
     safeListen<{ imagePath?: string | null; ocrText?: string; prompt?: string | null }>(
       'screenmind://open-split-with-context',

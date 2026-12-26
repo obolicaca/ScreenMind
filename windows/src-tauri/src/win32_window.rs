@@ -259,6 +259,41 @@ impl ChildProcessJob {
     }
 }
 
+/// Acquires a per-user named Win32 mutex so only one ScreenMind instance owns the tray & 8 hotkeys.
+/// Returns `Some(handle)` if this process is the primary instance, or `None` if another instance is already running.
+#[cfg(windows)]
+pub fn acquire_single_instance_mutex() -> Option<isize> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+    };
+
+    let name: Vec<u16> = "Local\\ScreenMind_Windows_SingleInstance_v1"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(None, false, PCWSTR(name.as_ptr())).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let title: Vec<u16> = "ScreenMind\0".encode_utf16().collect();
+            if let Ok(hwnd) = FindWindowW(None, PCWSTR(title.as_ptr())) {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+            }
+            return None;
+        }
+        Some(handle.0 as isize)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn acquire_single_instance_mutex() -> Option<isize> {
+    Some(1)
+}
+
 #[cfg(windows)]
 impl Drop for ChildProcessJob {
     fn drop(&mut self) {

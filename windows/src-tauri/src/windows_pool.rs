@@ -205,16 +205,32 @@ fn open_or_position_tray_popover(
     anchor_y: i32,
     toggle_if_visible: bool,
 ) -> Result<(), String> {
-    const POP_W_LOGICAL: f64 = 312.0;
-    const POP_H_LOGICAL: f64 = 424.0;
+    const POP_W_LOGICAL: f64 = 340.0;
+    const POP_H_LOGICAL: f64 = 456.0;
     let (_, area) = cursor_and_primary_work_area();
+    let monitor_scale = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0)
+        .clamp(1.0, 4.0);
 
-    let compute_pos = |scale: f64| -> (i32, i32) {
-        let scale = scale.clamp(1.0, 4.0);
-        let phys_w = (POP_W_LOGICAL * scale).round() as i32;
-        let phys_h = (POP_H_LOGICAL * scale).round() as i32;
-        let margin = (12.0 * scale).round() as i32;
-        tray_popover_position(anchor_x, anchor_y, area, phys_w, phys_h, margin)
+    let position_window = |win: &tauri::WebviewWindow| {
+        let scale = win.scale_factor().unwrap_or(monitor_scale).clamp(1.0, 4.0);
+        let fallback_w = (POP_W_LOGICAL * scale).round() as i32;
+        let fallback_h = (POP_H_LOGICAL * scale).round() as i32;
+        let (phys_w, phys_h) = win
+            .outer_size()
+            .map(|s| ((s.width as i32).max(fallback_w), (s.height as i32).max(fallback_h)))
+            .unwrap_or((fallback_w, fallback_h));
+        let margin = (10.0 * scale).round() as i32;
+        let (px, py) = tray_popover_position(anchor_x, anchor_y, area, phys_w, phys_h, margin);
+        let max_x = (area.x + area.width - phys_w - margin).max(area.x);
+        let max_y = (area.y + area.height - phys_h - margin).max(area.y);
+        let clamped_x = px.clamp(area.x + margin, max_x);
+        let clamped_y = py.clamp(area.y + margin, max_y);
+        let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
     };
 
     if let Some(win) = app.get_webview_window("tray-popover") {
@@ -222,9 +238,7 @@ fn open_or_position_tray_popover(
             let _ = win.hide();
             return Ok(());
         }
-        let scale = win.scale_factor().unwrap_or(1.0);
-        let (px, py) = compute_pos(scale);
-        let _ = win.set_position(PhysicalPosition::new(px, py));
+        position_window(&win);
         #[cfg(windows)]
         if let Some(state) = app.try_state::<AppState>() {
             apply_theme_backdrop(&win, &state);
@@ -249,9 +263,7 @@ fn open_or_position_tray_popover(
     .visible(false)
     .build()
     .map_err(|e| e.to_string())?;
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let (px, py) = compute_pos(scale);
-    let _ = win.set_position(PhysicalPosition::new(px, py));
+    position_window(&win);
     #[cfg(windows)]
     if let Some(state) = app.try_state::<AppState>() {
         apply_theme_backdrop(&win, &state);
@@ -310,6 +322,9 @@ pub fn open_ocr_split_window(
     let _ = win.unminimize();
     let _ = win.set_focus();
     if let Some(ctx) = payload {
+        if let Some(state) = app.try_state::<AppState>() {
+            *state.last_split_payload.lock().unwrap() = Some(ctx.clone());
+        }
         let _ = app.emit("screenmind://open-split-with-context", &ctx);
     }
     Ok(())
@@ -348,6 +363,8 @@ pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
 
 pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionReadyPayload, String> {
     hide_tray_popover(app);
+    // Give Windows DWM ~75ms so the hidden tray popover is excluded from the frozen desktop snapshot.
+    std::thread::sleep(std::time::Duration::from_millis(75));
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| "app state unavailable".to_string())?;
@@ -363,6 +380,7 @@ pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionRe
         windows,
         mode: mode.to_string(),
     };
+    *state.last_selection_payload.lock().unwrap() = Some(payload.clone());
 
     let win = if let Some(existing) = app.get_webview_window("selection-overlay") {
         existing
@@ -411,12 +429,12 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
         WebviewUrl::App("index.html#surface=clipboard-panel".into()),
     )
     .title("ScreenMind 超级剪贴板")
-    .inner_size(480.0, 600.0)
-    .min_inner_size(420.0, 420.0)
+    .inner_size(920.0, 600.0)
+    .min_inner_size(480.0, 420.0)
     .decorations(false)
     .transparent(true)
     .always_on_top(true)
-    .skip_taskbar(true)
+    .skip_taskbar(false)
     .resizable(true)
     .center()
     .visible(false)
@@ -435,6 +453,7 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
 
 pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload, String> {
     hide_tray_popover(app);
+    std::thread::sleep(std::time::Duration::from_millis(75));
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| "app state unavailable".to_string())?;
@@ -448,6 +467,7 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
         title,
         ocr_text,
     };
+    *state.last_active_window_payload.lock().unwrap() = Some(payload.clone());
 
     let win = if let Some(existing) = app.get_webview_window("active-window-ai") {
         existing

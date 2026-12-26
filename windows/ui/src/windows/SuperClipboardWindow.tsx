@@ -193,8 +193,13 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
 
   return (
     <div className="sm-win" style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', border: 0 }}>
-      {/* 40px Titlebar */}
+      {/* 40px Draggable Titlebar */}
       <div
+        data-tauri-drag-region
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          if (isTauriRuntime()) getCurrentWindow().startDragging().catch(() => {});
+        }}
         style={{
           height: 40,
           display: 'flex',
@@ -204,6 +209,7 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-chrome-tint)',
           flexShrink: 0,
+          cursor: 'move',
         }}
       >
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
@@ -227,6 +233,14 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           <span className="sm-vdiv" />
           <button type="button" className="sm-btn-26" onClick={() => safeInvoke('open_settings_window', { tab: 'clipboard' })}>
             <SmIcon name="gear" size={13} />
+          </button>
+          <button
+            type="button"
+            className="sm-btn-26"
+            aria-label={t(lang, '关闭', 'Close')}
+            onClick={() => isTauriRuntime() && getCurrentWindow().hide().catch(() => {})}
+          >
+            <SmIcon name="x" size={13} />
           </button>
         </div>
       </div>

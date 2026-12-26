@@ -87,13 +87,14 @@ export const TrayPopover: React.FC<{
       className="sm-win"
       style={{
         width: '100%',
-        maxWidth: 312,
-        padding: 11,
+        height: '100%',
+        padding: 10,
         borderRadius: 12,
         display: 'flex',
         flexDirection: 'column',
-        gap: 9,
+        gap: 7,
         boxSizing: 'border-box',
+        overflow: 'hidden',
       }}
     >
       {/* 1. Brand header + 22px status pill */}
@@ -204,8 +205,8 @@ export const TrayPopover: React.FC<{
         </div>
       )}
 
-      {/* 2. 2×2 Core Workflow Tiles (gap=7px, icon 26×26 r=7px) */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7 }}>
+      {/* 2. 2×2 Core Workflow Tiles (minmax(0,1fr) prevents right-edge clipping) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 7 }}>
         {tiles.map((tile) => (
           <button
             key={tile.id}
@@ -213,20 +214,22 @@ export const TrayPopover: React.FC<{
             className="sm-popover-tile"
             onClick={() => onOpenWindow(tile.id)}
             style={{
-              padding: '9px 10px',
+              padding: '8px 9px',
               borderRadius: 10,
               textAlign: 'left',
               display: 'flex',
               flexDirection: 'column',
-              gap: 6,
+              gap: 5,
+              minWidth: 0,
+              overflow: 'hidden',
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4, minWidth: 0 }}>
               <span
                 className="sm-tile-icon"
                 style={{
-                  width: 26,
-                  height: 26,
+                  width: 24,
+                  height: 24,
                   borderRadius: 7,
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -234,26 +237,30 @@ export const TrayPopover: React.FC<{
                   flexShrink: 0,
                 }}
               >
-                <SmIcon name={tile.icon} size={14} />
+                <SmIcon name={tile.icon} size={13.5} />
               </span>
               <span
                 style={{
-                  fontSize: 9.5,
+                  fontSize: 9,
                   fontFamily: 'var(--font-mono)',
                   color: 'var(--sm-text-tertiary)',
                   whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
                 {tile.key}
               </span>
             </div>
-            <div>
-              <div style={{ fontSize: 12.2, fontWeight: 600, lineHeight: 1.25 }}>{tile.title}</div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, lineHeight: 1.25, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {tile.title}
+              </div>
               <div
                 style={{
-                  fontSize: 10.2,
+                  fontSize: 10,
                   color: 'var(--sm-text-secondary)',
-                  marginTop: 2,
+                  marginTop: 1.5,
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
@@ -319,7 +326,7 @@ export const TrayPopover: React.FC<{
       </button>
 
       {/* 4. Three Utility Pills (gap=6px) */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
         {(
           [
             { id: 'pins', icon: 'pin' as SmIconName, label: t(lang, `贴图 (${pinCount})`, `Pins (${pinCount})`), active: pinCount > 0 },

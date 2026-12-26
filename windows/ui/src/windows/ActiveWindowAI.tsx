@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SmIcon } from '../shared/Icons';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
 import { emitToast } from '../shared/Primitives';
@@ -25,6 +26,14 @@ export const ActiveWindowAI: React.FC<{
   const ime = useImeGuard();
 
   useEffect(() => {
+    safeInvoke<{ path: string; title: string; ocrText: string }>(
+      'get_last_active_window_payload',
+    ).then((initial) => {
+      if (!initial) return;
+      setThumbPath(initial.path || null);
+      setWindowTitle(initial.title || 'Active Window');
+      setOcrText(initial.ocrText || '');
+    });
     let unlisten: (() => void) | undefined;
     safeListen<{ path: string; title: string; ocrText: string }>(
       'screenmind://active-window-ready',
@@ -79,8 +88,13 @@ export const ActiveWindowAI: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* 40px Titlebar */}
+      {/* 40px Draggable Titlebar */}
       <div
+        data-tauri-drag-region
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          if (isTauriRuntime()) getCurrentWindow().startDragging().catch(() => {});
+        }}
         style={{
           height: 40,
           padding: '0 12px',
@@ -91,39 +105,50 @@ export const ActiveWindowAI: React.FC<{
           background: 'var(--sm-chrome-tint)',
           borderBottom: '1px solid var(--sm-border-subtle)',
           flexShrink: 0,
+          cursor: 'move',
         }}
       >
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           <SmIcon name="window" size={13} />
           <span>{windowTitle}</span>
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            safeInvoke('expand_active_ai_to_split', {
-              payload: {
-                imagePath: thumbPath,
-                ocrText,
-                prompt: prompt || null,
-                messages: reply ? [{ role: 'assistant', text: reply }] : [],
-              },
-            });
-            onExpandToSplit();
-          }}
-          style={{
-            padding: '4px 8px',
-            borderRadius: 6.5,
-            border: 0,
-            background: 'var(--sm-control-fill)',
-            color: 'var(--sm-text-primary)',
-            fontSize: 11.2,
-            fontWeight: 500,
-            whiteSpace: 'nowrap',
-            cursor: 'pointer',
-          }}
-        >
-          {t(lang, '展开至双栏问答', 'Split View')} ↗
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <button
+            type="button"
+            onClick={() => {
+              safeInvoke('expand_active_ai_to_split', {
+                payload: {
+                  imagePath: thumbPath,
+                  ocrText,
+                  prompt: prompt || null,
+                  messages: reply ? [{ role: 'assistant', text: reply }] : [],
+                },
+              });
+              onExpandToSplit();
+            }}
+            style={{
+              padding: '4px 8px',
+              borderRadius: 6.5,
+              border: 0,
+              background: 'var(--sm-control-fill)',
+              color: 'var(--sm-text-primary)',
+              fontSize: 11.2,
+              fontWeight: 500,
+              whiteSpace: 'nowrap',
+              cursor: 'pointer',
+            }}
+          >
+            {t(lang, '展开至双栏问答', 'Split View')} ↗
+          </button>
+          <button
+            type="button"
+            className="sm-btn-24"
+            aria-label={t(lang, '关闭', 'Close')}
+            onClick={() => isTauriRuntime() && getCurrentWindow().hide().catch(() => {})}
+          >
+            <SmIcon name="x" size={12} />
+          </button>
+        </div>
       </div>
 
       {/* Captured Context Header (78×48 Thumbnail + 4 Quick Prompt Pills) */}
