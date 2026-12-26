@@ -6,8 +6,15 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-screenmind-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
 uuid.workspace = true
+gif = "0.13"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_UI_WindowsAndMessaging",
+] }

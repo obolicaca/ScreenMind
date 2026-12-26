@@ -1,3 +1,7 @@
+pub mod mcp;
+pub mod providers;
+pub mod web_search;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 

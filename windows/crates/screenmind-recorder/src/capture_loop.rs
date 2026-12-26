@@ -1,0 +1,266 @@
+//! Background region/full-screen recording session using Win32 GDI `BitBlt`
+//! with monotonic zero-drift `PauseTimestampRetimer` and bounded frame buffer.
+
+use crate::PauseTimestampRetimer;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// Upper bound to keep in-memory raw RGBA frames bounded (~600 frames).
+pub const MAX_CAPTURE_FRAMES: usize = 600;
+
+#[derive(Debug, Clone)]
+pub struct RecordedClip {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub frames_rgba: Vec<Vec<u8>>,
+    pub duration_secs: f64,
+}
+
+pub struct RecordingSession {
+    stop_flag: Arc<AtomicBool>,
+    paused_flag: Arc<AtomicBool>,
+    join: Option<JoinHandle<RecordedClip>>,
+    width: u32,
+    height: u32,
+    fps: u32,
+}
+
+impl RecordingSession {
+    /// Starts recording a screen region `(x, y, width, height)` in physical pixels.
+    /// If `width` or `height` is 0, captures the primary virtual screen bounds.
+    pub fn start_region(x: i32, y: i32, width: u32, height: u32, fps: u32) -> Self {
+        let clamped_fps = fps.clamp(1, 60);
+        let (rx, ry, rw, rh) = resolve_region(x, y, width, height);
+        // Ensure even dimensions for H.264 compatibility.
+        let ew = (rw & !1).max(2);
+        let eh = (rh & !1).max(2);
+
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let paused_flag = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop_flag);
+        let paused_bg = Arc::clone(&paused_flag);
+
+        let handle = thread::Builder::new()
+            .name("sm-recorder-loop".into())
+            .spawn(move || {
+                let mut frames = Vec::new();
+                let mut retimer = PauseTimestampRetimer::default();
+                let origin = Instant::now();
+                let frame_interval = Duration::from_secs_f64(1.0 / clamped_fps as f64);
+                let mut was_paused = false;
+                let mut last_pts_ns = 0u64;
+
+                while !stop_bg.load(Ordering::Relaxed) && frames.len() < MAX_CAPTURE_FRAMES {
+                    let tick_start = Instant::now();
+                    let now_ns = origin.elapsed().as_nanos() as u64;
+                    let is_paused = paused_bg.load(Ordering::Relaxed);
+                    if is_paused {
+                        if !was_paused {
+                            retimer.pause(now_ns);
+                            was_paused = true;
+                        }
+                        thread::sleep(Duration::from_millis(20));
+                        continue;
+                    } else if was_paused {
+                        retimer.resume(now_ns);
+                        was_paused = false;
+                    }
+
+                    if let Ok(rgba) = capture_gdi_rgba(rx, ry, ew as i32, eh as i32) {
+                        frames.push(rgba);
+                        last_pts_ns = retimer.retime(now_ns);
+                    }
+
+                    let elapsed = tick_start.elapsed();
+                    if elapsed < frame_interval {
+                        thread::sleep(frame_interval - elapsed);
+                    }
+                }
+
+                let duration_secs = if frames.is_empty() {
+                    0.0
+                } else {
+                    (last_pts_ns as f64 / 1_000_000_000.0)
+                        .max(frames.len() as f64 / clamped_fps as f64)
+                };
+
+                RecordedClip {
+                    width: ew,
+                    height: eh,
+                    fps: clamped_fps,
+                    frames_rgba: frames,
+                    duration_secs,
+                }
+            })
+            .expect("spawn recording loop");
+
+        Self {
+            stop_flag,
+            paused_flag,
+            join: Some(handle),
+            width: ew,
+            height: eh,
+            fps: clamped_fps,
+        }
+    }
+
+    pub fn pause(&self) {
+        self.paused_flag.store(true, Ordering::Relaxed);
+    }
+
+    pub fn resume(&self) {
+        self.paused_flag.store(false, Ordering::Relaxed);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn dimensions(&self) -> (u32, u32, u32) {
+        (self.width, self.height, self.fps)
+    }
+
+    pub fn stop(mut self) -> RecordedClip {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.join.take() {
+            if let Ok(clip) = handle.join() {
+                return clip;
+            }
+        }
+        RecordedClip {
+            width: self.width,
+            height: self.height,
+            fps: self.fps,
+            frames_rgba: Vec::new(),
+            duration_secs: 0.0,
+        }
+    }
+}
+
+impl Drop for RecordingSession {
+    fn drop(&mut self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.join.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn resolve_region(x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    };
+    if w > 0 && h > 0 {
+        return (x, y, w, h);
+    }
+    unsafe {
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(64) as u32;
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(64) as u32;
+        (0, 0, sw, sh)
+    }
+}
+
+#[cfg(not(windows))]
+fn resolve_region(x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    (x, y, w.max(64), h.max(64))
+}
+
+#[cfg(windows)]
+fn capture_gdi_rgba(x: i32, y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
+        DIB_RGB_COLORS, SRCCOPY,
+    };
+
+    unsafe {
+        let screen_dc = GetDC(HWND::default());
+        if screen_dc.0.is_null() {
+            return Err("GetDC returned null".into());
+        }
+        let mem_dc = CreateCompatibleDC(screen_dc);
+        if mem_dc.0.is_null() {
+            ReleaseDC(HWND::default(), screen_dc);
+            return Err("CreateCompatibleDC failed".into());
+        }
+        let hbmp = CreateCompatibleBitmap(screen_dc, w, h);
+        if hbmp.0.is_null() {
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(HWND::default(), screen_dc);
+            return Err("CreateCompatibleBitmap failed".into());
+        }
+        let old = SelectObject(mem_dc, hbmp);
+        let blt = BitBlt(mem_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY | CAPTUREBLT);
+        if blt.is_err() {
+            SelectObject(mem_dc, old);
+            let _ = DeleteObject(hbmp);
+            let _ = DeleteDC(mem_dc);
+            ReleaseDC(HWND::default(), screen_dc);
+            return Err("BitBlt failed".into());
+        }
+        let mut bi = BITMAPINFO::default();
+        bi.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+        let lines = GetDIBits(
+            mem_dc,
+            hbmp,
+            0,
+            h as u32,
+            Some(bgra.as_mut_ptr() as *mut _),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
+        SelectObject(mem_dc, old);
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(mem_dc);
+        ReleaseDC(HWND::default(), screen_dc);
+
+        if lines == 0 {
+            return Err("GetDIBits failed".into());
+        }
+        for px in bgra.chunks_exact_mut(4) {
+            px.swap(0, 2);
+            px[3] = 255;
+        }
+        Ok(bgra)
+    }
+}
+
+#[cfg(not(windows))]
+fn capture_gdi_rgba(_x: i32, _y: i32, w: i32, h: i32) -> Result<Vec<u8>, String> {
+    Ok(vec![128u8; (w as usize) * (h as usize) * 4])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_session_captures_and_pauses_cleanly() {
+        let sess = RecordingSession::start_region(0, 0, 64, 64, 15);
+        thread::sleep(Duration::from_millis(120));
+        sess.pause();
+        assert!(sess.is_paused());
+        thread::sleep(Duration::from_millis(60));
+        sess.resume();
+        assert!(!sess.is_paused());
+        thread::sleep(Duration::from_millis(90));
+        let clip = sess.stop();
+        assert_eq!(clip.width, 64);
+        assert_eq!(clip.height, 64);
+        assert!(!clip.frames_rgba.is_empty(), "expected at least one captured frame");
+    }
+}

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Columns2, Copy, Globe, Send, Sparkles } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from '../shared/components';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
+import { safeInvoke, safeListen } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
@@ -16,12 +17,61 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([]);
   const [translateStyle, setTranslateStyle] = useState<'technical' | 'natural' | 'academic'>('technical');
 
-  const handleSend = () => {
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    safeListen<{ textDelta?: string; done?: boolean }>('ai-stream-delta', (delta) => {
+      if (!delta.textDelta) return;
+      setMessages((prev) => {
+        if (prev.length === 0 || prev[prev.length - 1].role !== 'assistant') {
+          return [...prev, { role: 'assistant', text: delta.textDelta! }];
+        }
+        const next = [...prev];
+        next[next.length - 1] = {
+          role: 'assistant',
+          text: next[next.length - 1].text + delta.textDelta!,
+        };
+        return next;
+      });
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const handleSend = async () => {
     const trimmed = composer.trim();
     if (!trimmed) return;
+    const nextMsgs = [...messages, { role: 'user' as const, text: trimmed }];
+    setMessages(nextMsgs);
+    setComposer('');
+    setShowSlash(false);
+
+    const cfg = await safeInvoke<{
+      defaultAiProviderId: string;
+      customAiBaseUrl: string;
+      defaultAiModelName: string;
+    }>('get_settings');
+
+    if (cfg && cfg.customAiBaseUrl && cfg.defaultAiModelName) {
+      try {
+        await safeInvoke('ai_stream_chat', {
+          providerId: cfg.defaultAiProviderId,
+          baseUrl: cfg.customAiBaseUrl,
+          model: cfg.defaultAiModelName,
+          messages: nextMsgs.map((m) => ({ role: m.role, content: m.text })),
+          systemPrompt: ocrText ? `参考左侧 OCR 文本：\n${ocrText}` : null,
+        });
+        return;
+      } catch (e) {
+        setMessages((prev) => [...prev, { role: 'assistant', text: String(e) }]);
+        return;
+      }
+    }
+
     setMessages((prev) => [
       ...prev,
-      { role: 'user', text: trimmed },
       {
         role: 'assistant',
         text: t(
@@ -31,8 +81,6 @@ export const OCRAISplitWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =>
         ),
       },
     ]);
-    setComposer('');
-    setShowSlash(false);
   };
 
   return (

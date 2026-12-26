@@ -26,6 +26,16 @@ use screenmind_ocr::{
     windows_ocr::{list_installed_ocr_languages, recognize_png_bytes},
     OcrResult, OnnxModelStatus, SelectionSearchEngine,
 };
+use screenmind_ai::{
+    mcp::{generate_oauth_pkce, preview_mcp_json_import, McpServerPreview, OAuthPkcePair},
+    providers::{build_translation_prompt, fetch_models, stream_chat, ChatMessageInput, ChatRequestSpec},
+    web_search::extract_script_for_engine,
+};
+use screenmind_recorder::{
+    capture_loop::RecordingSession,
+    estimate_output_bytes,
+    export::{export_frames_to_gif, export_frames_to_mp4_mf, generate_synthetic_frames, GifExportStats},
+};
 use screenmind_storage::{AiPromptTemplate, ClipboardFilterKind, ClipboardRecord, SqliteStore};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -49,6 +59,7 @@ pub struct AppState {
     pub capabilities: WindowsCapabilities,
     pub hotkeys: HotkeyService,
     pub clipboard: ClipboardService,
+    pub recording: Mutex<Option<RecordingSession>>,
     pub tray: Mutex<Option<TrayIcon>>,
     #[cfg(windows)]
     pub _job: Option<win32_window::ChildProcessJob>,
@@ -398,6 +409,240 @@ fn list_selection_search_engines() -> Vec<SelectionSearchEngine> {
     builtin_selection_search_engines()
 }
 
+// MARK: - AI Streaming, Translation, MCP & Web Search
+
+#[tauri::command]
+async fn ai_stream_chat(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    provider_id: String,
+    base_url: String,
+    model: String,
+    messages: Vec<ChatMessageInput>,
+    system_prompt: Option<String>,
+) -> Result<(String, String), String> {
+    let api_key = state
+        .secrets
+        .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
+        .ok()
+        .flatten();
+    let spec = ChatRequestSpec {
+        provider_id,
+        base_url,
+        api_key,
+        model,
+        messages,
+        system_prompt,
+        stream: true,
+        temperature: None,
+    };
+    stream_chat(&spec, |delta| {
+        let _ = app.emit("ai-stream-delta", delta);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ai_translate_text(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    provider_id: String,
+    base_url: String,
+    model: String,
+    target_lang: String,
+    style: String,
+    source_text: String,
+) -> Result<String, String> {
+    let (sys, user) = build_translation_prompt(&target_lang, &style, &source_text);
+    let (full, _) = ai_stream_chat(
+        app,
+        state,
+        provider_id,
+        base_url,
+        model,
+        vec![ChatMessageInput {
+            role: "user".into(),
+            content: user,
+        }],
+        Some(sys),
+    )
+    .await?;
+    Ok(full)
+}
+
+#[tauri::command]
+async fn list_ai_models(
+    state: State<'_, AppState>,
+    provider_id: String,
+    base_url: String,
+) -> Result<Vec<String>, String> {
+    let api_key = state
+        .secrets
+        .read(&SecretKey::AiProviderApiKey(provider_id.clone()))
+        .ok()
+        .flatten();
+    fetch_models(&provider_id, &base_url, api_key.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_mcp_import(raw_json: String) -> Result<Vec<McpServerPreview>, String> {
+    let (previews, _secrets) = preview_mcp_json_import(&raw_json)?;
+    Ok(previews)
+}
+
+#[tauri::command]
+fn create_oauth_pkce() -> OAuthPkcePair {
+    generate_oauth_pkce()
+}
+
+#[tauri::command]
+fn get_web_search_extract_script(engine_id: String) -> &'static str {
+    extract_script_for_engine(&engine_id)
+}
+
+// MARK: - Recorder Studio Export
+
+#[tauri::command]
+fn estimate_recording_size(
+    duration_secs: f64,
+    width: u32,
+    height: u32,
+    fps: u32,
+    is_gif: bool,
+) -> u64 {
+    estimate_output_bytes(duration_secs, width, height, fps, is_gif)
+}
+
+#[tauri::command]
+fn start_screen_recording(
+    state: State<'_, AppState>,
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Result<(u32, u32, u32), String> {
+    let mut slot = state.recording.lock().unwrap();
+    if slot.is_some() {
+        return Err("recording already in progress".into());
+    }
+    let session = RecordingSession::start_region(x, y, width, height, fps);
+    let dims = session.dimensions();
+    *slot = Some(session);
+    Ok(dims)
+}
+
+#[tauri::command]
+fn pause_screen_recording(state: State<'_, AppState>) -> bool {
+    if let Some(sess) = state.recording.lock().unwrap().as_ref() {
+        sess.pause();
+        true
+    } else {
+        false
+    }
+}
+
+#[tauri::command]
+fn resume_screen_recording(state: State<'_, AppState>) -> bool {
+    if let Some(sess) = state.recording.lock().unwrap().as_ref() {
+        sess.resume();
+        true
+    } else {
+        false
+    }
+}
+
+#[tauri::command]
+async fn stop_and_export_recording(
+    state: State<'_, AppState>,
+    format: String,
+) -> Result<String, String> {
+    let session = state
+        .recording
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or_else(|| "no active recording session".to_string())?;
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let out_dir = state
+        .settings
+        .lock()
+        .unwrap()
+        .resolved_export_dir(ExportCategory::Recording, &profile);
+    let file_name = format!(
+        "ScreenMind-{}.{}",
+        Uuid::new_v4().simple(),
+        if format == "gif" { "gif" } else { "mp4" }
+    );
+    let out_path = out_dir.join(file_name);
+    tokio::task::spawn_blocking(move || {
+        let clip = session.stop();
+        if clip.frames_rgba.is_empty() {
+            return Err("no frames captured".into());
+        }
+        if format == "gif" {
+            let stats: GifExportStats = export_frames_to_gif(
+                &clip.frames_rgba,
+                clip.width.min(u16::MAX as u32) as u16,
+                clip.height.min(u16::MAX as u32) as u16,
+                clip.fps,
+                &out_path,
+            )?;
+            Ok(stats.path)
+        } else {
+            let _bytes = export_frames_to_mp4_mf(
+                &clip.frames_rgba,
+                clip.width,
+                clip.height,
+                clip.fps,
+                &out_path,
+            )?;
+            Ok(out_path.to_string_lossy().to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_demo_recording(
+    state: State<'_, AppState>,
+    format: String,
+    fps: u32,
+) -> Result<String, String> {
+    let profile = std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let out_dir = state
+        .settings
+        .lock()
+        .unwrap()
+        .resolved_export_dir(ExportCategory::Recording, &profile);
+    let file_name = format!(
+        "ScreenMind-{}.{}",
+        Uuid::new_v4().simple(),
+        if format == "gif" { "gif" } else { "mp4" }
+    );
+    let out_path = out_dir.join(file_name);
+    tokio::task::spawn_blocking(move || {
+        let frames = generate_synthetic_frames(160, 120, 8);
+        if format == "gif" {
+            let stats: GifExportStats = export_frames_to_gif(&frames, 160, 120, fps, &out_path)?;
+            Ok(stats.path)
+        } else {
+            let _bytes = export_frames_to_mp4_mf(&frames, 160, 120, fps, &out_path)?;
+            Ok(out_path.to_string_lossy().to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn minimize_main_window(app: tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
@@ -515,6 +760,7 @@ pub fn run() {
                 capabilities: capabilities.clone(),
                 hotkeys,
                 clipboard,
+                recording: Mutex::new(None),
                 tray: Mutex::new(Some(tray)),
                 #[cfg(windows)]
                 _job: win32_window::ChildProcessJob::new().ok(),
@@ -569,6 +815,18 @@ pub fn run() {
             paste_clipboard_item,
             list_ai_prompts,
             list_selection_search_engines,
+            ai_stream_chat,
+            ai_translate_text,
+            list_ai_models,
+            preview_mcp_import,
+            create_oauth_pkce,
+            get_web_search_extract_script,
+            estimate_recording_size,
+            start_screen_recording,
+            pause_screen_recording,
+            resume_screen_recording,
+            stop_and_export_recording,
+            export_demo_recording,
             minimize_main_window,
             restore_main_window,
             quit_app,

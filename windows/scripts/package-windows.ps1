@@ -5,6 +5,15 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+$env:HTTP_PROXY = ""
+$env:HTTPS_PROXY = ""
+$env:CARGO_HTTP_PROXY = ""
+$env:GIT_CONFIG_COUNT = "2"
+$env:GIT_CONFIG_KEY_0 = "http.proxy"
+$env:GIT_CONFIG_VALUE_0 = ""
+$env:GIT_CONFIG_KEY_1 = "https.proxy"
+$env:GIT_CONFIG_VALUE_1 = ""
+
 $Root = Split-Path -Parent $PSScriptRoot
 $Cargo = Join-Path $env:USERPROFILE ".cargo\bin\cargo.exe"
 if (-not (Test-Path $Cargo)) { $Cargo = "cargo" }
@@ -18,18 +27,18 @@ if (-not $SkipTests) {
 }
 
 Write-Output "==> [2/4] Checking Rust workspace..."
-& $Cargo check --manifest-path "$Root\Cargo.toml" --workspace
+& $Cargo --config "http.proxy=''" check --manifest-path "$Root\Cargo.toml" --workspace
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (-not $SkipTests) {
     Write-Output "==> [3/4] Running Rust workspace tests..."
-    & $Cargo test --manifest-path "$Root\Cargo.toml" --workspace
+    & $Cargo --config "http.proxy=''" test --manifest-path "$Root\Cargo.toml" --workspace
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 if ($BuildRelease) {
     Write-Output "==> [4/4] Building Release executable & portable ZIP..."
-    & $Cargo build --manifest-path "$Root\Cargo.toml" --release -p screenmind-windows
+    & $Cargo --config "http.proxy=''" build --manifest-path "$Root\Cargo.toml" --release -p screenmind-windows
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     $DistDir = Join-Path $Root "dist"

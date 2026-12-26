@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from '../shared/components';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
+import { safeInvoke } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 
 export const ActiveWindowAI: React.FC<{
@@ -9,6 +10,25 @@ export const ActiveWindowAI: React.FC<{
   onExpandToSplit: () => void;
 }> = ({ lang, onExpandToSplit }) => {
   const [prompt, setPrompt] = useState('');
+  const [status, setStatus] = useState<string>('');
+
+  const handleCaptureAndAsk = async () => {
+    setStatus(t(lang, '正在捕获前景窗口并执行离线 OCR…', 'Capturing active window & running offline OCR…'));
+    const cap = await safeInvoke<{ path: string; title?: string | null }>('capture_frontmost_window');
+    if (!cap) {
+      setStatus(t(lang, '预览模式（抓窗口需在 Windows 客户端运行）', 'Preview mode (window capture requires Windows runtime)'));
+      return;
+    }
+    const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: cap.path });
+    const snippet = ocr?.text ? ocr.text.slice(0, 140) : '';
+    setStatus(
+      t(
+        lang,
+        `已捕获「${cap.title || '前景窗口'}」${snippet ? ` · OCR：${snippet}` : ''}`,
+        `Captured "${cap.title || 'Active Window'}"${snippet ? ` · OCR: ${snippet}` : ''}`,
+      ),
+    );
+  };
 
   return (
     <div
@@ -37,7 +57,7 @@ export const ActiveWindowAI: React.FC<{
         </SecondaryButton>
       </div>
       <div style={{ fontSize: 11.5, color: 'var(--sm-text-secondary)' }}>
-        {t(lang, '已静默捕获当前活动窗口并提取离线 OCR 文本', 'Active window captured silently with offline Vision/Windows OCR')}
+        {status || t(lang, '已静默捕获当前活动窗口并提取离线 OCR 文本', 'Active window captured silently with offline Vision/Windows OCR')}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {SLASH_COMMANDS.map((c) => (
@@ -62,7 +82,7 @@ export const ActiveWindowAI: React.FC<{
             outline: 'none',
           }}
         />
-        <PrimaryButton>{t(lang, '提问', 'Ask')}</PrimaryButton>
+        <PrimaryButton onClick={handleCaptureAndAsk}>{t(lang, '提问', 'Ask')}</PrimaryButton>
       </div>
     </div>
   );

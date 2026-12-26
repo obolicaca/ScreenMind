@@ -6,10 +6,12 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-screenmind-core.workspace = true
-screenmind-storage.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "io-util", "io-std", "process", "sync", "time", "macros", "rt-multi-thread"] }
 uuid.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+futures-util = "0.3"
+base64 = "0.22"
+sha2.workspace = true

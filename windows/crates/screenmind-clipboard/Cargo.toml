@@ -6,7 +6,6 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-screenmind-core.workspace = true
 screenmind-storage.workspace = true
 screenmind-ocr.workspace = true
 serde.workspace = true

@@ -670,4 +670,97 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].copy_count, 2);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn synthetic_text_png_ocr_ingests_and_is_searchable_via_fts5() {
+        // 5x7 crisp bitmap glyphs for "HELLO" scaled 8x onto a white PNG.
+        const H: [&str; 7] = ["#   #", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"];
+        const E: [&str; 7] = ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"];
+        const L: [&str; 7] = ["#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"];
+        const O: [&str; 7] = [" ### ", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "];
+        let word = [H, E, L, L, O];
+        let scale = 8u32;
+        let pad_x = 32u32;
+        let pad_y = 32u32;
+        let gap = 12u32;
+        let glyph_w = 5 * scale;
+        let glyph_h = 7 * scale;
+        let width = pad_x * 2 + word.len() as u32 * glyph_w + (word.len() as u32 - 1) * gap;
+        let height = pad_y * 2 + glyph_h;
+        let mut rgba = vec![255u8; (width * height * 4) as usize];
+
+        for (gi, glyph) in word.iter().enumerate() {
+            let ox = pad_x + gi as u32 * (glyph_w + gap);
+            for (ry, row) in glyph.iter().enumerate() {
+                for (rx, ch) in row.chars().enumerate() {
+                    if ch == '#' {
+                        for sy in 0..scale {
+                            for sx in 0..scale {
+                                let px = ox + rx as u32 * scale + sx;
+                                let py = pad_y + ry as u32 * scale + sy;
+                                let idx = ((py * width + px) * 4) as usize;
+                                rgba[idx] = 0;
+                                rgba[idx + 1] = 0;
+                                rgba[idx + 2] = 0;
+                                rgba[idx + 3] = 255;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(std::io::Cursor::new(&mut png_bytes), width, height);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&rgba).unwrap();
+        }
+
+        let ocr = recognize_png_bytes(&png_bytes, Some("en-US"))
+            .or_else(|_| recognize_png_bytes(&png_bytes, None))
+            .expect("Windows.Media.Ocr should succeed on synthetic HELLO PNG");
+        assert!(
+            ocr.text.to_uppercase().contains("HELLO"),
+            "expected OCR text to contain HELLO, got: {:?}",
+            ocr.text
+        );
+
+        let store = SqliteStore::open_in_memory().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let ctx = ListenerCtx {
+            store: store.clone(),
+            ignored_apps: Arc::new(Mutex::new(vec![])),
+            bg_ocr_enabled: Arc::new(Mutex::new(false)),
+            ocr_tx: tx,
+            on_change: Arc::new(|_| {}),
+        };
+        ingest_payload(
+            &ctx,
+            ClipboardPayload::ImagePng {
+                png_bytes,
+                width,
+                height,
+                formats: vec!["PNG".into()],
+                source_exe: "snip.exe".into(),
+                source_name: "Snip".into(),
+            },
+        );
+        let all = store
+            .search_clipboard("", ClipboardFilterKind::Image, false, 10)
+            .unwrap();
+        assert_eq!(all.len(), 1);
+        store
+            .update_clipboard_ocr_text(&all[0].id, &ocr.text)
+            .unwrap();
+
+        let hits = store
+            .search_clipboard("HELLO", ClipboardFilterKind::Image, false, 10)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, all[0].id);
+    }
 }
