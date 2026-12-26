@@ -1,3 +1,5 @@
+pub mod win32_clipboard;
+
 use sha2::{Digest, Sha256};
 
 /// Standard Windows sensitive clipboard format names that password managers emit.

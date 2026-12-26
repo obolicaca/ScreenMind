@@ -1,3 +1,6 @@
+pub mod capture_win32;
+pub mod scroll_stitch;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

@@ -1,14 +1,91 @@
-import React, { useState } from 'react';
-import { Columns2, Search, ShieldCheck } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Columns2, Copy, Pin, Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { SecondaryButton } from '../shared/components';
 import { t } from '../shared/i18n';
+import { safeInvoke, safeListen } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
+
+export interface ClipboardItemRecord {
+  id: string;
+  contentType: string;
+  contentHash: string;
+  textContent?: string | null;
+  ocrText?: string | null;
+  mediaPath?: string | null;
+  thumbPath?: string | null;
+  sourceAppName: string;
+  metaSummary: string;
+  isPinned: boolean;
+  copyCount: number;
+  createdAt: number;
+  lastUsedAt: number;
+}
 
 export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [expanded, setExpanded] = useState(false);
   const [sortOrder, setSortOrder] = useState<'added_time' | 'recent_used'>('added_time');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'image' | 'text' | 'code' | 'link' | 'pinned'>('all');
+  const [items, setItems] = useState<ClipboardItemRecord[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string>('');
+
+  const refresh = useCallback(async () => {
+    const res = await safeInvoke<ClipboardItemRecord[]>('search_clipboard_items', {
+      query,
+      filter,
+      sortByAdded: sortOrder === 'added_time',
+      limit: 100,
+    });
+    if (res) {
+      setItems(res);
+      if (res.length > 0 && !res.some((r) => r.id === selectedId)) {
+        setSelectedId(res[0].id);
+      }
+    }
+  }, [query, filter, sortOrder, selectedId]);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    safeListen<string>('clipboard-updated', () => {
+      refresh();
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [refresh]);
+
+  const handlePasteItem = async (item: ClipboardItemRecord) => {
+    const text = item.textContent || item.ocrText || '';
+    if (!text) return;
+    const outcome = await safeInvoke<string>('paste_clipboard_item', {
+      text,
+      id: item.id,
+    });
+    if (outcome === 'copiedOnlyUipiFallback') {
+      setFeedback(t(lang, '目标为提权窗口，已复制到剪贴板', 'Elevated target; copied to clipboard'));
+    } else {
+      setFeedback(t(lang, '已复制并尝试粘贴', 'Copied & sent paste'));
+    }
+  };
+
+  const handleTogglePin = async (item: ClipboardItemRecord) => {
+    await safeInvoke('set_clipboard_item_pinned', { id: item.id, isPinned: !item.isPinned });
+    refresh();
+  };
+
+  const handleDelete = async (item: ClipboardItemRecord) => {
+    await safeInvoke('delete_clipboard_item', { id: item.id });
+    refresh();
+  };
+
+  const selected = items.find((i) => i.id === selectedId) || null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', background: 'var(--sm-bg-window)' }}>
@@ -39,6 +116,9 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
           >
             <ShieldCheck size={11} /> {t(lang, '隐私保护', 'Protected')}
           </span>
+          {feedback && (
+            <span style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>{feedback}</span>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
           <SecondaryButton
@@ -70,13 +150,59 @@ export const SuperClipboardWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }
               </SecondaryButton>
             ))}
           </div>
-          <div style={{ flex: 1, borderRadius: 10, border: '1px dashed var(--sm-border-strong)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12.5, color: 'var(--sm-text-tertiary)' }}>
-            {t(lang, '监听已就绪 · 复制内容将自动入库（SQLite FTS5）', 'Listener ready · Copied items index automatically into SQLite FTS5')}
-          </div>
+
+          {items.length === 0 ? (
+            <div style={{ flex: 1, borderRadius: 10, border: '1px dashed var(--sm-border-strong)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12.5, color: 'var(--sm-text-tertiary)' }}>
+              {t(lang, '监听已就绪 · 复制内容将自动入库（SQLite FTS5）', 'Listener ready · Copied items index automatically into SQLite FTS5')}
+            </div>
+          ) : (
+            <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {items.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => setSelectedId(item.id)}
+                  onDoubleClick={() => handlePasteItem(item)}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 9,
+                    border: selectedId === item.id ? '1px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                    background: selectedId === item.id ? 'var(--sm-accent-soft)' : 'var(--sm-surface-read)',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 12.2, color: 'var(--sm-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {item.textContent || item.ocrText || item.metaSummary || `[${item.contentType}]`}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--sm-text-tertiary)', marginTop: 2 }}>
+                      {item.contentType} · {item.sourceAppName || 'System'} · ×{item.copyCount}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                    <button type="button" title="Paste" onClick={(e) => { e.stopPropagation(); handlePasteItem(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--sm-text-secondary)' }}>
+                      <Copy size={12} />
+                    </button>
+                    <button type="button" title="Pin" onClick={(e) => { e.stopPropagation(); handleTogglePin(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: item.isPinned ? 'var(--sm-accent)' : 'var(--sm-text-secondary)' }}>
+                      <Pin size={12} />
+                    </button>
+                    <button type="button" title="Delete" onClick={(e) => { e.stopPropagation(); handleDelete(item); }} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: 'var(--sm-text-secondary)' }}>
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
         {expanded && (
-          <div style={{ flex: 1, padding: 14, color: 'var(--sm-text-secondary)', fontSize: 12.5 }}>
-            {t(lang, '双栏详情预览区（1:1 等宽展开）', 'Detail preview pane (1:1 equal split)')}
+          <div style={{ flex: 1, padding: 14, color: 'var(--sm-text-secondary)', fontSize: 12.5, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
+            {selected
+              ? (selected.textContent || selected.ocrText || selected.metaSummary)
+              : t(lang, '双栏详情预览区（1:1 等宽展开）', 'Detail preview pane (1:1 equal split)')}
           </div>
         )}
       </div>

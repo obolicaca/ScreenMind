@@ -32,6 +32,10 @@ describe('ScreenMind Windows 1:1 macOS Parity UI', () => {
     expect(screen.getByText('Ctrl+Shift+A')).toBeTruthy();
     fireEvent.click(screen.getByText('托盘'));
     expect(screen.getByText('抓当前窗口问 AI')).toBeTruthy();
+    fireEvent.click(screen.getByText('截图'));
+    expect(screen.getByText('截图与长图工作台')).toBeTruthy();
+    fireEvent.click(screen.getByText('长图切割'));
+    expect(screen.getByText(/等分切片段数/)).toBeTruthy();
     fireEvent.click(screen.getByText('OCR/AI'));
     expect(screen.getByText('翻译对照')).toBeTruthy();
     fireEvent.click(screen.getByText('剪贴板'));

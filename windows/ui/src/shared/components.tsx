@@ -78,6 +78,9 @@ export const PrimaryButton: React.FC<{
       fontWeight: 600,
       cursor: disabled ? 'not-allowed' : 'pointer',
       opacity: disabled ? 0.55 : 1,
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 4,
     }}
   >
     {children}
@@ -88,9 +91,11 @@ export const SecondaryButton: React.FC<{
   children: React.ReactNode;
   onClick?: () => void;
   active?: boolean;
-}> = ({ children, onClick, active }) => (
+  disabled?: boolean;
+}> = ({ children, onClick, active, disabled }) => (
   <button
     type="button"
+    disabled={disabled}
     onClick={onClick}
     style={{
       padding: '5px 10px',
@@ -100,7 +105,11 @@ export const SecondaryButton: React.FC<{
       color: active ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
       fontSize: 12,
       fontWeight: 500,
-      cursor: 'pointer',
+      cursor: disabled ? 'not-allowed' : 'pointer',
+      opacity: disabled ? 0.55 : 1,
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 4,
     }}
   >
     {children}

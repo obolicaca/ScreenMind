@@ -3,13 +3,14 @@ import { BrandLogo } from './shared/BrandLogo';
 import { t } from './shared/i18n';
 import type { AppLanguageId } from './shared/types';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
+import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
 import { RecorderStudioWindow } from './windows/RecorderStudioWindow';
 import { SettingsWindow, type SettingsState } from './windows/SettingsWindow';
 import { SuperClipboardWindow } from './windows/SuperClipboardWindow';
 import { TrayPopover } from './windows/TrayPopover';
 
-type ActiveView = 'settings' | 'tray' | 'ocr' | 'active-ai' | 'clipboard' | 'recorder';
+type ActiveView = 'settings' | 'tray' | 'capture' | 'ocr' | 'active-ai' | 'clipboard' | 'recorder';
 
 const DEFAULT_SETTINGS: SettingsState = {
   theme: 'apple_monochrome',
@@ -68,6 +69,7 @@ export const App: React.FC = () => {
   const navItems: { id: ActiveView; zh: string; en: string }[] = [
     { id: 'tray', zh: '托盘', en: 'Tray' },
     { id: 'settings', zh: '设置', en: 'Settings' },
+    { id: 'capture', zh: '截图', en: 'Capture' },
     { id: 'ocr', zh: 'OCR/AI', en: 'OCR/AI' },
     { id: 'active-ai', zh: '抓窗口', en: 'Window AI' },
     { id: 'clipboard', zh: '剪贴板', en: 'Clipboard' },
@@ -157,6 +159,9 @@ export const App: React.FC = () => {
               setView('settings');
             }}
           />
+        )}
+        {view === 'capture' && (
+          <CaptureWorkbenchWindow lang={lang} onSendToOcr={() => setView('ocr')} />
         )}
         {view === 'ocr' && <OCRAISplitWindow lang={lang} />}
         {view === 'active-ai' && (
