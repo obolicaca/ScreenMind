@@ -25,7 +25,7 @@ import {
 import { AnnotationSelectionOverlay, EraserRingCursor } from '../shared/AnnotationSelectionOverlay';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
-import { CompactPopover, DarkTooltip, emitToast, ThemedSelect, UnifiedExportPopover } from '../shared/Primitives';
+import { ColorPalettePopover, CURATED_PALETTE_18, DarkTooltip, emitToast, ThemedSelect, UnifiedExportPopover } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
@@ -70,12 +70,7 @@ export interface SelectionOverlaySettings {
 
 export const SWATCHES_5 = ['#E30000', '#EA580C', '#F59E0B', '#248A3D', '#1D1D1F'];
 
-/** Exact 18 curated colors verbatim from `design-spec.json` / `AnnotationModels.swift:71-94`. */
-export const CURATED_PALETTE_18 = [
-  '#E30000', '#F84840', '#EA580C', '#F59E0B', '#EAB308', '#84CC16',
-  '#248A3D', '#10B981', '#06B6D4', '#0EA5E9', '#2563EB', '#6366F1',
-  '#8B5CF6', '#EC4899', '#1D1D1F', '#6E6E73', '#D1D5DB', '#FFFFFF',
-];
+export { CURATED_PALETTE_18 };
 
 export const ANNOTATION_TEXT_FONTS_10 = [
   '系统默认',
@@ -218,7 +213,6 @@ export const SelectionOverlayWindow: React.FC<{
   // in non-Tauri jsdom preview/tests starts with 'shape' so toolbar & property bar are immediately inspectable)
   const [tool, setTool] = useState<AnnotationToolId | null>(() => (isTauriRuntime() ? null : 'shape'));
   const [color, setColor] = useState('#E30000');
-  const [customHex, setCustomHex] = useState('#E30000');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pickingPaletteColor, setPickingPaletteColor] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -1271,7 +1265,6 @@ export const SelectionOverlayWindow: React.FC<{
           aria-label={`Color ${c}`}
           onClick={() => {
             setColor(c);
-            setCustomHex(c);
             applyStyleToActiveAnnotation({ color: c });
           }}
           style={{
@@ -1304,79 +1297,19 @@ export const SelectionOverlayWindow: React.FC<{
       >
         <i style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', display: 'block' }} />
       </button>
-      <CompactPopover open={paletteOpen} onClose={() => setPaletteOpen(false)} width={198} placement="top" align="right">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 7 }}>
-          <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--sm-text-secondary)' }}>{t(lang, '调色板', 'Palette')}</span>
-          <button
-            type="button"
-            style={{
-              padding: '3px 7px',
-              borderRadius: 6,
-              border: 0,
-              background: 'var(--sm-control-fill)',
-              fontSize: 10.5,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              cursor: 'pointer',
-            }}
-            onClick={() => {
-              setPaletteOpen(false);
-              setPickingPaletteColor(true);
-            }}
-          >
-            <SfIcon name="eyedropper" pt={10} /> {t(lang, '系统取色', 'System Picker')}
-          </button>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6, marginBottom: 8 }}>
-          {CURATED_PALETTE_18.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => {
-                setColor(c);
-                setCustomHex(c);
-                applyStyleToActiveAnnotation({ color: c });
-                setPaletteOpen(false);
-              }}
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: '50%',
-                background: c,
-                border: color === c ? '2px solid var(--sm-accent)' : '1px solid rgba(128,128,128,0.35)',
-                cursor: 'pointer',
-                padding: 0,
-              }}
-            />
-          ))}
-        </div>
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>HEX</span>
-          <input
-            autoComplete="off"
-            value={customHex}
-            onChange={(e) => setCustomHex(e.target.value)}
-            className="sm-input"
-            style={{ flex: 1, height: 24, borderRadius: 5, fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
-          />
-          <button
-            type="button"
-            className="sm-primary-btn"
-            style={{ height: 24, padding: '0 8px', borderRadius: 5, fontSize: 10.5 }}
-            onClick={() => {
-              if (/^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
-                const c = customHex.trim();
-                setColor(c);
-                applyStyleToActiveAnnotation({ color: c });
-                setPaletteOpen(false);
-              }
-            }}
-          >
-            {t(lang, '应用', 'Apply')}
-          </button>
-        </div>
-      </CompactPopover>
+      <ColorPalettePopover
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        value={color}
+        lang={lang}
+        placement="bottom"
+        align="right"
+        onSelect={(c) => {
+          setColor(c);
+          applyStyleToActiveAnnotation({ color: c });
+        }}
+        onSystemPick={() => setPickingPaletteColor(true)}
+      />
     </div>
   );
 
@@ -2283,7 +2216,6 @@ export const SelectionOverlayWindow: React.FC<{
         if (pickingPaletteColor) {
           sampleLoupeLocally(e.clientX, e.clientY);
           setColor(pickedColor);
-          setCustomHex(pickedColor);
           applyStyleToActiveAnnotation({ color: pickedColor });
           setPickingPaletteColor(false);
           return;
@@ -2616,7 +2548,6 @@ export const SelectionOverlayWindow: React.FC<{
               setTextUnderline(ann.underline ?? false);
               setOpacity(ann.opacity ?? 100);
               setColor(ann.color);
-              setCustomHex(ann.color);
               setEditingTextId(ann.id);
               setSelectedAnnId(ann.id);
             }}
@@ -2656,7 +2587,6 @@ export const SelectionOverlayWindow: React.FC<{
                     setTextUnderline(ann.underline ?? false);
                     setOpacity(ann.opacity ?? 100);
                     setColor(ann.color);
-                    setCustomHex(ann.color);
                     setEditingTextId(ann.id);
                   }}
                   style={{

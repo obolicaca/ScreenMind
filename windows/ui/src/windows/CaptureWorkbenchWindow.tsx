@@ -25,7 +25,7 @@ import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
-  CompactPopover,
+  ColorPalettePopover,
   emitExportToast,
   emitToast,
   handleTitlebarDoubleClick,
@@ -38,7 +38,7 @@ import {
 import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
-import { ANNOTATION_TEXT_FONTS_10, CURATED_PALETTE_18, SWATCHES_5 } from './SelectionOverlayWindow';
+import { ANNOTATION_TEXT_FONTS_10, SWATCHES_5 } from './SelectionOverlayWindow';
 
 type StudioStage = 'capturing' | 'studio_edit' | 'studio_split';
 
@@ -135,7 +135,6 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [eraserMode, setEraserMode] = useState<'partial' | 'whole'>('partial');
   const [eraserSize, setEraserSize] = useState(18);
   const [colorPopoverOpen, setColorPopoverOpen] = useState(false);
-  const [customHex, setCustomHex] = useState('#E30000');
   const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -2224,7 +2223,6 @@ export const CaptureWorkbenchWindow: React.FC<{
                             data-sm-tip-pos="top"
                             onClick={() => {
                               setColor(c);
-                              setCustomHex(c);
                               applyStyleToActiveAnnotation({ color: c });
                             }}
                             style={{
@@ -2262,77 +2260,18 @@ export const CaptureWorkbenchWindow: React.FC<{
                           >
                             <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff' }} />
                           </button>
-                          <CompactPopover
+                          <ColorPalettePopover
                             open={colorPopoverOpen}
                             onClose={() => setColorPopoverOpen(false)}
+                            value={color}
+                            lang={lang}
                             placement="top"
                             align="right"
-                            width={196}
-                          >
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6, marginBottom: 8 }}>
-                              {CURATED_PALETTE_18.map((hex) => (
-                                <button
-                                  key={hex}
-                                  type="button"
-                                  aria-label={`Palette ${hex}`}
-                                  onClick={() => {
-                                    setColor(hex);
-                                    setCustomHex(hex);
-                                    applyStyleToActiveAnnotation({ color: hex });
-                                    setColorPopoverOpen(false);
-                                  }}
-                                  style={{
-                                    width: 22,
-                                    height: 22,
-                                    borderRadius: '50%',
-                                    background: hex,
-                                    border: color === hex ? '2px solid var(--sm-accent)' : '1px solid var(--sm-border-strong)',
-                                    cursor: 'pointer',
-                                  }}
-                                />
-                              ))}
-                            </div>
-                            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                              <input
-                                value={customHex}
-                                autoComplete="off"
-                                spellCheck={false}
-                                onChange={(e) => setCustomHex(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' && /^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
-                                    setColor(customHex.trim());
-                                    applyStyleToActiveAnnotation({ color: customHex.trim() });
-                                    setColorPopoverOpen(false);
-                                  }
-                                }}
-                                style={{
-                                  flex: 1,
-                                  height: 24,
-                                  padding: '0 6px',
-                                  borderRadius: 6,
-                                  border: '1px solid var(--sm-border-strong)',
-                                  background: 'var(--sm-control-fill)',
-                                  color: 'var(--sm-text-primary)',
-                                  fontFamily: 'var(--font-mono)',
-                                  fontSize: 11,
-                                }}
-                              />
-                              <button
-                                type="button"
-                                className="sm-primary-btn"
-                                style={{ height: 24, padding: '0 8px', fontSize: 11 }}
-                                onClick={() => {
-                                  if (/^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
-                                    setColor(customHex.trim());
-                                    applyStyleToActiveAnnotation({ color: customHex.trim() });
-                                    setColorPopoverOpen(false);
-                                  }
-                                }}
-                              >
-                                OK
-                              </button>
-                            </div>
-                          </CompactPopover>
+                            onSelect={(hex) => {
+                              setColor(hex);
+                              applyStyleToActiveAnnotation({ color: hex });
+                            }}
+                          />
                         </span>
                       </div>
                     </>

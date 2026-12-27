@@ -481,6 +481,225 @@ export const CompactPopover: React.FC<{
 };
 
 /* ==========================================================================
+   ColorPalettePopover — 1:1 macOS ColorPalettePopoverView.swift
+   Header (`调色板` + `系统取色`), 6×3 Curated Swatches (18 colors), HEX + Apply
+   ========================================================================== */
+
+export const CURATED_PALETTE_18 = [
+  '#E30000', '#F84840', '#EA580C', '#F59E0B', '#EAB308', '#84CC16',
+  '#248A3D', '#10B981', '#06B6D4', '#0EA5E9', '#2563EB', '#6366F1',
+  '#8B5CF6', '#EC4899', '#1D1D1F', '#6E6E73', '#D1D5DB', '#FFFFFF',
+];
+
+export function normalizeHexColor(input: string): string | null {
+  const cleaned = input.trim().replace(/^#/, '');
+  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+    return `#${cleaned.toUpperCase()}`;
+  }
+  if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+    const expanded = cleaned
+      .split('')
+      .map((ch) => ch + ch)
+      .join('');
+    return `#${expanded.toUpperCase()}`;
+  }
+  return null;
+}
+
+export const ColorPalettePopover: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  value: string;
+  lang: AppLanguageId;
+  placement?: 'bottom' | 'top';
+  align?: 'left' | 'right';
+  onSelect: (hex: string) => void;
+  /** Optional custom screen eyedropper callback (e.g. SelectionOverlay frozen-frame loupe).
+   *  When omitted, invokes the native Windows Chromium EyeDropper API automatically. */
+  onSystemPick?: () => void;
+}> = ({
+  open,
+  onClose,
+  value,
+  lang,
+  placement = 'bottom',
+  align = 'right',
+  onSelect,
+  onSystemPick,
+}) => {
+  const [hexDraft, setHexDraft] = useState(() => value.toUpperCase());
+
+  useEffect(() => {
+    setHexDraft(value.toUpperCase());
+  }, [value, open]);
+
+  const applyHex = () => {
+    const parsed = normalizeHexColor(hexDraft);
+    if (!parsed) return;
+    setHexDraft(parsed);
+    onSelect(parsed);
+    onClose();
+  };
+
+  const handleSystemPick = async () => {
+    onClose();
+    if (onSystemPick) {
+      onSystemPick();
+      return;
+    }
+    const win = window as unknown as {
+      EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> };
+    };
+    if (typeof win.EyeDropper === 'function') {
+      try {
+        const picker = new win.EyeDropper();
+        const res = await picker.open();
+        const parsed = normalizeHexColor(res?.sRGBHex ?? '');
+        if (parsed) {
+          onSelect(parsed);
+          emitToast(t(lang, `已取色 ${parsed}`, `Picked ${parsed}`));
+        }
+      } catch {
+        // User pressed Esc to cancel EyeDropper
+      }
+      return;
+    }
+    emitToast(t(lang, '当前环境不支持系统取色器，请直接输入 HEX', 'System eyedropper unavailable; enter HEX directly'));
+  };
+
+  const normalizedVal = value.trim().toUpperCase();
+
+  return (
+    <CompactPopover
+      open={open}
+      onClose={onClose}
+      width={214}
+      placement={placement}
+      align={align}
+      style={{ padding: '10px 11px', overflow: 'visible', boxSizing: 'border-box' }}
+    >
+      <div
+        data-sm-wheel-passthrough="true"
+        data-testid="color-palette-popover"
+        style={{ display: 'flex', flexDirection: 'column', gap: 9, width: '100%', boxSizing: 'border-box' }}
+      >
+        {/* Header: 调色板 + 系统取色 */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--sm-text-secondary)', lineHeight: 1 }}>
+            {t(lang, '调色板', 'Palette')}
+          </span>
+          <button
+            type="button"
+            className="sm-palette-picker-btn"
+            onClick={() => void handleSystemPick()}
+          >
+            <SfIcon name="eyedropper" pt={10.5} />
+            <span>{t(lang, '系统取色', 'System Picker')}</span>
+          </button>
+        </div>
+
+        {/* 18 Curated Swatches (6 × 3) */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(6, 22px)',
+            justifyContent: 'space-between',
+            rowGap: 8,
+            width: '100%',
+          }}
+        >
+          {CURATED_PALETTE_18.map((c) => {
+            const isSelected = c.toUpperCase() === normalizedVal;
+            return (
+              <button
+                key={c}
+                type="button"
+                className="sm-palette-swatch"
+                aria-label={`Palette ${c}`}
+                data-sm-tip={c}
+                data-sm-tip-pos="top"
+                onClick={() => {
+                  setHexDraft(c);
+                  onSelect(c);
+                }}
+                style={{
+                  background: c,
+                  border: isSelected ? '2px solid var(--sm-accent)' : '1px solid var(--sm-border-strong)',
+                  boxShadow: isSelected ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.85)' : undefined,
+                }}
+              />
+            );
+          })}
+        </div>
+
+        {/* Bottom HEX Input + Theme Apply Button */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10.5,
+              fontWeight: 500,
+              color: 'var(--sm-text-secondary)',
+              flexShrink: 0,
+            }}
+          >
+            HEX
+          </span>
+          <input
+            autoComplete="off"
+            spellCheck={false}
+            size={1}
+            placeholder="#E30000"
+            aria-label={t(lang, 'HEX 色值', 'HEX Color')}
+            value={hexDraft}
+            onChange={(e) => setHexDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') return;
+              e.stopPropagation();
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                applyHex();
+              }
+            }}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              width: 0,
+              height: 25,
+              padding: '0 7px',
+              borderRadius: 6,
+              border: '1px solid var(--sm-border-card)',
+              background: 'var(--sm-control-fill)',
+              color: 'var(--sm-text-primary)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 11,
+              boxSizing: 'border-box',
+              outline: 'none',
+            }}
+          />
+          <button
+            type="button"
+            className="sm-primary-btn"
+            style={{
+              height: 25,
+              padding: '0 10px',
+              borderRadius: 6,
+              fontSize: 11,
+              fontWeight: 600,
+              flexShrink: 0,
+              whiteSpace: 'nowrap',
+            }}
+            onClick={applyHex}
+          >
+            {t(lang, '应用', 'Apply')}
+          </button>
+        </div>
+      </div>
+    </CompactPopover>
+  );
+};
+
+/* ==========================================================================
    ThemedSelect — Blueprint-1 Frosted Rounded Dropdown (Replaces ALL native <select>)
    ========================================================================== */
 

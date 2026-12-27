@@ -10,8 +10,11 @@ import {
   computeSfOpticalSize,
 } from '../shared/Icons';
 import {
+  ColorPalettePopover,
   ContextMenu,
+  CURATED_PALETTE_18,
   DarkTooltip,
+  normalizeHexColor,
   ThemedCheckbox,
   ThemedCombobox,
   ThemedNumberInput,
@@ -227,5 +230,44 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
     expect(screen.getByText('VS Code · parser.rs')).toBeTruthy();
     fireEvent.click(screen.getByText('退出穿透'));
     expect(onExit).toHaveBeenCalled();
+  });
+
+  it('renders 1:1 macOS ColorPalettePopover (header, system picker, 18 swatches, HEX input & Apply)', () => {
+    expect(normalizeHexColor('ff5500')).toBe('#FF5500');
+    expect(normalizeHexColor('#0af')).toBe('#00AAFF');
+    expect(normalizeHexColor('xyz')).toBeNull();
+
+    const onSelect = vi.fn();
+    const onClose = vi.fn();
+    const onSystemPick = vi.fn();
+    render(
+      <ColorPalettePopover
+        open={true}
+        onClose={onClose}
+        value="#E30000"
+        lang="zh-Hans"
+        onSelect={onSelect}
+        onSystemPick={onSystemPick}
+      />,
+    );
+    expect(screen.getByText('调色板')).toBeTruthy();
+    expect(screen.getByText('系统取色')).toBeTruthy();
+    expect(screen.getByText('HEX')).toBeTruthy();
+    expect(screen.getByText('应用')).toBeTruthy();
+    for (const c of CURATED_PALETTE_18) {
+      expect(screen.getByLabelText(`Palette ${c}`)).toBeTruthy();
+    }
+
+    fireEvent.click(screen.getByLabelText('Palette #2563EB'));
+    expect(onSelect).toHaveBeenCalledWith('#2563EB');
+
+    const hexInput = screen.getByLabelText('HEX 色值') as HTMLInputElement;
+    fireEvent.change(hexInput, { target: { value: '12ab34' } });
+    fireEvent.click(screen.getByText('应用'));
+    expect(onSelect).toHaveBeenLastCalledWith('#12AB34');
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText('系统取色'));
+    expect(onSystemPick).toHaveBeenCalledTimes(1);
   });
 });

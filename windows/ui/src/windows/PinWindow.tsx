@@ -26,7 +26,7 @@ import { AnnotationSelectionOverlay, EraserRingCursor } from '../shared/Annotati
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
-  CompactPopover,
+  ColorPalettePopover,
   ContextMenu,
   DarkTooltip,
   emitExportToast,
@@ -38,7 +38,7 @@ import {
 import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
-import { ANNOTATION_TEXT_FONTS_10, CURATED_PALETTE_18, SWATCHES_5 } from './SelectionOverlayWindow';
+import { ANNOTATION_TEXT_FONTS_10, SWATCHES_5 } from './SelectionOverlayWindow';
 
 const FONT_SIZES_12 = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 64];
 const PIN_SHADOW_PAD = 12;
@@ -142,7 +142,6 @@ export const PinWindow: React.FC<{
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [defaultDir, setDefaultDir] = useState('%USERPROFILE%\\Pictures\\ScreenMind');
-  const [customHex, setCustomHex] = useState('#E30000');
 
   const [annotations, setAnnotations] = useState<VectorAnnotation[]>([]);
   const [draftAnn, setDraftAnn] = useState<VectorAnnotation | null>(null);
@@ -209,7 +208,7 @@ export const PinWindow: React.FC<{
   const needsMenuRoom = menuPos !== null || creatingGroup;
   const needsToolbarRoom = inlineEdit;
   const toolbarExtraH = inlineEdit
-    ? 8 + 38 + (activeTool ? 6 + 36 : 0) + (exportOpen || paletteOpen ? 196 : 6)
+    ? 8 + 38 + (activeTool ? 6 + 36 : 0) + (exportOpen || paletteOpen ? 208 : 6)
     : 0;
   const hwndW = needsToolbarRoom
     ? Math.max(displayW, 657) + PIN_SHADOW_PAD * 2
@@ -1267,7 +1266,6 @@ export const PinWindow: React.FC<{
           aria-label={`Pin color ${c}`}
           onClick={() => {
             setAnnColor(c);
-            setCustomHex(c);
             applyStyleToActiveAnnotation({ color: c });
           }}
           style={{
@@ -1302,55 +1300,18 @@ export const PinWindow: React.FC<{
       >
         <i style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', display: 'block' }} />
       </button>
-      <CompactPopover open={paletteOpen} onClose={() => setPaletteOpen(false)} width={206} placement="top" align="right">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6, marginBottom: 8 }}>
-          {CURATED_PALETTE_18.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => {
-                setAnnColor(c);
-                setCustomHex(c);
-                applyStyleToActiveAnnotation({ color: c });
-                setPaletteOpen(false);
-              }}
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: '50%',
-                background: c,
-                border: annColor === c ? '2px solid var(--sm-accent)' : '1px solid rgba(128,128,128,0.35)',
-                cursor: 'pointer',
-                padding: 0,
-              }}
-            />
-          ))}
-        </div>
-        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>HEX</span>
-          <input
-            autoComplete="off"
-            value={customHex}
-            onChange={(e) => setCustomHex(e.target.value)}
-            className="sm-input"
-            style={{ flex: 1, height: 24, borderRadius: 5, fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
-          />
-          <button
-            type="button"
-            className="sm-primary-btn"
-            style={{ height: 24, padding: '0 8px', borderRadius: 5, fontSize: 10.5 }}
-            onClick={() => {
-              if (/^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
-                setAnnColor(customHex.trim());
-                applyStyleToActiveAnnotation({ color: customHex.trim() });
-                setPaletteOpen(false);
-              }
-            }}
-          >
-            {t(lang, '应用', 'Apply')}
-          </button>
-        </div>
-      </CompactPopover>
+      <ColorPalettePopover
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        value={annColor}
+        lang={lang}
+        placement="bottom"
+        align="right"
+        onSelect={(c) => {
+          setAnnColor(c);
+          applyStyleToActiveAnnotation({ color: c });
+        }}
+      />
     </div>
   );
 
