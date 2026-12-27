@@ -66,9 +66,9 @@ use screenmind_recorder::{
     capture_loop::RecordingSession,
     estimate_output_bytes,
     export::{
-        export_av_to_video_mf, export_fast_preview_mp4_mf, export_frames_to_gif_with_options,
-        extract_fast_poster_png, extract_frame_to_png_beautified, GifExportOptions,
-        GifExportStats, VideoExportFormat, VideoQualityPreset,
+        export_gif_from_source_mp4, export_video_from_source_mp4, extract_frame_from_mp4_to_png,
+        mux_mp4_video_with_pcm16_audio, GifExportOptions, GifExportStats, VideoExportFormat,
+        VideoQualityPreset,
     },
     FrameBeautifyBackdrop, FrameBeautifyOptions, TimelineDocument, TimelineSegment,
 };
@@ -127,7 +127,7 @@ pub struct CompletedRecordingBuffer {
     pub height: u32,
     pub fps: u32,
     pub duration_secs: f64,
-    pub frames_rgba: Vec<Vec<u8>>,
+    pub raw_mp4_path: PathBuf,
     pub pcm16_stereo_48k: Vec<i16>,
     pub preview_path: PathBuf,
     pub poster_path: Option<PathBuf>,
@@ -217,8 +217,9 @@ fn sweep_stale_temp_media(app_data: PathBuf) {
                     if only_preview_mp4 {
                         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
                         let is_temp_preview = name.starts_with("preview-") && name.ends_with(".mp4");
+                        let is_temp_raw = name.starts_with("raw-") && name.ends_with(".mp4");
                         let is_temp_poster = name.starts_with("poster-") && name.ends_with(".png");
-                        if !(is_temp_preview || is_temp_poster) {
+                        if !(is_temp_preview || is_temp_raw || is_temp_poster) {
                             continue;
                         }
                     }
@@ -318,6 +319,7 @@ pub struct AppState {
     pub last_long_image_context: Mutex<Option<LongImageContextPayload>>,
     pub scroll_session: Mutex<Option<ActiveScrollSession>>,
     pub last_recording_info: Mutex<Option<RecordingFinishedPayload>>,
+    pub reopen_ocr_split_on_cancel: AtomicBool,
     pub tray_popover_last_show: Mutex<Option<std::time::Instant>>,
     pub tray_popover_last_blur: Mutex<Option<std::time::Instant>>,
     pub tray_popover_closing_on_click: AtomicBool,
@@ -3260,12 +3262,24 @@ async fn start_screen_recording(
     let use_keystroke = keystroke_hud.unwrap_or(false);
 
     // Release ALL mutex guards BEFORE creating WebView2 overlay windows (prevents Tauri 2 Win32 main-thread deadlock!).
+    let rec_dir = state.app_data.join("media").join("recordings");
+    let uid = Uuid::new_v4().simple().to_string();
+    let raw_mp4_path = rec_dir.join(format!("raw-{uid}.mp4"));
+    let poster_png_path = rec_dir.join(format!("poster-{uid}.png"));
     let (dims, rx, ry, rw, rh) = {
         let mut slot = lock_unpoisoned(&state.recording);
         if slot.is_some() {
             return Err("recording already in progress".into());
         }
-        let session = RecordingSession::start_region(x, y, width, height, fps);
+        let session = RecordingSession::start_region_streaming(
+            x,
+            y,
+            width,
+            height,
+            fps,
+            raw_mp4_path,
+            poster_png_path,
+        );
         let dims = session.dimensions();
         let (rx, ry, rw, rh) = session.region();
         *slot = Some(session);
@@ -3338,14 +3352,13 @@ fn get_recording_live_status(state: State<'_, AppState>) -> RecordingLiveStatus 
     let (w, h, fps) = sess.dimensions();
     let frame_count = sess.captured_frame_count();
     let paused = state.recording_paused.load(std::sync::atomic::Ordering::Relaxed);
-    let wall_secs = state
-        .recording_started_at
-        .lock()
-        .unwrap()
-        .map(|s| s.elapsed().as_secs_f64())
-        .unwrap_or(0.0);
-    let elapsed_secs = (frame_count as f64 / fps.max(1) as f64).max(if paused { 0.0 } else { wall_secs.min(1.0) });
-    let estimated_bytes = estimate_output_bytes(elapsed_secs, w, h, fps, false);
+    let elapsed_secs = sess.elapsed_secs();
+    let live_bytes = sess.live_file_bytes();
+    let estimated_bytes = if live_bytes > 0 {
+        live_bytes
+    } else {
+        estimate_output_bytes(elapsed_secs, w, h, fps, false)
+    };
     let sys_rms = state
         .recording_audio
         .lock()
@@ -3442,7 +3455,17 @@ async fn restart_screen_recording(
         .unwrap()
         .voice_preferred_microphone_uid
         .clone();
-    let session = RecordingSession::start_region(cfg.x, cfg.y, cfg.width, cfg.height, cfg.fps);
+    let rec_dir = state.app_data.join("media").join("recordings");
+    let uid = Uuid::new_v4().simple().to_string();
+    let session = RecordingSession::start_region_streaming(
+        cfg.x,
+        cfg.y,
+        cfg.width,
+        cfg.height,
+        cfg.fps,
+        rec_dir.join(format!("raw-{uid}.mp4")),
+        rec_dir.join(format!("poster-{uid}.png")),
+    );
     let dims = session.dimensions();
     *state.recording.lock().unwrap() = Some(session);
     *state.recording_started_at.lock().unwrap() = Some(std::time::Instant::now());
@@ -3521,14 +3544,13 @@ async fn stop_and_export_recording(
     let preview_dir = state.app_data.join("media").join("recordings");
     let uid = Uuid::new_v4().simple().to_string();
     let preview_path = preview_dir.join(format!("preview-{uid}.mp4"));
-    let poster_path = preview_dir.join(format!("poster-{uid}.png"));
     let _ = (format, rate, backdrop);
     let click_ripple = cfg.as_ref().map(|c| c.click_ripple).unwrap_or(false);
     let keystroke_hud = cfg.as_ref().map(|c| c.keystroke_hud).unwrap_or(false);
     let gen_id = state.recording_gen.fetch_add(1, Ordering::SeqCst) + 1;
 
-    // 2. Join capture threads and emit a tiny fast Frame 0 poster PNG (~5ms) — DO NOT block on full MP4 encode!
-    let (buffer, finished) = tokio::task::spawn_blocking(move || {
+    // 2. Join capture/encoder & audio threads (~35-70ms): raw-<uid>.mp4 is ALREADY live-encoded on disk!
+    let (buffer, finished, needs_audio_mux) = tokio::task::spawn_blocking(move || {
         let clip = session.stop();
         let sys_pcm = sys_cap.map(|a| a.stop()).unwrap_or_default();
         let mic_pcm = mic_cap.map(|m| m.stop()).unwrap_or_default();
@@ -3539,39 +3561,40 @@ async fn stop_and_export_recording(
         } else {
             mic_pcm
         };
-        if clip.frames_rgba.is_empty() {
+        let raw_mp4_path = clip
+            .raw_mp4_path
+            .ok_or_else(|| "no video frames captured".to_string())?;
+        if clip.frame_count == 0 {
+            let _ = std::fs::remove_file(&raw_mp4_path);
             return Err("no frames captured".into());
         }
         let duration_secs = clip.duration_secs.max(elapsed_secs.min(0.5)).max(0.1);
-        let achieved_fps = ((clip.frames_rgba.len() as f64 / duration_secs).round() as u32)
+        let achieved_fps = ((clip.frame_count as f64 / duration_secs).round() as u32)
             .clamp(1, clip.fps.max(1));
-        let poster_ok = extract_fast_poster_png(
-            &clip.frames_rgba[0],
-            clip.width,
-            clip.height,
-            960,
-            &poster_path,
-        )
-        .ok();
         let has_audio = !pcm16.is_empty();
+        let raw_str = raw_mp4_path.to_string_lossy().to_string();
+        let poster_str = clip
+            .poster_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string());
         let buf = CompletedRecordingBuffer {
             width: clip.width,
             height: clip.height,
             fps: achieved_fps,
             duration_secs,
-            frames_rgba: clip.frames_rgba,
+            raw_mp4_path,
             pcm16_stereo_48k: pcm16,
             preview_path,
-            poster_path: poster_ok.as_ref().map(|_| poster_path),
+            poster_path: clip.poster_path,
             last_exported_path: Mutex::new(None),
             click_ripple_captured: click_ripple,
             keystroke_hud_captured: keystroke_hud,
         };
         let payload = RecordingFinishedPayload {
             recording_id: gen_id,
-            path: String::new(),
-            poster_path: poster_ok,
-            preview_ready: false,
+            path: raw_str,
+            poster_path: poster_str,
+            preview_ready: true,
             width: buf.width,
             height: buf.height,
             fps: buf.fps,
@@ -3580,14 +3603,19 @@ async fn stop_and_export_recording(
             click_ripple,
             keystroke_hud,
         };
-        Ok::<(CompletedRecordingBuffer, RecordingFinishedPayload), String>((buf, payload))
+        Ok::<(CompletedRecordingBuffer, RecordingFinishedPayload, bool), String>((
+            buf,
+            payload,
+            has_audio,
+        ))
     })
     .await
     .map_err(|e| e.to_string())??;
 
     let buf_arc = Arc::new(buffer);
-    // Clean up previous temporary preview & poster files on disk.
+    // Clean up previous temporary raw/preview/poster files on disk.
     if let Some(prev) = lock_unpoisoned(&state.completed_recording).replace(Arc::clone(&buf_arc)) {
+        let _ = std::fs::remove_file(&prev.raw_mp4_path);
         let _ = std::fs::remove_file(&prev.preview_path);
         if let Some(ref pp) = prev.poster_path {
             let _ = std::fs::remove_file(pp);
@@ -3595,49 +3623,48 @@ async fn stop_and_export_recording(
     }
     *lock_unpoisoned(&state.last_recording_info) = Some(finished.clone());
 
-    // 3. Open & focus the pre-warmed Stage 3 Studio window IMMEDIATELY (< 80ms from Stop click!)
+    // 3. Open & focus pre-warmed Stage 3 Studio IMMEDIATELY with playable raw-<uid>.mp4 already ready!
     let _ = windows_pool::open_recorder_studio_window(&app);
     let _ = app.emit("screenmind://recording-finished", &finished);
 
-    // 4. Encode a fast GPU-accelerated preview MP4 (<=1280px, <=30fps) asynchronously in the background.
-    //    Full-resolution original frames stay untouched in `buf_arc` for final GIF / MP4 / HEVC / MOV export.
-    let app_bg = app.clone();
-    let preview_out = buf_arc.preview_path.clone();
-    let ret_path = preview_out.to_string_lossy().to_string();
-    tokio::task::spawn_blocking(move || {
-        let encoded = export_fast_preview_mp4_mf(
-            &buf_arc.frames_rgba,
-            &buf_arc.pcm16_stereo_48k,
-            buf_arc.width,
-            buf_arc.height,
-            buf_arc.fps,
-            1280,
-            &preview_out,
-        );
-        if encoded.is_ok() {
-            if let Some(st) = app_bg.try_state::<AppState>() {
-                if st.recording_gen.load(Ordering::SeqCst) == gen_id {
-                    let p_str = preview_out.to_string_lossy().to_string();
-                    if let Some(ref mut info) = *lock_unpoisoned(&st.last_recording_info) {
-                        if info.recording_id == gen_id {
-                            info.path = p_str.clone();
-                            info.preview_ready = true;
+    let ret_path = finished.path.clone();
+
+    // 4. If audio was captured, perform ultra-fast zero-reencode H.264 stream copy + AAC mux in background (< 80ms)
+    //    so Stage 3 playback gets sound too without ever blocking the Studio popup.
+    if needs_audio_mux {
+        let app_bg = app.clone();
+        let raw_in = buf_arc.raw_mp4_path.clone();
+        let preview_out = buf_arc.preview_path.clone();
+        tokio::task::spawn_blocking(move || {
+            let muxed = mux_mp4_video_with_pcm16_audio(
+                &raw_in,
+                &buf_arc.pcm16_stereo_48k,
+                &preview_out,
+            );
+            if muxed.is_ok() {
+                if let Some(st) = app_bg.try_state::<AppState>() {
+                    if st.recording_gen.load(Ordering::SeqCst) == gen_id {
+                        let p_str = preview_out.to_string_lossy().to_string();
+                        if let Some(ref mut info) = *lock_unpoisoned(&st.last_recording_info) {
+                            if info.recording_id == gen_id {
+                                info.path = p_str.clone();
+                                info.preview_ready = true;
+                            }
                         }
+                        let _ = app_bg.emit(
+                            "screenmind://recording-preview-ready",
+                            serde_json::json!({
+                                "recordingId": gen_id,
+                                "path": p_str,
+                            }),
+                        );
+                        return;
                     }
-                    let _ = app_bg.emit(
-                        "screenmind://recording-preview-ready",
-                        serde_json::json!({
-                            "recordingId": gen_id,
-                            "path": p_str,
-                        }),
-                    );
-                    return;
                 }
+                let _ = std::fs::remove_file(&preview_out);
             }
-            // Superseded by a newer recording or discarded — delete orphan file cleanly.
-            let _ = std::fs::remove_file(&preview_out);
-        }
-    });
+        });
+    }
 
     Ok(ret_path)
 }
@@ -3741,8 +3768,8 @@ async fn export_recorded_clip(
     let out_clone = dest_path.clone();
     let exported_bytes = tokio::task::spawn_blocking(move || -> Result<u64, String> {
         if is_gif {
-            let stats: GifExportStats = export_frames_to_gif_with_options(
-                &buffer.frames_rgba,
+            let stats: GifExportStats = export_gif_from_source_mp4(
+                &buffer.raw_mp4_path,
                 buffer.width,
                 buffer.height,
                 buffer.fps,
@@ -3754,8 +3781,8 @@ async fn export_recorded_clip(
             )?;
             Ok(stats.file_size_bytes)
         } else {
-            export_av_to_video_mf(
-                &buffer.frames_rgba,
+            export_video_from_source_mp4(
+                &buffer.raw_mp4_path,
                 &buffer.pcm16_stereo_48k,
                 buffer.width,
                 buffer.height,
@@ -3794,7 +3821,7 @@ async fn export_recorded_clip(
 }
 
 #[tauri::command]
-fn extract_recording_frame(
+async fn extract_recording_frame(
     state: State<'_, AppState>,
     timestamp_secs: f64,
     backdrop: Option<String>,
@@ -3810,15 +3837,16 @@ fn extract_recording_frame(
         .join("media")
         .join("captures")
         .join(format!("frame-{}.png", Uuid::new_v4().simple()));
-    extract_frame_to_png_beautified(
-        &buf.frames_rgba,
-        buf.width,
-        buf.height,
-        buf.fps,
-        timestamp_secs,
-        beautify.as_ref(),
-        &out_path,
-    )
+    tokio::task::spawn_blocking(move || {
+        extract_frame_from_mp4_to_png(
+            &buf.raw_mp4_path,
+            timestamp_secs,
+            beautify.as_ref(),
+            &out_path,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3842,9 +3870,12 @@ fn discard_recording(
     let prev = lock_unpoisoned(&state.completed_recording).take();
     *lock_unpoisoned(&state.last_recording_info) = None;
     if let Some(buf) = prev {
-        let p = buf.preview_path.to_string_lossy().to_string();
+        let p = buf.raw_mp4_path.to_string_lossy().to_string();
+        if buf.raw_mp4_path.exists() {
+            let _ = win32_shell::move_to_recycle_bin(&buf.raw_mp4_path);
+        }
         if buf.preview_path.exists() {
-            let _ = win32_shell::move_to_recycle_bin(&buf.preview_path);
+            let _ = std::fs::remove_file(&buf.preview_path);
         }
         if let Some(ref pp) = buf.poster_path {
             let _ = std::fs::remove_file(pp);
@@ -3882,8 +3913,87 @@ fn quit_app(app: tauri::AppHandle) {
 async fn open_selection_overlay(
     app: tauri::AppHandle,
     mode: Option<String>,
+    hide_ocr_split: Option<bool>,
 ) -> Result<SelectionReadyPayload, String> {
-    windows_pool::open_selection_overlay(&app, mode.as_deref().unwrap_or("capture"))
+    let m = mode.as_deref().unwrap_or("capture");
+    let should_hide_split = hide_ocr_split.unwrap_or(m == "ocr");
+    windows_pool::open_selection_overlay_with_options(&app, m, should_hide_split)
+}
+
+#[tauri::command]
+async fn complete_ocr_selection(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    image_path: String,
+    focus_ai: bool,
+) -> Result<String, String> {
+    if let Some(ov) = app.get_webview_window("selection-overlay") {
+        let _ = ov.hide();
+    }
+    state
+        .reopen_ocr_split_on_cancel
+        .store(false, Ordering::SeqCst);
+
+    let (merge_breaks, auto_copy) = {
+        let s = lock_unpoisoned(&state.settings);
+        (s.merge_ocr_line_breaks_by_default, s.auto_copy_after_ocr)
+    };
+    let resolved = resolve_app_media_path(&state.app_data, &image_path);
+    let path_str = resolved.to_string_lossy().to_string();
+
+    let ocr_res = tokio::task::spawn_blocking(move || -> Result<OcrResult, String> {
+        let bytes = std::fs::read(&resolved).map_err(|e| e.to_string())?;
+        recognize_png_bytes(&bytes, None).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut text = ocr_res.map(|r| r.text).unwrap_or_default();
+    if merge_breaks && !text.trim().is_empty() {
+        text = screenmind_ocr::merge_paragraph_line_breaks(&text);
+    }
+
+    if let Ok(png_bytes) = std::fs::read(&path_str) {
+        if let Ok(id) = state.clipboard.ingest_image_bytes(
+            &state.store,
+            &png_bytes,
+            "ScreenMind",
+            if text.trim().is_empty() {
+                None
+            } else {
+                Some(text.clone())
+            },
+        ) {
+            let _ = app.emit("clipboard-updated", id);
+        }
+    }
+    if !focus_ai && auto_copy && !text.trim().is_empty() {
+        let _ = write_clipboard_text(&text);
+    }
+
+    windows_pool::open_ocr_split_window(
+        &app,
+        Some(SplitHandoffPayload {
+            image_path: Some(path_str),
+            ocr_text: text.clone(),
+            prompt: None,
+            messages: Vec::new(),
+            focus_ai: Some(focus_ai),
+        }),
+    )?;
+    Ok(text)
+}
+
+#[tauri::command]
+async fn notify_selection_cancelled(app: tauri::AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if state
+            .reopen_ocr_split_on_cancel
+            .swap(false, Ordering::SeqCst)
+        {
+            let _ = windows_pool::open_ocr_split_window(&app, None);
+        }
+    }
 }
 
 #[tauri::command]
@@ -4396,6 +4506,7 @@ pub fn run() {
                 last_long_image_context: Mutex::new(None),
                 scroll_session: Mutex::new(None),
                 last_recording_info: Mutex::new(None),
+                reopen_ocr_split_on_cancel: AtomicBool::new(false),
                 tray_popover_last_show: Mutex::new(None),
                 tray_popover_last_blur: Mutex::new(None),
                 tray_popover_closing_on_click: AtomicBool::new(false),
@@ -4603,6 +4714,8 @@ pub fn run() {
             restore_main_window,
             quit_app,
             open_selection_overlay,
+            complete_ocr_selection,
+            notify_selection_cancelled,
             toggle_clipboard_panel,
             open_active_window_ai,
             save_base64_png_temp,

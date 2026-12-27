@@ -575,4 +575,44 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
 
     invokeSpy.mockRestore();
   });
+
+  it('Stage 11 (OCR Re-Capture & Timeline Playhead Scrubbing): Re-Capture hides OCR split and timeline playhead follows pointer click/drag', () => {
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+
+    // 1. OCRAISplitWindow Re-Capture button passes hideOcrSplit: true so capture overlay opens cleanly over desktop
+    const { unmount: uSplit } = render(<OCRAISplitWindow lang="zh-Hans" />);
+    fireEvent.click(screen.getByLabelText('重新截屏 OCR'));
+    expect(invokeSpy).toHaveBeenCalledWith('open_selection_overlay', {
+      mode: 'ocr',
+      hideOcrSplit: true,
+    });
+    uSplit();
+
+    // 2. RecorderStudioWindow timeline playhead jumps strictly to pointerDown clientX & tracks pointerMove
+    const { unmount: uRec } = render(<RecorderStudioWindow lang="zh-Hans" />);
+    const track = screen.getByTestId('recorder-timeline-track');
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      top: 0,
+      right: 500,
+      bottom: 40,
+      width: 400,
+      height: 40,
+      x: 100,
+      y: 0,
+      toJSON: () => {},
+    });
+    const playhead = screen.getByTestId('recorder-playhead');
+    expect(playhead.style.left).toBe('0%');
+    // Click at 50% of track (x = 300)
+    fireEvent.mouseDown(track, { clientX: 300, button: 0 });
+    expect(parseFloat(playhead.style.left)).toBeCloseTo(50, 2);
+    // Drag to 75% of track (x = 400)
+    fireEvent.mouseMove(window, { clientX: 400 });
+    expect(parseFloat(playhead.style.left)).toBeCloseTo(75, 2);
+    fireEvent.mouseUp(window);
+    uRec();
+
+    invokeSpy.mockRestore();
+  });
 });

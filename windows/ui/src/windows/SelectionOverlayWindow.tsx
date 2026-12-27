@@ -355,13 +355,16 @@ export const SelectionOverlayWindow: React.FC<{
     renderAnnotationsOntoCanvas(ctx, cw, ch, allAnns, dpr, dpr, cropBackdrop, editingTextId);
   }, [sel, annotations, draftAnn, editingTextId, dpr]);
 
-  const hideOverlay = async () => {
+  const hideOverlay = async (cancelled = false) => {
     setRecCountdownVal(null);
     setPaletteOpen(false);
     setExportOpen(false);
     setEditingTextId(null);
     if (isTauriRuntime()) {
       await getCurrentWindow().hide();
+      if (cancelled) {
+        await safeInvoke('notify_selection_cancelled');
+      }
     }
   };
 
@@ -599,21 +602,21 @@ export const SelectionOverlayWindow: React.FC<{
     finishEditingText(true);
     const cap = await commitCompositeRegion(overrideRect);
     if (cap) {
+      if (isTauriRuntime()) {
+        // Run overlay hide + Windows.Media.Ocr + clipboard ingest + OCR Split foreground restore
+        // atomically in Rust so hidden-WebView2 throttling can never stall re-capture handoff.
+        await safeInvoke<string>('complete_ocr_selection', {
+          imagePath: cap.path,
+          focusAi,
+        });
+        setRecCountdownVal(null);
+        setPaletteOpen(false);
+        setExportOpen(false);
+        setEditingTextId(null);
+        return;
+      }
       const ocr = await safeInvoke<{ text: string }>('run_ocr_on_file', { path: cap.path });
-      let text = ocr?.text || '';
-      if (text && settings?.mergeOcrLineBreaks) {
-        const merged = await safeInvoke<string>('merge_ocr_line_breaks', { text });
-        if (merged) text = merged;
-      }
-      // Parity with macOS 5e9ba9e: persist OCR capture + text in SuperClipboard
-      await safeInvoke('ingest_capture_to_clipboard', {
-        imagePath: cap.path,
-        ocrText: text || null,
-        copyImageToSystem: false,
-      });
-      if (!focusAi && (settings?.autoCopyAfterOcr ?? true) && text.trim()) {
-        await safeInvoke('write_text_to_clipboard', { text });
-      }
+      const text = ocr?.text || '';
       await safeInvoke('expand_active_ai_to_split', {
         payload: {
           imagePath: cap.path,
@@ -624,7 +627,7 @@ export const SelectionOverlayWindow: React.FC<{
         },
       });
     }
-    await hideOverlay();
+    await hideOverlay(false);
   };
 
   const handleExportFormat = async (fmt: string, explicitMode?: 'quick' | 'save_as') => {
@@ -737,7 +740,7 @@ export const SelectionOverlayWindow: React.FC<{
           setRedoStack([]);
           setStepNext(1);
         } else {
-          void hideOverlay();
+          void hideOverlay(true);
         }
       } else if (e.code === 'Space' && payload?.mode === 'record' && recCountdownVal === null) {
         e.preventDefault();
@@ -1950,7 +1953,7 @@ export const SelectionOverlayWindow: React.FC<{
               <span className="sm-vdiv-16" />
               <button
                 type="button"
-                onClick={hideOverlay}
+                onClick={() => void hideOverlay(true)}
                 style={{
                   height: 28,
                   padding: '0 10px',
@@ -2568,7 +2571,7 @@ export const SelectionOverlayWindow: React.FC<{
             </button>
           </DarkTooltip>
           <span className="sm-vdiv-18" />
-          <button type="button" className="sm-tile-28" aria-label={t(lang, '取消', 'Cancel')} onClick={hideOverlay}>
+          <button type="button" className="sm-tile-28" aria-label={t(lang, '取消', 'Cancel')} onClick={() => void hideOverlay(true)}>
             <SfIcon name="xmark" pt={12.5} />
           </button>
           <span style={{ position: 'relative', display: 'inline-flex' }}>

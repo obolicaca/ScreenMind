@@ -94,6 +94,9 @@ export const RecorderStudioWindow: React.FC<{
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cinemaVideoRef = useRef<HTMLVideoElement | null>(null);
   const timelineTrackRef = useRef<HTMLDivElement | null>(null);
+  const segmentsRef = useRef<TimelineSegment[]>([]);
+  const loopPreviewRef = useRef<boolean>(true);
+  const totalDurRef = useRef<number>(12.3);
   const countdownTimersRef = useRef<number[]>([]);
   const [aspectPreset, setAspectPreset] = useState<string>('自由框选');
   const [sysAudio, setSysAudio] = useState(captureSystemAudio);
@@ -148,6 +151,10 @@ export const RecorderStudioWindow: React.FC<{
     0.5,
     clipMeta?.durationSecs ?? segments[segments.length - 1]?.endSec ?? 12.3,
   );
+  segmentsRef.current = segments;
+  loopPreviewRef.current = loopPreview;
+  totalDurRef.current = totalSourceDuration;
+
   const currentTimeSec = (playheadPct / 100) * totalSourceDuration;
   const keptDuration =
     segments.filter((s) => !s.excluded).reduce((acc, s) => acc + Math.max(0.05, s.endSec - s.startSec), 0) / rate;
@@ -158,6 +165,77 @@ export const RecorderStudioWindow: React.FC<{
         if (currentTimeSec <= s.startSec) return acc;
         return acc + Math.min(currentTimeSec, s.endSec) - s.startSec;
       }, 0) / rate;
+
+  const seekToTimeSec = (targetSec: number, selectSegment = false) => {
+    const dur = Math.max(0.1, totalDurRef.current);
+    const clampedSec = Math.max(0, Math.min(dur, targetSec));
+    const pct = (clampedSec / dur) * 100;
+    setPlayheadPct(pct);
+    const v = cinemaOpen ? cinemaVideoRef.current : videoRef.current;
+    if (v && Number.isFinite(v.duration) && v.duration > 0) {
+      v.currentTime = Math.max(0, Math.min(v.duration, (pct / 100) * v.duration));
+    } else if (v) {
+      v.currentTime = clampedSec;
+    }
+    if (selectSegment) {
+      const hit = segmentsRef.current.find((s) => clampedSec >= s.startSec && clampedSec <= s.endSec);
+      if (hit) setSelectedSegId(hit.id);
+    }
+  };
+
+  const seekToClientX = (clientX: number, selectSegment = false) => {
+    const track = timelineTrackRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    seekToTimeSec(ratio * totalDurRef.current, selectSegment);
+  };
+
+  const syncPlayheadFromVideo = (v: HTMLVideoElement | null) => {
+    if (!v) return;
+    const dur =
+      Number.isFinite(v.duration) && v.duration > 0.05 ? v.duration : Math.max(0.1, totalDurRef.current);
+    const segs = segmentsRef.current;
+    const cur = v.currentTime;
+    const inExcluded = segs.find((s) => s.excluded && cur >= s.startSec && cur < s.endSec);
+    if (inExcluded) {
+      const nextKept = segs.find((s) => !s.excluded && s.startSec >= inExcluded.endSec - 0.02);
+      if (nextKept) {
+        v.currentTime = Math.min(dur, nextKept.startSec);
+        setPlayheadPct(Math.max(0, Math.min(100, (nextKept.startSec / dur) * 100)));
+        return;
+      }
+      if (loopPreviewRef.current) {
+        const firstKept = segs.find((s) => !s.excluded);
+        if (firstKept) {
+          v.currentTime = Math.min(dur, firstKept.startSec);
+          setPlayheadPct(Math.max(0, Math.min(100, (firstKept.startSec / dur) * 100)));
+          return;
+        }
+      } else {
+        v.pause();
+        setPlaying(false);
+        return;
+      }
+    }
+    const lastKept = [...segs].reverse().find((s) => !s.excluded);
+    if (lastKept && cur >= lastKept.endSec - 0.015) {
+      if (loopPreviewRef.current) {
+        const firstKept = segs.find((s) => !s.excluded);
+        if (firstKept) {
+          v.currentTime = Math.min(dur, firstKept.startSec);
+          setPlayheadPct(Math.max(0, Math.min(100, (firstKept.startSec / dur) * 100)));
+          return;
+        }
+      } else {
+        v.pause();
+        setPlaying(false);
+        setPlayheadPct(Math.max(0, Math.min(100, (lastKept.endSec / dur) * 100)));
+        return;
+      }
+    }
+    setPlayheadPct(Math.max(0, Math.min(100, (cur / dur) * 100)));
+  };
 
   useEffect(() => {
     setSysAudio(captureSystemAudio);
@@ -253,15 +331,45 @@ export const RecorderStudioWindow: React.FC<{
     activeVideo.playbackRate = rate;
     activeVideo.loop = loopPreview;
     activeVideo.muted = mutePreview;
-    if (totalSourceDuration > 0 && Math.abs(activeVideo.currentTime - currentTimeSec) > 0.25) {
-      activeVideo.currentTime = currentTimeSec;
-    }
     if (playing) {
+      // If playhead currently sits inside an excluded segment or at the very end, jump to next/first kept segment.
+      const dur =
+        Number.isFinite(activeVideo.duration) && activeVideo.duration > 0.05
+          ? activeVideo.duration
+          : totalDurRef.current;
+      const segs = segmentsRef.current;
+      const cur = (playheadPct / 100) * dur;
+      const inKept = segs.some((s) => !s.excluded && cur >= s.startSec && cur < s.endSec - 0.03);
+      if (!inKept) {
+        const targetSeg =
+          segs.find((s) => !s.excluded && s.startSec >= cur - 0.02) || segs.find((s) => !s.excluded);
+        if (targetSeg) {
+          activeVideo.currentTime = Math.min(dur, targetSeg.startSec);
+          setPlayheadPct(Math.max(0, Math.min(100, (targetSeg.startSec / Math.max(0.1, dur)) * 100)));
+        }
+      } else if (Math.abs(activeVideo.currentTime - cur) > 0.08) {
+        activeVideo.currentTime = cur;
+      }
       activeVideo.play().catch(() => {});
     } else {
       activeVideo.pause();
     }
   }, [playing, rate, loopPreview, mutePreview, cinemaOpen]);
+
+  // Smooth 60fps playhead & timer synchronization during playback (HTML onTimeUpdate alone ticks only ~4fps!)
+  useEffect(() => {
+    if (!playing || scrubbingTrack) return;
+    let rafId = 0;
+    const tick = () => {
+      const v = cinemaOpen ? cinemaVideoRef.current : videoRef.current;
+      if (v && !v.paused && !v.ended) {
+        syncPlayheadFromVideo(v);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [playing, scrubbingTrack, cinemaOpen]);
 
   const commitSegments = (updater: (prev: TimelineSegment[]) => TimelineSegment[] | null) => {
     setSegments((prev) => {
@@ -401,15 +509,7 @@ export const RecorderStudioWindow: React.FC<{
   useEffect(() => {
     if (!scrubbingTrack) return;
     const onMove = (e: MouseEvent) => {
-      const track = timelineTrackRef.current;
-      if (!track) return;
-      const rect = track.getBoundingClientRect();
-      const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
-      setPlayheadPct(pct);
-      const v = cinemaOpen ? cinemaVideoRef.current : videoRef.current;
-      if (v && totalSourceDuration > 0) {
-        v.currentTime = (pct / 100) * totalSourceDuration;
-      }
+      seekToClientX(e.clientX, false);
     };
     const onUp = () => setScrubbingTrack(false);
     window.addEventListener('mousemove', onMove);
@@ -418,7 +518,7 @@ export const RecorderStudioWindow: React.FC<{
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [scrubbingTrack, totalSourceDuration, cinemaOpen]);
+  }, [scrubbingTrack, cinemaOpen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -651,47 +751,22 @@ export const RecorderStudioWindow: React.FC<{
   };
 
   const handleVideoTimeUpdate = (sourceEl?: HTMLVideoElement | null) => {
+    if (scrubbingTrack) return;
     const v = sourceEl || (cinemaOpen ? cinemaVideoRef.current : videoRef.current);
-    if (!v || !totalSourceDuration) return;
-    const cur = v.currentTime;
-    // Automatically skip excluded timeline segments during playback
-    const inExcluded = segments.find((s) => s.excluded && cur >= s.startSec && cur < s.endSec);
-    if (inExcluded) {
-      const nextKept = segments.find((s) => !s.excluded && s.startSec >= inExcluded.endSec - 0.02);
-      if (nextKept) {
-        v.currentTime = nextKept.startSec;
-        setPlayheadPct((nextKept.startSec / totalSourceDuration) * 100);
-        return;
-      }
-      if (loopPreview) {
-        const firstKept = segments.find((s) => !s.excluded);
-        if (firstKept) {
-          v.currentTime = firstKept.startSec;
-          setPlayheadPct((firstKept.startSec / totalSourceDuration) * 100);
-          return;
+    syncPlayheadFromVideo(v);
+  };
+
+  const handleVideoLoadedMetadata = (v: HTMLVideoElement) => {
+    if (Number.isFinite(v.duration) && v.duration > 0.1) {
+      const realDur = Number(v.duration.toFixed(2));
+      setClipMeta((prev) => (prev && Math.abs(prev.durationSecs - realDur) > 0.08 ? { ...prev, durationSecs: realDur } : prev));
+      setSegments((prev) => {
+        if (prev.length === 1 && prev[0].startSec === 0 && Math.abs(prev[0].endSec - realDur) > 0.08) {
+          return [{ ...prev[0], endSec: realDur }];
         }
-      } else {
-        v.pause();
-        setPlaying(false);
-        return;
-      }
+        return prev;
+      });
     }
-    const lastKept = [...segments].reverse().find((s) => !s.excluded);
-    if (lastKept && cur > lastKept.endSec) {
-      if (loopPreview) {
-        const firstKept = segments.find((s) => !s.excluded);
-        if (firstKept) {
-          v.currentTime = firstKept.startSec;
-          setPlayheadPct((firstKept.startSec / totalSourceDuration) * 100);
-          return;
-        }
-      } else {
-        v.pause();
-        setPlaying(false);
-        return;
-      }
-    }
-    setPlayheadPct(Math.max(0, Math.min(100, (cur / totalSourceDuration) * 100)));
   };
 
   const splitSelectedSegment = splitAtPlayheadOrSelected;
@@ -972,6 +1047,7 @@ export const RecorderStudioWindow: React.FC<{
                     poster={clipMeta.posterPath ? convertFileSrc(clipMeta.posterPath) : undefined}
                     controls={false}
                     playsInline
+                    onLoadedMetadata={(e) => handleVideoLoadedMetadata(e.currentTarget)}
                     onLoadedData={(e) => {
                       e.currentTarget.playbackRate = rate;
                       e.currentTarget.loop = loopPreview;
@@ -981,6 +1057,9 @@ export const RecorderStudioWindow: React.FC<{
                       }
                     }}
                     onTimeUpdate={(e) => handleVideoTimeUpdate(e.currentTarget)}
+                    onEnded={() => {
+                      if (!loopPreview) setPlaying(false);
+                    }}
                     style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 5, background: '#0f172a', border: '1px solid var(--sm-border-subtle)' }}
                   />
                 ) : clipMeta?.posterPath && isTauriRuntime() ? (
@@ -1031,10 +1110,7 @@ export const RecorderStudioWindow: React.FC<{
                   aria-label="Scrub timeline"
                   onChange={(e) => {
                     const pct = Number(e.target.value);
-                    setPlayheadPct(pct);
-                    if (videoRef.current && totalSourceDuration > 0) {
-                      videoRef.current.currentTime = (pct / 100) * totalSourceDuration;
-                    }
+                    seekToTimeSec((pct / 100) * totalSourceDuration, true);
                   }}
                   style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
                 />
@@ -1149,102 +1225,137 @@ export const RecorderStudioWindow: React.FC<{
                 </div>
               </div>
               <div
-                ref={timelineTrackRef}
-                onMouseDown={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
-                  setPlayheadPct(pct);
-                  setScrubbingTrack(true);
-                  if (videoRef.current && totalSourceDuration > 0) {
-                    videoRef.current.currentTime = (pct / 100) * totalSourceDuration;
-                  }
-                }}
-                style={{ height: 46, borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', padding: 3, position: 'relative', display: 'flex', gap: 4, alignItems: 'center', cursor: 'pointer' }}
+                style={{ height: 46, borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', padding: '3px 4px', position: 'relative', display: 'flex', alignItems: 'center', gap: 4, userSelect: 'none' }}
               >
                 {/* Interactive Outer Start Trim Handle */}
                 <span
                   data-sm-tip={t(lang, '拖动裁剪起始入点', 'Drag In-Point Trim Handle')}
                   onMouseDown={(e) => {
                     e.stopPropagation();
+                    e.preventDefault();
                     setTimelineUndoStack((st) => [...st.slice(-29), segments]);
                     setDraggingOuterEdge('start');
                   }}
-                  style={{ width: 5, height: 38, borderRadius: 2.5, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize' }}
+                  style={{ width: 5, height: 38, borderRadius: 2.5, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize', zIndex: 5 }}
                 />
-                {segments.map((seg, i) => (
-                  <React.Fragment key={seg.id}>
-                    {i > 0 && (
-                      <span
-                        data-sm-tip={t(lang, '拖动调整段间切分点', 'Drag Segment Boundary Handle')}
-                        onMouseDown={(e) => {
-                          e.stopPropagation();
-                          setTimelineUndoStack((st) => [...st.slice(-29), segments]);
-                          setDraggingBoundary(i);
-                        }}
-                        style={{ width: 4, height: 36, borderRadius: 2, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize' }}
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedSegId(seg.id);
-                        const track = timelineTrackRef.current;
-                        if (track) {
-                          const rect = track.getBoundingClientRect();
-                          const pct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100));
-                          setPlayheadPct(pct);
-                          if (videoRef.current && totalSourceDuration > 0) {
-                            videoRef.current.currentTime = (pct / 100) * totalSourceDuration;
-                          }
-                        }
-                      }}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        toggleExcludeSegment(seg.id);
-                      }}
-                      style={{
-                        flex: Math.max(0.2, seg.endSec - seg.startSec),
-                        height: 40,
-                        borderRadius: 5,
-                        background: seg.excluded ? 'color-mix(in srgb,var(--sm-status-danger) 12%,transparent)' : 'var(--sm-accent-soft)',
-                        border: seg.excluded ? '1px dashed var(--sm-status-danger)' : selectedSegId === seg.id ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        position: 'relative',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {!seg.excluded && selectedSegId === seg.id && (
-                        <>
-                          <span style={{ position: 'absolute', left: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
-                          <span style={{ position: 'absolute', right: 0, top: -1, width: 4.5, height: 42, borderRadius: 2, background: 'var(--sm-accent-ink)' }} />
-                        </>
-                      )}
-                      <span style={{ fontSize: 11.5, fontWeight: 600, color: seg.excluded ? 'var(--sm-status-danger)' : 'var(--sm-text-primary)' }}>{circledNums[i] || `#${i + 1}`}</span>
-                      <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--sm-text-secondary)' }}>
-                        {(seg.endSec - seg.startSec).toFixed(1)}s
-                      </span>
-                    </button>
-                  </React.Fragment>
-                ))}
+                {/* Exact 1:1 Time-Coordinate Inner Track (0%..100% strictly aligns segments & playhead!) */}
+                <div
+                  ref={timelineTrackRef}
+                  data-testid="recorder-timeline-track"
+                  onMouseDown={(e) => {
+                    if (e.button !== 0) return;
+                    e.preventDefault();
+                    seekToClientX(e.clientX, true);
+                    setScrubbingTrack(true);
+                  }}
+                  style={{ flex: 1, height: 40, position: 'relative', cursor: 'pointer', touchAction: 'none' }}
+                >
+                  {segments.map((seg, i) => {
+                    const leftPct = Math.max(0, Math.min(100, (seg.startSec / totalSourceDuration) * 100));
+                    const widthPct = Math.max(2, Math.min(100 - leftPct, ((seg.endSec - seg.startSec) / totalSourceDuration) * 100));
+                    return (
+                      <React.Fragment key={seg.id}>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setSelectedSegId(seg.id)}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            toggleExcludeSegment(seg.id);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setSelectedSegId(seg.id);
+                            }
+                          }}
+                          style={{
+                            position: 'absolute',
+                            left: `calc(${leftPct}% + ${i > 0 ? 2 : 0}px)`,
+                            width: `calc(${widthPct}% - ${i > 0 ? 4 : 2}px)`,
+                            top: 0,
+                            height: 40,
+                            borderRadius: 5,
+                            background: seg.excluded ? 'color-mix(in srgb,var(--sm-status-danger) 12%,transparent)' : 'var(--sm-accent-soft)',
+                            border: seg.excluded ? '1px dashed var(--sm-status-danger)' : selectedSegId === seg.id ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxSizing: 'border-box',
+                            cursor: 'pointer',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <span style={{ fontSize: 11.5, fontWeight: 600, color: seg.excluded ? 'var(--sm-status-danger)' : 'var(--sm-text-primary)', pointerEvents: 'none' }}>{circledNums[i] || `#${i + 1}`}</span>
+                          <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--sm-text-secondary)', pointerEvents: 'none' }}>
+                            {(seg.endSec - seg.startSec).toFixed(1)}s
+                          </span>
+                        </div>
+                        {i > 0 && (
+                          <span
+                            data-sm-tip={t(lang, '拖动调整段间切分点', 'Drag Segment Boundary Handle')}
+                            onMouseDown={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              setTimelineUndoStack((st) => [...st.slice(-29), segments]);
+                              setDraggingBoundary(i);
+                            }}
+                            style={{
+                              position: 'absolute',
+                              left: `${leftPct}%`,
+                              top: 2,
+                              transform: 'translateX(-50%)',
+                              width: 5,
+                              height: 36,
+                              borderRadius: 2.5,
+                              background: 'var(--sm-accent-ink)',
+                              cursor: 'col-resize',
+                              zIndex: 6,
+                            }}
+                          />
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                  {/* Interactive Draggable Playhead Needle (centered strictly on playheadPct with wide grab hitbox) */}
+                  <div
+                    data-testid="recorder-playhead"
+                    onMouseDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      seekToClientX(e.clientX, false);
+                      setScrubbingTrack(true);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: `${playheadPct}%`,
+                      top: -5,
+                      transform: 'translateX(-50%)',
+                      width: 16,
+                      height: 50,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      cursor: 'ew-resize',
+                      zIndex: 10,
+                    }}
+                  >
+                    <i style={{ width: 9, height: 7, borderRadius: 2, background: 'var(--sm-accent-ink)', display: 'block', boxShadow: '0 1px 2px rgba(0,0,0,0.28)' }} />
+                    <i style={{ width: 2, height: 43, background: 'var(--sm-accent-ink)', display: 'block' }} />
+                  </div>
+                </div>
                 {/* Interactive Outer End Trim Handle */}
                 <span
                   data-sm-tip={t(lang, '拖动裁剪结束出点', 'Drag Out-Point Trim Handle')}
                   onMouseDown={(e) => {
                     e.stopPropagation();
+                    e.preventDefault();
                     setTimelineUndoStack((st) => [...st.slice(-29), segments]);
                     setDraggingOuterEdge('end');
                   }}
-                  style={{ width: 5, height: 38, borderRadius: 2.5, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize' }}
+                  style={{ width: 5, height: 38, borderRadius: 2.5, background: 'var(--sm-accent-ink)', flexShrink: 0, cursor: 'col-resize', zIndex: 5 }}
                 />
-                {/* Playhead Indicator */}
-                <span style={{ position: 'absolute', left: `${playheadPct}%`, top: -2, display: 'flex', flexDirection: 'column', alignItems: 'center', pointerEvents: 'none' }}>
-                  <i style={{ width: 8, height: 6, borderRadius: 2, background: 'var(--sm-accent-ink)', display: 'block' }} />
-                  <i style={{ width: 2, height: 44, background: 'var(--sm-accent-ink)', display: 'block' }} />
-                </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.2, color: 'var(--sm-text-secondary)' }}>
                 <span>{t(lang, '点击轨道定位播放头 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复', 'Click to scrub · S split · Double-click or ⌫ exclude/restore')}</span>

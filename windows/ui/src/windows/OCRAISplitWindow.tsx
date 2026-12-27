@@ -644,7 +644,11 @@ export const OCRAISplitWindow: React.FC<{
         setCapturedImagePath(ctx.imagePath);
         setShowOriginalImage(true);
       }
-      if (ctx.ocrText) setOcrText(ctx.ocrText);
+      if (typeof ctx.ocrText === 'string') {
+        setOcrHistory([]);
+        setOcrRedoHistory([]);
+        setOcrText(ctx.ocrText);
+      }
       if (ctx.prompt) setComposer(ctx.prompt);
       if (ctx.messages && ctx.messages.length > 0) {
         const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1459,7 +1463,13 @@ export const OCRAISplitWindow: React.FC<{
             <button type="button" className={`sm-btn-24 ${showOriginalImage ? 'is-active' : ''}`} data-sm-tip={t(lang, '原图对照', 'Original Image')} aria-label={t(lang, '原图对照', 'Original Image')} onClick={() => setShowOriginalImage((v) => !v)}>
               <SfIcon name="photo" pt={12.5} />
             </button>
-            <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '重新截屏 OCR', 'Re-Capture')} aria-label={t(lang, '重新截屏 OCR', 'Re-Capture')} onClick={() => safeInvoke('open_selection_overlay', { mode: 'ocr' })}>
+            <button
+              type="button"
+              className="sm-btn-24"
+              data-sm-tip={t(lang, '重新截屏 OCR', 'Re-Capture')}
+              aria-label={t(lang, '重新截屏 OCR', 'Re-Capture')}
+              onClick={() => void safeInvoke('open_selection_overlay', { mode: 'ocr', hideOcrSplit: true })}
+            >
               <SfIcon name="viewfinder" pt={12.5} />
             </button>
             <span className="sm-vdiv" />

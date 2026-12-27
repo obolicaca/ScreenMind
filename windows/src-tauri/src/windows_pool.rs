@@ -693,8 +693,17 @@ pub fn open_ocr_split_window(
     if let Some(state) = app.try_state::<AppState>() {
         apply_theme_backdrop(&win, &state, true);
     }
+    if let Some(state) = app.try_state::<AppState>() {
+        state
+            .reopen_ocr_split_on_cancel
+            .store(false, Ordering::SeqCst);
+    }
     let _ = win.show();
     let _ = win.unminimize();
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_window::force_foreground_window(hwnd.0 as isize);
+    }
     let _ = win.set_focus();
     if let Some(ctx) = payload {
         if let Some(state) = app.try_state::<AppState>() {
@@ -789,16 +798,36 @@ pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn open_selection_overlay(app: &AppHandle, mode: &str) -> Result<SelectionReadyPayload, String> {
+    open_selection_overlay_with_options(app, mode, mode == "ocr")
+}
+
+pub fn open_selection_overlay_with_options(
+    app: &AppHandle,
+    mode: &str,
+    hide_ocr_split: bool,
+) -> Result<SelectionReadyPayload, String> {
     hide_tray_popover(app);
     // Hide any currently open selection overlay first so rapid hotkey presses never capture the overlay itself!
     if let Some(existing) = app.get_webview_window("selection-overlay") {
         let _ = existing.hide();
     }
-    // Give Windows DWM ~75ms so hidden popups are excluded from the frozen desktop snapshot.
-    std::thread::sleep(std::time::Duration::from_millis(75));
+    let mut hid_split = false;
+    if hide_ocr_split {
+        if let Some(split_win) = app.get_webview_window("ocr-split") {
+            if split_win.is_visible().unwrap_or(false) {
+                let _ = split_win.hide();
+                hid_split = true;
+            }
+        }
+    }
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| "app state unavailable".to_string())?;
+    state
+        .reopen_ocr_split_on_cancel
+        .store(hid_split, Ordering::SeqCst);
+    // Give Windows DWM ~95ms so hidden popups / OCR Split window are excluded from the frozen desktop snapshot.
+    std::thread::sleep(std::time::Duration::from_millis(if hid_split { 110 } else { 75 }));
     let (png, ox, oy, w, h) = capture_virtual_screen_png()?;
     let path = save_capture_png(&state.app_data, &png)?;
     let windows = enumerate_visible_windows(std::process::id());

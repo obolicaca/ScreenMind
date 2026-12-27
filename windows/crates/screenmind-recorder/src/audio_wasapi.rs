@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 pub const DEFAULT_AUDIO_SAMPLE_RATE: u32 = 48_000;
-/// Cap raw audio capture buffer (~10 min @ 48kHz stereo = ~115 MB) so long recordings never OOM.
-const MAX_AUDIO_SAMPLES: usize = DEFAULT_AUDIO_SAMPLE_RATE as usize * 2 * 600;
+/// Cap raw audio capture buffer (~30 min @ 48kHz stereo) so long recordings never cut off prematurely.
+const MAX_AUDIO_SAMPLES: usize = DEFAULT_AUDIO_SAMPLE_RATE as usize * 2 * 1800;
 
 #[cfg(windows)]
 unsafe fn mix_format_is_ieee_float(mix_ptr: *const windows::Win32::Media::Audio::WAVEFORMATEX) -> bool {
