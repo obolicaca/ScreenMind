@@ -149,6 +149,7 @@ export const CaptureWorkbenchWindow: React.FC<{
     py: number;
     moved: boolean;
   } | null>(null);
+  const [ctrlHeld, setCtrlHeld] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
@@ -379,6 +380,66 @@ export const CaptureWorkbenchWindow: React.FC<{
       unsubScroll();
     };
   }, []);
+
+  // Track Ctrl key state for instant grab-cursor feedback when Ctrl+dragging zoomed canvas
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Control') setCtrlHeld(true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Control') setCtrlHeld(false);
+    };
+    const onBlur = () => setCtrlHeld(false);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  // Window-level pan-drag tracking for BOTH Edit and Split tabs so dragging never drops at pane edges
+  useEffect(() => {
+    if (!panDrag) return;
+    const onMove = (e: MouseEvent) => {
+      const dx = e.clientX - panDrag.ox;
+      const dy = e.clientY - panDrag.oy;
+      const moved = panDrag.moved || Math.hypot(dx, dy) >= 4;
+      if (moved) {
+        if (!panDrag.moved) setPanDrag((cur) => (cur ? { ...cur, moved: true } : null));
+        setPanOffset({ x: panDrag.px + dx, y: panDrag.py + dy });
+      }
+    };
+    const onUp = () => setPanDrag(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [panDrag]);
+
+  useEffect(() => {
+    if (!splitPanDrag || draggingCut) return;
+    const onMove = (e: MouseEvent) => {
+      const dx = e.clientX - splitPanDrag.ox;
+      const dy = e.clientY - splitPanDrag.oy;
+      const moved = splitPanDrag.moved || Math.hypot(dx, dy) >= 4;
+      if (moved) {
+        if (!splitPanDrag.moved) setSplitPanDrag((cur) => (cur ? { ...cur, moved: true } : null));
+        setSplitPanOffset({ x: splitPanDrag.px + dx, y: splitPanDrag.py + dy });
+      }
+    };
+    const onUp = () => setSplitPanDrag(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [splitPanDrag, draggingCut]);
 
   // Window-level Escape & Delete priority handling
   useEffect(() => {
@@ -1443,8 +1504,30 @@ export const CaptureWorkbenchWindow: React.FC<{
             <div
               ref={editScrollRef}
               onMouseDown={(e) => {
-                if (cropMode || tool !== null || e.button !== 0) return;
-                if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+                if (e.button !== 0) return;
+                if ((e.target as HTMLElement).closest('button, input, textarea, [data-sm-wheel-passthrough]')) return;
+                // Holding Ctrl ALWAYS pans the zoomed canvas — even while an annotation tool is active!
+                if (e.ctrlKey) {
+                  e.preventDefault();
+                  setPanDrag({
+                    ox: e.clientX,
+                    oy: e.clientY,
+                    px: panOffset.x,
+                    py: panOffset.y,
+                    moved: false,
+                  });
+                  return;
+                }
+                // Clicking empty checkerboard outside the image while a tool is active deselects the tool!
+                if (tool !== null && !editBoxRef.current?.contains(e.target as Node)) {
+                  setTool(null);
+                  setSelectedAnnId(null);
+                  setEditingTextId(null);
+                  setColorPopoverOpen(false);
+                  return;
+                }
+                if (cropMode || tool !== null) return;
+                e.preventDefault();
                 setPanDrag({
                   ox: e.clientX,
                   oy: e.clientY,
@@ -1453,24 +1536,12 @@ export const CaptureWorkbenchWindow: React.FC<{
                   moved: false,
                 });
               }}
-              onMouseMove={(e) => {
-                if (panDrag) {
-                  const dx = e.clientX - panDrag.ox;
-                  const dy = e.clientY - panDrag.oy;
-                  const moved = panDrag.moved || Math.hypot(dx, dy) >= 4;
-                  if (moved) {
-                    if (!panDrag.moved) setPanDrag({ ...panDrag, moved: true });
-                    setPanOffset({ x: panDrag.px + dx, y: panDrag.py + dy });
-                  }
-                }
-              }}
               onMouseUp={(e) => {
                 if (panDrag) {
                   const wasClick = !panDrag.moved;
                   setPanDrag(null);
-                  // Local click-to-zoom-in when browsing with no tool selected:
-                  // clicking on the image zooms right into the clicked region so long screenshots become immediately readable!
-                  if (wasClick && tool === null && !cropMode && editBoxRef.current?.contains(e.target as Node)) {
+                  // Local click-to-zoom-in when browsing with no tool selected (skip if Ctrl was held for panning)
+                  if (wasClick && !e.ctrlKey && tool === null && !cropMode && editBoxRef.current?.contains(e.target as Node)) {
                     const readableScale = Math.max(
                       editFitScale * 2.5,
                       Math.min(1.0, (viewportSize.w - 48) / Math.max(1, effW)),
@@ -1479,9 +1550,6 @@ export const CaptureWorkbenchWindow: React.FC<{
                     zoomAroundPoint(nextScale, e.clientX, e.clientY);
                   }
                 }
-              }}
-              onMouseLeave={() => {
-                if (panDrag) setPanDrag(null);
               }}
               onDoubleClick={(e) => {
                 if (cropMode || tool !== null) return;
@@ -1505,12 +1573,26 @@ export const CaptureWorkbenchWindow: React.FC<{
                 justifyContent: 'center',
                 minHeight: 0,
                 overflow: 'hidden',
-                cursor: cropMode ? 'default' : tool === null ? (panDrag?.moved ? 'grabbing' : zoom === 'fit' ? 'zoom-in' : 'grab') : 'default',
+                userSelect: 'none',
+                cursor: ctrlHeld
+                  ? panDrag?.moved
+                    ? 'grabbing'
+                    : 'grab'
+                  : cropMode
+                    ? 'default'
+                    : tool === null
+                      ? panDrag?.moved
+                        ? 'grabbing'
+                        : zoom === 'fit'
+                          ? 'zoom-in'
+                          : 'grab'
+                      : 'default',
               }}
             >
               <div
                 ref={editBoxRef}
                 onMouseDown={(e) => {
+                  if (e.ctrlKey) return; // Let Ctrl+Drag bubble to editScrollRef for canvas panning
                   if (cropMode) return;
                   if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
                   if (tool === null) {
@@ -1568,7 +1650,6 @@ export const CaptureWorkbenchWindow: React.FC<{
                 onMouseLeave={() => setEraserCursorPos(null)}
                 onMouseUp={() => {
                   if (cropDrag) setCropDrag(null);
-                  if (panDrag) setPanDrag(null);
                   if (dragOrigin) endEditDraw();
                 }}
                 style={{
@@ -1581,19 +1662,23 @@ export const CaptureWorkbenchWindow: React.FC<{
                   border: '1px solid var(--sm-border-strong)',
                   background: 'var(--sm-bg-window)',
                   overflow: 'hidden',
-                  cursor: cropMode
-                    ? 'default'
-                    : tool === null
-                      ? panDrag?.moved
-                        ? 'grabbing'
-                        : zoom === 'fit'
-                          ? 'zoom-in'
-                          : 'grab'
-                      : tool === 'eraser'
-                        ? 'none'
-                        : tool === 'text'
-                          ? 'text'
-                          : 'crosshair',
+                  cursor: ctrlHeld
+                    ? panDrag?.moved
+                      ? 'grabbing'
+                      : 'grab'
+                    : cropMode
+                      ? 'default'
+                      : tool === null
+                        ? panDrag?.moved
+                          ? 'grabbing'
+                          : zoom === 'fit'
+                            ? 'zoom-in'
+                            : 'grab'
+                        : tool === 'eraser'
+                          ? 'none'
+                          : tool === 'text'
+                            ? 'text'
+                            : 'crosshair',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -2288,7 +2373,19 @@ export const CaptureWorkbenchWindow: React.FC<{
           )}
 
           {/* Bottom Chrome Bar: ALWAYS Single-Row 18-Button AnnotationToolbarView (`showInlinePropertyBar = false`) */}
-          <div data-testid="edit-bottom-toolbar" style={{ padding: '10px 14px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
+          <div
+            data-testid="edit-bottom-toolbar"
+            onMouseDown={(e) => {
+              // Clicking the blank area outside the floating toolbar buttons deselects the active annotation tool
+              if (!(e.target as HTMLElement).closest('.sm-floating-bar, button, input, textarea')) {
+                setTool(null);
+                setSelectedAnnId(null);
+                setEditingTextId(null);
+                setColorPopoverOpen(false);
+              }
+            }}
+            style={{ padding: '10px 14px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', justifyContent: 'center', flexShrink: 0 }}
+          >
             <div className="sm-floating-bar">
               {tools.map((item) => (
                 <button
@@ -2424,7 +2521,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                     }}
                     onMouseDown={(e) => {
                       if (e.button !== 0 || draggingCut) return;
-                      if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+                      if ((e.target as HTMLElement).closest('button, input, textarea, [data-sm-wheel-passthrough]')) return;
+                      e.preventDefault();
                       setSplitPanDrag({
                         ox: e.clientX,
                         oy: e.clientY,
@@ -2433,22 +2531,11 @@ export const CaptureWorkbenchWindow: React.FC<{
                         moved: false,
                       });
                     }}
-                    onMouseMove={(e) => {
-                      if (splitPanDrag && !draggingCut) {
-                        const dx = e.clientX - splitPanDrag.ox;
-                        const dy = e.clientY - splitPanDrag.oy;
-                        const moved = splitPanDrag.moved || Math.hypot(dx, dy) >= 4;
-                        if (moved) {
-                          if (!splitPanDrag.moved) setSplitPanDrag({ ...splitPanDrag, moved: true });
-                          setSplitPanOffset({ x: splitPanDrag.px + dx, y: splitPanDrag.py + dy });
-                        }
-                      }
-                    }}
                     onMouseUp={(e) => {
                       if (splitPanDrag) {
                         const wasClick = !splitPanDrag.moved;
                         setSplitPanDrag(null);
-                        if (wasClick && !draggingCut && splitBoxRef.current?.contains(e.target as Node)) {
+                        if (wasClick && !e.ctrlKey && !draggingCut && splitBoxRef.current?.contains(e.target as Node)) {
                           const readableScale = Math.max(
                             splitFitScale * 2.5,
                             Math.min(1.0, (splitViewportSize.w - 48) / Math.max(1, totalW)),
@@ -2457,9 +2544,6 @@ export const CaptureWorkbenchWindow: React.FC<{
                           splitZoomAroundPoint(nextScale, e.clientX, e.clientY);
                         }
                       }
-                    }}
-                    onMouseLeave={() => {
-                      if (splitPanDrag) setSplitPanDrag(null);
                     }}
                     onDoubleClick={(e) => {
                       if (draggingCut) return;
@@ -2483,6 +2567,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                       justifyContent: 'center',
                       padding: 0,
                       overflow: 'hidden',
+                      userSelect: 'none',
                       cursor: splitPanDrag?.moved ? 'grabbing' : splitZoom === 'fit' ? 'zoom-in' : 'grab',
                     }}
                   >
