@@ -576,14 +576,14 @@ struct AnnotationPropertyBarView: View {
                     }
                     .foregroundStyle(
                         isSelected
-                            ? (palette.isDarkSurface ? palette.accentForegroundColor : .white)
+                            ? palette.accentForegroundColor
                             : palette.textPrimaryColor
                     )
                     .padding(.horizontal, 8)
                     .frame(height: 22)
                     .background(
                         isSelected
-                            ? (palette.isDarkSurface ? palette.accentPrimaryColor : Color(nsColor: AnnotationPalette.eraserInk.nsColor))
+                            ? palette.accentPrimaryColor
                             : palette.controlFillColor
                     )
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
