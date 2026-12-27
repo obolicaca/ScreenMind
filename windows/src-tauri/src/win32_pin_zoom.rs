@@ -572,7 +572,7 @@ mod imp {
 
                 let di = ((py * win_pw + px) * 4) as usize;
                 blend_over_premul_bgra(&mut buf[di..di + 4], r, g, b, a);
-                if is_border {
+                if is_border && sess.shadow_enabled {
                     blend_over_premul_bgra(&mut buf[di..di + 4], glow_r, glow_g, glow_b, rim_a * cov);
                 }
             }

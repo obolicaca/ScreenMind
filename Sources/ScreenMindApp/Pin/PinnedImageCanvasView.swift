@@ -41,6 +41,9 @@ final class PinnedImageCanvasView: NSView {
     var isInlineEditing: Bool = false {
         didSet { needsDisplay = true }
     }
+    var showsRimBorder: Bool = true {
+        didSet { needsDisplay = true }
+    }
     var inlineEditorState: AnnotationEditorState? {
         didSet { needsDisplay = true }
     }
@@ -134,8 +137,8 @@ final class PinnedImageCanvasView: NSView {
 
             AnnotationCanvasInteractor.drawEditingOverlays(editor: editor, offset: .zero, clipRect: bounds, in: ctx)
             AnnotationCanvasInteractor.drawEraserRingCursor(editor: editor, at: currentMousePoint, within: bounds, in: ctx)
-        } else {
-            // Subtle 6-theme luminous rim so pinned images stay cleanly legible against dark backgrounds
+        } else if showsRimBorder {
+            // Subtle 6-theme luminous rim when Pin shadow/edge glow is enabled
             let rimPath = CGPath(
                 roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
                 cornerWidth: 4,

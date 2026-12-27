@@ -38,6 +38,7 @@ extension PinnedImagePanel {
     @objc func menuToggleShadow() {
         transformState.hasShadow.toggle()
         hasShadow = transformState.hasShadow
+        canvasView.showsRimBorder = transformState.hasShadow
     }
 
     @objc func menuToggleAlwaysOnTop() {
