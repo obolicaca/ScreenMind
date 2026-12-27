@@ -475,8 +475,24 @@ private struct SuperClipboardRootView: View {
 
             Spacer()
 
-            // Right macOS-native toolbar order: [◫] (⌘I) · divider · ⚙️ (⌘,) · 📌 (Pin)
+            // Right macOS-native toolbar order: ⚙️ (⌘,) · divider · [◫] (⌘I) · 📌 (Pin)
             HStack(spacing: 5) {
+                ThemedToolbarIconButton(
+                    symbol: "gearshape",
+                    palette: palette,
+                    isActive: false,
+                    size: 26,
+                    iconFontSize: 12.6
+                ) {
+                    viewModel.onRequestOpenSettingsClipboard?()
+                }
+                .darkTooltip(L10n.text("偏好设置 · 剪贴板与隐私 (⌘,)", "Preferences · Clipboard & Privacy (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
+
+                Rectangle()
+                    .fill(palette.subtleBorderColor)
+                    .frame(width: 1, height: 15)
+                    .padding(.horizontal, 1)
+
                 ThemedToolbarIconButton(
                     symbol: "sidebar.right",
                     palette: palette,
@@ -493,22 +509,6 @@ private struct SuperClipboardRootView: View {
                     edge: .bottom,
                     alignment: .trailing
                 )
-
-                Rectangle()
-                    .fill(palette.subtleBorderColor)
-                    .frame(width: 1, height: 15)
-                    .padding(.horizontal, 1)
-
-                ThemedToolbarIconButton(
-                    symbol: "gearshape",
-                    palette: palette,
-                    isActive: false,
-                    size: 26,
-                    iconFontSize: 12.6
-                ) {
-                    viewModel.onRequestOpenSettingsClipboard?()
-                }
-                .darkTooltip(L10n.text("偏好设置 · 剪贴板与隐私 (⌘,)", "Preferences · Clipboard & Privacy (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
 
                 ThemedToolbarIconButton(
                     symbol: viewModel.isWindowPinned ? "pin.fill" : "pin",

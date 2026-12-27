@@ -1375,6 +1375,15 @@ export const OCRAISplitWindow: React.FC<{
         )}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 5, justifySelf: 'end', flexShrink: 0 }}>
+          <button
+            type="button"
+            className="sm-tile-28-r7"
+            aria-label={t(lang, '偏好设置', 'Settings')}
+            onClick={() => openInlineOrStandaloneSettings('models')}
+          >
+            <SfIcon name="gearshape" pt={13} />
+          </button>
+          <span className="sm-vdiv" />
           <DarkTooltip text={t(lang, '收起 / 展开右栏 (Ctrl+I)', 'Toggle Right Pane (Ctrl+I)')} align="right">
             <button
               type="button"
@@ -1385,15 +1394,6 @@ export const OCRAISplitWindow: React.FC<{
               <SfIcon name="sidebar.right" pt={13} />
             </button>
           </DarkTooltip>
-          <span className="sm-vdiv" />
-          <button
-            type="button"
-            className="sm-tile-28-r7"
-            aria-label={t(lang, '偏好设置', 'Settings')}
-            onClick={() => openInlineOrStandaloneSettings('models')}
-          >
-            <SfIcon name="gearshape" pt={13} />
-          </button>
           <button
             type="button"
             className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}

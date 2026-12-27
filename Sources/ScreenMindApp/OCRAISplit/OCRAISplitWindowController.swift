@@ -428,9 +428,26 @@ struct OCRAISplitRootView: View {
 
                 Spacer()
 
-                // Right unified window controls: [◫] (⌘I) · divider · ⚙️ (⌘,) · 📌 (Pin) — matching Image 3 & Image 4
+                // Right unified window controls: ⚙️ (⌘,) · divider · [◫] (⌘I) · 📌 (Pin)
                 HStack(spacing: 6) {
+                    ThemedToolbarIconButton(
+                        symbol: "gearshape",
+                        palette: palette,
+                        isActive: viewModel.isShowingInlineSettings,
+                        size: 28,
+                        iconFontSize: 13,
+                        cornerRadius: 7
+                    ) {
+                        viewModel.toggleInlineSettings()
+                    }
+                    .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
+
                     if !viewModel.isShowingInlineSettings {
+                        Rectangle()
+                            .fill(palette.subtleBorderColor)
+                            .frame(width: 1, height: 15)
+                            .padding(.horizontal, 1)
+
                         ThemedToolbarIconButton(
                             symbol: "sidebar.right",
                             palette: palette,
@@ -448,24 +465,7 @@ struct OCRAISplitRootView: View {
                             edge: .bottom,
                             alignment: .trailing
                         )
-
-                        Rectangle()
-                            .fill(palette.subtleBorderColor)
-                            .frame(width: 1, height: 15)
-                            .padding(.horizontal, 1)
                     }
-
-                    ThemedToolbarIconButton(
-                        symbol: "gearshape",
-                        palette: palette,
-                        isActive: viewModel.isShowingInlineSettings,
-                        size: 28,
-                        iconFontSize: 13,
-                        cornerRadius: 7
-                    ) {
-                        viewModel.toggleInlineSettings()
-                    }
-                    .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
 
                     ThemedToolbarIconButton(
                         symbol: viewModel.isWindowPinned ? "pin.fill" : "pin",
