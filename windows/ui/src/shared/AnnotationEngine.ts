@@ -219,8 +219,10 @@ export function computeCanvasZoomScale(
   currentZoom: number,
   deltaY: number,
   isPrecise = false,
+  minScale = 0.2,
 ): number {
-  if (deltaY === 0 || !Number.isFinite(deltaY)) return Math.max(0.2, Math.min(4.0, currentZoom));
+  const floor = Math.max(0.02, Math.min(0.2, minScale));
+  if (deltaY === 0 || !Number.isFinite(deltaY)) return Math.max(floor, Math.min(4.0, currentZoom));
   let next: number;
   if (!isPrecise) {
     next = deltaY < 0 ? currentZoom * 1.12 : currentZoom / 1.12;
@@ -228,7 +230,7 @@ export function computeCanvasZoomScale(
     const factor = 1.0 + Math.max(-0.25, Math.min(0.25, (-deltaY) * 0.01));
     next = currentZoom * factor;
   }
-  return Math.max(0.2, Math.min(4.0, Number(next.toFixed(4))));
+  return Math.max(floor, Math.min(4.0, Number(next.toFixed(4))));
 }
 
 /**

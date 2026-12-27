@@ -284,9 +284,9 @@ export const CaptureWorkbenchWindow: React.FC<{
     return () => ro.disconnect();
   }, [stage]);
 
-  // Cursor-anchored local zoom for Split tab (1:1 parity with Edit tab, zero aspect distortion!)
+  // Cursor-anchored local zoom for Split tab (1:1 parity with Edit tab, down to 5% / full-fit!)
   const splitZoomAroundPoint = (nextScaleRaw: number, clientX?: number, clientY?: number) => {
-    const minScale = Math.min(0.2, splitFitScale);
+    const minScale = Math.min(0.05, splitFitScale);
     const nextScale = Math.max(minScale, Math.min(4.0, Number(nextScaleRaw.toFixed(4))));
     const prevScale = splitZoom === 'fit' ? splitFitScale : splitZoom;
     const vp = splitScrollRef.current;
@@ -304,8 +304,9 @@ export const CaptureWorkbenchWindow: React.FC<{
   };
 
   // Cursor-anchored local zoom: keeps the exact image pixel under (clientX, clientY) stationary!
+  // Allows zooming all the way down to 5% (or full-fit scale) for ultra-tall long screenshots.
   const zoomAroundPoint = (nextScaleRaw: number, clientX?: number, clientY?: number) => {
-    const minScale = Math.min(0.2, editFitScale);
+    const minScale = Math.min(0.05, editFitScale);
     const nextScale = Math.max(minScale, Math.min(4.0, Number(nextScaleRaw.toFixed(4))));
     const prevScale = zoom === 'fit' ? editFitScale : zoom;
     const vp = editScrollRef.current;
@@ -1098,8 +1099,20 @@ export const CaptureWorkbenchWindow: React.FC<{
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifySelf: 'end', flexShrink: 0 }}>
-          <span className="tabular" style={{ padding: '3px 7px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifySelf: 'end', flexShrink: 0 }}>
+          <span
+            className="tabular"
+            style={{
+              padding: '3px 7px',
+              borderRadius: 6,
+              background: 'var(--sm-control-fill)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: 10.8,
+              color: 'var(--sm-text-secondary)',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
             {totalW} × {totalH} px
           </span>
           <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
@@ -1356,7 +1369,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                 e.preventDefault();
                 const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
                 const curScale = zoom === 'fit' ? editFitScale : zoom;
-                const nextScale = computeCanvasZoomScale(curScale, e.deltaY, precise);
+                const nextScale = computeCanvasZoomScale(curScale, e.deltaY, precise, Math.min(0.05, editFitScale));
                 zoomAroundPoint(nextScale, e.clientX, e.clientY);
                 return;
               }
@@ -2367,7 +2380,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                       e.preventDefault();
                       const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
                       const cur = splitZoom === 'fit' ? splitFitScale : splitZoom;
-                      const next = computeCanvasZoomScale(cur, e.deltaY, precise);
+                      const next = computeCanvasZoomScale(cur, e.deltaY, precise, Math.min(0.05, splitFitScale));
                       splitZoomAroundPoint(next, e.clientX, e.clientY);
                     }}
                     onMouseDown={(e) => {
@@ -2686,8 +2699,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                       data-sm-tip-pos="top"
                       aria-label={t(lang, '缩小', 'Zoom Out')}
                       onClick={() => {
-                        const cur = splitZoom === 'fit' ? 1.0 : splitZoom;
-                        splitZoomAroundPoint(Math.max(0.25, Number((cur * 0.8).toFixed(3))));
+                        const cur = splitZoom === 'fit' ? splitFitScale : splitZoom;
+                        splitZoomAroundPoint(Math.max(Math.min(0.05, splitFitScale), Number((cur * 0.8).toFixed(4))));
                       }}
                     >
                       <SfIcon name="minus.magnifyingglass" pt={12} />
@@ -2727,8 +2740,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                       data-sm-tip-pos="top"
                       aria-label={t(lang, '放大', 'Zoom In')}
                       onClick={() => {
-                        const cur = splitZoom === 'fit' ? 1.0 : splitZoom;
-                        splitZoomAroundPoint(Math.min(4.0, Number((cur * 1.25).toFixed(3))));
+                        const cur = splitZoom === 'fit' ? splitFitScale : splitZoom;
+                        splitZoomAroundPoint(Math.min(4.0, Number((cur * 1.25).toFixed(4))));
                       }}
                     >
                       <SfIcon name="plus.magnifyingglass" pt={12} />

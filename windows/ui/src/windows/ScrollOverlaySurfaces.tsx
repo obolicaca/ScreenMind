@@ -314,10 +314,11 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
 
       <div
         ref={scrollBoxRef}
+        className="sm-slim-scroll"
         style={{
           flex: 1,
           overflowY: 'auto',
-          overflowX: 'auto',
+          overflowX: 'hidden',
           borderRadius: 'var(--sm-radius-control)',
           background: 'var(--sm-control-fill)',
           border: '1px solid var(--sm-border-card)',
