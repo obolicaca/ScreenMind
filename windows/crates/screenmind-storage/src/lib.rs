@@ -303,8 +303,8 @@ impl SqliteStore {
                 ocr_text = COALESCE(excluded.ocr_text, clipboard_items.ocr_text),
                 media_path = COALESCE(excluded.media_path, clipboard_items.media_path),
                 thumb_path = COALESCE(excluded.thumb_path, clipboard_items.thumb_path),
-                source_app_id = COALESCE(excluded.source_app_id, clipboard_items.source_app_id),
-                source_app_name = CASE WHEN excluded.source_app_name != '' THEN excluded.source_app_name ELSE clipboard_items.source_app_name END,
+                source_app_id = COALESCE(NULLIF(clipboard_items.source_app_id, ''), excluded.source_app_id),
+                source_app_name = CASE WHEN clipboard_items.source_app_name != '' THEN clipboard_items.source_app_name ELSE excluded.source_app_name END,
                 meta_summary = CASE WHEN excluded.meta_summary != '' THEN excluded.meta_summary ELSE clipboard_items.meta_summary END;",
             params![
                 rec.id,

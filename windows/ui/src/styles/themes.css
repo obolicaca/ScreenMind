@@ -1782,3 +1782,33 @@ button:focus-visible,
   color: var(--sm-accent-fg);
   font-weight: 600;
 }
+
+/* SuperClipboard macOS-style hover checkbox reveal animation */
+.sm-clip-row {
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.sm-clip-check-slot {
+  width: 0;
+  opacity: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: -8px;
+  transform: scale(0.82);
+  pointer-events: none;
+  transition:
+    width 155ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 155ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 130ms ease-out,
+    transform 155ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sm-clip-row:hover .sm-clip-check-slot,
+.sm-clip-check-slot.is-visible {
+  width: 18px;
+  opacity: 1;
+  margin-right: 0;
+  transform: scale(1);
+  pointer-events: auto;
+}

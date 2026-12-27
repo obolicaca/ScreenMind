@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   compositeImageWithAnnotationsToDataUrl,
-  computeCanvasZoomScale,
   constrainShapeBox,
   hitTestAnnotation,
   isEventOverWheelPassthrough,
@@ -232,8 +231,31 @@ export const PinWindow: React.FC<{
     });
   }, [currentPath]);
 
-  // Synchronize real Win32 HWND dimensions atomically (coalesced per frame to prevent zoom jitter)
-  const resizeRafRef = useRef<number | null>(null);
+  // Synchronize real Win32 HWND dimensions atomically with in-flight serialization
+  // so rapid wheel scrolling NEVER queues overlapping SetWindowPos calls or jitters!
+  const resizeInFlightRef = useRef(false);
+  const pendingResizeRef = useRef<{ width: number; height: number; anchorMode: string } | null>(null);
+  const flushPinResize = useCallback(() => {
+    if (resizeInFlightRef.current || !pendingResizeRef.current) return;
+    const req = pendingResizeRef.current;
+    pendingResizeRef.current = null;
+    resizeInFlightRef.current = true;
+    void safeInvoke('update_pin_window', {
+      label,
+      width: req.width,
+      height: req.height,
+      alwaysOnTop: null,
+      shadow: null,
+      groupName: null,
+      anchorMode: req.anchorMode,
+    }).finally(() => {
+      resizeInFlightRef.current = false;
+      if (pendingResizeRef.current) {
+        requestAnimationFrame(() => flushPinResize());
+      }
+    });
+  }, [label]);
+
   useEffect(() => {
     const prev = prevGeomRef.current;
     prevGeomRef.current = { displayW, displayH, inlineEdit, needsMenuRoom };
@@ -244,26 +266,9 @@ export const PinWindow: React.FC<{
       : inlineEdit || prev?.inlineEdit
         ? 'top_right'
         : 'top_left';
-    if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
-    resizeRafRef.current = requestAnimationFrame(() => {
-      resizeRafRef.current = null;
-      void safeInvoke('update_pin_window', {
-        label,
-        width: hwndW,
-        height: hwndH,
-        alwaysOnTop: null,
-        shadow: null,
-        groupName: null,
-        anchorMode,
-      });
-    });
-    return () => {
-      if (resizeRafRef.current !== null) {
-        cancelAnimationFrame(resizeRafRef.current);
-        resizeRafRef.current = null;
-      }
-    };
-  }, [label, hwndW, hwndH, displayW, displayH, inlineEdit, needsMenuRoom]);
+    pendingResizeRef.current = { width: hwndW, height: hwndH, anchorMode };
+    flushPinResize();
+  }, [label, hwndW, hwndH, displayW, displayH, inlineEdit, needsMenuRoom, flushPinResize]);
 
   // Physically bake rotation / flip / grayscale onto an offscreen canvas so rotated pins fill 100% with zero letterboxing
   useEffect(() => {
@@ -1535,7 +1540,13 @@ export const PinWindow: React.FC<{
       const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
       if (miniMode) setMiniMode(false);
       setZoom((prev) => {
-        const next = Math.max(0.35, Math.min(2.0, Number(computeCanvasZoomScale(prev, e.deltaY, precise).toFixed(3))));
+        // Ultra-smooth Pin zoom step (3.5% per mouse notch; gentle 0.18% slope capped at ±3.5% on trackpad)
+        const rawNext = precise
+          ? prev * (1.0 + Math.max(-0.035, Math.min(0.035, (-e.deltaY) * 0.0018)))
+          : e.deltaY < 0
+            ? prev * 1.035
+            : prev / 1.035;
+        const next = Math.max(0.35, Math.min(2.0, Number(rawNext.toFixed(4))));
         flashHud(`${Math.round(next * 100)}%`);
         return next;
       });
@@ -1647,8 +1658,10 @@ export const PinWindow: React.FC<{
         }}
         style={{
           position: 'relative',
-          width: isTauriRuntime() ? displayW : '100%',
-          height: isTauriRuntime() ? displayH : '100%',
+          // In normal viewing mode, lock image box to 100% of HWND inner area so React NEVER resizes
+          // out-of-phase with Win32 SetWindowPos — eliminating the 2-frame zoom jitter completely!
+          width: isTauriRuntime() && (inlineEdit || needsMenuRoom || miniMode) ? displayW : '100%',
+          height: isTauriRuntime() && (inlineEdit || needsMenuRoom || miniMode) ? displayH : '100%',
           opacity,
           background: activeSrc ? 'transparent' : 'var(--sm-bg-window)',
           border: inlineEdit ? '1.8px solid var(--sm-selection)' : '1px solid rgba(0, 0, 0, 0.10)',

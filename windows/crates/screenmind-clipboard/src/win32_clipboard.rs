@@ -32,13 +32,24 @@ fn open_clipboard_with_retry() -> Result<(), String> {
     Err("OpenClipboard failed after retries".into())
 }
 
-/// Sequence number recorded right after ScreenMind itself writes to the Windows clipboard,
-/// preventing `WM_CLIPBOARDUPDATE` from echoing duplicate records back into history.
+/// Sequence number + brief time window recorded when ScreenMind writes to the Windows clipboard,
+/// preventing `WM_CLIPBOARDUPDATE` (including post-`CloseClipboard` format synthesis) from echoing
+/// duplicate records or overwriting source app metadata.
 static SELF_WRITE_SEQ: AtomicU32 = AtomicU32::new(0);
+static SELF_WRITE_SUPPRESS_UNTIL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 #[cfg(windows)]
 fn mark_self_clipboard_write() {
     use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    SELF_WRITE_SUPPRESS_UNTIL_MS.store(now_epoch_ms().saturating_add(450), Ordering::SeqCst);
     unsafe {
         SELF_WRITE_SEQ.store(GetClipboardSequenceNumber(), Ordering::SeqCst);
     }
@@ -599,15 +610,105 @@ fn is_hwnd_uipi_blocked(hwnd_raw: isize) -> bool {
     }
 }
 
+/// Returns true if `hwnd_raw` is a valid, visible external application window (not ScreenMind,
+/// not the Windows taskbar/desktop shell) suitable as a direct Ctrl+V paste target.
+#[cfg(windows)]
+fn is_valid_external_paste_target(hwnd_raw: isize) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    };
+    if hwnd_raw == 0 {
+        return false;
+    }
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool()
+        {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return false;
+        }
+        let mut cls = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut cls) as usize;
+        let cls_name = String::from_utf16_lossy(&cls[..len]);
+        !matches!(
+            cls_name.as_str(),
+            "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Progman"
+                | "WorkerW"
+                | "NotifyIconOverflowWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
+        )
+    }
+}
+
+/// Captures the current external foreground window HWND (if not ScreenMind or the taskbar).
+#[cfg(windows)]
+pub fn capture_external_foreground_hwnd() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    unsafe {
+        let fg = GetForegroundWindow().0 as isize;
+        if is_valid_external_paste_target(fg) {
+            Some(fg)
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn capture_external_foreground_hwnd() -> Option<isize> {
+    None
+}
+
+/// Resolves the best external paste target:
+/// 1. Live foreground window (with `WS_EX_NOACTIVATE`, this is still the user's active input app!)
+/// 2. Saved target HWND recorded when SuperClipboard opened
+/// 3. Topmost visible external non-shell window in Z-order directly behind SuperClipboard.
+#[cfg(windows)]
+fn resolve_paste_target_hwnd(saved_target: Option<isize>) -> Option<isize> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetTopWindow, GetWindow, GW_HWNDNEXT,
+    };
+    unsafe {
+        let fg = GetForegroundWindow().0 as isize;
+        if is_valid_external_paste_target(fg) {
+            return Some(fg);
+        }
+        if let Some(saved) = saved_target {
+            if is_valid_external_paste_target(saved) {
+                return Some(saved);
+            }
+        }
+        let mut cur = GetTopWindow(HWND(std::ptr::null_mut())).unwrap_or(HWND(std::ptr::null_mut()));
+        let mut guard = 0;
+        while !cur.0.is_null() && guard < 120 {
+            guard += 1;
+            let raw = cur.0 as isize;
+            if is_valid_external_paste_target(raw) {
+                return Some(raw);
+            }
+            cur = GetWindow(cur, GW_HWNDNEXT).unwrap_or(HWND(std::ptr::null_mut()));
+        }
+        None
+    }
+}
+
 #[cfg(windows)]
 fn send_ctrl_v_to_target(target_hwnd: Option<isize>) -> Result<AutoPasteOutcome, String> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_V,
     };
-    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
 
-    let Some(hwnd_raw) = target_hwnd.filter(|&h| h != 0) else {
+    let Some(hwnd_raw) = resolve_paste_target_hwnd(target_hwnd) else {
         return Ok(AutoPasteOutcome::CopiedOnlyNoTarget);
     };
     if is_hwnd_uipi_blocked(hwnd_raw) {
@@ -615,11 +716,12 @@ fn send_ctrl_v_to_target(target_hwnd: Option<isize>) -> Result<AutoPasteOutcome,
     }
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
-        if !SetForegroundWindow(hwnd).as_bool() {
-            return Ok(AutoPasteOutcome::CopiedOnlyUipiFallback);
+        if GetForegroundWindow().0 as isize != hwnd_raw {
+            let _ = SetForegroundWindow(hwnd);
+            std::thread::sleep(std::time::Duration::from_millis(45));
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(15));
         }
-        // Brief settle delay so the target window activates its focus/caret before Ctrl+V arrives.
-        std::thread::sleep(std::time::Duration::from_millis(35));
         let inputs = [
             INPUT {
                 r#type: INPUT_KEYBOARD,
@@ -1585,7 +1687,9 @@ fn run_win32_clipboard_loop(
             WM_CLIPBOARDUPDATE => {
                 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
                 let cur_seq = GetClipboardSequenceNumber();
-                if cur_seq != 0 && cur_seq == SELF_WRITE_SEQ.load(Ordering::SeqCst) {
+                if now_epoch_ms() <= SELF_WRITE_SUPPRESS_UNTIL_MS.load(Ordering::SeqCst)
+                    || (cur_seq != 0 && cur_seq == SELF_WRITE_SEQ.load(Ordering::SeqCst))
+                {
                     return Some(LRESULT(0));
                 }
                 if let Some(payload) = read_clipboard_payload() {

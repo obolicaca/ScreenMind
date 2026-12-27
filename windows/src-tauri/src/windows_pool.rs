@@ -921,6 +921,11 @@ pub fn open_selection_overlay_with_options(
 }
 
 pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
+    if let Some(fg) = screenmind_clipboard::win32_clipboard::capture_external_foreground_hwnd() {
+        if let Some(state) = app.try_state::<AppState>() {
+            state.clipboard.record_target_hwnd(fg);
+        }
+    }
     hide_tray_popover(app);
     if let Some(win) = app.get_webview_window("clipboard-panel") {
         let is_min = win.is_minimized().unwrap_or(false);

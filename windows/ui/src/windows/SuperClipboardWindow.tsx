@@ -678,7 +678,7 @@ export const SuperClipboardWindow: React.FC<{
               />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: 4, minWidth: 0 }}>
               {filterTabs.map((ft) => {
                 const active = filter === ft.id;
                 return (
@@ -881,6 +881,7 @@ export const SuperClipboardWindow: React.FC<{
                 return (
                   <div
                     key={item.id}
+                    className="sm-clip-row"
                     ref={(el) => {
                       itemRowRefs.current[item.id] = el;
                     }}
@@ -920,18 +921,21 @@ export const SuperClipboardWindow: React.FC<{
                       gap: 8,
                     }}
                   >
-                    {multiSelectMode && (
+                    <div
+                      className={`sm-clip-check-slot${multiSelectMode || isChecked ? ' is-visible' : ''}`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <ThemedCheckbox
                         checked={isChecked}
                         stopPropagation
                         ariaLabel={t(lang, '选择剪贴板条目', 'Select clipboard item')}
-                        onChange={(checked) =>
+                        onChange={(checked) => {
                           setCheckedIds((prev) =>
-                            checked ? [...prev, item.id] : prev.filter((id) => id !== item.id),
-                          )
-                        }
+                            checked ? (prev.includes(item.id) ? prev : [...prev, item.id]) : prev.filter((id) => id !== item.id),
+                          );
+                        }}
                       />
-                    )}
+                    </div>
                     <span style={{ width: 20, height: 20, borderRadius: 4.5, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
                       {appIconSrc ? (
                         <img src={appIconSrc} alt={item.sourceAppName} style={{ width: 16, height: 16, objectFit: 'contain' }} />

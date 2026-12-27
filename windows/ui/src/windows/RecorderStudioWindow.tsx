@@ -1043,7 +1043,10 @@ export const RecorderStudioWindow: React.FC<{
           {/* Left 50%: Player + Scrubber + Playback Strip + Playhead Multi-Segment Timeline */}
           <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--sm-pane-bg)' }}>
             <div className="sm-card-10" style={{ flex: 1, padding: '14px 14px 8px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8, minHeight: 180 }}>
-              <div style={{ flex: 1, position: 'relative', borderRadius: 6, padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(36, paddingPx), background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'padding 140ms ease', overflow: 'hidden' }}>
+              <div
+                onClick={() => setPlaying((p) => !p)}
+                style={{ flex: 1, position: 'relative', borderRadius: 6, padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(36, paddingPx), background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'padding 140ms ease', overflow: 'hidden', cursor: 'pointer' }}
+              >
                 {clipMeta?.path && isTauriRuntime() ? (
                   <video
                     ref={videoRef}
@@ -1856,7 +1859,8 @@ export const RecorderStudioWindow: React.FC<{
                 playsInline
                 controls={false}
                 onTimeUpdate={(e) => handleVideoTimeUpdate(e.currentTarget)}
-                style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8 }}
+                onClick={() => setPlaying((p) => !p)}
+                style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8, cursor: 'pointer' }}
               />
             ) : clipMeta?.posterPath && isTauriRuntime() ? (
               <img
