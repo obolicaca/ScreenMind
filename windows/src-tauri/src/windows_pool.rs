@@ -1341,8 +1341,8 @@ pub fn cleanup_destroyed_pin(app: &AppHandle, label: &str) {
 }
 
 pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
-    const HUD_W: f64 = 452.0;
-    const HUD_H: f64 = 44.0;
+    const HUD_W: f64 = 476.0;
+    const HUD_H: f64 = 58.0;
     let win = if let Some(existing) = app.get_webview_window("recorder-hud") {
         existing
     } else {
@@ -1398,10 +1398,8 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
     let _ = win.set_position(PhysicalPosition::new(px, py));
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
+        win32_window::make_frameless_transparent(hwnd.0 as isize);
         let _ = win32_window::set_exclude_from_capture(hwnd.0 as isize, true);
-        if let Some(state) = app.try_state::<AppState>() {
-            apply_theme_backdrop(&win, &state, false);
-        }
     }
     let _ = win.show();
     Ok(())

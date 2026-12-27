@@ -69,24 +69,41 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
 
   return (
     <div
-      className="sm-floating-bar"
-      onMouseDown={(e) => {
-        if ((e.target as HTMLElement).closest('button')) return;
-        if (isTauriRuntime()) {
-          getCurrentWindow().startDragging().catch(() => {});
-        }
-      }}
       style={{
-        width: '100%',
-        height: '100%',
-        minHeight: 42,
-        padding: '0 10px',
-        gap: 8,
-        borderRadius: 'var(--sm-radius-card)',
-        justifyContent: 'space-between',
-        cursor: 'move',
+        position: 'fixed',
+        inset: 0,
+        padding: 7,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'transparent',
+        boxSizing: 'border-box',
       }}
     >
+      <div
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          if (isTauriRuntime()) {
+            getCurrentWindow().startDragging().catch(() => {});
+          }
+        }}
+        style={{
+          width: '100%',
+          height: 44,
+          padding: '0 10px',
+          gap: 8,
+          borderRadius: 12,
+          background: 'var(--sm-popover-surface)',
+          border: '1px solid var(--sm-popover-border)',
+          boxShadow: '0 4px 14px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          color: 'var(--sm-text-primary)',
+          cursor: 'grab',
+          boxSizing: 'border-box',
+        }}
+      >
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: paused ? 'var(--sm-status-warning)' : 'var(--sm-accent)', flexShrink: 0 }} />
         <strong className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, fontWeight: 600 }}>
@@ -212,6 +229,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
           <span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--sm-accent-fg)', display: 'inline-block' }} />
           {t(lang, '停止并导出', 'Stop & Edit')}
         </button>
+      </div>
       </div>
     </div>
   );
