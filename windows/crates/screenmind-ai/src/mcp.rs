@@ -52,6 +52,9 @@ pub struct McpServerRecord {
     pub public_headers: HashMap<String, String>,
     #[serde(default)]
     pub secret_header_keys: Vec<String>,
+    /// `"none"` | `"bearer"` | `"oauth"`
+    #[serde(default = "default_auth_none")]
+    pub auth_mode: String,
     #[serde(default = "default_mcp_true")]
     pub enabled: bool,
     #[serde(default)]
@@ -64,6 +67,8 @@ pub struct McpServerRecord {
     #[serde(default)]
     pub latency_ms: Option<u64>,
     #[serde(default)]
+    pub last_verified_at: Option<String>,
+    #[serde(default)]
     pub tools: Vec<McpToolInfo>,
 }
 
@@ -72,6 +77,9 @@ fn default_mcp_true() -> bool {
 }
 fn default_disconnected() -> String {
     "disconnected".into()
+}
+fn default_auth_none() -> String {
+    "none".into()
 }
 
 pub fn load_mcp_servers(path: &std::path::Path) -> Vec<McpServerRecord> {
@@ -702,6 +710,7 @@ pub fn preview_mcp_json_import(
         serde_json::from_str(raw_json).map_err(|e| format!("invalid mcp.json: {e}"))?;
     let servers = val
         .get("mcpServers")
+        .or_else(|| val.get("servers"))
         .and_then(|v| v.as_object())
         .ok_or_else(|| "missing top-level mcpServers object".to_string())?;
 

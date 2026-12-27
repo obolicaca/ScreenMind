@@ -85,6 +85,10 @@ enum HotkeyCmd {
         bindings: HashMap<HotkeyAction, KeyCombo>,
         reply: mpsc::Sender<Vec<HotkeyConflict>>,
     },
+    SetSuspended {
+        suspended: bool,
+        reply: mpsc::Sender<()>,
+    },
     Shutdown,
 }
 
@@ -156,6 +160,37 @@ impl HotkeyService {
         }
     }
 
+    pub fn set_suspended(&self, suspended: bool) {
+        #[cfg(windows)]
+        {
+            let (rtx, rrx) = mpsc::channel();
+            if self
+                .tx
+                .send(HotkeyCmd::SetSuspended {
+                    suspended,
+                    reply: rtx,
+                })
+                .is_ok()
+            {
+                if self.thread_id != 0 {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                            self.thread_id,
+                            windows::Win32::UI::WindowsAndMessaging::WM_APP + 1,
+                            windows::Win32::Foundation::WPARAM(0),
+                            windows::Win32::Foundation::LPARAM(0),
+                        );
+                    }
+                }
+                let _ = rrx.recv_timeout(std::time::Duration::from_secs(2));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = suspended;
+        }
+    }
+
     pub fn shutdown(&self) {
         #[cfg(windows)]
         {
@@ -210,58 +245,88 @@ fn run_hotkey_loop(
 
     let mut registered_ids: Vec<i32> = Vec::new();
     let mut id_to_action: HashMap<i32, HotkeyAction> = HashMap::new();
+    let mut last_bindings: HashMap<HotkeyAction, KeyCombo> = HashMap::new();
+    let mut is_suspended = false;
 
-    let process_cmds = |registered: &mut Vec<i32>, map: &mut HashMap<i32, HotkeyAction>| -> bool {
+    let unregister_all = |registered: &mut Vec<i32>, map: &mut HashMap<i32, HotkeyAction>| {
+        for id in registered.drain(..) {
+            unsafe {
+                let _ = UnregisterHotKey(HWND::default(), id);
+            }
+        }
+        map.clear();
+    };
+
+    let register_bindings = |bindings: &HashMap<HotkeyAction, KeyCombo>,
+                             registered: &mut Vec<i32>,
+                             map: &mut HashMap<i32, HotkeyAction>|
+     -> Vec<HotkeyConflict> {
+        unregister_all(registered, map);
+        let mut conflicts = detect_internal_conflicts(bindings);
+        let blocked: std::collections::HashSet<HotkeyAction> =
+            conflicts.iter().map(|c| c.action).collect();
+
+        for (idx, action) in HotkeyAction::ALL.iter().enumerate() {
+            if blocked.contains(action) {
+                continue;
+            }
+            let combo = bindings
+                .get(action)
+                .cloned()
+                .unwrap_or_else(|| action.default_combo());
+            let Some(vk) = key_name_to_vk(&combo.key) else {
+                conflicts.push(HotkeyConflict {
+                    action: *action,
+                    combo: combo.display(),
+                    status: HotkeyStatus::InvalidCombo,
+                    conflicts_with: None,
+                });
+                continue;
+            };
+            let id = (idx as i32) + 1;
+            let mods = HOT_KEY_MODIFIERS(combo_modifiers(&combo));
+            let ok = unsafe { RegisterHotKey(HWND::default(), id, mods, vk).is_ok() };
+            if ok {
+                registered.push(id);
+                map.insert(id, *action);
+            } else {
+                conflicts.push(HotkeyConflict {
+                    action: *action,
+                    combo: combo.display(),
+                    status: HotkeyStatus::SystemConflict,
+                    conflicts_with: None,
+                });
+            }
+        }
+
+        *shared_conflicts.lock().unwrap_or_else(|e| e.into_inner()) = conflicts.clone();
+        let _ = app.emit("screenmind://hotkey-conflicts", &conflicts);
+        conflicts
+    };
+
+    let mut process_cmds = |registered: &mut Vec<i32>, map: &mut HashMap<i32, HotkeyAction>| -> bool {
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
                 HotkeyCmd::Shutdown => return false,
+                HotkeyCmd::SetSuspended { suspended, reply } => {
+                    is_suspended = suspended;
+                    if suspended {
+                        unregister_all(registered, map);
+                    } else if !last_bindings.is_empty() {
+                        let _ = register_bindings(&last_bindings, registered, map);
+                    }
+                    let _ = reply.send(());
+                }
                 HotkeyCmd::RegisterAll { bindings, reply } => {
-                    for id in registered.drain(..) {
-                        unsafe {
-                            let _ = UnregisterHotKey(HWND::default(), id);
-                        }
-                    }
-                    map.clear();
-
-                    let mut conflicts = detect_internal_conflicts(&bindings);
-                    let blocked: std::collections::HashSet<HotkeyAction> =
-                        conflicts.iter().map(|c| c.action).collect();
-
-                    for (idx, action) in HotkeyAction::ALL.iter().enumerate() {
-                        if blocked.contains(action) {
-                            continue;
-                        }
-                        let combo = bindings
-                            .get(action)
-                            .cloned()
-                            .unwrap_or_else(|| action.default_combo());
-                        let Some(vk) = key_name_to_vk(&combo.key) else {
-                            conflicts.push(HotkeyConflict {
-                                action: *action,
-                                combo: combo.display(),
-                                status: HotkeyStatus::InvalidCombo,
-                                conflicts_with: None,
-                            });
-                            continue;
-                        };
-                        let id = (idx as i32) + 1;
-                        let mods = HOT_KEY_MODIFIERS(combo_modifiers(&combo));
-                        let ok = unsafe { RegisterHotKey(HWND::default(), id, mods, vk).is_ok() };
-                        if ok {
-                            registered.push(id);
-                            map.insert(id, *action);
-                        } else {
-                            conflicts.push(HotkeyConflict {
-                                action: *action,
-                                combo: combo.display(),
-                                status: HotkeyStatus::SystemConflict,
-                                conflicts_with: None,
-                            });
-                        }
-                    }
-
-                    *shared_conflicts.lock().unwrap_or_else(|e| e.into_inner()) = conflicts.clone();
-                    let _ = app.emit("screenmind://hotkey-conflicts", &conflicts);
+                    last_bindings = bindings.clone();
+                    let conflicts = if is_suspended {
+                        let internal = detect_internal_conflicts(&bindings);
+                        *shared_conflicts.lock().unwrap_or_else(|e| e.into_inner()) =
+                            internal.clone();
+                        internal
+                    } else {
+                        register_bindings(&bindings, registered, map)
+                    };
                     let _ = reply.send(conflicts);
                 }
             }
@@ -320,5 +385,13 @@ mod tests {
         let combo = KeyCombo::new(true, true, false, false, "A");
         let mods = combo_modifiers(&combo);
         assert_eq!(mods, 0x4000 | 0x0002 | 0x0004);
+
+        let win_combo = KeyCombo::new(false, false, true, true, "F8");
+        assert_eq!(combo_modifiers(&win_combo), 0x4000 | 0x0001 | 0x0008);
+        assert!(win_combo.is_valid_global());
+
+        let bare_fn = KeyCombo::new(false, false, false, false, "F9");
+        assert_eq!(combo_modifiers(&bare_fn), 0x4000);
+        assert!(bare_fn.is_valid_global());
     }
 }

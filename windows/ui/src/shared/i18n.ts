@@ -18,7 +18,7 @@ export const HOTKEY_SPECS: HotkeySpec[] = [
   { id: 'recordScreen', labelZh: '区域 / 全屏屏幕录制', labelEn: 'Screen Recording', macCombo: '⇧⌘R', defaultCombo: 'Ctrl+Shift+R' },
   { id: 'clipboardHistory', labelZh: '唤出超级剪贴板', labelEn: 'Open Super Clipboard', macCombo: '⇧⌘V', defaultCombo: 'Ctrl+Shift+V' },
   { id: 'askActiveWindow', labelZh: '抓取当前活动窗口并问 AI', labelEn: 'Ask AI Active Window', macCombo: '⌥⌘A', defaultCombo: 'Ctrl+Alt+A' },
-  { id: 'togglePins', labelZh: '显示 / 隐藏全部桌面贴图', labelEn: 'Toggle All Desktop Pins', macCombo: '⌥⌘P', defaultCombo: 'Ctrl+Alt+P' },
+  { id: 'togglePins', labelZh: '一键显示 / 隐藏全部桌面贴图', labelEn: 'Toggle All Desktop Pins', macCombo: '⌥⌘P', defaultCombo: 'Ctrl+Alt+P' },
   { id: 'repeatLastCapture', labelZh: '重复上次截图区域', labelEn: 'Repeat Last Capture', macCombo: '⌃⇧⌘A', defaultCombo: 'Ctrl+Alt+Shift+A' },
   { id: 'colorPicker', labelZh: '屏幕取色器', labelEn: 'Screen Color Picker', macCombo: '⌃⌘C', defaultCombo: 'Ctrl+Shift+C' },
 ];

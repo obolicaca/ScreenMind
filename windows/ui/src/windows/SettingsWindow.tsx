@@ -12,12 +12,13 @@ import {
   SettingsSegmentedControl,
   ThemedSwitch,
 } from '../shared/components';
-import { SfIcon } from '../shared/Icons';
+import { CustomIcon, SfIcon } from '../shared/Icons';
 import { HOTKEY_SPECS, SETTINGS_TABS, UNIFIED_WEB_ENGINES, t, type UnifiedWebEngine } from '../shared/i18n';
 import {
   CompactPopover,
   emitToast,
   ThemedCombobox,
+  ThemedSearchInput,
   ThemedSelect,
   WindowTitlebar,
 } from '../shared/Primitives';
@@ -266,16 +267,109 @@ const ThemeMiniCard: React.FC<{
   );
 };
 
+interface McpKvRow {
+  id: string;
+  key: string;
+  value: string;
+  isExistingSecret?: boolean;
+}
+
 interface McpServerItem {
   id: string;
   name: string;
   transport: 'streamable-http' | 'sse' | 'stdio';
   endpointOrCommand: string;
-  status: 'connected' | 'auth_required' | 'error';
+  args: string[];
+  publicEnv: Record<string, string>;
+  secretEnvKeys: string[];
+  publicHeaders: Record<string, string>;
+  secretHeaderKeys: string[];
+  authMode: 'none' | 'bearer' | 'oauth';
+  status: 'connected' | 'auth_required' | 'disconnected' | 'error';
   enabled: boolean;
   lastVerified?: string;
   errorMessage?: string;
   tools: { name: string; desc: string; mutating: boolean; enabled: boolean }[];
+}
+
+const SECRET_MCP_KEY_MARKERS = ['KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASS', 'AUTH', 'CREDENTIAL', 'COOKIE'];
+function isSecretMcpKeyName(key: string): boolean {
+  const upper = key.trim().toUpperCase();
+  if (!upper) return false;
+  return SECRET_MCP_KEY_MARKERS.some((marker) => upper.includes(marker));
+}
+
+function formatMcpVerifiedAt(raw?: string | null, latencyMs?: number | null): string | undefined {
+  if (raw && /^\d{10,}$/.test(raw.trim())) {
+    const dt = new Date(Number(raw.trim()));
+    if (!Number.isNaN(dt.getTime())) {
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const d = String(dt.getDate()).padStart(2, '0');
+      const hh = String(dt.getHours()).padStart(2, '0');
+      const mm = String(dt.getMinutes()).padStart(2, '0');
+      return `${y}-${m}-${d} ${hh}:${mm}`;
+    }
+  }
+  if (raw && raw.trim()) return raw.trim();
+  if (latencyMs != null) return `${latencyMs} ms`;
+  return undefined;
+}
+
+function canonicalizeCombo(combo: string): string {
+  const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return '';
+  const key = parts[parts.length - 1].toUpperCase();
+  const mods = new Set(parts.slice(0, -1).map((m) => m.toLowerCase()));
+  const out: string[] = [];
+  if (mods.has('ctrl') || mods.has('control')) out.push('Ctrl');
+  if (mods.has('alt') || mods.has('option')) out.push('Alt');
+  if (mods.has('shift')) out.push('Shift');
+  if (mods.has('win') || mods.has('meta') || mods.has('super')) out.push('Win');
+  out.push(key);
+  return out.join('+');
+}
+
+function normalizeRecordedKey(e: KeyboardEvent | React.KeyboardEvent): string | null {
+  const rawKey = e.key;
+  if (['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGraph', 'Dead', 'Process'].includes(rawKey)) {
+    return null;
+  }
+  const code = e.code || '';
+  if (/^F([1-9]|1[0-2])$/i.test(rawKey)) return rawKey.toUpperCase();
+  if (/^F([1-9]|1[0-2])$/i.test(code)) return code.toUpperCase();
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (rawKey === ' ' || code === 'Space') return 'Space';
+  const map: Record<string, string> = {
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+    Enter: 'Enter',
+    Tab: 'Tab',
+    Insert: 'Insert',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    ',': ',',
+    '.': '.',
+    '/': '/',
+    '-': '-',
+    '=': '=',
+    ';': ';',
+    "'": "'",
+    '[': '[',
+    ']': ']',
+    '\\': '\\',
+    '`': '`',
+  };
+  if (map[rawKey]) return map[rawKey];
+  if (rawKey.length === 1 && /^[a-zA-Z0-9]$/.test(rawKey)) {
+    return rawKey.toUpperCase();
+  }
+  return null;
 }
 
 const DEFAULT_MCP_SERVERS: McpServerItem[] = [];
@@ -319,17 +413,27 @@ export const SettingsWindow: React.FC<{
   const [pruningClipboard, setPruningClipboard] = useState(false);
   const [refreshingCaps, setRefreshingCaps] = useState(false);
 
-  // MCP sub-modes matching blueprint
+  // MCP sub-modes matching macOS 1:1
   const [mcpSubMode, setMcpSubMode] = useState<'list' | 'add' | 'import_step1' | 'import_step2'>('list');
+  const [editingMcpId, setEditingMcpId] = useState<string | null>(null);
+  const [editingMcpOriginalName, setEditingMcpOriginalName] = useState<string | null>(null);
   const [mcpTransport, setMcpTransport] = useState<'streamable-http' | 'sse' | 'stdio'>('streamable-http');
-  const [mcpAuth, setMcpAuth] = useState<'none' | 'bearer' | 'oauth'>('bearer');
+  const [mcpAuth, setMcpAuth] = useState<'none' | 'bearer' | 'oauth'>('none');
   const [mcpBearerDraft, setMcpBearerDraft] = useState('');
+  const [mcpHeaderRows, setMcpHeaderRows] = useState<McpKvRow[]>([]);
+  const [mcpEnvRows, setMcpEnvRows] = useState<McpKvRow[]>([]);
+  const [mcpFormError, setMcpFormError] = useState<string | null>(null);
+  const [mcpBanner, setMcpBanner] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>(DEFAULT_MCP_SERVERS);
-  const [mcpExpandedId, setMcpExpandedId] = useState<string | null>('github-mcp');
+  const [mcpExpandedId, setMcpExpandedId] = useState<string | null>(null);
   const [mcpToolSearchOpen, setMcpToolSearchOpen] = useState(false);
   const [mcpToolQuery, setMcpToolQuery] = useState('');
+  const [mcpToolSourceFilter, setMcpToolSourceFilter] = useState('');
+  const [mcpToolSortMode, setMcpToolSortMode] = useState<'source' | 'name'>('source');
   const [mcpJsonDraft, setMcpJsonDraft] = useState('');
-  const [mcpImportPreview, setMcpImportPreview] = useState<{ name: string; transport: string; endpoint: string; secrets: number }[]>([]);
+  const [mcpImportPreview, setMcpImportPreview] = useState<
+    { name: string; transport: string; endpoint: string; secrets: number; willOverwrite: boolean }[]
+  >([]);
   const [mcpStatus, setMcpStatus] = useState('');
   const [newMcpName, setNewMcpName] = useState('');
   const [newMcpUrlOrCmd, setNewMcpUrlOrCmd] = useState('');
@@ -371,6 +475,10 @@ export const SettingsWindow: React.FC<{
     Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, state.customHotkeys?.[h.id] || h.defaultCombo])),
   );
   const [recordingHotkeyId, setRecordingHotkeyId] = useState<string | null>(null);
+  const [hotkeyValidationError, setHotkeyValidationError] = useState<string | null>(null);
+  const [dismissedConflictSig, setDismissedConflictSig] = useState<string>('');
+  const [hoveredHotkeyId, setHoveredHotkeyId] = useState<string | null>(null);
+  const [hoveredResetId, setHoveredResetId] = useState<string | null>(null);
 
   const [caps, setCaps] = useState<WindowsCapabilities | null>(null);
   const [ocrLangs, setOcrLangs] = useState<string[]>([]);
@@ -482,11 +590,18 @@ export const SettingsWindow: React.FC<{
     name: string;
     transport: string;
     endpointOrCommand: string;
+    args?: string[];
+    publicEnv?: Record<string, string>;
+    secretEnvKeys?: string[];
+    publicHeaders?: Record<string, string>;
+    secretHeaderKeys?: string[];
+    authMode?: string;
     enabled: boolean;
     disabledTools: string[];
     status: string;
     lastError?: string | null;
     latencyMs?: number | null;
+    lastVerifiedAt?: string | null;
     tools: { name: string; description: string; isMutating: boolean }[];
   }[]): McpServerItem[] =>
     list.map((s) => ({
@@ -494,9 +609,22 @@ export const SettingsWindow: React.FC<{
       name: s.name,
       transport: s.transport === 'stdio' ? 'stdio' : s.transport === 'sse' ? 'sse' : 'streamable-http',
       endpointOrCommand: s.endpointOrCommand || '',
-      status: s.status === 'connected' ? 'connected' : s.status === 'needs_auth' ? 'auth_required' : 'error',
+      args: s.args || [],
+      publicEnv: s.publicEnv || {},
+      secretEnvKeys: s.secretEnvKeys || [],
+      publicHeaders: s.publicHeaders || {},
+      secretHeaderKeys: s.secretHeaderKeys || [],
+      authMode: s.authMode === 'bearer' ? 'bearer' : s.authMode === 'oauth' ? 'oauth' : 'none',
+      status:
+        s.status === 'connected'
+          ? 'connected'
+          : s.status === 'needs_auth'
+            ? 'auth_required'
+            : s.status === 'disconnected'
+              ? 'disconnected'
+              : 'error',
       enabled: s.enabled,
-      lastVerified: s.latencyMs != null ? `${s.latencyMs} ms` : undefined,
+      lastVerified: formatMcpVerifiedAt(s.lastVerifiedAt, s.latencyMs),
       errorMessage: s.lastError ?? undefined,
       tools: (s.tools || []).map((tl) => ({
         name: tl.name,
@@ -612,39 +740,168 @@ export const SettingsWindow: React.FC<{
     boxSizing: 'border-box',
   };
 
-  const handleRecordKeyDown = (specId: string, e: React.KeyboardEvent) => {
-    if (ime.isComposing(e)) return;
+  // Sync local hotkeyMap whenever external settings (e.g. backend hydration) update
+  useEffect(() => {
+    setHotkeyMap(
+      Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, state.customHotkeys?.[h.id] || h.defaultCombo])),
+    );
+  }, [state.customHotkeys]);
+
+  // Suspend global Win32 hotkeys while recording so pressed combos go to the recorder,
+  // and always resume on exit / tab switch / unmount.
+  const stopHotkeyRecording = (clearValidation = true) => {
+    setRecordingHotkeyId((prev) => {
+      if (prev !== null) {
+        void safeInvoke('set_hotkeys_suspended', { suspended: false });
+      }
+      return null;
+    });
+    if (clearValidation) setHotkeyValidationError(null);
+  };
+
+  const toggleHotkeyRecording = (specId: string) => {
+    if (recordingHotkeyId === specId) {
+      stopHotkeyRecording(true);
+      return;
+    }
+    setHotkeyValidationError(null);
+    if (recordingHotkeyId === null) {
+      void safeInvoke('set_hotkeys_suspended', { suspended: true });
+    }
+    setRecordingHotkeyId(specId);
+  };
+
+  const resetSingleHotkey = (specId: string) => {
+    const def = HOTKEY_SPECS.find((h) => h.id === specId)?.defaultCombo ?? '';
+    setHotkeyMap((prev) => ({ ...prev, [specId]: def }));
+    const nextCustom = { ...(state.customHotkeys || {}) };
+    delete nextCustom[specId];
+    if (recordingHotkeyId === specId) {
+      void safeInvoke('set_hotkeys_suspended', { suspended: false });
+      setRecordingHotkeyId(null);
+    }
+    setHotkeyValidationError(null);
+    onChange({ customHotkeys: nextCustom });
+    emitToast(t(lang, '已恢复默认快捷键并重新注册', 'Shortcut reset & re-registered'));
+  };
+
+  const resetAllHotkeys = () => {
+    if (recordingHotkeyId !== null) {
+      void safeInvoke('set_hotkeys_suspended', { suspended: false });
+      setRecordingHotkeyId(null);
+    }
+    setHotkeyValidationError(null);
+    setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])));
+    onChange({ customHotkeys: {} });
+    emitToast(t(lang, '已恢复并重注册全部默认快捷键', 'Reset & re-registered all shortcuts'));
+  };
+
+  // Ensure hotkeys resume if user switches away from the Hotkeys tab or closes Settings
+  useEffect(() => {
+    if (activeTab !== 'hotkeys' && recordingHotkeyId !== null) {
+      void safeInvoke('set_hotkeys_suspended', { suspended: false });
+      setRecordingHotkeyId(null);
+      setHotkeyValidationError(null);
+    }
+  }, [activeTab, recordingHotkeyId]);
+
+  useEffect(() => {
+    return () => {
+      void safeInvoke('set_hotkeys_suspended', { suspended: false });
+    };
+  }, []);
+
+  const processRecordedKey = (specId: string, e: KeyboardEvent | React.KeyboardEvent) => {
+    if ('isComposing' in e && e.isComposing) return;
+    if (ime.isComposing(e as React.KeyboardEvent)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.key === 'Escape') {
-      setRecordingHotkeyId(null);
+
+    const hasAnyMod = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey;
+
+    // Pure modifier key press — wait for main key
+    if (['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGraph'].includes(e.key)) {
       return;
     }
-    if (e.key === 'Backspace') {
-      const def = HOTKEY_SPECS.find((h) => h.id === specId)?.defaultCombo ?? '';
-      const nextMap = { ...hotkeyMap, [specId]: def };
-      setHotkeyMap(nextMap);
-      const nextCustom = { ...(state.customHotkeys || {}) };
-      delete nextCustom[specId];
-      onChange({ customHotkeys: nextCustom });
-      setRecordingHotkeyId(null);
-      emitToast(t(lang, '已恢复默认快捷键并重新注册', 'Shortcut reset & re-registered'));
+
+    // Bare Esc cancels recording without modifying existing binding
+    if (e.key === 'Escape' && !hasAnyMod) {
+      stopHotkeyRecording(true);
       return;
     }
+
+    // Bare Backspace or Delete resets this action to its default hotkey
+    if ((e.key === 'Backspace' || e.key === 'Delete') && !hasAnyMod) {
+      resetSingleHotkey(specId);
+      return;
+    }
+
+    const key = normalizeRecordedKey(e);
+    if (!key) {
+      setHotkeyValidationError(
+        t(lang, '请搭配 Ctrl / Alt / Win 修饰键，或使用 F1–F12。', 'Combine with Ctrl / Alt / Win, or use F1–F12.'),
+      );
+      return;
+    }
+
+    const hasPrimaryMod = e.ctrlKey || e.altKey || e.metaKey;
+    const isFnKey = /^F([1-9]|1[0-2])$/.test(key);
+    if (!hasPrimaryMod && !isFnKey) {
+      setHotkeyValidationError(
+        t(lang, '请搭配 Ctrl / Alt / Win 修饰键，或使用 F1–F12。', 'Combine with Ctrl / Alt / Win, or use F1–F12.'),
+      );
+      return;
+    }
+
     const parts: string[] = [];
     if (e.ctrlKey) parts.push('Ctrl');
     if (e.altKey) parts.push('Alt');
     if (e.shiftKey) parts.push('Shift');
-    const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
-    if (!['Control', 'Shift', 'Alt', 'Meta'].includes(e.key) && parts.length > 0) {
-      const combo = [...parts, key].join('+');
-      const nextMap = { ...hotkeyMap, [specId]: combo };
-      setHotkeyMap(nextMap);
-      onChange({ customHotkeys: { ...(state.customHotkeys || {}), [specId]: combo } });
-      setRecordingHotkeyId(null);
-      emitToast(t(lang, `已更新并热注册快捷键：${combo}`, `Updated & registered: ${combo}`));
+    if (e.metaKey) parts.push('Win');
+    parts.push(key);
+    const combo = parts.join('+');
+    const canonicalNew = canonicalizeCombo(combo);
+
+    // Internal conflict check against all other actions
+    const conflicting = HOTKEY_SPECS.find(
+      (h) => h.id !== specId && canonicalizeCombo(hotkeyMap[h.id] || h.defaultCombo) === canonicalNew,
+    );
+    if (conflicting) {
+      const label = t(lang, conflicting.labelZh, conflicting.labelEn);
+      setHotkeyValidationError(
+        t(lang, `与「${label}」冲突，请换一个组合。`, `Conflicts with "${label}". Try another combo.`),
+      );
+      return;
     }
+
+    // Resume Win32 hotkeys BEFORE saving so `save_settings` immediately re-registers live bindings
+    void safeInvoke('set_hotkeys_suspended', { suspended: false });
+    setRecordingHotkeyId(null);
+    setHotkeyValidationError(null);
+
+    const spec = HOTKEY_SPECS.find((h) => h.id === specId);
+    const isBackToDefault = spec ? canonicalizeCombo(spec.defaultCombo) === canonicalNew : false;
+    const finalCombo = isBackToDefault && spec ? spec.defaultCombo : combo;
+
+    setHotkeyMap((prev) => ({ ...prev, [specId]: finalCombo }));
+    const nextCustom = { ...(state.customHotkeys || {}) };
+    if (isBackToDefault) {
+      delete nextCustom[specId];
+    } else {
+      nextCustom[specId] = finalCombo;
+    }
+    onChange({ customHotkeys: nextCustom });
+    emitToast(t(lang, `已更新并热注册快捷键：${finalCombo}`, `Updated & registered: ${finalCombo}`));
   };
+
+  useEffect(() => {
+    if (!recordingHotkeyId) return;
+    const onWinKeyDown = (e: KeyboardEvent) => {
+      processRecordedKey(recordingHotkeyId, e);
+    };
+    window.addEventListener('keydown', onWinKeyDown, true);
+    return () => window.removeEventListener('keydown', onWinKeyDown, true);
+  }, [recordingHotkeyId, hotkeyMap, state.customHotkeys, lang]);
 
   const conflictEntries = Object.entries(hotkeyConflicts);
 
@@ -1035,36 +1292,217 @@ export const SettingsWindow: React.FC<{
         );
 
       case 'mcp': {
-        const totalTools = mcpServers.reduce((acc, s) => acc + s.tools.length, 0);
         const addActive = mcpSubMode === 'add';
         const impActive = mcpSubMode === 'import_step1' || mcpSubMode === 'import_step2';
-        const pillBtn = (label: string, active: boolean, onClick: () => void) => (
-          <button
-            type="button"
-            onClick={onClick}
-            style={{
-              height: 25,
-              padding: '0 10px',
-              borderRadius: 'var(--sm-radius-menu-item)',
-              fontSize: 11.6,
-              fontWeight: active ? 600 : 500,
-              background: active ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
-              color: active ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
-              border: active ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-card)',
-              cursor: 'pointer',
-            }}
-          >
-            {label}
-          </button>
+        const isEditingMcp = editingMcpId !== null;
+
+        const resetMcpDraft = () => {
+          setEditingMcpId(null);
+          setEditingMcpOriginalName(null);
+          setNewMcpName('');
+          setNewMcpUrlOrCmd('');
+          setNewMcpArgs('');
+          setMcpTransport('streamable-http');
+          setMcpAuth('none');
+          setMcpBearerDraft('');
+          setMcpHeaderRows([]);
+          setMcpEnvRows([]);
+          setMcpFormError(null);
+        };
+
+        const openMcpEditForm = (srv: McpServerItem) => {
+          setEditingMcpId(srv.id);
+          setEditingMcpOriginalName(srv.name);
+          setNewMcpName(srv.name);
+          setMcpTransport(srv.transport);
+          setNewMcpUrlOrCmd(srv.endpointOrCommand);
+          setNewMcpArgs((srv.args || []).join(' '));
+          setMcpAuth(srv.authMode || 'none');
+          setMcpBearerDraft('');
+          const hdrRows: McpKvRow[] = [
+            ...Object.entries(srv.publicHeaders || {}).map(([k, v], i) => ({
+              id: `pub-h-${i}-${k}`,
+              key: k,
+              value: v,
+              isExistingSecret: false,
+            })),
+            ...(srv.secretHeaderKeys || []).map((k, i) => ({
+              id: `sec-h-${i}-${k}`,
+              key: k,
+              value: '',
+              isExistingSecret: true,
+            })),
+          ];
+          const envRows: McpKvRow[] = [
+            ...Object.entries(srv.publicEnv || {}).map(([k, v], i) => ({
+              id: `pub-e-${i}-${k}`,
+              key: k,
+              value: v,
+              isExistingSecret: false,
+            })),
+            ...(srv.secretEnvKeys || []).map((k, i) => ({
+              id: `sec-e-${i}-${k}`,
+              key: k,
+              value: '',
+              isExistingSecret: true,
+            })),
+          ];
+          setMcpHeaderRows(hdrRows);
+          setMcpEnvRows(envRows);
+          setMcpFormError(null);
+          setMcpSubMode('add');
+        };
+
+        const protocolLabel = (tr: McpServerItem['transport']) =>
+          tr === 'stdio' ? 'STDIO' : tr === 'sse' ? 'SSE' : 'HTTP';
+
+        // Cross-server tool search aggregation (matches tool name, description, and server name)
+        const enabledSources = mcpServers.filter((s) => s.enabled && s.tools.length > 0).map((s) => s.name);
+        const aggregatedTools = mcpServers
+          .filter((s) => s.enabled)
+          .flatMap((s) =>
+            s.tools.map((tl) => ({
+              serverId: s.id,
+              serverName: s.name,
+              tool: tl,
+            })),
+          )
+          .filter((entry) => !mcpToolSourceFilter || entry.serverName === mcpToolSourceFilter)
+          .filter((entry) => {
+            const q = mcpToolQuery.trim().toLowerCase();
+            if (!q) return true;
+            return (
+              entry.tool.name.toLowerCase().includes(q) ||
+              entry.tool.desc.toLowerCase().includes(q) ||
+              entry.serverName.toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) =>
+            mcpToolSortMode === 'name'
+              ? a.tool.name.localeCompare(b.tool.name)
+              : a.serverName.localeCompare(b.serverName) || a.tool.name.localeCompare(b.tool.name),
+          );
+
+        const toggleSingleMcpTool = async (serverId: string, toolName: string) => {
+          const target = mcpServers.find((x) => x.id === serverId);
+          if (!target) return;
+          const nextTools = target.tools.map((item) =>
+            item.name === toolName ? { ...item, enabled: !item.enabled } : item,
+          );
+          setMcpServers((prev) => prev.map((x) => (x.id === serverId ? { ...x, tools: nextTools } : x)));
+          const disabledTools = nextTools.filter((item) => !item.enabled).map((item) => item.name);
+          await safeInvoke('toggle_mcp_server_state', {
+            id: serverId,
+            enabled: null,
+            disabledTools,
+          });
+        };
+
+        const renderKvEditor = (
+          rows: McpKvRow[],
+          setRows: React.Dispatch<React.SetStateAction<McpKvRow[]>>,
+          keyPlaceholder: string,
+          addLabel: string,
+        ) => (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {rows.map((row) => {
+              const isSecret = row.isExistingSecret || isSecretMcpKeyName(row.key);
+              return (
+                <div key={row.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={row.key}
+                    onChange={(e) =>
+                      setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, key: e.target.value } : r)))
+                    }
+                    placeholder={keyPlaceholder}
+                    style={{ ...inputStyle, width: 138, flexShrink: 0, fontFamily: 'var(--font-mono)', fontSize: 11.4 }}
+                  />
+                  <input
+                    autoComplete="off"
+                    spellCheck={false}
+                    type={isSecret ? 'password' : 'text'}
+                    value={row.value}
+                    onChange={(e) =>
+                      setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, value: e.target.value } : r)))
+                    }
+                    placeholder={
+                      row.isExistingSecret
+                        ? t(lang, '留空保留凭据库原值', 'Leave blank to keep vault value')
+                        : 'Value'
+                    }
+                    style={{ ...inputStyle, flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 11.4 }}
+                  />
+                  {isSecret && (
+                    <span
+                      style={{
+                        padding: '3px 6px',
+                        borderRadius: 'var(--sm-radius-xs)',
+                        background: 'var(--sm-accent-soft)',
+                        color: 'var(--sm-accent-ink)',
+                        fontSize: 9.8,
+                        fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                        flexShrink: 0,
+                      }}
+                    >
+                      <SfIcon name="lock.fill" pt={8.5} /> {t(lang, '凭据库托管', 'Vault')}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="sm-btn-24"
+                    data-sm-tip={t(lang, '移除此项', 'Remove row')}
+                    aria-label={t(lang, '移除此项', 'Remove row')}
+                    onClick={() => setRows((prev) => prev.filter((r) => r.id !== row.id))}
+                  >
+                    <SfIcon name="xmark" pt={9.5} />
+                  </button>
+                </div>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() =>
+                setRows((prev) => [...prev, { id: `kv-${Date.now()}-${prev.length}`, key: '', value: '' }])
+              }
+              style={{
+                height: 30,
+                width: '100%',
+                borderRadius: 'var(--sm-radius-control)',
+                border: '1px dashed var(--sm-border-strong)',
+                background: 'transparent',
+                color: 'var(--sm-text-secondary)',
+                fontSize: 11.6,
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+            >
+              {addLabel}
+            </button>
+          </div>
         );
+
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <SettingsPaneHeader
               icon={<SfIcon name="point.3.connected.trianglepath.dotted" pt={14} />}
               title={t(lang, 'MCP 扩展', 'MCP Extensions')}
-              subtitle={t(lang, '支持 STDIO 与 HTTP / SSE，密钥自动托管凭据管理器。', 'STDIO & HTTP/SSE servers with Credential Manager secrets.')}
+              subtitle={t(
+                lang,
+                '支持 STDIO 与 HTTP / SSE，密钥自动托管系统凭据库。',
+                'Supports STDIO & HTTP / SSE; secrets are stored in Credential Manager.',
+              )}
               trailing={
                 <div
+                  data-sm-tip={t(
+                    lang,
+                    '只读工具自动执行，修改/写入类工具先弹窗确认',
+                    'Read-only tools run automatically; write/mutating tools ask before executing',
+                  )}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -1075,28 +1513,44 @@ export const SettingsWindow: React.FC<{
                     border: '1px solid var(--sm-border-card)',
                   }}
                 >
-                  <span style={{ fontSize: 11.5, fontWeight: 500 }}>{t(lang, '写入前确认', 'Confirm Writes')}</span>
-                  <ThemedSwitch checked={state.confirmBeforeWriteMcp} onChange={(v) => onChange({ confirmBeforeWriteMcp: v })} />
+                  <span style={{ fontSize: 11.8, fontWeight: 500, color: 'var(--sm-text-primary)' }}>
+                    {t(lang, '写入前确认', 'Confirm Writes')}
+                  </span>
+                  <ThemedSwitch
+                    checked={state.confirmBeforeWriteMcp}
+                    onChange={(v) => onChange({ confirmBeforeWriteMcp: v })}
+                  />
                 </div>
               }
             />
 
+            {/* Two Equal-Width Mutually Exclusive Action Buttons */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <button
                 type="button"
-                onClick={() => setMcpSubMode(addActive ? 'list' : 'add')}
+                onClick={() => {
+                  if (addActive) {
+                    resetMcpDraft();
+                    setMcpSubMode('list');
+                  } else {
+                    resetMcpDraft();
+                    setMcpSubMode('add');
+                  }
+                }}
                 style={{
-                  height: 30,
+                  height: 34,
                   borderRadius: 'var(--sm-radius-control)',
-                  background: addActive ? 'var(--sm-accent-soft)' : 'var(--sm-btn-sec-bg)',
-                  border: addActive ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-strong)',
+                  background: addActive ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
+                  border: addActive
+                    ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)'
+                    : '1px solid var(--sm-border-card)',
                   color: addActive ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
-                  fontSize: 12,
-                  fontWeight: addActive ? 600 : 500,
+                  fontSize: 12.2,
+                  fontWeight: 500,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 5,
+                  gap: 6,
                   cursor: 'pointer',
                 }}
               >
@@ -1104,19 +1558,29 @@ export const SettingsWindow: React.FC<{
               </button>
               <button
                 type="button"
-                onClick={() => setMcpSubMode(impActive ? 'list' : 'import_step1')}
+                onClick={() => {
+                  if (impActive) {
+                    setMcpSubMode('list');
+                  } else {
+                    resetMcpDraft();
+                    setMcpStatus('');
+                    setMcpSubMode('import_step1');
+                  }
+                }}
                 style={{
-                  height: 30,
+                  height: 34,
                   borderRadius: 'var(--sm-radius-control)',
-                  background: impActive ? 'var(--sm-accent-soft)' : 'var(--sm-btn-sec-bg)',
-                  border: impActive ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-strong)',
+                  background: impActive ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
+                  border: impActive
+                    ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)'
+                    : '1px solid var(--sm-border-card)',
                   color: impActive ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
-                  fontSize: 12,
-                  fontWeight: impActive ? 600 : 500,
+                  fontSize: 12.2,
+                  fontWeight: 500,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 5,
+                  gap: 6,
                   cursor: 'pointer',
                 }}
               >
@@ -1124,176 +1588,436 @@ export const SettingsWindow: React.FC<{
               </button>
             </div>
 
+            {/* Dismissible Operation Status Banner */}
+            {mcpBanner && (
+              <div
+                data-testid="mcp-status-banner"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 11px',
+                  borderRadius: 'var(--sm-radius-control)',
+                  background:
+                    mcpBanner.tone === 'error'
+                      ? 'color-mix(in srgb, var(--sm-status-danger) 12%, transparent)'
+                      : 'color-mix(in srgb, var(--sm-status-success) 12%, transparent)',
+                  border:
+                    mcpBanner.tone === 'error'
+                      ? '1px solid color-mix(in srgb, var(--sm-status-danger) 35%, transparent)'
+                      : '1px solid color-mix(in srgb, var(--sm-status-success) 35%, transparent)',
+                  fontSize: 11.6,
+                  color: 'var(--sm-text-primary)',
+                }}
+              >
+                <span
+                  style={{
+                    color: mcpBanner.tone === 'error' ? 'var(--sm-status-danger)' : 'var(--sm-status-success)',
+                    display: 'inline-flex',
+                    flexShrink: 0,
+                  }}
+                >
+                  <SfIcon
+                    name={mcpBanner.tone === 'error' ? 'exclamationmark.triangle.fill' : 'checkmark.circle.fill'}
+                    pt={12}
+                  />
+                </span>
+                <span style={{ flex: 1, minWidth: 0 }}>{mcpBanner.text}</span>
+                <button
+                  type="button"
+                  className="sm-btn-24"
+                  aria-label={t(lang, '关闭提示', 'Dismiss banner')}
+                  onClick={() => setMcpBanner(null)}
+                >
+                  <SfIcon name="xmark" pt={9.5} />
+                </button>
+              </div>
+            )}
+
+            {/* Inline Panel A: Add / Edit MCP Server Form */}
             {addActive && (
               <div
+                data-testid="mcp-add-form"
                 className="sm-card"
                 style={{
-                  padding: '12px 15px',
+                  padding: '13px 15px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 11,
                   borderColor: 'color-mix(in srgb,var(--sm-accent) 45%,var(--sm-border-card))',
                 }}
               >
+                {isEditingMcp && (
+                  <div style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+                    {t(lang, `编辑 MCP 服务器：${editingMcpOriginalName || newMcpName}`, `Edit MCP Server: ${editingMcpOriginalName || newMcpName}`)}
+                  </div>
+                )}
+
                 <div>
                   <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '名称', 'Name')}</div>
-                  <input autoComplete="off"
+                  <input
+                    autoComplete="off"
+                    aria-label={t(lang, 'MCP 服务器名称', 'MCP Server Name')}
                     value={newMcpName}
-                    onChange={(e) => setNewMcpName(e.target.value)}
+                    onChange={(e) => {
+                      setNewMcpName(e.target.value);
+                      setMcpFormError(null);
+                    }}
                     placeholder={mcpTransport === 'stdio' ? 'filesystem' : 'github-mcp'}
                     style={{ ...inputStyle, width: '100%' }}
                   />
                 </div>
+
                 <div>
                   <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '传输协议', 'Transport')}</div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {pillBtn('streamable-http', mcpTransport === 'streamable-http', () => setMcpTransport('streamable-http'))}
-                    {pillBtn('sse', mcpTransport === 'sse', () => setMcpTransport('sse'))}
-                    {pillBtn('stdio', mcpTransport === 'stdio', () => setMcpTransport('stdio'))}
-                  </div>
+                  <SettingsSegmentedControl
+                    value={mcpTransport}
+                    onChange={(v) => {
+                      setMcpTransport(v as 'streamable-http' | 'sse' | 'stdio');
+                      setMcpFormError(null);
+                    }}
+                    options={[
+                      { value: 'streamable-http', label: 'Streamable HTTP' },
+                      { value: 'sse', label: 'SSE' },
+                      { value: 'stdio', label: 'STDIO' },
+                    ]}
+                  />
                 </div>
+
                 {mcpTransport !== 'stdio' ? (
                   <>
                     <div>
-                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>URL</div>
-                      <input autoComplete="off"
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>Endpoint URL</div>
+                      <input
+                        autoComplete="off"
+                        aria-label="Endpoint URL"
                         value={newMcpUrlOrCmd}
-                        onChange={(e) => setNewMcpUrlOrCmd(e.target.value)}
+                        onChange={(e) => {
+                          setNewMcpUrlOrCmd(e.target.value);
+                          setMcpFormError(null);
+                        }}
                         placeholder="https://api.example.com/mcp"
                         style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)' }}
                       />
                     </div>
                     <div>
                       <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '认证方式', 'Authentication')}</div>
-                      <div style={{ display: 'flex', gap: 6, marginBottom: 7 }}>
-                        {pillBtn(t(lang, '无', 'None'), mcpAuth === 'none', () => setMcpAuth('none'))}
-                        {pillBtn('Bearer Token', mcpAuth === 'bearer', () => setMcpAuth('bearer'))}
-                        {pillBtn(t(lang, 'OAuth 浏览器登录', 'OAuth (Browser)'), mcpAuth === 'oauth', () => setMcpAuth('oauth'))}
+                      <div style={{ marginBottom: mcpAuth !== 'none' ? 7 : 0 }}>
+                        <SettingsSegmentedControl
+                          value={mcpAuth}
+                          onChange={(v) => setMcpAuth(v as 'none' | 'bearer' | 'oauth')}
+                          options={[
+                            { value: 'none', label: t(lang, '无', 'None') },
+                            { value: 'bearer', label: 'Bearer Token' },
+                            { value: 'oauth', label: t(lang, 'OAuth 2.1 PKCE 浏览器登录', 'OAuth 2.1 PKCE (Browser)') },
+                          ]}
+                        />
                       </div>
                       {mcpAuth === 'bearer' && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <input autoComplete="off" spellCheck={false}
+                          <input
+                            autoComplete="off"
+                            spellCheck={false}
                             type="password"
+                            aria-label="Bearer Token"
                             value={mcpBearerDraft}
                             onChange={(e) => setMcpBearerDraft(e.target.value)}
-                            placeholder="Bearer ••••••••••••••"
+                            placeholder={
+                              isEditingMcp
+                                ? t(lang, '留空保留凭据库中的原 Token', 'Leave blank to keep stored token')
+                                : 'Bearer ••••••••••••••'
+                            }
                             style={{ ...inputStyle, flex: 1, fontFamily: 'var(--font-mono)' }}
                           />
-                          <span style={{ padding: '3px 7px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span
+                            style={{
+                              padding: '3px 7px',
+                              borderRadius: 'var(--sm-radius-sm)',
+                              background: 'var(--sm-accent-soft)',
+                              color: 'var(--sm-accent-ink)',
+                              fontSize: 10,
+                              fontWeight: 600,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              flexShrink: 0,
+                            }}
+                          >
                             <SfIcon name="lock.fill" pt={8.5} /> {t(lang, '凭据库托管', 'Vault')}
                           </span>
                         </div>
                       )}
                       {mcpAuth === 'oauth' && (
-                        <div style={{ padding: '7px 9px', borderRadius: 'var(--sm-radius-menu-item)', background: 'var(--sm-control-fill)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
-                          {t(lang, '保存后遇到 401 将自动通过 127.0.0.1 本地回环与默认浏览器完成 OAuth 2.1 + PKCE 授权。', 'Auto-discovers OAuth 2.1 + PKCE and opens default browser via 127.0.0.1 callback.')}
+                        <div
+                          style={{
+                            padding: '7px 9px',
+                            borderRadius: 'var(--sm-radius-menu-item)',
+                            background: 'var(--sm-control-fill)',
+                            fontSize: 11,
+                            color: 'var(--sm-text-secondary)',
+                          }}
+                        >
+                          {t(
+                            lang,
+                            '保存后遇到 401 将自动通过 127.0.0.1 本地回环与默认浏览器完成 OAuth 2.1 + PKCE 授权。',
+                            'Auto-discovers OAuth 2.1 + PKCE and opens default browser via 127.0.0.1 callback.',
+                          )}
                         </div>
+                      )}
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>
+                        {t(lang, '自定义 HTTP Headers', 'Custom HTTP Headers')}
+                      </div>
+                      {renderKvEditor(
+                        mcpHeaderRows,
+                        setMcpHeaderRows,
+                        'Header-Name',
+                        t(lang, '+ 添加 Header', '+ Add Header'),
                       )}
                     </div>
                   </>
                 ) : (
                   <>
                     <div>
-                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '命令（Command）', 'Command')}</div>
-                      <input autoComplete="off"
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>
+                        {t(lang, '命令（Command）', 'Command')}
+                      </div>
+                      <input
+                        autoComplete="off"
+                        aria-label={t(lang, '命令', 'Command')}
                         value={newMcpUrlOrCmd}
-                        onChange={(e) => setNewMcpUrlOrCmd(e.target.value)}
+                        onChange={(e) => {
+                          setNewMcpUrlOrCmd(e.target.value);
+                          setMcpFormError(null);
+                        }}
                         placeholder="npx"
                         style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)' }}
                       />
                     </div>
                     <div>
-                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>{t(lang, '参数（Args，空格分隔）', 'Arguments (space-separated)')}</div>
-                      <input autoComplete="off"
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>
+                        {t(lang, '参数（Args，空格分隔）', 'Arguments (space-separated)')}
+                      </div>
+                      <input
+                        autoComplete="off"
+                        aria-label={t(lang, '参数', 'Arguments')}
                         value={newMcpArgs}
                         onChange={(e) => setNewMcpArgs(e.target.value)}
                         placeholder="-y @modelcontextprotocol/server-filesystem"
                         style={{ ...inputStyle, width: '100%', fontFamily: 'var(--font-mono)' }}
                       />
                     </div>
+                    <div>
+                      <div style={{ fontSize: 11.8, fontWeight: 600, marginBottom: 5 }}>
+                        {t(lang, '环境变量（Environment Variables）', 'Environment Variables')}
+                      </div>
+                      {renderKvEditor(
+                        mcpEnvRows,
+                        setMcpEnvRows,
+                        'ENV_KEY',
+                        t(lang, '+ 添加环境变量', '+ Add Env Variable'),
+                      )}
+                    </div>
                   </>
                 )}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 8, borderTop: '1px solid var(--sm-border-subtle)' }}>
+
+                {mcpFormError && (
+                  <div style={{ fontSize: 11.4, color: 'var(--sm-status-danger)', fontWeight: 500 }}>
+                    {mcpFormError}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    paddingTop: 8,
+                    borderTop: '1px solid var(--sm-border-subtle)',
+                  }}
+                >
                   <span style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
-                    {t(lang, '新增服务器在保存后会自动连接并验证。', 'New servers auto-connect and verify on save.')}
+                    {t(
+                      lang,
+                      '保存后自动连接并拉取工具清单，密钥仅存入系统凭据库。',
+                      'Auto-connects on save; secrets are stored exclusively in Credential Manager.',
+                    )}
                   </span>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
+                  <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                    <SecondaryButton
+                      onClick={() => {
+                        resetMcpDraft();
+                        setMcpSubMode('list');
+                      }}
+                    >
+                      {t(lang, '取消', 'Cancel')}
+                    </SecondaryButton>
                     <PrimaryButton
                       disabled={mcpBusy !== null}
                       onClick={async () => {
                         if (mcpBusy) return;
+                        const name = newMcpName.trim();
+                        const endpoint = newMcpUrlOrCmd.trim();
+                        if (!name) {
+                          setMcpFormError(t(lang, '请输入服务器名称。', 'Please enter a server name.'));
+                          return;
+                        }
+                        if (mcpTransport === 'stdio') {
+                          if (!endpoint) {
+                            setMcpFormError(t(lang, '请输入启动命令（如 npx / uvx / node）。', 'Please enter a command (e.g. npx / uvx / node).'));
+                            return;
+                          }
+                        } else if (!/^https?:\/\/\S+$/i.test(endpoint)) {
+                          setMcpFormError(t(lang, '请输入合法的 http:// 或 https:// Endpoint URL。', 'Please enter a valid http:// or https:// Endpoint URL.'));
+                          return;
+                        }
+
+                        // Partition public vs secret KV pairs — secrets go exclusively to Windows Credential Manager
+                        const publicHeaders: Record<string, string> = {};
+                        const secretHeaders: Record<string, string> = {};
+                        const secretHeaderKeys: string[] = [];
+                        for (const row of mcpHeaderRows) {
+                          const k = row.key.trim();
+                          if (!k) continue;
+                          const isSec = row.isExistingSecret || isSecretMcpKeyName(k);
+                          if (isSec) {
+                            secretHeaderKeys.push(k);
+                            if (row.value.trim()) secretHeaders[k] = row.value.trim();
+                          } else {
+                            publicHeaders[k] = row.value.trim();
+                          }
+                        }
+
+                        const publicEnv: Record<string, string> = {};
+                        const secretEnv: Record<string, string> = {};
+                        const secretEnvKeys: string[] = [];
+                        for (const row of mcpEnvRows) {
+                          const k = row.key.trim();
+                          if (!k) continue;
+                          const isSec = row.isExistingSecret || isSecretMcpKeyName(k);
+                          if (isSec) {
+                            secretEnvKeys.push(k);
+                            if (row.value.trim()) secretEnv[k] = row.value.trim();
+                          } else {
+                            publicEnv[k] = row.value.trim();
+                          }
+                        }
+
                         setMcpBusy('save');
+                        setMcpFormError(null);
                         try {
-                          const name = newMcpName.trim() || 'custom-mcp';
-                          const id = `${name}-${Date.now()}`;
+                          const id = editingMcpId || `${name}-${Date.now()}`;
+                          const existing = mcpServers.find((s) => s.id === id);
                           const transportBackend =
                             mcpTransport === 'stdio' ? 'stdio' : mcpTransport === 'sse' ? 'sse' : 'streamableHttp';
                           const record = {
                             id,
                             name,
                             transport: transportBackend,
-                            endpointOrCommand: newMcpUrlOrCmd.trim(),
-                            args: newMcpArgs.trim() ? newMcpArgs.trim().split(/\s+/) : [],
-                            publicEnv: {},
-                            secretEnvKeys: [],
-                            publicHeaders: {},
-                            secretHeaderKeys: [],
-                            enabled: true,
-                            disabledTools: [],
+                            endpointOrCommand: endpoint,
+                            args:
+                              mcpTransport === 'stdio' && newMcpArgs.trim()
+                                ? newMcpArgs.trim().split(/\s+/)
+                                : [],
+                            publicEnv: mcpTransport === 'stdio' ? publicEnv : {},
+                            secretEnvKeys: mcpTransport === 'stdio' ? secretEnvKeys : [],
+                            publicHeaders: mcpTransport !== 'stdio' ? publicHeaders : {},
+                            secretHeaderKeys: mcpTransport !== 'stdio' ? secretHeaderKeys : [],
+                            authMode: mcpTransport === 'stdio' ? 'none' : mcpAuth,
+                            enabled: existing ? existing.enabled : true,
+                            disabledTools: existing ? existing.tools.filter((tl) => !tl.enabled).map((tl) => tl.name) : [],
                             status: 'disconnected',
                             lastError: null,
                             latencyMs: null,
+                            lastVerifiedAt: null,
                             tools: [],
                           };
                           const savedList = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('save_mcp_server', {
                             server: record,
-                            bearerToken: mcpAuth === 'bearer' && mcpBearerDraft.trim() ? mcpBearerDraft.trim() : null,
-                            secretEnv: null,
-                            secretHeaders: null,
+                            bearerToken:
+                              mcpTransport !== 'stdio' && mcpAuth === 'bearer' && mcpBearerDraft.trim()
+                                ? mcpBearerDraft.trim()
+                                : null,
+                            secretEnv: Object.keys(secretEnv).length > 0 ? secretEnv : null,
+                            secretHeaders: Object.keys(secretHeaders).length > 0 ? secretHeaders : null,
+                            originalName: editingMcpOriginalName,
                           });
                           if (savedList) {
                             setMcpServers(mapBackendMcp(savedList));
-                            const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id });
+                            const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>(
+                              'probe_mcp_server_cmd',
+                              { id },
+                            );
                             if (probed) {
                               refreshMcpServers();
-                              emitToast(
-                                probed.status === 'connected'
-                                  ? t(lang, `MCP ${name} 已连接（${probed.tools.length} 个工具）`, `Connected ${name} (${probed.tools.length} tools)`)
-                                  : probed.lastError || t(lang, `已保存 MCP ${name}`, `Saved ${name}`),
-                                { tone: probed.status === 'connected' ? 'default' : 'error' },
-                              );
+                              const ok = probed.status === 'connected';
+                              const msg = ok
+                                ? t(lang, `MCP ${name} 已连接（${probed.tools.length} 个工具）`, `Connected ${name} (${probed.tools.length} tools)`)
+                                : probed.lastError || t(lang, `已保存 MCP ${name}，请检查连接或认证`, `Saved ${name}; check connection or auth`);
+                              setMcpBanner({ tone: ok ? 'success' : 'error', text: msg });
+                              emitToast(msg, { tone: ok ? 'default' : 'error' });
                             }
                           } else {
-                            setMcpServers((prev) => [
-                              { id, name, transport: mcpTransport, endpointOrCommand: newMcpUrlOrCmd.trim(), status: 'connected', enabled: true, lastVerified: new Date().toLocaleString(), tools: [] },
-                              ...prev,
-                            ]);
+                            // Browser/Vitest preview fallback
+                            const localItem: McpServerItem = {
+                              id,
+                              name,
+                              transport: mcpTransport,
+                              endpointOrCommand: endpoint,
+                              args: record.args,
+                              publicEnv: record.publicEnv,
+                              secretEnvKeys: record.secretEnvKeys,
+                              publicHeaders: record.publicHeaders,
+                              secretHeaderKeys: record.secretHeaderKeys,
+                              authMode: mcpTransport === 'stdio' ? 'none' : mcpAuth,
+                              status: 'connected',
+                              enabled: true,
+                              lastVerified: formatMcpVerifiedAt(String(Date.now())),
+                              tools: existing?.tools || [],
+                            };
+                            setMcpServers((prev) => {
+                              const idx = prev.findIndex((x) => x.id === id);
+                              if (idx >= 0) {
+                                const copy = [...prev];
+                                copy[idx] = localItem;
+                                return copy;
+                              }
+                              return [localItem, ...prev];
+                            });
+                            setMcpBanner({
+                              tone: 'success',
+                              text: t(lang, `已保存并连接 MCP 服务器：${name}`, `Saved and connected MCP server: ${name}`),
+                            });
                           }
-                          setNewMcpName('');
-                          setNewMcpUrlOrCmd('');
-                          setNewMcpArgs('');
-                          setMcpBearerDraft('');
+                          resetMcpDraft();
                           setMcpSubMode('list');
                         } catch (e) {
-                          emitToast(String(e), { tone: 'error' });
+                          const msg = String(e);
+                          setMcpFormError(msg);
+                          setMcpBanner({ tone: 'error', text: msg });
                         } finally {
                           setMcpBusy(null);
                         }
                       }}
                     >
-                      {mcpBusy === 'save' ? t(lang, '连接中…', 'Connecting…') : t(lang, '保存', 'Save')}
+                      {mcpBusy === 'save'
+                        ? t(lang, '连接中…', 'Connecting…')
+                        : t(lang, '保存并连接', 'Save & Connect')}
                     </PrimaryButton>
                   </div>
                 </div>
               </div>
             )}
 
+            {/* Inline Panel B: Two-Step JSON Import (Claude Desktop / Cursor compatible) */}
             {impActive && (
               <div
+                data-testid="mcp-import-panel"
                 className="sm-card"
                 style={{
-                  padding: '12px 15px',
+                  padding: '13px 15px',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 9,
@@ -1301,44 +2025,80 @@ export const SettingsWindow: React.FC<{
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 12.4, fontWeight: 600 }}>
+                  <span style={{ fontSize: 12.2, fontWeight: 600 }}>
                     {mcpSubMode === 'import_step2'
-                      ? t(lang, `预览配置 (${mcpImportPreview.length} 台服务器)`, `Preview Import (${mcpImportPreview.length})`)
-                      : t(lang, '粘贴 MCP 配置 JSON', 'Paste MCP Config JSON')}
+                      ? t(lang, `解析预览 (${mcpImportPreview.length} 台服务器)`, `Preview Import (${mcpImportPreview.length})`)
+                      : t(lang, '粘贴 MCP 配置 JSON（兼容 Claude / Cursor）', 'Paste MCP Config JSON (Claude / Cursor)')}
                   </span>
                   {mcpSubMode === 'import_step1' && (
                     <button
                       type="button"
-                      style={{ border: 0, background: 'none', fontSize: 11.2, fontWeight: 500, color: 'var(--sm-accent-ink)', cursor: 'pointer' }}
-                      onClick={() =>
+                      style={{
+                        border: 0,
+                        background: 'none',
+                        fontSize: 11.2,
+                        fontWeight: 500,
+                        color: 'var(--sm-accent-ink)',
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => {
                         setMcpJsonDraft(
                           JSON.stringify(
                             {
                               mcpServers: {
-                                github: { url: 'https://api.example.com/mcp', headers: { Authorization: 'Bearer ***' } },
-                                fs: { command: 'npx', args: ['-y', '@mcp/server-fs'] },
+                                github: {
+                                  type: 'streamable-http',
+                                  url: 'https://api.example.com/mcp',
+                                  headers: { Authorization: 'Bearer ***' },
+                                },
+                                filesystem: {
+                                  command: 'npx',
+                                  args: ['-y', '@modelcontextprotocol/server-filesystem'],
+                                },
                               },
                             },
                             null,
                             2,
                           ),
-                        )
-                      }
+                        );
+                        setMcpStatus('');
+                      }}
                     >
                       {t(lang, '填入示例', 'Load Sample')}
                     </button>
                   )}
                 </div>
+
                 {mcpSubMode === 'import_step1' ? (
                   <>
                     <textarea
+                      aria-label={t(lang, 'MCP JSON 配置', 'MCP JSON Config')}
                       value={mcpJsonDraft}
-                      onChange={(e) => setMcpJsonDraft(e.target.value)}
-                      rows={4}
+                      onChange={(e) => {
+                        setMcpJsonDraft(e.target.value);
+                        setMcpStatus('');
+                      }}
+                      rows={5}
                       placeholder='{"mcpServers": {"github": {"url": "https://api.example.com/mcp"}}}'
-                      style={{ ...inputStyle, height: 'auto', padding: '9px 10px', fontFamily: 'var(--font-mono)', fontSize: 10.8 }}
+                      style={{
+                        ...inputStyle,
+                        height: 'auto',
+                        padding: '9px 10px',
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: 11.2,
+                        resize: 'vertical',
+                      }}
                     />
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    {mcpStatus && <span style={{ fontSize: 11.2, color: 'var(--sm-status-danger)' }}>{mcpStatus}</span>}
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        paddingTop: 8,
+                        borderTop: '1px solid var(--sm-border-subtle)',
+                      }}
+                    >
                       <SecondaryButton
                         onClick={async () => {
                           const picked = await safeInvoke<string | null>('pick_local_file', {
@@ -1352,41 +2112,80 @@ export const SettingsWindow: React.FC<{
                               setMcpStatus('');
                               emitToast(t(lang, `已加载配置：${picked}`, `Loaded ${picked}`));
                             } else {
-                              emitToast(t(lang, '无法读取所选 JSON 文件', 'Failed to read JSON file'));
+                              setMcpStatus(t(lang, '无法读取所选 JSON 文件', 'Failed to read JSON file'));
                             }
                           }
                         }}
                       >
-                        <SfIcon name="square.and.arrow.up" pt={11} /> {t(lang, '上传 JSON', 'Upload JSON')}
+                        <SfIcon name="square.and.arrow.up" pt={11} /> {t(lang, '从文件导入 (.json)', 'Import File (.json)')}
                       </SecondaryButton>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
                         <PrimaryButton
+                          disabled={!mcpJsonDraft.trim()}
                           onClick={async () => {
                             try {
+                              const existingNames = new Set(mcpServers.map((s) => s.name));
                               const previews = await safeInvoke<
-                                { name: string; transport?: string; commandOrUrl?: string; secretEnvKeys: string[]; secretHeaderKeys: string[] }[]
+                                {
+                                  name: string;
+                                  transport?: string;
+                                  commandOrUrl?: string;
+                                  args?: string[];
+                                  secretEnvKeys: string[];
+                                  secretHeaderKeys: string[];
+                                }[]
                               >('preview_mcp_import', { rawJson: mcpJsonDraft });
                               if (previews) {
+                                if (previews.length === 0) {
+                                  setMcpStatus(t(lang, '未解析到有效的 MCP 服务器配置。', 'No valid MCP servers found in JSON.'));
+                                  return;
+                                }
                                 setMcpImportPreview(
                                   previews.map((p) => ({
                                     name: p.name,
                                     transport: (p.transport || 'STREAMABLE-HTTP').toUpperCase(),
-                                    endpoint: p.commandOrUrl || p.name,
+                                    endpoint:
+                                      p.args && p.args.length > 0
+                                        ? `${p.commandOrUrl || ''} ${p.args.join(' ')}`.trim()
+                                        : p.commandOrUrl || p.name,
                                     secrets: p.secretEnvKeys.length + p.secretHeaderKeys.length,
+                                    willOverwrite: existingNames.has(p.name),
                                   })),
                                 );
                               } else {
                                 const parsed = JSON.parse(mcpJsonDraft);
-                                const entries = Object.entries(parsed.mcpServers ?? parsed.servers ?? {});
+                                const root = parsed.mcpServers ?? parsed.servers;
+                                if (!root || typeof root !== 'object') {
+                                  throw new Error('missing mcpServers');
+                                }
+                                const entries = Object.entries(root);
+                                if (entries.length === 0) {
+                                  setMcpStatus(t(lang, '未解析到有效的 MCP 服务器配置。', 'No valid MCP servers found in JSON.'));
+                                  return;
+                                }
                                 setMcpImportPreview(
                                   entries.map(([name, cfg]) => {
                                     const obj = cfg as Record<string, unknown>;
+                                    const hdrKeys = Object.keys((obj?.headers as Record<string, unknown>) ?? {}).filter(
+                                      isSecretMcpKeyName,
+                                    );
+                                    const envKeys = Object.keys((obj?.env as Record<string, unknown>) ?? {}).filter(
+                                      isSecretMcpKeyName,
+                                    );
+                                    const args = Array.isArray(obj?.args) ? (obj.args as string[]) : [];
                                     return {
                                       name,
-                                      transport: obj?.command ? 'STDIO' : 'STREAMABLE-HTTP',
-                                      endpoint: String(obj?.url ?? obj?.command ?? ''),
-                                      secrets: Object.keys((obj?.headers as Record<string, unknown>) ?? {}).length,
+                                      transport: obj?.command
+                                        ? 'STDIO'
+                                        : String(obj?.type || '').toLowerCase() === 'sse'
+                                          ? 'SSE'
+                                          : 'STREAMABLE-HTTP',
+                                      endpoint: obj?.command
+                                        ? `${String(obj.command)} ${args.join(' ')}`.trim()
+                                        : String(obj?.url ?? ''),
+                                      secrets: hdrKeys.length + envKeys.length,
+                                      willOverwrite: existingNames.has(name),
                                     };
                                   }),
                                 );
@@ -1394,15 +2193,14 @@ export const SettingsWindow: React.FC<{
                               setMcpStatus('');
                               setMcpSubMode('import_step2');
                             } catch {
-                              setMcpStatus(t(lang, 'JSON 格式无效', 'Invalid JSON format'));
+                              setMcpStatus(t(lang, 'JSON 格式无效，请确认包含 mcpServers 对象。', 'Invalid JSON. Ensure a top-level mcpServers object exists.'));
                             }
                           }}
                         >
-                          {t(lang, '预览配置', 'Preview Config')}
+                          {t(lang, '解析预览', 'Preview Config')}
                         </PrimaryButton>
                       </div>
                     </div>
-                    {mcpStatus && <span style={{ fontSize: 11, color: 'var(--sm-status-danger)' }}>{mcpStatus}</span>}
                   </>
                 ) : (
                   <>
@@ -1414,42 +2212,145 @@ export const SettingsWindow: React.FC<{
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            padding: '7px 9px',
-                            borderRadius: 'var(--sm-radius-menu-item)',
+                            gap: 8,
+                            padding: '8px 10px',
+                            borderRadius: 'var(--sm-radius-control)',
                             background: 'var(--sm-control-fill)',
                           }}
                         >
-                          <div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                               <strong>{p.name}</strong>
-                              <span style={{ padding: '1px 5px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-card-surface)', fontFamily: 'var(--font-mono)', fontSize: 9.2 }}>
+                              <span
+                                style={{
+                                  padding: '1px 5px',
+                                  borderRadius: 'var(--sm-radius-xs)',
+                                  background: 'var(--sm-card-surface)',
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: 9.2,
+                                }}
+                              >
                                 {p.transport}
                               </span>
-                              <span className="sm-badge sm-badge-ok" style={{ fontSize: 9.5 }}>{t(lang, '新增', 'New')}</span>
+                              <span
+                                className={p.willOverwrite ? 'sm-badge sm-badge-warn' : 'sm-badge sm-badge-ok'}
+                                style={{ fontSize: 9.6 }}
+                              >
+                                {p.willOverwrite ? t(lang, '覆盖', 'Overwrite') : t(lang, '新增', 'New')}
+                              </span>
                             </div>
-                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>{p.endpoint}</div>
+                            <div
+                              style={{
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: 10.4,
+                                color: 'var(--sm-text-secondary)',
+                                marginTop: 2,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {p.endpoint}
+                            </div>
                           </div>
                           {p.secrets > 0 && (
-                            <span style={{ padding: '2px 6px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600 }}>
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: 'var(--sm-radius-xs)',
+                                background: 'var(--sm-accent-soft)',
+                                color: 'var(--sm-accent-ink)',
+                                fontSize: 10,
+                                fontWeight: 600,
+                                flexShrink: 0,
+                              }}
+                            >
                               {t(lang, `${p.secrets} 项密钥 → 凭据库`, `${p.secrets} secret(s) → Vault`)}
                             </span>
                           )}
                         </div>
                       ))}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <SecondaryButton onClick={() => setMcpSubMode('import_step1')}>{t(lang, '返回修改', 'Back to Edit')}</SecondaryButton>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        paddingTop: 8,
+                        borderTop: '1px solid var(--sm-border-subtle)',
+                      }}
+                    >
+                      <SecondaryButton onClick={() => setMcpSubMode('import_step1')}>
+                        {t(lang, '返回修改', 'Back to Edit')}
+                      </SecondaryButton>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <SecondaryButton onClick={() => setMcpSubMode('list')}>{t(lang, '取消', 'Cancel')}</SecondaryButton>
                         <PrimaryButton
+                          disabled={mcpBusy !== null}
                           onClick={async () => {
-                            const updated = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('confirm_mcp_json_import', {
-                              rawJson: mcpJsonDraft,
-                            });
-                            if (updated) setMcpServers(mapBackendMcp(updated));
-                            setMcpSubMode('list');
-                            setMcpJsonDraft('');
-                            emitToast(t(lang, `已持久化导入 ${mcpImportPreview.length} 台 MCP 服务器`, `Imported ${mcpImportPreview.length} MCP server(s)`));
+                            const count = mcpImportPreview.length;
+                            const importedNames = new Set(mcpImportPreview.map((x) => x.name));
+                            setMcpBusy('import');
+                            try {
+                              const updated = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>(
+                                'confirm_mcp_json_import',
+                                { rawJson: mcpJsonDraft },
+                              );
+                              if (updated) {
+                                const mapped = mapBackendMcp(updated);
+                                setMcpServers(mapped);
+                                // Auto-probe newly imported enabled servers
+                                const toProbe = mapped.filter((s) => importedNames.has(s.name) && s.enabled);
+                                for (const srv of toProbe) {
+                                  await safeInvoke('probe_mcp_server_cmd', { id: srv.id });
+                                }
+                                if (toProbe.length > 0) refreshMcpServers();
+                              } else {
+                                // Browser/Vitest preview fallback
+                                setMcpServers((prev) => {
+                                  const next = [...prev];
+                                  for (const p of mcpImportPreview) {
+                                    const tr: McpServerItem['transport'] =
+                                      p.transport === 'STDIO'
+                                        ? 'stdio'
+                                        : p.transport === 'SSE'
+                                          ? 'sse'
+                                          : 'streamable-http';
+                                    const item: McpServerItem = {
+                                      id: `mcp-${p.name}-${Date.now()}`,
+                                      name: p.name,
+                                      transport: tr,
+                                      endpointOrCommand: p.endpoint,
+                                      args: [],
+                                      publicEnv: {},
+                                      secretEnvKeys: [],
+                                      publicHeaders: {},
+                                      secretHeaderKeys: [],
+                                      authMode: p.secrets > 0 ? 'bearer' : 'none',
+                                      status: 'connected',
+                                      enabled: true,
+                                      lastVerified: formatMcpVerifiedAt(String(Date.now())),
+                                      tools: [],
+                                    };
+                                    const idx = next.findIndex((x) => x.name === p.name);
+                                    if (idx >= 0) next[idx] = { ...item, id: next[idx].id };
+                                    else next.push(item);
+                                  }
+                                  return next;
+                                });
+                              }
+                              const msg = t(
+                                lang,
+                                `已导入 ${count} 台 MCP 服务器并自动探测连接`,
+                                `Imported ${count} MCP server(s) and probed connections`,
+                              );
+                              setMcpBanner({ tone: 'success', text: msg });
+                              emitToast(msg);
+                              setMcpSubMode('list');
+                              setMcpJsonDraft('');
+                            } finally {
+                              setMcpBusy(null);
+                            }
                           }}
                         >
                           {t(lang, `确认导入 (${mcpImportPreview.length})`, `Confirm Import (${mcpImportPreview.length})`)}
@@ -1461,234 +2362,461 @@ export const SettingsWindow: React.FC<{
               </div>
             )}
 
-            {/* Collapsible Cross-Server Tool Search (chevron LEFT, count RIGHT) */}
-            <div className="sm-card" style={{ padding: '8px 12px' }}>
-              <button
-                type="button"
-                onClick={() => setMcpToolSearchOpen((v) => !v)}
-                style={{ width: '100%', border: 0, background: 'none', color: 'inherit', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, cursor: 'pointer', padding: 0 }}
+            {/* Empty State Card (Matches macOS Fig 2 1:1 — solid card surface, single-line subtitle, hides tool search when empty) */}
+            {mcpServers.length === 0 ? (
+              <div
+                data-testid="mcp-empty-state"
+                className="sm-card"
+                style={{
+                  minHeight: 108,
+                  padding: '24px 20px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  textAlign: 'center',
+                  gap: 6,
+                }}
               >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 500 }}>
-                  <SfIcon name={mcpToolSearchOpen ? 'chevron.down' : 'chevron.right'} pt={10} />
-                  {t(lang, '搜索工具 · 来源排序', 'Search Tools · Sort by Source')}
-                </span>
-                <span className="tabular" style={{ fontSize: 11.2, color: 'var(--sm-text-tertiary)' }}>
-                  {totalTools} {t(lang, '个工具', 'tools')}
-                </span>
-              </button>
-              {mcpToolSearchOpen && (
-                <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--sm-border-subtle)' }}>
-                  <input autoComplete="off"
-                    value={mcpToolQuery}
-                    onChange={(e) => setMcpToolQuery(e.target.value)}
-                    placeholder={t(lang, '按名称或描述搜索工具…', 'Search tools…')}
-                    style={{ ...inputStyle, width: '100%', height: 26 }}
-                  />
+                <strong style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+                  {t(lang, '尚未配置任何 MCP 服务器', 'No MCP Servers Configured')}
+                </strong>
+                <div style={{ fontSize: 12, color: 'var(--sm-text-secondary)', lineHeight: 1.5 }}>
+                  {t(
+                    lang,
+                    '点击上方「添加 MCP 服务器」或「导入 JSON」（兼容 Claude / Cursor）即可快速接入。',
+                    'Click "Add MCP Server" or "Import JSON" (Claude / Cursor compatible) above to get started.',
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <>
+                {/* Collapsible Cross-Server Tool Search Bar */}
+                <div className="sm-card" style={{ padding: '8px 12px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setMcpToolSearchOpen((v) => !v)}
+                    style={{
+                      width: '100%',
+                      border: 0,
+                      background: 'none',
+                      color: 'inherit',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                      padding: 0,
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontWeight: 500 }}>
+                      <SfIcon name={mcpToolSearchOpen ? 'chevron.down' : 'chevron.right'} pt={10} />
+                      {t(lang, '搜索工具 · 来源排序', 'Search Tools · Sort by Source')}
+                    </span>
+                    <span className="tabular" style={{ fontSize: 11.2, color: 'var(--sm-text-tertiary)' }}>
+                      {aggregatedTools.length} {t(lang, '个工具', 'tools')}
+                    </span>
+                  </button>
+                  {mcpToolSearchOpen && (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        paddingTop: 8,
+                        borderTop: '1px solid var(--sm-border-subtle)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <ThemedSearchInput
+                          value={mcpToolQuery}
+                          onChange={setMcpToolQuery}
+                          placeholder={t(lang, '按工具名称或功能描述搜索…', 'Search tool name or description…')}
+                          height={28}
+                          style={{ flex: 1, minWidth: 160 }}
+                        />
+                        <ThemedSelect
+                          ariaLabel={t(lang, '来源服务器筛选', 'Filter by server')}
+                          value={mcpToolSourceFilter}
+                          onChange={setMcpToolSourceFilter}
+                          width={132}
+                          align="left"
+                          options={[
+                            { value: '', label: t(lang, '全部来源', 'All Sources') },
+                            ...enabledSources.map((src) => ({ value: src, label: src })),
+                          ]}
+                        />
+                        <SettingsSegmentedControl
+                          value={mcpToolSortMode}
+                          onChange={(v) => setMcpToolSortMode(v as 'source' | 'name')}
+                          options={[
+                            { value: 'source', label: t(lang, '来源', 'Source') },
+                            { value: 'name', label: t(lang, '名称', 'Name') },
+                          ]}
+                        />
+                      </div>
 
-            {/* 3-State Server Cards */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {mcpServers.map((srv) => {
-                const expanded = mcpExpandedId === srv.id;
-                const dotColor =
-                  srv.status === 'connected'
-                    ? 'var(--sm-status-success)'
-                    : srv.status === 'auth_required'
-                      ? 'var(--sm-text-tertiary)'
-                      : 'var(--sm-status-danger)';
-                const visibleTools = srv.tools.filter((tl) => !mcpToolQuery || tl.name.toLowerCase().includes(mcpToolQuery.toLowerCase()));
-                return (
-                  <div key={srv.id} className="sm-card" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 7 }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={() => setMcpExpandedId(expanded ? null : srv.id)}
-                          style={{ border: 0, background: 'none', color: 'inherit', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', padding: 0, minWidth: 0 }}
-                        >
-                          <SfIcon name={expanded ? 'chevron.down' : 'chevron.right'} pt={10} />
-                          <span style={{ width: 7.5, height: 7.5, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
-                          <span style={{ fontSize: 12.5, fontWeight: 600 }}>{srv.name}</span>
-                        </button>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                          <span style={{ padding: '2px 5px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 9.2, color: 'var(--sm-text-secondary)' }}>
-                            {srv.transport.toUpperCase()}
-                          </span>
-                          {srv.status === 'connected' && (
-                            <>
-                              <span style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>{t(lang, '已连接', 'Connected')}</span>
-                              <span className="tabular" style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
-                                {srv.tools.length} {t(lang, '个工具', 'tools')}
-                              </span>
-                            </>
-                          )}
-                          {srv.status === 'auth_required' && (
+                      {aggregatedTools.length === 0 ? (
+                        <div style={{ fontSize: 11.4, color: 'var(--sm-text-tertiary)', padding: '4px 2px' }}>
+                          {t(lang, '未找到匹配工具', 'No matching tools')}
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 196, overflowY: 'auto' }}>
+                          {aggregatedTools.map(({ serverId, serverName, tool }) => (
                             <button
+                              key={`${serverId}:${tool.name}`}
                               type="button"
-                              onClick={async () => {
-                                const res = await safeInvoke<{ redirectUri: string; authorizeUrl: string }>(
-                                  'start_mcp_oauth_flow',
-                                  { serverName: srv.name, serverUrl: srv.endpointOrCommand || '' },
-                                );
-                                emitToast(
-                                  res
-                                    ? t(lang, `已在浏览器打开 OAuth 授权（回调 ${res.redirectUri}）`, `Opened browser OAuth (${res.redirectUri})`)
-                                    : t(lang, '已启动本地 127.0.0.1 OAuth 2.1 PKCE 授权', 'Started local 127.0.0.1 OAuth 2.1 PKCE'),
-                                );
-                              }}
+                              onClick={() => void toggleSingleMcpTool(serverId, tool.name)}
                               style={{
-                                height: 25,
-                                padding: '0 8px',
+                                padding: '6px 8px',
                                 borderRadius: 'var(--sm-radius-menu-item)',
-                                background: 'var(--sm-accent-soft)',
-                                color: 'var(--sm-accent-ink)',
-                                border: '1px solid color-mix(in srgb,var(--sm-accent) 55%,transparent)',
-                                fontSize: 11,
-                                fontWeight: 600,
-                                display: 'inline-flex',
+                                border: 0,
+                                background: 'var(--sm-control-fill)',
+                                display: 'flex',
                                 alignItems: 'center',
-                                gap: 4,
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                textAlign: 'left',
                                 cursor: 'pointer',
                               }}
                             >
-                              <SfIcon name="arrow.up.right.square" pt={10.5} /> {t(lang, '进行身份验证', 'Authenticate')}
+                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                                <span style={{ color: tool.enabled ? 'var(--sm-accent)' : 'var(--sm-text-tertiary)', paddingTop: 1 }}>
+                                  <SfIcon name={tool.enabled ? 'checkmark.square.fill' : 'square'} pt={13} />
+                                </span>
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.4, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+                                    {tool.name}
+                                  </div>
+                                  {tool.desc && (
+                                    <div style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)' }}>{tool.desc}</div>
+                                  )}
+                                </div>
+                              </div>
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                                <span
+                                  style={{
+                                    padding: '2px 6px',
+                                    borderRadius: 'var(--sm-radius-xs)',
+                                    background: 'var(--sm-card-surface)',
+                                    color: 'var(--sm-text-secondary)',
+                                    fontSize: 9.8,
+                                    fontWeight: 500,
+                                  }}
+                                >
+                                  {serverName}
+                                </span>
+                                <span
+                                  style={{
+                                    padding: '2px 5.5px',
+                                    borderRadius: 'var(--sm-radius-xs)',
+                                    background: tool.mutating
+                                      ? 'color-mix(in srgb,var(--sm-status-warning) 16%,transparent)'
+                                      : 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
+                                    color: tool.mutating ? 'var(--sm-status-warning)' : 'var(--sm-status-success)',
+                                    fontSize: 9.6,
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {tool.mutating ? t(lang, '写入', 'Write') : t(lang, '只读', 'Read')}
+                                </span>
+                              </div>
                             </button>
-                          )}
-                          {srv.status === 'error' && (
-                            <span style={{ fontSize: 11.2, color: 'var(--sm-status-danger)' }}>{t(lang, '需要处理', 'Needs Attention')}</span>
-                          )}
-                          <ThemedSwitch
-                            checked={srv.enabled}
-                            onChange={async (v) => {
-                              setMcpServers((prev) => prev.map((x) => (x.id === srv.id ? { ...x, enabled: v } : x)));
-                              await safeInvoke('toggle_mcp_server_state', { id: srv.id, enabled: v, disabledTools: null });
-                            }}
-                          />
-                          <button
-                            type="button"
-                            className="sm-btn-24"
-                            disabled={mcpBusy === srv.id}
-                            data-sm-tip={t(lang, '重新连接并拉取工具', 'Reconnect & Probe')}
-                            aria-label="Reconnect"
-                            onClick={async () => {
-                              if (mcpBusy === srv.id) return;
-                              setMcpBusy(srv.id);
-                              try {
-                                const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>('probe_mcp_server_cmd', { id: srv.id });
-                                if (probed) {
-                                  refreshMcpServers();
-                                  emitToast(
-                                    probed.status === 'connected'
-                                      ? t(lang, `${srv.name} 连接成功 · ${probed.tools.length} 个工具`, `${srv.name} connected (${probed.tools.length} tools)`)
-                                      : probed.lastError || t(lang, `${srv.name} 需要处理`, `${srv.name} probe failed`),
-                                    { tone: probed.status === 'connected' ? 'default' : 'error' },
-                                  );
-                                }
-                              } catch (e) {
-                                emitToast(String(e), { tone: 'error' });
-                              } finally {
-                                setMcpBusy(null);
-                              }
-                            }}
-                          >
-                            <SfIcon name="arrow.clockwise" pt={11.5} />
-                          </button>
-                          <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-                          <button
-                            type="button"
-                            className="sm-btn-24"
-                            style={{ color: 'var(--sm-status-danger)' }}
-                            data-sm-tip={t(lang, '删除服务器与密钥', 'Delete')}
-                            aria-label="Delete"
-                            onClick={async () => {
-                              const next = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('delete_mcp_server', { id: srv.id });
-                              if (next) setMcpServers(mapBackendMcp(next));
-                              else setMcpServers((prev) => prev.filter((x) => x.id !== srv.id));
-                            }}
-                          >
-                            <SfIcon name="trash" pt={11.5} />
-                          </button>
-                        </div>
-                      </div>
-                      {srv.lastVerified && (
-                        <div className="tabular" style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)', paddingLeft: 18, marginTop: 3 }}>
-                          {t(lang, `上次验证：${srv.lastVerified}`, `Verified: ${srv.lastVerified}`)}
+                          ))}
                         </div>
                       )}
                     </div>
+                  )}
+                </div>
 
-                    {expanded && visibleTools.length > 0 && (
-                      <div style={{ paddingTop: 7, borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 5 }}>
-                        {visibleTools.map((tl) => (
-                          <button
-                            key={tl.name}
-                            type="button"
-                            onClick={async () => {
-                              const nextTools = srv.tools.map((item) =>
-                                item.name === tl.name ? { ...item, enabled: !item.enabled } : item,
-                              );
-                              setMcpServers((prev) =>
-                                prev.map((x) => (x.id === srv.id ? { ...x, tools: nextTools } : x)),
-                              );
-                              const disabledTools = nextTools.filter((item) => !item.enabled).map((item) => item.name);
-                              await safeInvoke('toggle_mcp_server_state', {
-                                id: srv.id,
-                                enabled: null,
-                                disabledTools,
-                              });
-                            }}
-                            style={{
-                              padding: '6px 8px',
-                              borderRadius: 'var(--sm-radius-menu-item)',
-                              border: 0,
-                              background: 'var(--sm-control-fill)',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'space-between',
-                              gap: 8,
-                              textAlign: 'left',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7 }}>
-                              <span style={{ color: tl.enabled ? 'var(--sm-accent)' : 'var(--sm-text-tertiary)', paddingTop: 1 }}>
-                                <SfIcon name={tl.enabled ? 'checkmark.square.fill' : 'square'} pt={13} />
-                              </span>
-                              <div>
-                                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 500 }}>{tl.name}</div>
-                                <div style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)' }}>{tl.desc}</div>
-                              </div>
-                            </div>
-                            <span
+                {/* Server Cards */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {mcpServers.map((srv) => {
+                    const expanded = mcpExpandedId === srv.id;
+                    const isConnecting = mcpBusy === srv.id;
+                    const dotColor = !srv.enabled
+                      ? 'var(--sm-text-tertiary)'
+                      : isConnecting
+                        ? 'var(--sm-accent)'
+                        : srv.status === 'connected'
+                          ? 'var(--sm-status-success)'
+                          : srv.status === 'auth_required'
+                            ? 'var(--sm-status-warning)'
+                            : srv.status === 'disconnected'
+                              ? 'var(--sm-text-tertiary)'
+                              : 'var(--sm-status-danger)';
+                    const q = mcpToolQuery.trim().toLowerCase();
+                    const visibleTools = srv.tools.filter(
+                      (tl) => !q || tl.name.toLowerCase().includes(q) || tl.desc.toLowerCase().includes(q),
+                    );
+                    return (
+                      <div key={srv.id} className="sm-card" style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 7 }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                            <button
+                              type="button"
+                              onClick={() => setMcpExpandedId(expanded ? null : srv.id)}
                               style={{
-                                padding: '2px 5.5px',
-                                borderRadius: 'var(--sm-radius-xs)',
-                                background: tl.mutating
-                                  ? 'color-mix(in srgb,var(--sm-status-warning) 16%,transparent)'
-                                  : 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
-                                color: tl.mutating ? 'var(--sm-status-warning)' : 'var(--sm-status-success)',
-                                fontSize: 9.6,
-                                fontWeight: 600,
+                                border: 0,
+                                background: 'none',
+                                color: 'inherit',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                cursor: 'pointer',
+                                padding: 0,
+                                minWidth: 0,
                               }}
                             >
-                              {tl.mutating ? t(lang, '写入', 'Write') : t(lang, '只读', 'Read')}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                              <SfIcon name={expanded ? 'chevron.down' : 'chevron.right'} pt={10} />
+                              <span style={{ width: 7.5, height: 7.5, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
+                              <span style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {srv.name}
+                              </span>
+                              {srv.authMode === 'oauth' && srv.status !== 'auth_required' && (
+                                <span
+                                  style={{
+                                    padding: '1px 5px',
+                                    borderRadius: 'var(--sm-radius-xs)',
+                                    background: 'var(--sm-accent-soft)',
+                                    color: 'var(--sm-accent-ink)',
+                                    fontSize: 9.4,
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  OAuth
+                                </span>
+                              )}
+                            </button>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                              <span
+                                style={{
+                                  padding: '2px 5.5px',
+                                  borderRadius: 'var(--sm-radius-xs)',
+                                  background: 'var(--sm-control-fill)',
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: 9.2,
+                                  color: 'var(--sm-text-secondary)',
+                                }}
+                              >
+                                {protocolLabel(srv.transport)}
+                              </span>
+                              {srv.status === 'auth_required' && srv.enabled ? (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const res = await safeInvoke<{ redirectUri: string; authorizeUrl: string }>(
+                                      'start_mcp_oauth_flow',
+                                      { serverName: srv.name, serverUrl: srv.endpointOrCommand || '' },
+                                    );
+                                    const msg = res
+                                      ? t(lang, `已在浏览器打开 OAuth 授权（回调 ${res.redirectUri}）`, `Opened browser OAuth (${res.redirectUri})`)
+                                      : t(lang, '已启动本地 127.0.0.1 OAuth 2.1 PKCE 授权', 'Started local 127.0.0.1 OAuth 2.1 PKCE');
+                                    setMcpBanner({ tone: 'success', text: msg });
+                                    emitToast(msg);
+                                  }}
+                                  style={{
+                                    height: 25,
+                                    padding: '0 8px',
+                                    borderRadius: 'var(--sm-radius-menu-item)',
+                                    background: 'var(--sm-accent-soft)',
+                                    color: 'var(--sm-accent-ink)',
+                                    border: '1px solid color-mix(in srgb,var(--sm-accent) 55%,transparent)',
+                                    fontSize: 11,
+                                    fontWeight: 600,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 4,
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <SfIcon name="arrow.up.right.square" pt={10.5} /> {t(lang, '进行身份验证', 'Authenticate')}
+                                </button>
+                              ) : (
+                                <>
+                                  <span
+                                    style={{
+                                      fontSize: 11,
+                                      color:
+                                        !srv.enabled
+                                          ? 'var(--sm-text-tertiary)'
+                                          : isConnecting
+                                            ? 'var(--sm-accent-ink)'
+                                            : srv.status === 'error'
+                                              ? 'var(--sm-status-danger)'
+                                              : 'var(--sm-text-secondary)',
+                                    }}
+                                  >
+                                    {!srv.enabled
+                                      ? t(lang, '已停用', 'Disabled')
+                                      : isConnecting
+                                        ? t(lang, '连接中…', 'Connecting…')
+                                        : srv.status === 'connected'
+                                          ? t(lang, '已连接', 'Connected')
+                                          : srv.status === 'disconnected'
+                                            ? t(lang, '未连接', 'Disconnected')
+                                            : t(lang, '连接失败', 'Error')}
+                                  </span>
+                                  <span className="tabular" style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
+                                    {srv.tools.length > 0
+                                      ? t(lang, `${srv.tools.length} 个工具`, `${srv.tools.length} tools`)
+                                      : t(lang, '暂无清单', 'No manifest')}
+                                  </span>
+                                </>
+                              )}
+                              <ThemedSwitch
+                                checked={srv.enabled}
+                                onChange={async (v) => {
+                                  setMcpServers((prev) => prev.map((x) => (x.id === srv.id ? { ...x, enabled: v } : x)));
+                                  await safeInvoke('toggle_mcp_server_state', { id: srv.id, enabled: v, disabledTools: null });
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="sm-btn-24"
+                                disabled={isConnecting}
+                                data-sm-tip={t(lang, '重新连接并刷新工具', 'Reconnect & Refresh Tools')}
+                                aria-label={t(lang, '重新连接', 'Reconnect')}
+                                onClick={async () => {
+                                  if (mcpBusy === srv.id) return;
+                                  setMcpBusy(srv.id);
+                                  try {
+                                    const probed = await safeInvoke<Parameters<typeof mapBackendMcp>[0][number]>(
+                                      'probe_mcp_server_cmd',
+                                      { id: srv.id },
+                                    );
+                                    if (probed) {
+                                      refreshMcpServers();
+                                      const ok = probed.status === 'connected';
+                                      const msg = ok
+                                        ? t(lang, `${srv.name} 连接成功 · ${probed.tools.length} 个工具`, `${srv.name} connected (${probed.tools.length} tools)`)
+                                        : probed.lastError || t(lang, `${srv.name} 连接失败`, `${srv.name} connection failed`);
+                                      setMcpBanner({ tone: ok ? 'success' : 'error', text: msg });
+                                      emitToast(msg, { tone: ok ? 'default' : 'error' });
+                                    }
+                                  } catch (e) {
+                                    const msg = String(e);
+                                    setMcpBanner({ tone: 'error', text: msg });
+                                    emitToast(msg, { tone: 'error' });
+                                  } finally {
+                                    setMcpBusy(null);
+                                  }
+                                }}
+                              >
+                                <SfIcon name="arrow.clockwise" pt={11.5} />
+                              </button>
+                              <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
+                              <button
+                                type="button"
+                                className="sm-btn-24"
+                                data-sm-tip={t(lang, '编辑服务器', 'Edit Server')}
+                                aria-label={t(lang, `编辑 ${srv.name}`, `Edit ${srv.name}`)}
+                                onClick={() => openMcpEditForm(srv)}
+                              >
+                                <CustomIcon name="edit_pencil" size={12.5} />
+                              </button>
+                              <button
+                                type="button"
+                                className="sm-btn-24"
+                                style={{ color: 'var(--sm-status-danger)' }}
+                                data-sm-tip={t(lang, '删除服务器并清除凭据库密钥', 'Delete Server & Vault Secrets')}
+                                aria-label={t(lang, `删除 ${srv.name}`, `Delete ${srv.name}`)}
+                                onClick={async () => {
+                                  const next = await safeInvoke<Parameters<typeof mapBackendMcp>[0]>('delete_mcp_server', { id: srv.id });
+                                  if (next) setMcpServers(mapBackendMcp(next));
+                                  else setMcpServers((prev) => prev.filter((x) => x.id !== srv.id));
+                                  if (editingMcpId === srv.id) {
+                                    resetMcpDraft();
+                                    setMcpSubMode('list');
+                                  }
+                                  setMcpBanner({
+                                    tone: 'success',
+                                    text: t(lang, `已删除 MCP 服务器 ${srv.name} 并清除对应密钥`, `Deleted ${srv.name} and cleared secrets`),
+                                  });
+                                }}
+                              >
+                                <SfIcon name="trash" pt={11.5} />
+                              </button>
+                            </div>
+                          </div>
+                          {srv.lastVerified && (
+                            <div className="tabular" style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)', paddingLeft: 18, marginTop: 3 }}>
+                              {t(lang, `上次验证：${srv.lastVerified}`, `Last verified: ${srv.lastVerified}`)}
+                            </div>
+                          )}
+                        </div>
 
-                    {srv.errorMessage && (
-                      <div style={{ paddingTop: 6, borderTop: '1px solid var(--sm-border-subtle)', color: 'var(--sm-status-danger)', fontSize: 11.5 }}>
-                        {srv.errorMessage}
+                        {expanded && (
+                          <div style={{ paddingTop: 7, borderTop: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                            {visibleTools.length === 0 ? (
+                              <div style={{ fontSize: 11.2, color: 'var(--sm-text-tertiary)', padding: '2px 4px' }}>
+                                {t(lang, '暂无可用工具，请点击刷新按钮重新拉取工具清单。', 'No tools listed. Click refresh to fetch tool manifest.')}
+                              </div>
+                            ) : (
+                              visibleTools.map((tl) => (
+                                <button
+                                  key={tl.name}
+                                  type="button"
+                                  onClick={() => void toggleSingleMcpTool(srv.id, tl.name)}
+                                  style={{
+                                    padding: '6px 8px',
+                                    borderRadius: 'var(--sm-radius-menu-item)',
+                                    border: 0,
+                                    background: 'var(--sm-control-fill)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 8,
+                                    textAlign: 'left',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
+                                    <span style={{ color: tl.enabled ? 'var(--sm-accent)' : 'var(--sm-text-tertiary)', paddingTop: 1 }}>
+                                      <SfIcon name={tl.enabled ? 'checkmark.square.fill' : 'square'} pt={13} />
+                                    </span>
+                                    <div style={{ minWidth: 0 }}>
+                                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 500, color: 'var(--sm-text-primary)' }}>
+                                        {tl.name}
+                                      </div>
+                                      {tl.desc && (
+                                        <div style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)' }}>{tl.desc}</div>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <span
+                                    style={{
+                                      padding: '2px 5.5px',
+                                      borderRadius: 'var(--sm-radius-xs)',
+                                      background: tl.mutating
+                                        ? 'color-mix(in srgb,var(--sm-status-warning) 16%,transparent)'
+                                        : 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
+                                      color: tl.mutating ? 'var(--sm-status-warning)' : 'var(--sm-status-success)',
+                                      fontSize: 9.6,
+                                      fontWeight: 600,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {tl.mutating ? t(lang, '写入', 'Write') : t(lang, '只读', 'Read')}
+                                  </span>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        )}
+
+                        {srv.errorMessage && (
+                          <div style={{ paddingTop: 6, borderTop: '1px solid var(--sm-border-subtle)', color: 'var(--sm-status-danger)', fontSize: 11.4 }}>
+                            {srv.errorMessage}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </div>
         );
       }
@@ -3063,67 +4191,121 @@ export const SettingsWindow: React.FC<{
       case 'hotkeys': {
         const coreSpecs = HOTKEY_SPECS.slice(0, 5);
         const utilSpecs = HOTKEY_SPECS.slice(5);
-        const anyModified = HOTKEY_SPECS.some((h) => (hotkeyMap[h.id] || h.defaultCombo) !== h.defaultCombo);
+        const anyModified = HOTKEY_SPECS.some(
+          (h) => canonicalizeCombo(hotkeyMap[h.id] || h.defaultCombo) !== canonicalizeCombo(h.defaultCombo),
+        );
+        const conflictSig = conflictEntries.map(([k, v]) => `${k}:${v}`).join('|');
+        const osConflictBanner =
+          conflictEntries.length > 0 && dismissedConflictSig !== conflictSig
+            ? t(
+                lang,
+                `检测到 ${conflictEntries.length} 项系统全局热键冲突（已被其他程序占用），请点击对应快捷键改绑。`,
+                `${conflictEntries.length} OS hotkey conflict(s) detected. Click a shortcut below to rebind.`,
+              )
+            : null;
+        const activeBannerMsg = hotkeyValidationError || osConflictBanner;
+
         const renderGroup = (specs: typeof HOTKEY_SPECS) => (
           <SettingsCard>
             {specs.map((spec, idx) => {
               const conflict = hotkeyConflicts[spec.id];
               const isRec = recordingHotkeyId === spec.id;
               const currentCombo = hotkeyMap[spec.id] || spec.defaultCombo;
-              const isMod = currentCombo !== spec.defaultCombo;
+              const isMod = canonicalizeCombo(currentCombo) !== canonicalizeCombo(spec.defaultCombo);
+              const isPillHovered = hoveredHotkeyId === spec.id;
+              const isResetHovered = hoveredResetId === spec.id;
               return (
                 <React.Fragment key={spec.id}>
                   {idx > 0 && <SettingsDivider />}
                   <SettingsRow
                     title={t(lang, spec.labelZh, spec.labelEn)}
-                    subtitle={conflict ? t(lang, `冲突：${conflict}`, `Conflict: ${conflict}`) : undefined}
+                    subtitle={
+                      conflict
+                        ? t(lang, `系统冲突：${conflict}`, `System conflict: ${conflict}`)
+                        : undefined
+                    }
                     right={
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <span className="tabular" style={{ minWidth: 56, padding: '3px 8px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 11.5, textAlign: 'center', color: 'var(--sm-text-secondary)' }}>
-                          {spec.macCombo}
-                        </span>
-                        <span style={{ fontSize: 10, color: 'var(--sm-text-tertiary)' }}>→</span>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                        {isMod && !isRec && (
+                          <button
+                            type="button"
+                            data-testid={`hotkey-reset-${spec.id}`}
+                            data-sm-tip={t(
+                              lang,
+                              `恢复默认 (${spec.defaultCombo})`,
+                              `Reset to default (${spec.defaultCombo})`,
+                            )}
+                            aria-label={t(
+                              lang,
+                              `恢复默认 (${spec.defaultCombo})`,
+                              `Reset to default (${spec.defaultCombo})`,
+                            )}
+                            onMouseEnter={() => setHoveredResetId(spec.id)}
+                            onMouseLeave={() => setHoveredResetId(null)}
+                            onClick={() => resetSingleHotkey(spec.id)}
+                            style={{
+                              width: 22,
+                              height: 22,
+                              borderRadius: 'var(--sm-radius-sm)',
+                              border: 0,
+                              background: isResetHovered ? 'var(--sm-card-hover)' : 'transparent',
+                              color: isResetHovered ? 'var(--sm-text-primary)' : 'var(--sm-text-tertiary)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              padding: 0,
+                              flexShrink: 0,
+                            }}
+                          >
+                            <SfIcon name="arrow.counterclockwise" pt={10.5} />
+                          </button>
+                        )}
                         <button
                           type="button"
+                          data-testid={`hotkey-pill-${spec.id}`}
                           {...ime.compositionProps}
-                          onClick={() => setRecordingHotkeyId(isRec ? null : spec.id)}
-                          onKeyDown={(e) => isRec && handleRecordKeyDown(spec.id, e)}
+                          onMouseEnter={() => setHoveredHotkeyId(spec.id)}
+                          onMouseLeave={() => setHoveredHotkeyId(null)}
+                          onClick={() => toggleHotkeyRecording(spec.id)}
+                          data-sm-tip={
+                            isRec
+                              ? t(lang, '按下新组合键，Esc 取消', 'Press new shortcut, Esc to cancel')
+                              : t(lang, '点击自定义快捷键', 'Click to customize shortcut')
+                          }
                           className="tabular"
                           style={{
-                            minWidth: 118,
-                            height: 24,
-                            padding: '0 8px',
+                            minWidth: 138,
+                            height: 26,
+                            padding: '0 10px',
                             borderRadius: 'var(--sm-radius-sm)',
-                            fontFamily: 'var(--font-mono)',
-                            fontSize: 10.8,
-                            fontWeight: 600,
+                            fontFamily: isRec ? 'var(--font-sans)' : 'var(--font-mono)',
+                            fontSize: isRec ? 11.2 : 11.8,
+                            fontWeight: 500,
+                            textAlign: 'center',
                             cursor: 'pointer',
                             border: isRec
                               ? '1.5px solid var(--sm-accent)'
                               : conflict
                                 ? '1px solid var(--sm-status-danger)'
-                                : '1px solid var(--sm-border-card)',
-                            background: 'var(--sm-accent-soft)',
-                            color: conflict ? 'var(--sm-status-danger)' : 'var(--sm-accent-ink)',
+                                : isPillHovered
+                                  ? '1px solid color-mix(in srgb, var(--sm-accent) 60%, transparent)'
+                                  : '1px solid var(--sm-border-card)',
+                            background: isRec
+                              ? 'var(--sm-accent-soft)'
+                              : isPillHovered
+                                ? 'var(--sm-card-hover)'
+                                : 'var(--sm-control-fill)',
+                            color: isRec
+                              ? 'var(--sm-accent-ink)'
+                              : conflict
+                                ? 'var(--sm-status-danger)'
+                                : 'var(--sm-text-primary)',
+                            transition: 'background 120ms ease, border-color 120ms ease, color 120ms ease',
                           }}
                         >
                           {isRec ? t(lang, '按下快捷键…', 'Press keys…') : currentCombo}
                         </button>
-                        {isMod && (
-                          <button
-                            type="button"
-                            className="sm-btn-24"
-                            data-sm-tip={t(lang, '恢复默认', 'Reset')} aria-label={t(lang, '恢复默认', 'Reset')}
-                            onClick={() => {
-                              setHotkeyMap((prev) => ({ ...prev, [spec.id]: spec.defaultCombo }));
-                              const nextCustom = { ...(state.customHotkeys || {}) };
-                              delete nextCustom[spec.id];
-                              onChange({ customHotkeys: nextCustom });
-                            }}
-                          >
-                            <SfIcon name="arrow.counterclockwise" pt={11} />
-                          </button>
-                        )}
                       </div>
                     }
                   />
@@ -3137,33 +4319,50 @@ export const SettingsWindow: React.FC<{
             <SettingsPaneHeader
               icon={<SfIcon name="keyboard" pt={14} />}
               title={t(lang, '快捷键', 'Shortcuts')}
-              subtitle={t(lang, '点击右侧按键自定义全局热键，Esc 取消，⌫ 恢复默认。', 'Click a shortcut to record. Esc cancels, ⌫ resets to default.')}
+              subtitle={t(
+                lang,
+                '点击右侧按键自定义全局热键，Esc 取消，Backspace 恢复默认。',
+                'Click a shortcut to record. Esc cancels, Backspace resets to default.',
+              )}
               trailing={
                 anyModified ? (
-                  <SecondaryButton
-                    onClick={() => {
-                      setHotkeyMap(Object.fromEntries(HOTKEY_SPECS.map((h) => [h.id, h.defaultCombo])));
-                      onChange({ customHotkeys: {} });
-                      emitToast(t(lang, '已恢复并重注册全部默认快捷键', 'Reset & re-registered all shortcuts'));
-                    }}
-                  >
+                  <SecondaryButton onClick={resetAllHotkeys}>
                     {t(lang, '恢复默认', 'Reset All')}
                   </SecondaryButton>
                 ) : undefined
               }
             />
-            {conflictEntries.length > 0 && (
+            {activeBannerMsg && (
               <div
+                data-testid="hotkey-validation-banner"
                 style={{
-                  padding: '9px 12px',
-                  borderRadius: 'var(--sm-radius-control-lg)',
-                  background: 'color-mix(in srgb, var(--sm-status-danger) 12%, transparent)',
-                  border: '1px solid var(--sm-status-danger)',
-                  fontSize: 12,
-                  color: 'var(--sm-status-danger)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  padding: '8px 11px',
+                  borderRadius: 'var(--sm-radius-control)',
+                  background: 'color-mix(in srgb, var(--sm-status-warning) 12%, transparent)',
+                  border: '1px solid color-mix(in srgb, var(--sm-status-warning) 38%, transparent)',
+                  fontSize: 11.6,
+                  fontWeight: 500,
+                  color: 'var(--sm-text-primary)',
                 }}
               >
-                {t(lang, `检测到 ${conflictEntries.length} 项全局快捷键冲突，请点击改绑。`, `${conflictEntries.length} hotkey conflict(s) detected. Rebind below.`)}
+                <span style={{ color: 'var(--sm-status-warning)', display: 'inline-flex', flexShrink: 0 }}>
+                  <SfIcon name="exclamationmark.triangle.fill" pt={11.5} />
+                </span>
+                <span style={{ flex: 1, minWidth: 0 }}>{activeBannerMsg}</span>
+                <button
+                  type="button"
+                  className="sm-btn-24"
+                  aria-label={t(lang, '关闭警示', 'Dismiss warning')}
+                  onClick={() => {
+                    if (hotkeyValidationError) setHotkeyValidationError(null);
+                    else setDismissedConflictSig(conflictSig);
+                  }}
+                >
+                  <SfIcon name="xmark" pt={9.5} />
+                </button>
               </div>
             )}
             <SettingsSectionLabel text={t(lang, '核心工作流', 'Core Workflows')} />

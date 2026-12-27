@@ -634,6 +634,11 @@ fn get_hotkey_conflicts(state: State<'_, AppState>) -> Vec<HotkeyConflict> {
 }
 
 #[tauri::command]
+fn set_hotkeys_suspended(state: State<'_, AppState>, suspended: bool) {
+    state.hotkeys.set_suspended(suspended);
+}
+
+#[tauri::command]
 fn get_capabilities(state: State<'_, AppState>) -> WindowsCapabilities {
     state.capabilities.clone()
 }
@@ -2662,12 +2667,73 @@ fn list_mcp_servers(state: State<'_, AppState>) -> Vec<McpServerRecord> {
 #[tauri::command]
 fn save_mcp_server(
     state: State<'_, AppState>,
-    server: McpServerRecord,
+    mut server: McpServerRecord,
     bearer_token: Option<String>,
     secret_env: Option<HashMap<String, String>>,
     secret_headers: Option<HashMap<String, String>>,
+    original_name: Option<String>,
 ) -> Result<Vec<McpServerRecord>, String> {
-    if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
+    // If editing & renaming an existing server, migrate existing Credential Manager secrets when not replaced.
+    if let Some(old_name) = original_name.as_deref().filter(|n| !n.is_empty() && *n != server.name) {
+        if let Ok(Some(old_tok)) = state.secrets.read(&SecretKey::McpToken(old_name.to_string())) {
+            if bearer_token.as_deref().map(|s| s.trim().is_empty()).unwrap_or(true)
+                && server.auth_mode == "bearer"
+            {
+                let _ = state.secrets.save(&SecretKey::McpToken(server.name.clone()), &old_tok);
+            }
+            let _ = state.secrets.delete(&SecretKey::McpToken(old_name.to_string()));
+        }
+        for k in &server.secret_env_keys {
+            let old_key = SecretKey::McpEnvSecret {
+                server_name: old_name.to_string(),
+                key_name: k.clone(),
+            };
+            if let Ok(Some(val)) = state.secrets.read(&old_key) {
+                let replaced = secret_env
+                    .as_ref()
+                    .and_then(|m| m.get(k))
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false);
+                if !replaced {
+                    let _ = state.secrets.save(
+                        &SecretKey::McpEnvSecret {
+                            server_name: server.name.clone(),
+                            key_name: k.clone(),
+                        },
+                        &val,
+                    );
+                }
+                let _ = state.secrets.delete(&old_key);
+            }
+        }
+        for k in &server.secret_header_keys {
+            let old_key = SecretKey::McpHeaderSecret {
+                server_name: old_name.to_string(),
+                header_name: k.clone(),
+            };
+            if let Ok(Some(val)) = state.secrets.read(&old_key) {
+                let replaced = secret_headers
+                    .as_ref()
+                    .and_then(|m| m.get(k))
+                    .map(|v| !v.trim().is_empty())
+                    .unwrap_or(false);
+                if !replaced {
+                    let _ = state.secrets.save(
+                        &SecretKey::McpHeaderSecret {
+                            server_name: server.name.clone(),
+                            header_name: k.clone(),
+                        },
+                        &val,
+                    );
+                }
+                let _ = state.secrets.delete(&old_key);
+            }
+        }
+    }
+
+    if server.auth_mode != "bearer" {
+        let _ = state.secrets.delete(&SecretKey::McpToken(server.name.clone()));
+    } else if let Some(tok) = bearer_token.filter(|s| !s.trim().is_empty()) {
         state
             .secrets
             .save(&SecretKey::McpToken(server.name.clone()), tok.trim())
@@ -2708,6 +2774,16 @@ fn save_mcp_server(
     let path = state.app_data.join("mcp_servers.json");
     let mut list = load_mcp_servers(&path);
     if let Some(pos) = list.iter().position(|s| s.id == server.id || s.name == server.name) {
+        let prev = &list[pos];
+        if server.disabled_tools.is_empty() && !prev.disabled_tools.is_empty() {
+            server.disabled_tools = prev.disabled_tools.clone();
+        }
+        if server.tools.is_empty() && !prev.tools.is_empty() {
+            server.tools = prev.tools.clone();
+        }
+        if server.last_verified_at.is_none() {
+            server.last_verified_at = prev.last_verified_at.clone();
+        }
         list[pos] = server;
     } else {
         list.push(server);
@@ -2770,8 +2846,18 @@ fn confirm_mcp_json_import(
     let path = state.app_data.join("mcp_servers.json");
     let mut list = load_mcp_servers(&path);
     for p in previews {
+        let existing_id = list.iter().find(|x| x.name == p.name).map(|x| x.id.clone());
+        let inferred_auth = if p
+            .secret_header_keys
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case("authorization"))
+        {
+            "bearer".into()
+        } else {
+            "none".into()
+        };
         let rec = McpServerRecord {
-            id: format!("mcp-{}", Uuid::new_v4().simple()),
+            id: existing_id.unwrap_or_else(|| format!("mcp-{}", Uuid::new_v4().simple())),
             name: p.name.clone(),
             transport: p.transport,
             endpoint_or_command: p.command_or_url,
@@ -2780,11 +2866,13 @@ fn confirm_mcp_json_import(
             secret_env_keys: p.secret_env_keys,
             public_headers: p.public_headers,
             secret_header_keys: p.secret_header_keys,
+            auth_mode: inferred_auth,
             enabled: true,
             disabled_tools: Vec::new(),
             status: "disconnected".into(),
             last_error: None,
             latency_ms: None,
+            last_verified_at: None,
             tools: Vec::new(),
         };
         if let Some(pos) = list.iter().position(|x| x.name == rec.name) {
@@ -2871,7 +2959,7 @@ async fn probe_mcp_server_cmd(
         #[cfg(not(windows))]
         let _ = handle;
     };
-    let probed = probe_mcp_server_with_job(
+    let mut probed = probe_mcp_server_with_job(
         &srv,
         bearer.as_deref(),
         &sec_env,
@@ -2879,12 +2967,22 @@ async fn probe_mcp_server_cmd(
         Some(&assign_job),
     )
     .await;
+    if probed.status == "connected" {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        probed.last_verified_at = Some(ms.to_string());
+    }
     // Re-read current list after async probe so concurrent saves/deletes to other servers are never overwritten.
     let mut latest = load_mcp_servers(&path);
     if let Some(cur) = latest.iter_mut().find(|s| s.id == id) {
         cur.status = probed.status.clone();
         cur.last_error = probed.last_error.clone();
         cur.latency_ms = probed.latency_ms;
+        if probed.last_verified_at.is_some() {
+            cur.last_verified_at = probed.last_verified_at.clone();
+        }
         cur.tools = probed.tools.clone();
         let _ = save_mcp_servers(&path, &latest);
     }
@@ -4826,6 +4924,7 @@ pub fn run() {
             get_settings,
             save_settings,
             get_hotkey_conflicts,
+            set_hotkeys_suspended,
             get_capabilities,
             resolve_export_directory,
             pick_export_directory,
@@ -5049,11 +5148,13 @@ mod tests {
             secret_env_keys: Vec::new(),
             public_headers: HashMap::new(),
             secret_header_keys: Vec::new(),
+            auth_mode: "none".into(),
             enabled: true,
             disabled_tools: vec!["blocked_tool".into()],
             status: "connected".into(),
             last_error: None,
             latency_ms: None,
+            last_verified_at: None,
             tools: vec![
                 McpToolInfo {
                     name: "create_demo_note".into(),

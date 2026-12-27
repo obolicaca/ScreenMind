@@ -74,9 +74,10 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
 
     fireEvent.click(screen.getByText('MCP 扩展'));
     expect(screen.getByText('添加 MCP 服务器')).toBeTruthy();
+    expect(screen.getByTestId('mcp-empty-state')).toBeTruthy();
     fireEvent.click(screen.getByText('添加 MCP 服务器'));
-    expect(screen.getByText('streamable-http')).toBeTruthy();
-    expect(screen.getByText('OAuth 浏览器登录')).toBeTruthy();
+    expect(screen.getByText('Streamable HTTP')).toBeTruthy();
+    expect(screen.getByText('OAuth 2.1 PKCE 浏览器登录')).toBeTruthy();
 
     fireEvent.click(screen.getByText('搜索与联网'));
     expect(screen.getByText('Tavily AI Search')).toBeTruthy();
@@ -1265,6 +1266,240 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     fireEvent.click(screen.getByLabelText('裁剪'));
     expect(screen.getByText('应用裁剪')).toBeTruthy();
     wb.unmount();
+
+    invokeSpy.mockRestore();
+  });
+
+  it('Shortcuts Pane 1:1 macOS Parity: recording flow, hotkey suspension, Esc/Backspace, validation, internal conflict & conditional reset', () => {
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+    render(<App />);
+    fireEvent.click(screen.getByText('快捷键'));
+
+    // Exact 2 groups & labels matching Fig 1
+    expect(screen.getByText('核心工作流')).toBeTruthy();
+    expect(screen.getByText('高频快捷辅助')).toBeTruthy();
+    expect(screen.getByText('一键显示 / 隐藏全部桌面贴图')).toBeTruthy();
+
+    // Header "恢复默认" & per-row reset button hidden when all hotkeys are default
+    expect(screen.queryByText('恢复默认')).toBeNull();
+    expect(screen.queryByTestId('hotkey-reset-captureArea')).toBeNull();
+
+    // Click pill -> enters recording state & suspends global Win32 hotkeys
+    const capPill = screen.getByTestId('hotkey-pill-captureArea');
+    expect(capPill.textContent).toBe('Ctrl+Shift+A');
+    fireEvent.click(capPill);
+    expect(capPill.textContent).toBe('按下快捷键…');
+    expect(invokeSpy).toHaveBeenCalledWith('set_hotkeys_suspended', { suspended: true });
+
+    // Pure modifier key press is ignored (stays in recording mode)
+    fireEvent.keyDown(window, { key: 'Control', ctrlKey: true });
+    expect(capPill.textContent).toBe('按下快捷键…');
+    expect(screen.queryByTestId('hotkey-validation-banner')).toBeNull();
+
+    // Invalid bare key (no Ctrl/Alt/Win, not F1-F12) shows dismissible validation banner
+    fireEvent.keyDown(window, { key: 'a', code: 'KeyA' });
+    const banner = screen.getByTestId('hotkey-validation-banner');
+    expect(banner.textContent).toContain('请搭配 Ctrl / Alt / Win 修饰键，或使用 F1–F12。');
+    expect(capPill.textContent).toBe('按下快捷键…');
+    fireEvent.click(screen.getByLabelText('关闭警示'));
+    expect(screen.queryByTestId('hotkey-validation-banner')).toBeNull();
+
+    // Internal conflict against ocrArea (Ctrl+Shift+O) rejects without overwriting
+    fireEvent.keyDown(window, { key: 'O', code: 'KeyO', ctrlKey: true, shiftKey: true });
+    expect(screen.getByTestId('hotkey-validation-banner').textContent).toContain('与「截图 OCR 与双栏翻译 / 问答」冲突');
+    expect(capPill.textContent).toBe('按下快捷键…');
+
+    // Esc cancels recording without changing binding & resumes global hotkeys
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(capPill.textContent).toBe('Ctrl+Shift+A');
+    expect(invokeSpy).toHaveBeenCalledWith('set_hotkeys_suspended', { suspended: false });
+
+    // Record valid custom combo Ctrl+Shift+Z -> persists, shows left ↺ & header 恢复默认
+    fireEvent.click(capPill);
+    fireEvent.keyDown(window, { key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true });
+    expect(capPill.textContent).toBe('Ctrl+Shift+Z');
+    const resetRowBtn = screen.getByTestId('hotkey-reset-captureArea');
+    expect(resetRowBtn).toBeTruthy();
+    // ↺ reset icon MUST appear to the LEFT of the hotkey capsule
+    expect(resetRowBtn.nextElementSibling).toBe(capPill);
+    expect(screen.getByText('恢复默认')).toBeTruthy();
+
+    // Bare F9 is valid without modifiers
+    const colorPill = screen.getByTestId('hotkey-pill-colorPicker');
+    fireEvent.click(colorPill);
+    fireEvent.keyDown(window, { key: 'F9', code: 'F9' });
+    expect(colorPill.textContent).toBe('F9');
+    expect(screen.getByTestId('hotkey-reset-colorPicker')).toBeTruthy();
+
+    // Backspace during recording immediately resets that action to default
+    fireEvent.click(colorPill);
+    fireEvent.keyDown(window, { key: 'Backspace' });
+    expect(colorPill.textContent).toBe('Ctrl+Shift+C');
+    expect(screen.queryByTestId('hotkey-reset-colorPicker')).toBeNull();
+
+    // Header "恢复默认" resets remaining customized hotkeys and hides itself
+    fireEvent.click(screen.getByText('恢复默认'));
+    expect(capPill.textContent).toBe('Ctrl+Shift+A');
+    expect(screen.queryByText('恢复默认')).toBeNull();
+    expect(screen.queryByTestId('hotkey-reset-captureArea')).toBeNull();
+
+    invokeSpy.mockRestore();
+  });
+
+  it('MCP Extensions Pane 1:1 macOS Parity: empty state, inline Add/Edit with secret masking, 2-step JSON import & cross-server tool search', async () => {
+    const mockTools = [
+      { name: 'list_issues', description: 'List repository issues', isMutating: false },
+      { name: 'create_issue', description: 'Create a new issue in repo', isMutating: true },
+    ];
+    let backendServers: Record<string, unknown>[] = [];
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockImplementation(async (cmd, args) => {
+      if (cmd === 'list_mcp_servers') return backendServers as never;
+      if (cmd === 'save_mcp_server') {
+        const payload = args as { server: Record<string, unknown> };
+        const srv: Record<string, unknown> = { ...payload.server, status: 'connected', tools: mockTools, lastVerifiedAt: String(Date.now()) };
+        const idx = backendServers.findIndex((s) => s.id === srv.id || s.name === srv.name);
+        if (idx >= 0) backendServers[idx] = srv;
+        else backendServers = [...backendServers, srv];
+        return backendServers as never;
+      }
+      if (cmd === 'probe_mcp_server_cmd') {
+        const { id } = args as { id: string };
+        return (backendServers.find((s) => s.id === id) || null) as never;
+      }
+      if (cmd === 'preview_mcp_import') {
+        return [
+          {
+            name: 'github-demo',
+            transport: 'streamableHttp',
+            commandOrUrl: 'https://api.example.com/mcp',
+            args: [],
+            secretEnvKeys: [],
+            secretHeaderKeys: ['Authorization'],
+          },
+          {
+            name: 'fs-local',
+            transport: 'stdio',
+            commandOrUrl: 'npx',
+            args: ['-y', '@mcp/server-fs'],
+            secretEnvKeys: ['API_TOKEN'],
+            secretHeaderKeys: [],
+          },
+        ] as never;
+      }
+      if (cmd === 'confirm_mcp_json_import') {
+        backendServers = [
+          ...backendServers.filter((s) => s.name !== 'github-demo' && s.name !== 'fs-local'),
+          {
+            id: 'mcp-gh',
+            name: 'github-demo',
+            transport: 'streamableHttp',
+            endpointOrCommand: 'https://api.example.com/mcp',
+            args: [],
+            publicEnv: {},
+            secretEnvKeys: [],
+            publicHeaders: {},
+            secretHeaderKeys: ['Authorization'],
+            authMode: 'bearer',
+            enabled: true,
+            disabledTools: [],
+            status: 'connected',
+            lastError: null,
+            latencyMs: 42,
+            lastVerifiedAt: String(Date.now()),
+            tools: mockTools,
+          },
+          {
+            id: 'mcp-fs',
+            name: 'fs-local',
+            transport: 'stdio',
+            endpointOrCommand: 'npx',
+            args: ['-y', '@mcp/server-fs'],
+            publicEnv: {},
+            secretEnvKeys: ['API_TOKEN'],
+            publicHeaders: {},
+            secretHeaderKeys: [],
+            authMode: 'none',
+            enabled: true,
+            disabledTools: [],
+            status: 'connected',
+            lastError: null,
+            latencyMs: 18,
+            lastVerifiedAt: String(Date.now()),
+            tools: [{ name: 'read_file', description: 'Read local file contents', isMutating: false }],
+          },
+        ];
+        return backendServers as never;
+      }
+      if (cmd === 'toggle_mcp_server_state') return backendServers as never;
+      if (cmd === 'delete_mcp_server') {
+        const { id } = args as { id: string };
+        backendServers = backendServers.filter((s) => s.id !== id);
+        return backendServers as never;
+      }
+      return null as never;
+    });
+
+    render(<App />);
+    fireEvent.click(screen.getByText('MCP 扩展'));
+
+    // Empty state matches Fig 2: centered card shown, cross-server tool search hidden
+    expect(screen.getByTestId('mcp-empty-state')).toBeTruthy();
+    expect(screen.getByText('尚未配置任何 MCP 服务器')).toBeTruthy();
+    expect(screen.queryByText('搜索工具 · 来源排序')).toBeNull();
+    expect(screen.getByText('写入前确认').parentElement?.getAttribute('data-sm-tip')).toContain('只读工具自动执行');
+
+    // Open Add form -> validate required fields -> add dynamic secret Header -> save
+    fireEvent.click(screen.getByText('添加 MCP 服务器'));
+    expect(screen.getByTestId('mcp-add-form')).toBeTruthy();
+    fireEvent.click(screen.getByText('保存并连接'));
+    expect(screen.getByText('请输入服务器名称。')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('MCP 服务器名称'), { target: { value: 'github-demo' } });
+    fireEvent.change(screen.getByLabelText('Endpoint URL'), { target: { value: 'https://api.example.com/mcp' } });
+    fireEvent.click(screen.getByText('+ 添加 Header'));
+    const headerKeyInput = screen.getByPlaceholderText('Header-Name');
+    fireEvent.change(headerKeyInput, { target: { value: 'X-API-KEY' } });
+    // Secret key auto-masks value field as password and shows Vault badge
+    const headerValInput = screen.getByPlaceholderText('Value') as HTMLInputElement;
+    expect(headerValInput.type).toBe('password');
+    fireEvent.change(headerValInput, { target: { value: 'secret-val-123' } });
+    expect(screen.getByText('凭据库托管')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('保存并连接'));
+    await waitFor(() => expect(screen.queryByTestId('mcp-empty-state')).toBeNull());
+    expect(screen.getByTestId('mcp-status-banner')).toBeTruthy();
+    expect(screen.getByText('github-demo')).toBeTruthy();
+    expect(screen.getByText('搜索工具 · 来源排序')).toBeTruthy();
+
+    // Edit existing server opens inline form pre-filled with existing data
+    fireEvent.click(screen.getByLabelText('编辑 github-demo'));
+    expect(screen.getByText('编辑 MCP 服务器：github-demo')).toBeTruthy();
+    expect((screen.getByLabelText('Endpoint URL') as HTMLInputElement).value).toBe('https://api.example.com/mcp');
+    fireEvent.click(screen.getByText('取消'));
+
+    // Two-step JSON import shows Overwrite for existing github-demo & New for fs-local
+    fireEvent.click(screen.getByText('导入 JSON'));
+    expect(screen.getByTestId('mcp-import-panel')).toBeTruthy();
+    fireEvent.click(screen.getByText('填入示例'));
+    fireEvent.click(screen.getByText('解析预览'));
+    await waitFor(() => expect(screen.getByText('覆盖')).toBeTruthy());
+    expect(screen.getByText('新增')).toBeTruthy();
+    expect(screen.getAllByText(/1 项密钥 → 凭据库/).length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(screen.getByText(/确认导入 \(2\)/));
+    await waitFor(() => expect(screen.getByText('fs-local')).toBeTruthy());
+
+    // Cross-server tool search matches description and supports per-tool toggle
+    fireEvent.click(screen.getByText('搜索工具 · 来源排序'));
+    const searchInput = screen.getByPlaceholderText('按工具名称或功能描述搜索…');
+    fireEvent.change(searchInput, { target: { value: 'local file' } });
+    expect(screen.getByText('read_file')).toBeTruthy();
+    expect(screen.queryByText('create_issue')).toBeNull();
+    fireEvent.click(screen.getByText('read_file'));
+    expect(invokeSpy).toHaveBeenCalledWith('toggle_mcp_server_state', {
+      id: 'mcp-fs',
+      enabled: null,
+      disabledTools: ['read_file'],
+    });
 
     invokeSpy.mockRestore();
   });

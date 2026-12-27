@@ -35,6 +35,10 @@ interface TrayStatusSnapshot {
   activeWindowTitle: string;
 }
 
+function isBareFunctionKey(key: string): boolean {
+  return /^F([1-9]|1[0-2])$/i.test(key.trim());
+}
+
 function parseRemoteHotkeys(rawHk: unknown): Record<string, string> {
   const customHkMap: Record<string, string> = {};
   if (!rawHk || typeof rawHk !== 'object') return customHkMap;
@@ -52,8 +56,11 @@ function parseRemoteHotkeys(rawHk: unknown): Record<string, string> {
         mods.push(l === 'ctrl' ? 'Ctrl' : l === 'alt' ? 'Alt' : l === 'shift' ? 'Shift' : l === 'win' ? 'Win' : m);
       }
     }
+    const key = v.key.trim();
     if (mods.length > 0) {
-      customHkMap[k] = [...mods, v.key].join('+');
+      customHkMap[k] = [...mods, key].join('+');
+    } else if (isBareFunctionKey(key)) {
+      customHkMap[k] = key.toUpperCase();
     }
   }
   return customHkMap;
@@ -65,7 +72,9 @@ function serializeHotkeysToRust(
   const out: Record<string, { ctrl: boolean; shift: boolean; alt: boolean; win: boolean; key: string }> = {};
   for (const [id, combo] of Object.entries(customHotkeys || {})) {
     const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
-    if (parts.length >= 2) {
+    if (parts.length === 1 && isBareFunctionKey(parts[0])) {
+      out[id] = { ctrl: false, shift: false, alt: false, win: false, key: parts[0].toUpperCase() };
+    } else if (parts.length >= 2) {
       const key = parts[parts.length - 1];
       const modSet = new Set(parts.slice(0, -1).map((m) => m.toLowerCase()));
       out[id] = {
@@ -636,6 +645,7 @@ export const App: React.FC = () => {
 
     return (
       <SettingsWindow
+        initialTab={params.get('tab') || 'appearance'}
         state={settings}
         hotkeyConflicts={hotkeyConflicts}
         onChange={patchSettings}
