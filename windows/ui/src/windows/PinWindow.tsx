@@ -1575,7 +1575,7 @@ export const PinWindow: React.FC<{
           opacity,
           background: activeSrc ? 'transparent' : 'var(--sm-bg-window)',
           border: inlineEdit ? '1.8px solid var(--sm-selection)' : '1px solid rgba(0, 0, 0, 0.14)',
-          borderRadius: miniMode ? 999 : inlineEdit ? 0 : 4,
+          borderRadius: miniMode ? 'var(--sm-radius-pill)' : inlineEdit ? 0 : 'var(--sm-radius-pin)',
           boxShadow: shadowEnabled
             ? '0 10px 28px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14)'
             : 'none',

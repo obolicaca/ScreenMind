@@ -408,7 +408,7 @@ export const ActiveWindowAI: React.FC<{
         width: '100%',
         maxWidth: 440,
         height: '100%',
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-window)',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
@@ -758,7 +758,7 @@ export const ActiveWindowAI: React.FC<{
             }
           }}
           rows={2}
-          placeholder={t(lang, '针对当前窗口提问…（↵ 发送，⇧↵ 换行）', 'Ask about this window… (↵ Send, ⇧↵ Newline)')}
+          placeholder={t(lang, '针对当前窗口提问…（↵ 发送，Shift+↵ 换行）', 'Ask about this window… (↵ Send, Shift+↵ Newline)')}
           style={{
             resize: 'none',
             border: 0,

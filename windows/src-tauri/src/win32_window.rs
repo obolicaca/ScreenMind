@@ -431,13 +431,35 @@ pub fn make_frameless_transparent(hwnd_raw: isize) {
 #[cfg(not(windows))]
 pub fn make_frameless_transparent(_hwnd_raw: isize) {}
 
-/// Applies native Win11 DWM Acrylic/Mica backdrop (and rounded corners) for the 4 glass themes.
+/// Clears any legacy Win32 GDI clip region so DirectComposition per-pixel alpha transparency
+/// renders GPU anti-aliased `16px` CSS corners (`0px` when maximized) with zero stair-stepping
+/// and zero rectangular DWM corner bleed.
 #[cfg(windows)]
-pub fn apply_window_backdrop(hwnd_raw: isize, is_glass: bool, is_dark: bool) {
+pub fn sync_window_rounded_region(hwnd_raw: isize, _is_glass: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Gdi::{SetWindowRgn, HRGN};
+    unsafe {
+        let _ = SetWindowRgn(HWND(hwnd_raw as *mut _), HRGN::default(), true);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn sync_window_rounded_region(_hwnd_raw: isize, _is_glass: bool) {}
+
+/// Configures Win11 DWM attributes for borderless `16px` concentric corners:
+/// - Disables Win11's hardcoded `8px` corner cap (`DWMWCP_DONOTROUND`)
+/// - Removes Win11's harsh grey/white outer DWM border (`DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`)
+/// - Disables Win11's rectangular `DWMSBT_TRANSIENTWINDOW` backdrop (which ignores `16px` CSS
+///   transparency and bleeds dark rectangular triangles outside the 4 corners) so WebView2's
+///   DirectComposition per-pixel alpha renders razor-sharp, sub-pixel anti-aliased `16px` corners
+///   across all 6 themes (and transitions cleanly to `0px` when maximized).
+#[cfg(windows)]
+pub fn apply_window_backdrop(hwnd_raw: isize, _is_glass: bool, is_dark: bool) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW, DWMWCP_ROUND,
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMSBT_NONE,
+        DWMWCP_DONOTROUND,
     };
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
@@ -448,19 +470,22 @@ pub fn apply_window_backdrop(hwnd_raw: isize, is_glass: bool, is_dark: bool) {
             &dark_val as *const _ as *const _,
             std::mem::size_of::<i32>() as u32,
         );
-        let corner = DWMWCP_ROUND;
+        let corner = DWMWCP_DONOTROUND;
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
             &corner as *const _ as *const _,
             std::mem::size_of_val(&corner) as u32,
         );
+        let border_none: u32 = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border_none as *const _ as *const _,
+            std::mem::size_of_val(&border_none) as u32,
+        );
         if windows_build_number() >= 22621 {
-            let backdrop = if is_glass {
-                DWMSBT_TRANSIENTWINDOW
-            } else {
-                DWMSBT_NONE
-            };
+            let backdrop = DWMSBT_NONE;
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_SYSTEMBACKDROP_TYPE,
@@ -468,6 +493,7 @@ pub fn apply_window_backdrop(hwnd_raw: isize, is_glass: bool, is_dark: bool) {
                 std::mem::size_of_val(&backdrop) as u32,
             );
         }
+        sync_window_rounded_region(hwnd_raw, false);
     }
 }
 

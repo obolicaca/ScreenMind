@@ -788,7 +788,7 @@ export const RecorderStudioWindow: React.FC<{
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-window)',
         overflow: 'hidden',
       }}
     >
@@ -1359,7 +1359,7 @@ export const RecorderStudioWindow: React.FC<{
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.2, color: 'var(--sm-text-secondary)' }}>
                 <span>{t(lang, '点击轨道定位播放头 · 按 S 分割 · 双击片段或按 ⌫ 剔除/恢复', 'Click to scrub · S split · Double-click or ⌫ exclude/restore')}</span>
-                <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>
+                <span className="tabular" style={{ fontSize: 10.5 }}>
                   {t(lang, '原始', 'Orig')} 00:{(clipMeta?.durationSecs ?? 12.3).toFixed(1).padStart(4, '0')}
                 </span>
               </div>
@@ -1467,7 +1467,7 @@ export const RecorderStudioWindow: React.FC<{
             <div className="sm-card-10" style={{ padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong style={{ fontSize: 12.8, fontWeight: 600 }}>{isGIF ? t(lang, 'GIF 参数', 'GIF Settings') : t(lang, '视频参数', 'Video Settings')}</strong>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                <span style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>
                   {isGIF ? t(lang, '静止帧去重编码', 'Static-Frame Dedup') : t(lang, 'Media Foundation 硬编', 'Media Foundation HW')}
                 </span>
               </div>
@@ -1679,7 +1679,7 @@ export const RecorderStudioWindow: React.FC<{
                     {estMb} MB
                   </strong>
                 </div>
-                <div className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                <div className="tabular" style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>
                   {isGIF
                     ? `GIF · ${Math.round((clipMeta?.width || 1920) * (gifScale / 100))}×${Math.round((clipMeta?.height || 1080) * (gifScale / 100))} · ${gifFps}fps · ${gifPalette}${t(lang, '色', ' colors')} · ${keptDuration.toFixed(1)}s`
                     : `${format === 'mov' ? 'MOV' : 'MP4'} · ${clipMeta?.width || 1920}×${clipMeta?.height || 1080} · ${clipMeta?.fps || fps}fps · ${includeAudio ? t(lang, '含音轨', 'With Audio') : t(lang, '静音', 'Muted')} · ${keptDuration.toFixed(1)}s`}

@@ -1293,7 +1293,7 @@ export const OCRAISplitWindow: React.FC<{
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-window)',
         overflow: 'hidden',
       }}
     >
@@ -1771,7 +1771,7 @@ export const OCRAISplitWindow: React.FC<{
                     </span>
                   </>
                 ) : (
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--sm-text-secondary)' }}>
                     {t(lang, '截图后自动展示原图缩略预览', 'Captured Region Preview')}
                   </span>
                 )}
@@ -1832,8 +1832,7 @@ export const OCRAISplitWindow: React.FC<{
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                fontFamily: 'var(--font-mono)',
-                fontSize: 10.5,
+                fontSize: 10.6,
                 color: 'var(--sm-read-text2)',
               }}
             >
@@ -3529,7 +3528,7 @@ export const OCRAISplitWindow: React.FC<{
                           void handleSend();
                         }
                       }}
-                      placeholder={t(lang, '继续提问或输入 / 唤起指令…（↵ 发送，⇧↵ 换行）', 'Ask follow-up or type / for commands… (↵ Send, ⇧↵ Newline)')}
+                      placeholder={t(lang, '继续提问或输入 / 唤起指令…（↵ 发送，Shift+↵ 换行）', 'Ask follow-up or type / for commands… (↵ Send, Shift+↵ Newline)')}
                       rows={2}
                       style={{
                         resize: 'none',

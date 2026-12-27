@@ -4596,6 +4596,27 @@ pub fn run() {
                         windows_pool::cleanup_destroyed_pin(window.app_handle(), label);
                     }
                 }
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                    let label = window.label();
+                    if matches!(
+                        label,
+                        "main"
+                            | "tray-popover"
+                            | "ocr-split"
+                            | "recorder-studio"
+                            | "long-image-studio"
+                            | "clipboard-panel"
+                            | "active-window-ai"
+                    ) {
+                        #[cfg(windows)]
+                        if let Some(state) = window.app_handle().try_state::<AppState>() {
+                            let is_glass = lock_unpoisoned(&state.settings).theme.is_glass();
+                            if let Ok(hwnd) = window.hwnd() {
+                                win32_window::sync_window_rounded_region(hwnd.0 as isize, is_glass);
+                            }
+                        }
+                    }
+                }
                 tauri::WindowEvent::Focused(false) if window.label() == "tray-popover" => {
                     if let Some(state) = window.app_handle().try_state::<AppState>() {
                         let recently_shown = lock_unpoisoned(&state.tray_popover_last_show)

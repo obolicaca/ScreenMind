@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { GlobalDarkTooltipLayer, ToastHUD } from './shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent } from './shared/tauriBridge';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
@@ -246,6 +247,37 @@ export const App: React.FC = () => {
       // ignore storage restrictions
     }
   }, [settings.theme, settings.lang]);
+
+  // Synchronize `data-maximized="true|false"` on document root so `--sm-radius-window` transitions
+  // seamlessly between 16px concentric corners (normal) and 0px flush corners (maximized).
+  useEffect(() => {
+    document.documentElement.setAttribute('data-maximized', 'false');
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    const win = getCurrentWindow();
+    const sync = async () => {
+      try {
+        const max = await win.isMaximized();
+        if (active) {
+          document.documentElement.setAttribute('data-maximized', max ? 'true' : 'false');
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void sync();
+    win.onResized(() => {
+      void sync();
+    }).then((u) => {
+      if (active) unlisten = u;
+      else u();
+    }).catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   // Suppress default WebView2 browser context menu everywhere except editable text inputs,
   // and guarantee autocomplete="off" on all focused inputs to suppress Edge autofill popups.

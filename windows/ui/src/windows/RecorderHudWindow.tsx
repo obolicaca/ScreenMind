@@ -78,7 +78,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         minHeight: 42,
         padding: '0 10px',
         gap: 8,
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-card)',
         justifyContent: 'space-between',
         cursor: 'move',
       }}

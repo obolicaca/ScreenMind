@@ -156,7 +156,7 @@ export const TrayPopover: React.FC<{
         height: '100%',
         outline: 'none',
         padding: 11,
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-window)',
         background: 'var(--sm-menubar-bg)',
         backgroundImage: 'var(--sm-sheen)',
         display: 'flex',
@@ -422,7 +422,7 @@ export const TrayPopover: React.FC<{
             onClick={() => onOpenWindow(p.id)}
             style={{
               padding: '5px 4px',
-              borderRadius: 8,
+              borderRadius: 'var(--sm-radius-control-lg)',
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
@@ -448,7 +448,7 @@ export const TrayPopover: React.FC<{
             alignItems: 'center',
             justifyContent: 'space-between',
             padding: '6px 10px',
-            borderRadius: 8,
+            borderRadius: 'var(--sm-radius-control-lg)',
             background: 'var(--sm-card-surface)',
             border: '1px solid var(--sm-border-card)',
             fontSize: 11.2,

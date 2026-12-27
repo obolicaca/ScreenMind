@@ -6,23 +6,41 @@
    ========================================================================== */
 
 :root {
-  /* Windows Visual-Parity Font Stack (Bundled OSS preferred -> System Fallback) */
+  /* Windows Visual-Parity Font Stack (Bundled OSS preferred -> System Fallback; CJK sans fallback in mono prevents NSimSun) */
   --font-sans: "Inter Variable", "Inter", "HarmonyOS Sans SC", "MiSans",
-    "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    "Segoe UI Variable Text", "Segoe UI Variable", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   --font-ui: var(--font-sans);
-  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "SF Mono", Consolas, ui-monospace, monospace;
-  --radius-window: 12px;
-  --radius-toolbar: 12px;
-  --radius-card: 11px;
-  --radius-popover: 10px;
-  --radius-btn: 7px;
-  --radius-icon-btn: 6.5px;
-  --radius-badge: 5px;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "SF Mono", Consolas,
+    "HarmonyOS Sans SC", "MiSans", "Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", ui-monospace, monospace;
+  /* Apple Concentric Radius Hierarchy (L0..L5 + Pin + Pill) */
+  --sm-radius-window: 16px;
+  --sm-radius-card: 12px;
+  --sm-radius-popover: 12px;
+  --sm-radius-prop-bar: 11px;
+  --sm-radius-control-lg: 10px;
+  --sm-radius-control: 8px;
+  --sm-radius-menu-item: 7px;
+  --sm-radius-sm: 6px;
+  --sm-radius-tooltip: 7px;
+  --sm-radius-pin: 6px;
+  --sm-radius-pill: 999px;
+  /* Legacy aliases pointing to canonical concentric tokens */
+  --radius-window: var(--sm-radius-window);
+  --radius-toolbar: var(--sm-radius-card);
+  --radius-card: var(--sm-radius-card);
+  --radius-popover: var(--sm-radius-popover);
+  --radius-btn: var(--sm-radius-control);
+  --radius-icon-btn: var(--sm-radius-menu-item);
+  --radius-badge: var(--sm-radius-sm);
   --switch-w: 38px;
   --switch-h: 22px;
   --scrollbar-corridor: 15px;
   --scrollbar-rest: 7px;
   --scrollbar-hover: 8.5px;
+}
+
+[data-maximized="true"] {
+  --sm-radius-window: 0px;
 }
 
 /* ==========================================================================
@@ -98,15 +116,15 @@
   --sm-danger: #DC2626;
   --sm-popover-surface: rgba(245, 245, 247, 0.985);
   --sm-popover-bg: rgba(245, 245, 247, 0.985);
-  --sm-popover-border: rgba(210, 210, 216, 0.92);
+  --sm-popover-border: rgba(29, 29, 31, 0.11);
   --sm-tooltip-bg: rgba(26, 26, 30, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
-  --sm-border-outer: rgba(0, 0, 0, 0.10);
+  --sm-border-outer: rgba(29, 29, 31, 0.09);
   --sm-border-outer-w: 1px;
   --sm-rim-width: 1px;
-  --sm-border-card: rgba(0, 0, 0, 0.08);
-  --sm-border-subtle: rgba(0, 0, 0, 0.08);
-  --sm-border-strong: rgba(0, 0, 0, 0.14);
+  --sm-border-card: rgba(29, 29, 31, 0.075);
+  --sm-border-subtle: rgba(29, 29, 31, 0.07);
+  --sm-border-strong: rgba(29, 29, 31, 0.13);
   --sm-text-shadow: none;
   --sm-rim: none;
   --sm-seg-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.06);
@@ -186,15 +204,15 @@
   --sm-danger: #DC2626;
   --sm-popover-surface: rgba(255, 246, 238, 0.985);
   --sm-popover-bg: rgba(255, 246, 238, 0.985);
-  --sm-popover-border: rgba(238, 208, 184, 0.92);
+  --sm-popover-border: rgba(214, 174, 142, 0.44);
   --sm-tooltip-bg: rgba(26, 26, 30, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
-  --sm-border-outer: rgba(28, 25, 23, 0.10);
+  --sm-border-outer: rgba(180, 128, 92, 0.16);
   --sm-border-outer-w: 1px;
   --sm-rim-width: 1px;
-  --sm-border-card: rgba(28, 25, 23, 0.09);
-  --sm-border-subtle: rgba(28, 25, 23, 0.08);
-  --sm-border-strong: rgba(28, 25, 23, 0.14);
+  --sm-border-card: rgba(120, 88, 66, 0.10);
+  --sm-border-subtle: rgba(120, 88, 66, 0.08);
+  --sm-border-strong: rgba(120, 88, 66, 0.15);
   --sm-text-shadow: none;
   --sm-rim: none;
   --sm-seg-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.06);
@@ -213,13 +231,13 @@
   --sm-backdrop: blur(26px) saturate(145%);
   --sm-blur: blur(26px) saturate(145%);
   --sm-bg-canvas: #26302D;
-  --sm-bg-window: rgba(46, 56, 53, 0.50);
-  --sm-bg-pane-alt: rgba(30, 39, 37, 0.22);
-  --sm-titlebar-bg: rgba(30, 39, 37, 0.22);
+  --sm-bg-window: rgba(34, 44, 41, 0.96);
+  --sm-bg-pane-alt: rgba(24, 33, 31, 0.42);
+  --sm-titlebar-bg: rgba(24, 33, 31, 0.42);
   --sm-pane-bg: transparent;
   --sm-rec-pane-bg: transparent;
   --sm-scrubber-track: rgba(255, 255, 255, 0.16);
-  --sm-menubar-bg: rgba(46, 56, 53, 0.50);
+  --sm-menubar-bg: rgba(34, 44, 41, 0.97);
   --sm-btn-sec-bg: rgba(26, 35, 33, 0.30);
   --sm-sidebar-sel-bg: rgba(255, 255, 255, 0.17);
   --sm-chrome-tint: rgba(36, 47, 44, 0.58);
@@ -232,8 +250,8 @@
   --sm-control-active: rgba(255, 255, 255, 0.22);
   --sm-surface-read: rgba(26, 35, 33, 0.30);
   --sm-read-bg: rgba(26, 35, 33, 0.30);
-  --sm-surface-read-border: rgba(255, 255, 255, 0.32);
-  --sm-read-border: rgba(255, 255, 255, 0.32);
+  --sm-surface-read-border: rgba(164, 198, 192, 0.18);
+  --sm-read-border: rgba(164, 198, 192, 0.18);
   --sm-read-text: #FFFFFF;
   --sm-read-text2: rgba(255, 255, 255, 0.88);
   --sm-read-accent: #38BDF8;
@@ -273,19 +291,19 @@
   --sm-warning: #FDE047;
   --sm-status-danger: #FCA5A5;
   --sm-danger: #FCA5A5;
-  --sm-popover-surface: rgba(47, 63, 68, 0.84);
-  --sm-popover-bg: rgba(47, 63, 68, 0.84);
-  --sm-popover-border: rgba(255, 255, 255, 0.26);
+  --sm-popover-surface: rgba(44, 58, 62, 0.88);
+  --sm-popover-bg: rgba(44, 58, 62, 0.88);
+  --sm-popover-border: rgba(136, 172, 166, 0.24);
   --sm-tooltip-bg: rgba(17, 25, 24, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
-  --sm-border-outer: rgba(255, 255, 255, 0.78);
-  --sm-border-outer-w: 1.25px;
-  --sm-rim-width: 1.25px;
-  --sm-border-card: rgba(255, 255, 255, 0.34);
-  --sm-border-subtle: rgba(255, 255, 255, 0.22);
-  --sm-border-strong: rgba(255, 255, 255, 0.54);
+  --sm-border-outer: rgba(130, 162, 156, 0.22);
+  --sm-border-outer-w: 1px;
+  --sm-rim-width: 1px;
+  --sm-border-card: rgba(172, 204, 198, 0.16);
+  --sm-border-subtle: rgba(172, 204, 198, 0.12);
+  --sm-border-strong: rgba(172, 204, 198, 0.26);
   --sm-text-shadow: 0 1px 1.5px rgba(10, 18, 16, 0.34);
-  --sm-rim: inset 0 1px 0 rgba(255, 255, 255, 0.46), inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+  --sm-rim: none;
   --sm-seg-shadow: none;
   --sm-switch-off: rgba(255, 255, 255, 0.20);
   --sm-meter-off: rgba(255, 255, 255, 0.14);
@@ -301,13 +319,13 @@
   --sm-backdrop: blur(22px) saturate(150%);
   --sm-blur: blur(22px) saturate(150%);
   --sm-bg-canvas: #EBF0F2;
-  --sm-bg-window: rgba(242, 246, 245, 0.62);
-  --sm-bg-pane-alt: rgba(246, 249, 248, 0.42);
-  --sm-titlebar-bg: rgba(246, 249, 248, 0.42);
+  --sm-bg-window: rgba(242, 246, 248, 0.97);
+  --sm-bg-pane-alt: rgba(246, 249, 250, 0.62);
+  --sm-titlebar-bg: rgba(246, 249, 250, 0.62);
   --sm-pane-bg: transparent;
   --sm-rec-pane-bg: transparent;
   --sm-scrubber-track: rgba(0, 0, 0, 0.11);
-  --sm-menubar-bg: rgba(242, 246, 245, 0.62);
+  --sm-menubar-bg: rgba(242, 246, 248, 0.97);
   --sm-btn-sec-bg: rgba(15, 23, 42, 0.065);
   --sm-sidebar-sel-bg: rgba(255, 255, 255, 0.86);
   --sm-chrome-tint: rgba(255, 255, 255, 0.74);
@@ -362,19 +380,19 @@
   --sm-warning: #A14607;
   --sm-status-danger: #DC2626;
   --sm-danger: #DC2626;
-  --sm-popover-surface: rgba(234, 243, 252, 0.90);
-  --sm-popover-bg: rgba(234, 243, 252, 0.90);
-  --sm-popover-border: rgba(184, 212, 240, 0.80);
+  --sm-popover-surface: rgba(236, 244, 252, 0.92);
+  --sm-popover-bg: rgba(236, 244, 252, 0.92);
+  --sm-popover-border: rgba(148, 178, 206, 0.40);
   --sm-tooltip-bg: rgba(20, 26, 31, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
-  --sm-border-outer: rgba(255, 255, 255, 0.78);
+  --sm-border-outer: rgba(148, 172, 192, 0.34);
   --sm-border-outer-w: 1px;
   --sm-rim-width: 1px;
-  --sm-border-card: rgba(15, 23, 42, 0.10);
-  --sm-border-subtle: rgba(15, 23, 42, 0.09);
-  --sm-border-strong: rgba(15, 23, 42, 0.16);
+  --sm-border-card: rgba(15, 23, 42, 0.085);
+  --sm-border-subtle: rgba(15, 23, 42, 0.075);
+  --sm-border-strong: rgba(15, 23, 42, 0.14);
   --sm-text-shadow: none;
-  --sm-rim: inset 0 1px 0 rgba(255, 255, 255, 0.84);
+  --sm-rim: none;
   --sm-seg-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.06);
   --sm-switch-off: rgba(0, 0, 0, 0.16);
   --sm-meter-off: rgba(0, 0, 0, 0.09);
@@ -391,13 +409,13 @@
   --sm-backdrop: blur(22px) saturate(140%);
   --sm-blur: blur(22px) saturate(140%);
   --sm-bg-canvas: #0F131B;
-  --sm-bg-window: rgba(20, 25, 34, 0.72);
-  --sm-bg-pane-alt: rgba(15, 19, 27, 0.42);
-  --sm-titlebar-bg: rgba(15, 19, 27, 0.42);
+  --sm-bg-window: rgba(18, 23, 32, 0.97);
+  --sm-bg-pane-alt: rgba(13, 17, 25, 0.54);
+  --sm-titlebar-bg: rgba(13, 17, 25, 0.54);
   --sm-pane-bg: transparent;
   --sm-rec-pane-bg: transparent;
   --sm-scrubber-track: rgba(255, 255, 255, 0.16);
-  --sm-menubar-bg: rgba(20, 25, 34, 0.72);
+  --sm-menubar-bg: rgba(18, 23, 32, 0.97);
   --sm-btn-sec-bg: rgba(255, 255, 255, 0.09);
   --sm-sidebar-sel-bg: rgba(255, 255, 255, 0.14);
   --sm-chrome-tint: rgba(34, 41, 54, 0.72);
@@ -451,19 +469,19 @@
   --sm-warning: #FBBF24;
   --sm-status-danger: #F87171;
   --sm-danger: #F87171;
-  --sm-popover-surface: rgba(30, 41, 59, 0.88);
-  --sm-popover-bg: rgba(30, 41, 59, 0.88);
-  --sm-popover-border: rgba(148, 163, 184, 0.30);
+  --sm-popover-surface: rgba(26, 35, 50, 0.90);
+  --sm-popover-bg: rgba(26, 35, 50, 0.90);
+  --sm-popover-border: rgba(116, 140, 174, 0.24);
   --sm-tooltip-bg: rgba(10, 14, 20, 0.94);
   --sm-tooltip-fg: rgba(241, 245, 249, 0.96);
-  --sm-border-outer: rgba(255, 255, 255, 0.24);
+  --sm-border-outer: rgba(100, 122, 152, 0.22);
   --sm-border-outer-w: 1px;
   --sm-rim-width: 1px;
-  --sm-border-card: rgba(255, 255, 255, 0.15);
-  --sm-border-subtle: rgba(255, 255, 255, 0.11);
-  --sm-border-strong: rgba(255, 255, 255, 0.24);
+  --sm-border-card: rgba(148, 168, 196, 0.13);
+  --sm-border-subtle: rgba(148, 168, 196, 0.10);
+  --sm-border-strong: rgba(148, 168, 196, 0.22);
   --sm-text-shadow: none;
-  --sm-rim: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --sm-rim: none;
   --sm-seg-shadow: none;
   --sm-switch-off: rgba(255, 255, 255, 0.20);
   --sm-meter-off: rgba(255, 255, 255, 0.14);
@@ -479,13 +497,13 @@
   --sm-backdrop: blur(22px) saturate(155%);
   --sm-blur: blur(22px) saturate(155%);
   --sm-bg-canvas: #FDEBF2;
-  --sm-bg-window: rgba(255, 230, 240, 0.44);
-  --sm-bg-pane-alt: rgba(255, 240, 246, 0.16);
-  --sm-titlebar-bg: rgba(255, 240, 246, 0.16);
+  --sm-bg-window: rgba(255, 236, 244, 0.97);
+  --sm-bg-pane-alt: rgba(255, 242, 247, 0.56);
+  --sm-titlebar-bg: rgba(255, 242, 247, 0.56);
   --sm-pane-bg: transparent;
   --sm-rec-pane-bg: transparent;
   --sm-scrubber-track: rgba(0, 0, 0, 0.11);
-  --sm-menubar-bg: rgba(255, 230, 240, 0.44);
+  --sm-menubar-bg: rgba(255, 236, 244, 0.97);
   --sm-btn-sec-bg: rgba(232, 114, 158, 0.11);
   --sm-sidebar-sel-bg: rgba(255, 255, 255, 0.74);
   --sm-chrome-tint: rgba(255, 236, 244, 0.56);
@@ -540,19 +558,19 @@
   --sm-warning: #A14607;
   --sm-status-danger: #DC2626;
   --sm-danger: #DC2626;
-  --sm-popover-surface: rgba(255, 236, 244, 0.90);
-  --sm-popover-bg: rgba(255, 236, 244, 0.90);
-  --sm-popover-border: rgba(240, 178, 202, 0.80);
+  --sm-popover-surface: rgba(255, 236, 244, 0.92);
+  --sm-popover-bg: rgba(255, 236, 244, 0.92);
+  --sm-popover-border: rgba(226, 148, 180, 0.40);
   --sm-tooltip-bg: rgba(36, 21, 28, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
-  --sm-border-outer: rgba(255, 255, 255, 0.90);
+  --sm-border-outer: rgba(219, 132, 168, 0.30);
   --sm-border-outer-w: 1px;
   --sm-rim-width: 1px;
-  --sm-border-card: rgba(219, 112, 152, 0.16);
-  --sm-border-subtle: rgba(219, 112, 152, 0.14);
-  --sm-border-strong: rgba(219, 112, 152, 0.26);
+  --sm-border-card: rgba(219, 112, 152, 0.14);
+  --sm-border-subtle: rgba(219, 112, 152, 0.11);
+  --sm-border-strong: rgba(219, 112, 152, 0.22);
   --sm-text-shadow: none;
-  --sm-rim: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  --sm-rim: none;
   --sm-seg-shadow: 0 0.5px 1.5px rgba(0, 0, 0, 0.06);
   --sm-switch-off: rgba(0, 0, 0, 0.16);
   --sm-meter-off: rgba(0, 0, 0, 0.09);
@@ -594,6 +612,7 @@ button, input, select, textarea {
 
 input::placeholder,
 textarea::placeholder {
+  font-family: var(--font-sans);
   color: var(--sm-text-tertiary);
   opacity: 1;
 }
@@ -623,7 +642,7 @@ input[type="number"] {
   display: inline-flex;
   align-items: center;
   height: 26px;
-  border-radius: 6.5px;
+  border-radius: var(--sm-radius-control);
   background: var(--sm-control-fill);
   border: 0.9px solid var(--sm-border-strong);
   color: var(--sm-text-primary);
@@ -674,7 +693,7 @@ input[type="number"] {
   display: inline-flex;
   align-items: center;
   height: 30px;
-  border-radius: 7px;
+  border-radius: var(--sm-radius-control);
   background: var(--sm-control-fill);
   border: 1px solid var(--sm-border-card);
   overflow: hidden;
@@ -812,6 +831,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   background-image: var(--sm-sheen);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
+  border-radius: var(--sm-radius-window);
   border: var(--sm-border-outer-w) solid var(--sm-border-outer);
   box-shadow: var(--sm-rim);
   text-shadow: var(--sm-text-shadow);
@@ -825,7 +845,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
   position: relative;
-  border-radius: 12px;
+  border-radius: var(--sm-radius-card);
   overflow: hidden;
   box-shadow: var(--sm-rim);
   text-shadow: var(--sm-text-shadow);
@@ -846,7 +866,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   -webkit-backdrop-filter: var(--sm-backdrop);
   border: var(--sm-border-outer-w) solid var(--sm-border-outer);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
-  border-radius: 10px;
+  border-radius: var(--sm-radius-popover);
   overflow: hidden;
 }
 
@@ -869,27 +889,27 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
 .sm-card {
   background: var(--sm-card);
   border: 1px solid var(--sm-border-card);
-  border-radius: 11px;
+  border-radius: var(--sm-radius-card);
 }
 
 .sm-card-10 {
   background: var(--sm-card);
   border: 1px solid var(--sm-border-card);
-  border-radius: 10px;
+  border-radius: var(--sm-radius-card);
 }
 
 .sm-read-sheet {
   background: var(--sm-surface-read);
   border: 1px solid var(--sm-surface-read-border);
   color: var(--sm-read-text);
-  border-radius: 11px;
+  border-radius: var(--sm-radius-card);
   text-shadow: none;
 }
 
 .sm-toolbar {
   height: 38px;
   padding: 0 8px;
-  border-radius: 10px;
+  border-radius: var(--sm-radius-control-lg);
   background: var(--sm-card-surface);
   border: 1px solid var(--sm-border-card);
   display: flex;
@@ -900,7 +920,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
 .sm-toolbar-40 {
   height: 40px;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--sm-radius-control-lg);
   background: var(--sm-card-surface);
   border: 1px solid var(--sm-border-card);
   display: flex;
@@ -916,7 +936,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   gap: 3px;
   padding: 5px 7px;
   height: 38px;
-  border-radius: 12px;
+  border-radius: var(--sm-radius-card);
   background: var(--sm-chrome-tint);
   background-image: var(--sm-sheen);
   backdrop-filter: var(--sm-backdrop);
@@ -941,7 +961,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   gap: 8px;
   padding: 0 10px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--sm-radius-prop-bar);
   background: var(--sm-chrome-tint);
   background-image: var(--sm-sheen);
   backdrop-filter: var(--sm-backdrop);
@@ -1114,7 +1134,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   height: 26px;
   padding: 0 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--sm-radius-control);
   background: var(--sm-accent);
   color: var(--sm-accent-fg);
   font-size: 12px;
@@ -1129,7 +1149,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
 .sm-secondary-btn {
   height: 26px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--sm-radius-control);
   background: var(--sm-btn-sec-bg);
   border: 1px solid var(--sm-border-strong);
   color: var(--sm-text-primary);
@@ -1151,7 +1171,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
 .sm-picker {
   height: 26px;
   padding: 0 8px;
-  border-radius: 6.5px;
+  border-radius: var(--sm-radius-control);
   background: var(--sm-btn-sec-bg);
   border: 1px solid var(--sm-border-card);
   color: var(--sm-text-primary);
@@ -1180,14 +1200,14 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--sm-radius-control-lg);
   background: var(--sm-control-fill);
 }
 .sm-seg-clean-btn {
   height: 24px;
   padding: 0 10px;
   border: 0;
-  border-radius: 5.5px;
+  border-radius: var(--sm-radius-menu-item);
   background: transparent;
   font-size: 11.5px;
   font-weight: 500;
@@ -1234,14 +1254,14 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   transform: translateX(16px);
 }
 
-/* 10px Compact Popover (Blueprint-1 exact: frosted glass, 10px radius, zero clipping via Portal) */
+/* Concentric Compact Popover (12px radius, frosted glass, zero clipping via Portal) */
 .sm-popover {
-  border-radius: 10px;
+  border-radius: var(--sm-radius-popover);
   background: var(--sm-popover-surface);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
   border: 1px solid var(--sm-popover-border);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28), var(--sm-rim);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
   color: var(--sm-text-primary);
   padding: 8px;
   text-shadow: none;
@@ -1264,7 +1284,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   justify-content: space-between;
   gap: 8px;
   padding: 5.5px 7px;
-  border-radius: 6.5px;
+  border-radius: var(--sm-radius-menu-item);
   font-size: 12.2px;
   color: var(--sm-text-primary);
   text-align: left;
@@ -1290,7 +1310,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   display: inline-flex;
   align-items: center;
   padding: 5px 9px;
-  border-radius: 7px;
+  border-radius: var(--sm-radius-tooltip);
   background: var(--sm-tooltip-bg);
   color: var(--sm-tooltip-fg);
   border: 0.5px solid rgba(255, 255, 255, 0.14);
@@ -1323,13 +1343,13 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   gap: 8px;
   max-width: calc(100vw - 24px);
   padding: 8px 14px;
-  border-radius: 999px;
+  border-radius: var(--sm-radius-pill);
   background: var(--sm-chrome-tint);
   background-image: var(--sm-sheen);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
-  border: 1.2px solid var(--sm-border-outer);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24), var(--sm-rim);
+  border: 1px solid var(--sm-border-outer);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.20);
   color: var(--sm-text-primary);
   font-size: 12.5px;
   font-weight: 500;
@@ -1368,16 +1388,16 @@ button:focus-visible,
   outline-offset: 1px;
 }
 
-/* Context Menu (236px, r=10px, 23px row) */
+/* Context Menu (236px, r=12px, 23px row) */
 .sm-menu {
   width: 236px;
-  border-radius: 10px;
+  border-radius: var(--sm-radius-popover);
   padding: 5px;
   background: var(--sm-popover-surface);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
   border: 1px solid var(--sm-popover-border);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28), var(--sm-rim);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.24);
   color: var(--sm-text-primary);
   font-size: 12px;
   text-shadow: none;
@@ -1387,7 +1407,7 @@ button:focus-visible,
   height: 23px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sm-radius-menu-item);
   background: transparent;
   color: inherit;
   display: flex;
@@ -1450,7 +1470,7 @@ button:focus-visible,
 .sm-input {
   height: 28px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--sm-radius-control);
   background: var(--sm-control-fill);
   border: 1px solid var(--sm-border-card);
   color: var(--sm-text-primary);
@@ -1508,7 +1528,7 @@ button:focus-visible,
   width: 100%;
   text-align: left;
   padding: 6px 10px;
-  border-radius: 7.5px;
+  border-radius: var(--sm-radius-control);
   border: 1px solid transparent;
   background: transparent;
   color: var(--sm-text-secondary);
@@ -1537,7 +1557,7 @@ button:focus-visible,
   align-items: center;
   gap: 0;
   padding: 2px;
-  border-radius: 8.5px;
+  border-radius: var(--sm-radius-control-lg);
   background: var(--sm-control-fill);
   border: 1px solid var(--sm-border-card);
 }
@@ -1545,7 +1565,7 @@ button:focus-visible,
   padding: 0 12px;
   height: 24px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--sm-radius-menu-item);
   background: transparent;
   color: var(--sm-text-primary);
   font-size: 11.8px;

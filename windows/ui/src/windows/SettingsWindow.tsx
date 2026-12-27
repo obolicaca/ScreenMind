@@ -411,15 +411,23 @@ export const SettingsWindow: React.FC<{
         state.unifiedSearchEngines.map((e) => {
           const fallback = UNIFIED_WEB_ENGINES.find((u) => u.id === e.id);
           if (e.extractScript) scriptsMap[e.id] = e.extractScript;
+          const cleanHost = (e.host || '')
+            .split('·')[0]
+            .trim();
+          const normalizedDomain =
+            e.id === 'mcp_search' && /[\u4e00-\u9fff]/.test(cleanHost)
+              ? 'mcp://enabled-servers'
+              : cleanHost || fallback?.domain || '';
+          const rawHint = (e.whenHint || '').trim();
           return {
             id: e.id,
             kind: e.kind === 'api' ? 'api' : e.kind === 'selfhost' ? 'searxng' : e.kind === 'mcp' ? 'mcp' : 'web',
             nameZh: e.nameZh || fallback?.nameZh || e.id,
             nameEn: e.nameEn || fallback?.nameEn || e.id,
-            domain: e.host || fallback?.domain || '',
+            domain: normalizedDomain,
             url: e.urlTemplate || fallback?.url,
-            hintZh: e.whenHint || fallback?.hintZh,
-            hintEn: e.whenHint || fallback?.hintEn,
+            hintZh: rawHint || fallback?.hintZh,
+            hintEn: rawHint || fallback?.hintEn,
             badgeZh: fallback?.badgeZh || (e.kind === 'api' ? 'API' : e.kind === 'selfhost' ? '自托管' : e.kind === 'mcp' ? 'MCP' : '自定义'),
             badgeEn: fallback?.badgeEn || (e.kind === 'api' ? 'API' : e.kind === 'selfhost' ? 'Self-Host' : e.kind === 'mcp' ? 'MCP' : 'Custom'),
             enabled: e.enabled,
@@ -2409,7 +2417,7 @@ export const SettingsWindow: React.FC<{
                   )}
                 </div>
                 <div>
-                  <span style={{ padding: '1.5px 6px', borderRadius: 999, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 600 }}>
+                  <span style={{ padding: '1.5px 6px', borderRadius: 999, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600 }}>
                     {t(lang, '推荐 · 实时上屏', 'Recommended · Live')}
                   </span>
                 </div>
@@ -3341,7 +3349,7 @@ export const SettingsWindow: React.FC<{
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-window)',
         overflow: 'hidden',
       }}
     >

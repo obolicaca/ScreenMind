@@ -270,18 +270,18 @@ impl UnifiedSearchEngineConfig {
         let rows: &[(&str, &str, &str, &str, &str, bool, &str)] = &[
             ("bing", "Bing", "Bing", "bing.com", "free", true, "https://www.bing.com/search?q={query}"),
             ("google", "Google", "Google", "google.com", "free", true, "https://www.google.com/search?q={query}"),
-            ("baidu", "百度", "Baidu", "baidu.com · 中文查询", "free", true, "https://www.baidu.com/s?wd={query}"),
+            ("baidu", "百度", "Baidu", "baidu.com", "free", true, "https://www.baidu.com/s?wd={query}"),
             ("duckduckgo", "DuckDuckGo", "DuckDuckGo", "html.duckduckgo.com", "free", true, "https://html.duckduckgo.com/html/?q={query}"),
             ("brave", "Brave", "Brave", "search.brave.com", "free", true, "https://search.brave.com/search?q={query}"),
-            ("so360", "360 搜索", "360 Search", "so.com · 垂直", "free", true, "https://www.so.com/s?q={query}"),
-            ("wechat", "搜狗微信", "WeChat Articles", "weixin.sogou.com · 公众号", "free", true, "https://weixin.sogou.com/weixin?type=2&query={query}"),
-            ("zhihu", "知乎", "Zhihu", "zhihu.com · 问答", "free", true, "https://www.zhihu.com/search?q={query}&type=content"),
-            ("toutiao", "今日头条", "Toutiao", "so.toutiao.com · 资讯", "free", true, "https://so.toutiao.com/search?keyword={query}"),
+            ("so360", "360 搜索", "360 Search", "so.com", "free", true, "https://www.so.com/s?q={query}"),
+            ("wechat", "搜狗微信", "WeChat Articles", "weixin.sogou.com", "free", true, "https://weixin.sogou.com/weixin?type=2&query={query}"),
+            ("zhihu", "知乎", "Zhihu", "zhihu.com", "free", true, "https://www.zhihu.com/search?q={query}&type=content"),
+            ("toutiao", "今日头条", "Toutiao", "so.toutiao.com", "free", true, "https://so.toutiao.com/search?keyword={query}"),
             ("tavily", "Tavily AI Search", "Tavily AI Search", "api.tavily.com/search", "api", false, "https://api.tavily.com/search"),
             ("perplexity", "Perplexity Sonar", "Perplexity Sonar", "api.perplexity.ai", "api", false, "https://api.perplexity.ai/chat/completions"),
             ("brave_api", "Brave Search API", "Brave Search API", "api.search.brave.com", "api", false, "https://api.search.brave.com/res/v1/web/search"),
             ("searxng", "SearXNG", "SearXNG", "http://127.0.0.1:8080", "selfhost", false, "http://127.0.0.1:8080/search?q={query}&format=json"),
-            ("mcp_search", "MCP 搜索工具", "MCP Search Tool", "来自已连接 MCP 服务器", "mcp", false, ""),
+            ("mcp_search", "MCP 搜索工具", "MCP Search Tool", "mcp://enabled-servers", "mcp", false, ""),
         ];
         rows.iter()
             .map(|&(id, zh, en, host, kind, enabled, url)| Self {

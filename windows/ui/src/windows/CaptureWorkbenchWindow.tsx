@@ -794,7 +794,7 @@ export const CaptureWorkbenchWindow: React.FC<{
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-window)',
         overflow: 'hidden',
       }}
     >

@@ -517,7 +517,7 @@ export const SuperClipboardWindow: React.FC<{
         flexDirection: 'column',
         width: '100%',
         height: '100%',
-        borderRadius: 8,
+        borderRadius: 'var(--sm-radius-window)',
         overflow: 'hidden',
       }}
     >
@@ -633,7 +633,7 @@ export const SuperClipboardWindow: React.FC<{
         >
           {/* Search (32px r=8.5) + 5 Solid Filter Tiles + Dual Sort + Select + Clear */}
           <div style={{ padding: '10px 10px 8px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ height: 32, padding: '0 10px', borderRadius: 8.5, background: 'var(--sm-btn-sec-bg)', border: '1px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', gap: 7, color: 'var(--sm-text-secondary)', fontSize: 12.6 }}>
+            <div style={{ height: 32, padding: '0 10px', borderRadius: 'var(--sm-radius-control-lg)', background: 'var(--sm-btn-sec-bg)', border: '1px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', gap: 7, color: 'var(--sm-text-secondary)', fontSize: 12.6 }}>
               <SfIcon name="magnifyingglass" pt={12} />
               <input
                 ref={searchInputRef}
@@ -973,7 +973,7 @@ export const SuperClipboardWindow: React.FC<{
               >
                 <SfIcon name={checkedIds.length === items.length && items.length > 0 ? 'checkmark.square.fill' : 'square'} pt={11.5} /> {t(lang, '全选', 'Select All')}
               </button>
-              <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
+              <span className="tabular" style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
                 {t(lang, `共 ${items.length} 条`, `${items.length} items`)}
               </span>
             </div>
@@ -1198,7 +1198,7 @@ export const SuperClipboardWindow: React.FC<{
                 <div className="sm-hdiv" />
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '复制次数', 'Copy Count')}</span>
-                  <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5, fontWeight: 600, color: 'var(--sm-accent-ink)' }}>
+                  <span className="tabular" style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--sm-accent-ink)' }}>
                     {selected ? t(lang, `${selected.copyCount} 次`, `${selected.copyCount}x`) : '—'}
                   </span>
                 </div>

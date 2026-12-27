@@ -903,4 +903,77 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     studio.unmount();
     invokeSpy.mockRestore();
   });
+
+  it('Stage 16 (Visual Polish Audit): concentric radius tokens, seamless 6-theme borders, CJK-safe fonts, zero macOS symbols & zero duplicate engine subtitles', async () => {
+    const fsName = 'node:fs';
+    const pathName = 'node:path';
+    const fs = (await import(/* @vite-ignore */ fsName)) as { readFileSync: (p: string, enc: string) => string };
+    const path = (await import(/* @vite-ignore */ pathName)) as { resolve: (...p: string[]) => string };
+    const css = fs.readFileSync(path.resolve('src/styles/themes.css'), 'utf8');
+
+    // 1. Concentric radius token hierarchy + maximized 0px rule
+    for (const token of [
+      '--sm-radius-window: 16px;',
+      '--sm-radius-card: 12px;',
+      '--sm-radius-popover: 12px;',
+      '--sm-radius-control-lg: 10px;',
+      '--sm-radius-control: 8px;',
+      '--sm-radius-sm: 6px;',
+      '--sm-radius-pin: 6px;',
+      '--sm-radius-pill: 999px;',
+    ]) {
+      expect(css).toContain(token);
+    }
+    expect(css).toMatch(/\[data-maximized="true"\]\s*\{[^}]*--sm-radius-window:\s*0px;/);
+
+    // 2. All 6 themes use seamless same-hue borders (--sm-rim: none, zero glaring white 0.5+ outer borders)
+    const rimMatches = css.match(/--sm-rim:\s*none;/g) ?? [];
+    expect(rimMatches.length).toBeGreaterThanOrEqual(6);
+    expect(css).not.toMatch(/--sm-border-outer:\s*rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0\.[5-9]/);
+
+    // 3. CJK sans fallback in --font-mono (prevents NSimSun) + explicit placeholder font
+    expect(css).toMatch(/--font-mono:[^;]*Microsoft YaHei UI[^;]*ui-monospace,\s*monospace;/);
+    expect(css).toMatch(/input::placeholder,\s*textarea::placeholder\s*\{[^}]*font-family:\s*var\(--font-sans\);/);
+
+    // 4. Static scan across all UI components: zero macOS shortcut symbols & zero native <select>/<datalist>
+    const uiSources = import.meta.glob(['../windows/*.tsx', '../shared/*.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    expect(Object.keys(uiSources).length).toBeGreaterThanOrEqual(10);
+    for (const [file, src] of Object.entries(uiSources)) {
+      const noComments = src.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '');
+      expect(noComments, `${file} should not contain macOS symbols`).not.toMatch(/[⌘⌥⇧]|访达|废纸篓/);
+      expect(noComments, `${file} should not use native <select> or <datalist>`).not.toMatch(/<select\b|<datalist\b/);
+    }
+
+    // 5. SettingsWindow search engine hydration deduplicates legacy "baidu.com · 中文查询" cleanly
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockImplementation(async (cmd) => {
+      if (cmd === 'get_settings') {
+        return {
+          unifiedSearchEngines: [
+            {
+              id: 'baidu',
+              nameZh: '百度',
+              nameEn: 'Baidu',
+              host: 'baidu.com · 中文查询',
+              kind: 'free',
+              enabled: true,
+              urlTemplate: 'https://www.baidu.com/s?wd={query}',
+              modelName: '',
+              mcpToolName: '',
+              whenHint: '',
+              extractScript: '',
+            },
+          ],
+        } as never;
+      }
+      return null as never;
+    });
+    const { container, unmount } = render(<App />);
+    fireEvent.click(screen.getByText('搜索与联网'));
+    await waitFor(() => {
+      expect(container.textContent).toContain('baidu.com');
+    });
+    expect(container.textContent).not.toContain('中文查询 · 中文查询');
+    unmount();
+    invokeSpy.mockRestore();
+  });
 });
