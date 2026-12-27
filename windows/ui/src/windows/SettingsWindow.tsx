@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { BrandLogo, MenuBarGlyph, WindowBrandBadge } from '../shared/BrandLogo';
 import {
   PrimaryButton,
@@ -22,7 +23,7 @@ import {
   ThemedSelect,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { safeInvoke, subscribeEvent, syncWindowMinSize, type WindowsCapabilities } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize, type WindowsCapabilities } from '../shared/tauriBridge';
 import {
   ALL_LOGOS,
   ALL_THEMES,
@@ -315,6 +316,7 @@ export const SettingsWindow: React.FC<{
     }
   }, [embedded, onBack]);
   const [onnxInstalledLocal, setOnnxInstalledLocal] = useState(state.onnxInstalled);
+  const [standalonePinned, setStandalonePinned] = useState(false);
   const [testingEngineId, setTestingEngineId] = useState<string | null>(null);
   const [pruningClipboard, setPruningClipboard] = useState(false);
   const [refreshingCaps, setRefreshingCaps] = useState(false);
@@ -3431,11 +3433,11 @@ export const SettingsWindow: React.FC<{
           onMouseDown={handleTitlebarMouseDown}
           onDoubleClick={handleTitlebarDoubleClick}
           style={{
-            height: 34,
+            height: 40,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '0 8px 0 12px',
+            padding: '0 10px 0 12px',
             borderBottom: '1px solid var(--sm-border-subtle)',
             background: 'var(--sm-titlebar-bg)',
             position: 'relative',
@@ -3448,11 +3450,28 @@ export const SettingsWindow: React.FC<{
               logo={state.logo}
               size={18}
             />
-            <span style={{ fontSize: 12.2, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+            <span style={{ fontSize: 12.6, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
               {t(lang, 'ScreenMind 偏好设置', 'ScreenMind Preferences')}
             </span>
           </div>
-          <WindowCaptionControls lang={lang} />
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <button
+              type="button"
+              className={`sm-tile-28-r7 ${standalonePinned ? 'is-soft-active' : ''}`}
+              onClick={() => {
+                const next = !standalonePinned;
+                setStandalonePinned(next);
+                if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+                emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
+              }}
+              data-sm-tip={t(lang, '窗口置顶', 'Always on Top')}
+              aria-label={t(lang, '窗口置顶', 'Always on Top')}
+            >
+              <SfIcon name={standalonePinned ? 'pin.fill' : 'pin'} pt={12.5} />
+            </button>
+            <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
+            <WindowCaptionControls lang={lang} />
+          </div>
         </div>
       )}
 
