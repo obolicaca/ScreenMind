@@ -1784,6 +1784,20 @@ button:focus-visible,
 }
 
 /* SuperClipboard macOS-style hover checkbox & pin reveal animation (1:1 SuperClipboardRowView) */
+.sm-clip-list-pane {
+  container-type: inline-size;
+}
+.sm-clip-tb-count {
+  display: none;
+}
+@container (max-width: 392px) {
+  .sm-clip-tb-label {
+    display: none;
+  }
+  .sm-clip-tb-count {
+    display: inline;
+  }
+}
 .sm-clip-row {
   transition: background 120ms ease, border-color 120ms ease;
 }

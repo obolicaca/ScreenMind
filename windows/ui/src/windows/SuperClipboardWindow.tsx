@@ -647,11 +647,12 @@ export const SuperClipboardWindow: React.FC<{
 
       {/* Main Split Body */}
       <div style={{ flex: 1, display: 'flex', minHeight: 0, minWidth: 0 }}>
-        {/* Left List Pane (fluid clamp(340px, 44%, 560px) in split, 100% in compact) */}
+        {/* Left List Pane (fluid clamp(380px, 46%, 560px) in split, 100% in compact) */}
         <div
           data-testid="clipboard-list-pane"
+          className="sm-clip-list-pane"
           style={{
-            width: expanded ? 'clamp(340px, 44%, 560px)' : '100%',
+            width: expanded ? 'clamp(380px, 46%, 560px)' : '100%',
             flexShrink: 0,
             display: 'flex',
             flexDirection: 'column',
@@ -680,7 +681,7 @@ export const SuperClipboardWindow: React.FC<{
               />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: 4, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: 3, minWidth: 0 }}>
               {filterTabs.map((ft) => {
                 const active = filter === ft.id;
                 return (
@@ -691,7 +692,7 @@ export const SuperClipboardWindow: React.FC<{
                     aria-label={t(lang, ft.zh, ft.en)}
                     onClick={() => setFilter(ft.id)}
                     style={{
-                      width: 28,
+                      width: 24,
                       height: 24,
                       borderRadius: 6.5,
                       display: 'inline-flex',
@@ -704,35 +705,36 @@ export const SuperClipboardWindow: React.FC<{
                       cursor: 'pointer',
                     }}
                   >
-                    <SfIcon name={ft.sfName} pt={12} />
+                    <SfIcon name={ft.sfName} pt={11.5} />
                   </button>
                 );
               })}
-              <span className="sm-vdiv" style={{ margin: '0 2px' }} />
+              <span className="sm-vdiv" style={{ margin: '0 1px', flexShrink: 0 }} />
 
               {/* Dual-State Sort Button + 242px Popover */}
-              <span style={{ position: 'relative', display: 'inline-flex' }}>
+              <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
                 <button
                   type="button"
+                  data-sm-tip={isRecent ? t(lang, '按最近使用排序', 'Sort by Recently Used') : t(lang, '按加入时间排序', 'Sort by Time Added')}
                   onClick={() => setSortPopoverOpen((o) => !o)}
                   style={{
                     height: 24,
-                    padding: '0 7px',
+                    padding: '0 5.5px',
                     borderRadius: 6.5,
                     background: isRecent ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
                     border: isRecent ? '1px solid color-mix(in srgb,var(--sm-accent) 45%,transparent)' : '1px solid var(--sm-border-card)',
                     color: isRecent ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
-                    fontSize: 11,
+                    fontSize: 10.6,
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: 4,
+                    gap: 3,
                     whiteSpace: 'nowrap',
                     cursor: 'pointer',
                   }}
                 >
-                  <SfIcon name={isRecent ? 'clock.arrow.circlepath' : 'clock'} pt={11} />
-                  <span>{isRecent ? t(lang, '最近使用', 'Recent') : t(lang, '加入时间', 'Added')}</span>
-                  <SfIcon name="chevron.down" pt={8.5} />
+                  <SfIcon name={isRecent ? 'clock.arrow.circlepath' : 'clock'} pt={10.5} />
+                  <span className="sm-clip-tb-label">{isRecent ? t(lang, '最近使用', 'Recent') : t(lang, '加入时间', 'Added')}</span>
+                  <SfIcon name="chevron.down" pt={8} />
                 </button>
                 <CompactPopover open={sortPopoverOpen} onClose={() => setSortPopoverOpen(false)} width={242} align="left">
                   <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--sm-text-secondary)', padding: '2px 6px 5px' }}>{t(lang, '排序方式', 'Sort Order')}</div>
@@ -771,6 +773,7 @@ export const SuperClipboardWindow: React.FC<{
 
               <button
                 type="button"
+                data-sm-tip={checkedIds.length > 0 ? t(lang, `删除已勾选的 ${checkedIds.length} 条记录`, `Delete ${checkedIds.length} selected`) : t(lang, '多选清空', 'Select to Clear')}
                 onClick={() => {
                   if (checkedIds.length > 0) {
                     void handleDeleteChecked();
@@ -779,49 +782,55 @@ export const SuperClipboardWindow: React.FC<{
                   }
                 }}
                 style={{
-                  height: 25,
-                  padding: '0 7.5px',
-                  borderRadius: 7,
+                  height: 24,
+                  padding: '0 6px',
+                  borderRadius: 6.5,
                   background: checkedIds.length > 0 ? 'var(--sm-accent)' : multiSelectMode ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
                   border: checkedIds.length > 0 ? '0.9px solid transparent' : '0.9px solid var(--sm-border-strong)',
                   color: checkedIds.length > 0 ? 'var(--sm-accent-fg)' : multiSelectMode ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
-                  fontSize: 11.2,
+                  fontSize: 10.6,
                   fontWeight: 500,
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: 4,
+                  gap: 3,
                   whiteSpace: 'nowrap',
+                  flexShrink: 0,
                   cursor: 'pointer',
                 }}
               >
-                <SfIcon name="checkmark.square" pt={11} />
-                {checkedIds.length > 0
-                  ? t(lang, `多选清空 (${checkedIds.length})`, `Select (${checkedIds.length})`)
-                  : t(lang, '多选清空', 'Select')}
+                <SfIcon name="checkmark.square" pt={10.5} />
+                <span className="sm-clip-tb-label">
+                  {checkedIds.length > 0
+                    ? t(lang, `多选清空 (${checkedIds.length})`, `Select (${checkedIds.length})`)
+                    : t(lang, '多选清空', 'Select')}
+                </span>
+                {checkedIds.length > 0 && <span className="sm-clip-tb-count">({checkedIds.length})</span>}
               </button>
 
               {/* 268px Two-Tier ClearAll Popover */}
-              <span style={{ position: 'relative', display: 'inline-flex' }}>
+              <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
                 <button
                   type="button"
+                  data-sm-tip={t(lang, '一键清空剪贴板历史', 'Clear Clipboard History')}
                   onClick={() => setClearPopoverOpen((o) => !o)}
                   style={{
-                    height: 25,
-                    padding: '0 7.5px',
-                    borderRadius: 7,
+                    height: 24,
+                    padding: '0 6px',
+                    borderRadius: 6.5,
                     background: 'var(--sm-card-surface)',
                     border: '0.9px solid color-mix(in srgb,var(--sm-status-danger) 42%,transparent)',
                     color: 'var(--sm-status-danger)',
-                    fontSize: 11.2,
+                    fontSize: 10.6,
                     fontWeight: 500,
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: 4,
+                    gap: 3,
                     whiteSpace: 'nowrap',
+                    flexShrink: 0,
                     cursor: 'pointer',
                   }}
                 >
-                  <SfIcon name="trash" pt={11} /> {t(lang, '一键清空', 'Clear')}
+                  <SfIcon name="trash" pt={10.5} /> <span className="sm-clip-tb-label">{t(lang, '一键清空', 'Clear')}</span>
                 </button>
                 <CompactPopover open={clearPopoverOpen} onClose={() => setClearPopoverOpen(false)} width={268} align="right" style={{ padding: 12 }}>
                   <strong style={{ fontSize: 12 }}>{t(lang, '清空剪贴板历史', 'Clear Clipboard History')}</strong>
@@ -914,7 +923,12 @@ export const SuperClipboardWindow: React.FC<{
                       setMenuState({ x: e.clientX, y: e.clientY, item });
                     }}
                     style={{
-                      padding: '7.5px 9px',
+                      height: 48,
+                      minHeight: 48,
+                      maxHeight: 48,
+                      boxSizing: 'border-box',
+                      flexShrink: 0,
+                      padding: '0 9px',
                       borderRadius: 9,
                       border: isSelected ? '1.2px solid color-mix(in srgb,var(--sm-accent) 60%,transparent)' : '0.85px solid var(--sm-border-subtle)',
                       background: isSelected ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
@@ -984,11 +998,11 @@ export const SuperClipboardWindow: React.FC<{
                           </span>
                         ) : null}
                       </div>
-                      <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <span style={{ fontSize: 10.4, fontWeight: 500 }}>{item.sourceAppName || 'System'}</span>
-                        <span className="tabular" style={{ fontFamily: 'var(--font-mono)' }}>· {item.metaSummary || item.contentType}</span>
+                      <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                        <span style={{ fontSize: 10.4, fontWeight: 500, flexShrink: 0 }}>{item.sourceAppName || 'System'}</span>
+                        <span className="tabular" style={{ fontFamily: 'var(--font-mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>· {item.metaSummary || item.contentType}</span>
                         {item.copyCount > 1 && (
-                          <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 600, color: 'var(--sm-accent-ink)' }}>
+                          <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10, fontWeight: 600, color: 'var(--sm-accent-ink)', flexShrink: 0 }}>
                             ×{item.copyCount}
                           </span>
                         )}

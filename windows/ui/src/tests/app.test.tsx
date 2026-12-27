@@ -1053,7 +1053,7 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     minSizeSpy.mockClear();
     const clip = render(<SuperClipboardWindow lang="zh-Hans" />);
     expect(minSizeSpy).toHaveBeenCalledWith(820, 480, true);
-    expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('clamp(340px, 44%, 560px)');
+    expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('clamp(380px, 46%, 560px)');
     // Collapse to compact single-column
     fireEvent.click(screen.getByLabelText('切换双栏预览'));
     expect(minSizeSpy).toHaveBeenCalledWith(460, 460, true);
@@ -1063,7 +1063,7 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-maximized')).toBe('true');
       expect(screen.getByTestId('window-maximize-btn').getAttribute('aria-label')).toBe('还原');
-      expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('clamp(340px, 44%, 560px)');
+      expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('clamp(380px, 46%, 560px)');
     });
     // Restore atomically flips back to data-maximized="false" and restores compact single-column
     fireEvent.click(screen.getByTestId('window-maximize-btn'));
