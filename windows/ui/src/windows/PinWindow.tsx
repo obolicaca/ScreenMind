@@ -18,7 +18,7 @@ import {
   type ShapeKind,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
-import { AnnotationSelectionOverlay } from '../shared/AnnotationSelectionOverlay';
+import { AnnotationSelectionOverlay, EraserRingCursor } from '../shared/AnnotationSelectionOverlay';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
@@ -105,6 +105,7 @@ export const PinWindow: React.FC<{
   const [textUnderline, setTextUnderline] = useState(false);
   const [eraserMode, setEraserMode] = useState<'partial' | 'whole'>('partial');
   const [eraserSize, setEraserSize] = useState(18);
+  const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [defaultDir, setDefaultDir] = useState('%USERPROFILE%\\Pictures\\ScreenMind');
@@ -1530,6 +1531,16 @@ export const PinWindow: React.FC<{
           windowDragRef.current = { sx: e.screenX, sy: e.screenY, dragging: false };
         }}
         onMouseMove={(e) => {
+          if (inlineEdit && activeTool === 'eraser') {
+            if ((e.target as HTMLElement).closest('[data-pin-ui]')) {
+              setEraserCursorPos(null);
+            } else {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setEraserCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+            }
+          } else if (eraserCursorPos) {
+            setEraserCursorPos(null);
+          }
           if (windowDragRef.current && !windowDragRef.current.dragging) {
             if ((e.buttons & 1) === 0) {
               windowDragRef.current = null;
@@ -1545,6 +1556,7 @@ export const PinWindow: React.FC<{
           const rect = e.currentTarget.getBoundingClientRect();
           movePinAnnotate(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey);
         }}
+        onMouseLeave={() => setEraserCursorPos(null)}
         onMouseUp={() => {
           windowDragRef.current = null;
           if (inlineEdit && (dragOrigin || movingText)) endPinAnnotate();
@@ -1568,7 +1580,15 @@ export const PinWindow: React.FC<{
             ? '0 10px 28px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14)'
             : 'none',
           overflow: 'hidden',
-          cursor: inlineEdit ? (activeTool ? 'crosshair' : 'move') : 'move',
+          cursor: inlineEdit
+            ? activeTool === 'eraser'
+              ? 'none'
+              : activeTool === 'text'
+                ? 'text'
+                : activeTool
+                  ? 'crosshair'
+                  : 'move'
+            : 'move',
           flexShrink: 0,
         }}
       >
@@ -1614,6 +1634,14 @@ export const PinWindow: React.FC<{
             pointerEvents: 'none',
             zIndex: 12,
           }}
+        />
+
+        <EraserRingCursor
+          visible={inlineEdit && activeTool === 'eraser' && eraserCursorPos !== null}
+          x={eraserCursorPos?.x ?? 0}
+          y={eraserCursorPos?.y ?? 0}
+          size={eraserSize}
+          mode={eraserMode}
         />
 
         {/* Shared macOS FR-02.3 Secondary-Editing Dashed Selection Frame + Circular Resize Handles */}

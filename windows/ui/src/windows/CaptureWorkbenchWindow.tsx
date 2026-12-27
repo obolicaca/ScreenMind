@@ -14,7 +14,7 @@ import {
   type AnnotationToolId,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
-import { AnnotationSelectionOverlay } from '../shared/AnnotationSelectionOverlay';
+import { AnnotationSelectionOverlay, EraserRingCursor } from '../shared/AnnotationSelectionOverlay';
 import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
@@ -113,6 +113,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [textFontSize, setTextFontSize] = useState(16);
   const [blurRadius, setBlurRadius] = useState(16);
   const [eraserSize, setEraserSize] = useState(18);
+  const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
@@ -1244,10 +1245,16 @@ export const CaptureWorkbenchWindow: React.FC<{
                     setCropBox(c);
                     return;
                   }
+                  if (!cropMode && tool === 'eraser') {
+                    setEraserCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                  } else if (eraserCursorPos) {
+                    setEraserCursorPos(null);
+                  }
                   if (dragOrigin) {
                     moveEditDraw(e.clientX - rect.left, e.clientY - rect.top, e.shiftKey);
                   }
                 }}
+                onMouseLeave={() => setEraserCursorPos(null)}
                 onMouseUp={() => {
                   if (cropDrag) setCropDrag(null);
                   if (panDrag) setPanDrag(null);
@@ -1262,7 +1269,17 @@ export const CaptureWorkbenchWindow: React.FC<{
                   border: '1px solid var(--sm-border-strong)',
                   background: 'var(--sm-bg-window)',
                   overflow: 'hidden',
-                  cursor: cropMode ? 'default' : tool === null ? (panDrag ? 'grabbing' : 'grab') : 'crosshair',
+                  cursor: cropMode
+                    ? 'default'
+                    : tool === null
+                      ? panDrag
+                        ? 'grabbing'
+                        : 'grab'
+                      : tool === 'eraser'
+                        ? 'none'
+                        : tool === 'text'
+                          ? 'text'
+                          : 'crosshair',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -1297,6 +1314,14 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <canvas
                   ref={editCanvasRef}
                   style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
+                />
+
+                <EraserRingCursor
+                  visible={!cropMode && tool === 'eraser' && eraserCursorPos !== null}
+                  x={eraserCursorPos?.x ?? 0}
+                  y={eraserCursorPos?.y ?? 0}
+                  size={eraserSize}
+                  mode="partial"
                 />
 
                 {!cropMode && (

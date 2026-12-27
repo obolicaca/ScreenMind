@@ -212,3 +212,51 @@ export const AnnotationSelectionOverlay: React.FC<AnnotationSelectionOverlayProp
     </>
   );
 };
+
+export interface EraserRingCursorProps {
+  visible: boolean;
+  x: number;
+  y: number;
+  size: number;
+  mode: 'partial' | 'whole';
+}
+
+/**
+ * macOS `AnnotationCanvasInteractor.drawEraserRingCursor` 1:1 circular eraser ring:
+ * - Scales smoothly in real time to `size` (including beyond Win32 32px cursor limits)
+ * - Outer white halo + obsidian ink inner ring (`solid` for partial erase, `dashed` for whole-object erase)
+ * - Strictly `pointerEvents: 'none'` and pure DOM overlay (never burned into exported PNGs)
+ */
+export const EraserRingCursor: React.FC<EraserRingCursorProps> = ({
+  visible,
+  x,
+  y,
+  size,
+  mode,
+}) => {
+  if (!visible) return null;
+  const diameter = Math.max(10, Math.min(72, Math.round(size)));
+  const radius = diameter / 2;
+  return (
+    <span
+      data-testid="eraser-ring-cursor"
+      data-eraser-mode={mode}
+      data-eraser-size={diameter}
+      aria-hidden="true"
+      style={{
+        position: 'absolute',
+        left: x - radius,
+        top: y - radius,
+        width: diameter,
+        height: diameter,
+        borderRadius: '50%',
+        border: mode === 'whole' ? '1.5px dashed #1D1D1F' : '1.5px solid #1D1D1F',
+        boxShadow: '0 0 0 1.4px rgba(255, 255, 255, 0.86), inset 0 0 0 1px rgba(255, 255, 255, 0.45)',
+        background: 'rgba(255, 255, 255, 0.12)',
+        boxSizing: 'border-box',
+        pointerEvents: 'none',
+        zIndex: 42,
+      }}
+    />
+  );
+};

@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../App';
 import * as AnnotationEngine from '../shared/AnnotationEngine';
 import { SF_METRICS } from '../shared/Icons';
@@ -203,9 +203,10 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     for (const r of PLAYBACK_RATES) {
       expect(screen.getAllByText(`${r}x`).length).toBeGreaterThanOrEqual(1);
     }
+    const recSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
     fireEvent.click(screen.getByText('新建录制'));
-    expect(screen.getByText('16:9')).toBeTruthy();
-    expect(screen.getByText('21:9')).toBeTruthy();
+    expect(recSpy).toHaveBeenCalledWith('open_selection_overlay', { mode: 'record' });
+    recSpy.mockRestore();
 
     render(<RecorderHudWindow lang="zh-Hans" />);
     expect(screen.getByText('00:00')).toBeTruthy();
@@ -838,6 +839,68 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(screen.queryByTestId('annotation-selection-box')).toBeNull();
 
     unmount();
+    invokeSpy.mockRestore();
+  });
+
+  it('Stage 15: circular eraser ring cursor, fullscreen recording start with right-click cancel, and studio delete -> fullscreen record overlay', async () => {
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+
+    // 1. Circular eraser ring cursor in SelectionOverlayWindow (no CSS `cell`, solid partial vs dashed whole)
+    const cap = render(<SelectionOverlayWindow lang="zh-Hans" initialMode="capture" />);
+    const rootOverlay = cap.container.firstElementChild as HTMLElement;
+    fireEvent.mouseDown(rootOverlay, { clientX: 80, clientY: 80 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 520, clientY: 360 });
+    fireEvent.mouseUp(rootOverlay);
+    fireEvent.click(screen.getByLabelText('橡皮擦'));
+    const selBox = screen.getByTestId('capture-selection-box');
+    expect(selBox.style.cursor).toBe('none');
+    vi.spyOn(selBox, 'getBoundingClientRect').mockReturnValue({
+      left: 80, top: 80, width: 440, height: 280, right: 520, bottom: 360, x: 80, y: 80, toJSON: () => {},
+    });
+    fireEvent.mouseMove(selBox, { clientX: 220, clientY: 180 });
+    const ring = screen.getByTestId('eraser-ring-cursor');
+    expect(ring.style.borderRadius).toBe('50%');
+    expect(ring.getAttribute('data-eraser-mode')).toBe('partial');
+    expect(ring.style.border).toContain('solid');
+    fireEvent.click(screen.getByText('整条擦除'));
+    expect(screen.getByTestId('eraser-ring-cursor').getAttribute('data-eraser-mode')).toBe('whole');
+    expect(screen.getByTestId('eraser-ring-cursor').style.border).toContain('dashed');
+    fireEvent.mouseLeave(selBox);
+    expect(screen.queryByTestId('eraser-ring-cursor')).toBeNull();
+    cap.unmount();
+
+    // 2. Recording overlay starts in Full Screen mode with crosshair, drags custom local region, and right-click cancels
+    const rec = render(<SelectionOverlayWindow lang="zh-Hans" initialMode="record" />);
+    const recOverlay = screen.getByTestId('recorder-stage1-overlay');
+    const recRegion = screen.getByTestId('recorder-stage1-region');
+    expect(recOverlay.getAttribute('data-rec-preset')).toBe('full');
+    expect(recRegion.style.cursor).toBe('crosshair');
+    expect(recRegion.style.left).toBe('0px');
+    expect(recRegion.style.top).toBe('0px');
+    // Drag on full-screen region to draw a custom local recording rectangle
+    fireEvent.mouseDown(recRegion, { button: 0, clientX: 160, clientY: 120 });
+    fireEvent.mouseMove(recOverlay, { clientX: 640, clientY: 440 });
+    fireEvent.mouseUp(recOverlay);
+    expect(recOverlay.getAttribute('data-rec-preset')).toBe('free');
+    expect(recRegion.style.cursor).toBe('move');
+    expect(parseFloat(recRegion.style.width)).toBe(480);
+    expect(parseFloat(recRegion.style.height)).toBe(320);
+    // Right-click cancels cleanly (preventDefault called)
+    const ctxEvt = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    recOverlay.dispatchEvent(ctxEvt);
+    expect(ctxEvt.defaultPrevented).toBe(true);
+    rec.unmount();
+
+    // 3. Recorder Studio Delete -> discards buffer AND opens fullscreen selection-overlay in `record` mode
+    invokeSpy.mockClear();
+    const studio = render(<RecorderStudioWindow lang="zh-Hans" />);
+    fireEvent.click(screen.getByLabelText('Discard'));
+    fireEvent.click(screen.getByText('放弃临时录制缓存（不影响已导出）'));
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith('discard_recording', { mode: 'buffer' });
+      expect(invokeSpy).toHaveBeenCalledWith('open_selection_overlay', { mode: 'record' });
+    });
+    studio.unmount();
     invokeSpy.mockRestore();
   });
 });

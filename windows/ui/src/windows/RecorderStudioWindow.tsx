@@ -879,11 +879,11 @@ export const RecorderStudioWindow: React.FC<{
             className="sm-secondary-btn"
             style={{ height: 26, fontSize: 11.2 }}
             onClick={async () => {
-              if (stage !== 'setup' && isTauriRuntime()) {
-                await getCurrentWindow().hide().catch(() => {});
+              if (stage !== 'setup') {
+                setPlaying(false);
                 await safeInvoke('open_selection_overlay', { mode: 'record' });
               } else {
-                setStage(stage === 'setup' ? 'studio_video' : 'setup');
+                setStage('studio_video');
               }
             }}
           >
@@ -1426,11 +1426,13 @@ export const RecorderStudioWindow: React.FC<{
                       type="button"
                       className="sm-secondary-btn is-danger"
                       onClick={async () => {
+                        setPlaying(false);
                         await safeInvoke('discard_recording', { mode: 'buffer' });
                         setClipMeta(null);
+                        setLastExportedPath(null);
                         setDeletePopoverOpen(false);
-                        setStage('setup');
-                        emitToast(t(lang, '已清理临时录制缓存', 'Cleared temporary recording buffer'));
+                        emitToast(t(lang, '已清理临时录制缓存，正在开启新建录制', 'Cleared buffer · opening new recording'));
+                        await safeInvoke('open_selection_overlay', { mode: 'record' });
                       }}
                     >
                       {t(lang, '放弃临时录制缓存（不影响已导出）', 'Discard Temp Buffer')}

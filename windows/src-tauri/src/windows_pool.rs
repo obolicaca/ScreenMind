@@ -812,11 +812,20 @@ pub fn open_selection_overlay_with_options(
         let _ = existing.hide();
     }
     let mut hid_split = false;
+    let mut hid_studio = false;
     if hide_ocr_split {
         if let Some(split_win) = app.get_webview_window("ocr-split") {
             if split_win.is_visible().unwrap_or(false) {
                 let _ = split_win.hide();
                 hid_split = true;
+            }
+        }
+    }
+    if mode == "record" {
+        if let Some(studio_win) = app.get_webview_window("recorder-studio") {
+            if studio_win.is_visible().unwrap_or(false) {
+                let _ = studio_win.hide();
+                hid_studio = true;
             }
         }
     }
@@ -826,8 +835,15 @@ pub fn open_selection_overlay_with_options(
     state
         .reopen_ocr_split_on_cancel
         .store(hid_split, Ordering::SeqCst);
-    // Give Windows DWM ~95ms so hidden popups / OCR Split window are excluded from the frozen desktop snapshot.
-    std::thread::sleep(std::time::Duration::from_millis(if hid_split { 110 } else { 75 }));
+    // Give Windows DWM enough time so hidden popups / OCR Split / Recorder Studio finish fade-out before snapping.
+    let settle_ms = if hid_studio {
+        180
+    } else if hid_split {
+        120
+    } else {
+        75
+    };
+    std::thread::sleep(std::time::Duration::from_millis(settle_ms));
     let (png, ox, oy, w, h) = capture_virtual_screen_png()?;
     let path = save_capture_png(&state.app_data, &png)?;
     let windows = enumerate_visible_windows(std::process::id());
@@ -866,11 +882,32 @@ pub fn open_selection_overlay_with_options(
     let _ = win.set_position(PhysicalPosition::new(ox, oy));
     let _ = win.set_size(PhysicalSize::new(w, h));
     let _ = win.show();
-    #[cfg(windows)]
-    if let Ok(hwnd) = win.hwnd() {
-        win32_window::force_foreground_window(hwnd.0 as isize);
-    }
-    let _ = win.set_focus();
+    let app_focus = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(ov) = app_focus.get_webview_window("selection-overlay") {
+            #[cfg(windows)]
+            if let Ok(hwnd) = ov.hwnd() {
+                win32_window::force_foreground_window(hwnd.0 as isize);
+            }
+            let _ = ov.set_focus();
+        }
+    });
+    let app_focus2 = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let app_inner = app_focus2.clone();
+        let _ = app_focus2.run_on_main_thread(move || {
+            if let Some(ov) = app_inner.get_webview_window("selection-overlay") {
+                if ov.is_visible().unwrap_or(false) {
+                    #[cfg(windows)]
+                    if let Ok(hwnd) = ov.hwnd() {
+                        win32_window::force_foreground_window(hwnd.0 as isize);
+                    }
+                    let _ = ov.set_focus();
+                }
+            }
+        });
+    });
     let _ = app.emit("screenmind://selection-ready", &payload);
     Ok(payload)
 }

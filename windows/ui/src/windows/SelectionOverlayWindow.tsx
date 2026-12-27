@@ -19,7 +19,7 @@ import {
   type ShapeKind,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
-import { AnnotationSelectionOverlay } from '../shared/AnnotationSelectionOverlay';
+import { AnnotationSelectionOverlay, EraserRingCursor } from '../shared/AnnotationSelectionOverlay';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import { CompactPopover, DarkTooltip, emitToast, ThemedSelect, UnifiedExportPopover } from '../shared/Primitives';
@@ -143,7 +143,7 @@ export const SelectionOverlayWindow: React.FC<{
     | { kind: 'move'; ox: number; oy: number; init: Rect }
     | { kind: 'resize'; handle: HandleId; ox: number; oy: number; init: Rect }
     | { kind: 'draw'; sx: number; sy: number };
-  const [recPreset, setRecPreset] = useState<RecPreset>('free');
+  const [recPreset, setRecPreset] = useState<RecPreset>('full');
   const [recSysAudio, setRecSysAudio] = useState(settings?.captureSystemAudio ?? true);
   const [recMicAudio, setRecMicAudio] = useState(false);
   const [recClickRipple, setRecClickRipple] = useState(true);
@@ -152,6 +152,12 @@ export const SelectionOverlayWindow: React.FC<{
   const [recFps, setRecFps] = useState<30 | 60>(settings?.recordingFps ?? 60);
   const [recCountdownVal, setRecCountdownVal] = useState<number | null>(null);
   const [recDrag, setRecDrag] = useState<RecDragMode | null>(null);
+
+  const buildFullScreenRecordRect = (): Rect => {
+    const vw = typeof window !== 'undefined' && window.innerWidth > 200 ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' && window.innerHeight > 200 ? window.innerHeight : 720;
+    return { x: 0, y: 0, w: vw, h: vh };
+  };
 
   const buildDefaultRecordRect = (): Rect => {
     const vw = typeof window !== 'undefined' && window.innerWidth > 200 ? window.innerWidth : 1280;
@@ -231,6 +237,7 @@ export const SelectionOverlayWindow: React.FC<{
   const [textUnderline, setTextUnderline] = useState(false);
   const [eraserMode, setEraserMode] = useState<'partial' | 'whole'>('partial');
   const [eraserSize, setEraserSize] = useState(18);
+  const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
 
   const [annotations, setAnnotations] = useState<VectorAnnotation[]>([]);
   const [draftAnn, setDraftAnn] = useState<VectorAnnotation | null>(null);
@@ -258,22 +265,23 @@ export const SelectionOverlayWindow: React.FC<{
 
   useEffect(() => {
     if (initialMode === 'record') {
-      setSel(buildDefaultRecordRect());
+      setRecPreset('full');
+      setSel(buildFullScreenRecordRect());
     }
     safeInvoke<SelectionPayload>('get_last_selection_payload').then((initial) => {
       if (initial) {
         setPayload(initial);
         setRecCountdownVal(null);
-        setRecPreset('free');
-        setSel(initial.mode === 'record' ? buildDefaultRecordRect() : null);
+        setRecPreset('full');
+        setSel(initial.mode === 'record' ? buildFullScreenRecordRect() : null);
       }
     });
     return subscribeEvent<SelectionPayload>('screenmind://selection-ready', (data) => {
       frozenCanvasRef.current = null;
       setPayload(data);
       setRecCountdownVal(null);
-      setRecPreset('free');
-      setSel(data.mode === 'record' ? buildDefaultRecordRect() : null);
+      setRecPreset('full');
+      setSel(data.mode === 'record' ? buildFullScreenRecordRect() : null);
       setTool(null);
       setAnnotations([]);
       setDraftAnn(null);
@@ -281,10 +289,12 @@ export const SelectionOverlayWindow: React.FC<{
       setRedoStack([]);
       setEditingTextId(null);
       setSelectedAnnId(null);
+      setEraserCursorPos(null);
       setStepNext(1);
       setPaletteOpen(false);
       setPickingPaletteColor(false);
       setExportOpen(false);
+      if (typeof window !== 'undefined') window.focus();
     });
   }, []);
 
@@ -1639,9 +1649,11 @@ export const SelectionOverlayWindow: React.FC<{
 
   // Blueprint Section 08: Dedicated Stage 1 Recording Setup Overlay + Stage 2A 112×112 Dark Countdown
   if (payload?.mode === 'record') {
-    const r = sel || buildDefaultRecordRect();
+    const r = sel || buildFullScreenRecordRect();
     const vw = typeof window !== 'undefined' && window.innerWidth > 200 ? window.innerWidth : 1280;
     const vh = typeof window !== 'undefined' && window.innerHeight > 200 ? window.innerHeight : 720;
+    const isFullScreenRec =
+      recPreset === 'full' || (r.x <= 1 && r.y <= 1 && r.w >= vw - 2 && r.h >= vh - 2);
     const physW = Math.max(64, Math.round(r.w * dpr));
     const physH = Math.max(64, Math.round(r.h * dpr));
     const setupBarH = 78;
@@ -1676,6 +1688,7 @@ export const SelectionOverlayWindow: React.FC<{
     return (
       <div
         data-testid="recorder-stage1-overlay"
+        data-rec-preset={recPreset}
         style={{
           position: 'fixed',
           inset: 0,
@@ -1684,8 +1697,12 @@ export const SelectionOverlayWindow: React.FC<{
           background: bgSrc ? '#000' : 'rgba(15, 20, 28, 0.72)',
           overflow: 'hidden',
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          void hideOverlay(true);
+        }}
         onMouseDown={(e) => {
-          if (recCountdownVal !== null) return;
+          if (e.button !== 0 || recCountdownVal !== null) return;
           if ((e.target as HTMLElement).closest('[data-sm-toolbar]')) return;
           setRecPreset('free');
           setRecDrag({ kind: 'draw', sx: e.clientX, sy: e.clientY });
@@ -1746,7 +1763,8 @@ export const SelectionOverlayWindow: React.FC<{
         }}
         onMouseUp={() => {
           if (recDrag?.kind === 'draw' && sel && (sel.w < 40 || sel.h < 40)) {
-            setSel(buildDefaultRecordRect());
+            setRecPreset('full');
+            setSel(buildFullScreenRecordRect());
           }
           setRecDrag(null);
         }}
@@ -1779,14 +1797,23 @@ export const SelectionOverlayWindow: React.FC<{
             pointerEvents: 'none',
           }}
         >
-          {t(lang, '拖动调整录制区域 · 点击「开始录制」进入 3 秒倒计时 · Esc 取消', 'Drag to resize region · Click Start Recording for 3s countdown · Esc cancels')}
+          {isFullScreenRec
+            ? t(lang, '当前为全屏录制 · 拖拽鼠标可框选局部区域 · 点击「开始录制」· 右键 / Esc 取消', 'Full-screen recording · Drag to select a custom region · Click Start · Right-click / Esc cancels')
+            : t(lang, '拖动调整录制区域 · 点击「开始录制」进入 3 秒倒计时 · 右键 / Esc 取消', 'Drag to resize region · Click Start Recording for 3s countdown · Right-click / Esc cancels')}
         </div>
 
         <div
           data-sm-toolbar
+          data-testid="recorder-stage1-region"
           onMouseDown={(e) => {
-            if (recCountdownVal !== null) return;
+            if (e.button !== 0 || recCountdownVal !== null) return;
             e.stopPropagation();
+            if (isFullScreenRec) {
+              setRecPreset('free');
+              setRecDrag({ kind: 'draw', sx: e.clientX, sy: e.clientY });
+              setSel({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
+              return;
+            }
             setRecDrag({ kind: 'move', ox: e.clientX, oy: e.clientY, init: r });
           }}
           style={{
@@ -1796,8 +1823,8 @@ export const SelectionOverlayWindow: React.FC<{
             width: Math.max(24, r.w),
             height: Math.max(24, r.h),
             border: '2px solid var(--sm-selection)',
-            boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.44)',
-            cursor: 'move',
+            boxShadow: isFullScreenRec ? 'none' : '0 0 0 9999px rgba(0, 0, 0, 0.44)',
+            cursor: isFullScreenRec ? 'crosshair' : 'move',
             zIndex: 50,
             boxSizing: 'border-box',
           }}
@@ -2374,6 +2401,20 @@ export const SelectionOverlayWindow: React.FC<{
       {/* Active Selection Box: 1.8px stroke + theme halo + 8 draggable 7×7 handles + 22px DimPill (6px above) */}
       {sel && sel.w > 2 && sel.h > 2 && (
         <div
+          data-testid="capture-selection-box"
+          onMouseMove={(e) => {
+            if (tool !== 'eraser') {
+              if (eraserCursorPos) setEraserCursorPos(null);
+              return;
+            }
+            if ((e.target as HTMLElement).closest('[data-sm-toolbar]')) {
+              setEraserCursorPos(null);
+              return;
+            }
+            const rect = e.currentTarget.getBoundingClientRect();
+            setEraserCursorPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+          }}
+          onMouseLeave={() => setEraserCursorPos(null)}
           style={{
             position: 'fixed',
             left: sel.x,
@@ -2382,7 +2423,7 @@ export const SelectionOverlayWindow: React.FC<{
             height: sel.h,
             border: '1.8px solid var(--sm-selection)',
             boxShadow: '0 0 0 1.4px var(--sm-selection-halo), 0 0 0 9999px rgba(0,0,0,0.42)',
-            cursor: !tool ? 'move' : tool === 'text' ? 'text' : tool === 'eraser' ? 'cell' : 'crosshair',
+            cursor: !tool ? 'move' : tool === 'text' ? 'text' : tool === 'eraser' ? 'none' : 'crosshair',
           }}
         >
           {/* Draggable top border strip to move the selection cleanly */}
@@ -2451,6 +2492,14 @@ export const SelectionOverlayWindow: React.FC<{
               height: '100%',
               pointerEvents: 'none',
             }}
+          />
+
+          <EraserRingCursor
+            visible={tool === 'eraser' && eraserCursorPos !== null}
+            x={eraserCursorPos?.x ?? 0}
+            y={eraserCursorPos?.y ?? 0}
+            size={eraserSize}
+            mode={eraserMode}
           />
 
           {/* Shared macOS FR-02.3 Secondary-Editing Dashed Selection Frame + Circular Resize Handles */}
