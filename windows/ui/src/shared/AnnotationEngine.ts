@@ -233,6 +233,24 @@ export function computeCanvasZoomScale(
   return Math.max(floor, Math.min(4.0, Number(next.toFixed(4))));
 }
 
+export function scaleAnnotationCoords(ann: VectorAnnotation, factor: number): VectorAnnotation {
+  if (factor === 1 || !Number.isFinite(factor) || factor <= 0) return ann;
+  return {
+    ...ann,
+    x: ann.x * factor,
+    y: ann.y * factor,
+    w: ann.w * factor,
+    h: ann.h * factor,
+    x2: ann.x2 !== undefined ? ann.x2 * factor : undefined,
+    y2: ann.y2 !== undefined ? ann.y2 * factor : undefined,
+    points: ann.points?.map((p) => ({ x: p.x * factor, y: p.y * factor })),
+    strokeWidth: ann.strokeWidth * factor,
+    fontSize: ann.fontSize !== undefined ? ann.fontSize * factor : undefined,
+    blurRadius: ann.blurRadius !== undefined ? ann.blurRadius * factor : undefined,
+    eraserSize: ann.eraserSize !== undefined ? ann.eraserSize * factor : undefined,
+  };
+}
+
 /**
  * Scales a selected annotation when NO annotation tool is active (`steps` from `WheelStepperFilter`):
  * - Shape / Blur: proportional `1.06 ^ steps` resize around center

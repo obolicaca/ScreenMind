@@ -12,6 +12,7 @@ import {
   pushAnnotationHistory,
   renderAnnotationsOntoCanvas,
   resolveAnnotationFontFamily,
+  scaleAnnotationCoords,
   scaleSelectedAnnotationBySteps,
   ScrollWheelRouter,
   snapLineEndpoint,
@@ -182,17 +183,26 @@ export const CaptureWorkbenchWindow: React.FC<{
   const liveStyleRef = useRef({ strokeWidth, textFontSize, blurRadius, eraserSize, stepSize });
   liveStyleRef.current = { strokeWidth, textFontSize, blurRadius, eraserSize, stepSize };
 
+  const effectiveEditScaleRef = useRef(1);
+
   const applyStyleToActiveAnnotation = (
     patch: Partial<VectorAnnotation>,
     allowedTools?: AnnotationToolId[],
   ) => {
     const activeId = editingTextId ?? selectedAnnId;
     if (!activeId) return;
+    const inv = 1 / Math.max(0.01, effectiveEditScaleRef.current);
+    const scaledPatch: Partial<VectorAnnotation> = {
+      ...patch,
+      ...(patch.strokeWidth !== undefined ? { strokeWidth: patch.strokeWidth * inv } : {}),
+      ...(patch.fontSize !== undefined ? { fontSize: patch.fontSize * inv } : {}),
+      ...(patch.blurRadius !== undefined ? { blurRadius: patch.blurRadius * inv } : {}),
+    };
     setAnnotations((prev) =>
       prev.map((a) => {
         if (a.id !== activeId) return a;
         if (allowedTools && !allowedTools.includes(a.tool as AnnotationToolId)) return a;
-        return { ...a, ...patch };
+        return { ...a, ...scaledPatch };
       }),
     );
   };
@@ -247,6 +257,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   // Real pixel scale: in 'fit' mode uses editFitScale; in zoomed mode uses actual scale (0.20..4.0)
   // so tall long-screenshots (e.g. 2154x8213) zoom straight into crisp, readable 1:1 local text!
   const effectiveEditScale = zoom === 'fit' ? editFitScale : zoom;
+  effectiveEditScaleRef.current = effectiveEditScale;
   const numericZoom = zoom === 'fit' ? editFitScale : zoom;
   const editDisplayW = Math.max(24, Math.round(effW * effectiveEditScale));
   const editDisplayH = Math.max(24, Math.round(effH * effectiveEditScale));
@@ -607,8 +618,17 @@ export const CaptureWorkbenchWindow: React.FC<{
         backdrop = tmp;
       }
     }
-    renderAnnotationsOntoCanvas(ctx, cw, ch, all, dpr, dpr, backdrop, editingTextId);
-  }, [annotations, draftAnn, editingTextId, stage, dpr, zoom, rotation]);
+    renderAnnotationsOntoCanvas(
+      ctx,
+      cw,
+      ch,
+      all,
+      effectiveEditScale * dpr,
+      effectiveEditScale * dpr,
+      backdrop,
+      editingTextId,
+    );
+  }, [annotations, draftAnn, editingTextId, stage, dpr, zoom, rotation, effectiveEditScale]);
 
   const startRealScrollCapture = async () => {
     setScrollCompleted(false);
@@ -688,14 +708,13 @@ export const CaptureWorkbenchWindow: React.FC<{
   const compositeEditedImage = async (): Promise<{ path: string; pngDataUrl: string | null } | null> => {
     setEditingTextId(null);
     const img = editImgRef.current;
-    const box = editBoxRef.current;
     const hasEdits = annotations.length > 0 || rotation !== 0 || flipH || flipV;
     if (img && img.complete && img.naturalWidth > 0 && hasEdits) {
       const dataUrl = compositeImageWithAnnotationsToDataUrl(
         img,
         { sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight },
-        box?.clientWidth || img.naturalWidth,
-        box?.clientHeight || img.naturalHeight,
+        effW,
+        effH,
         annotations,
         { rotation, flipH, flipV },
       );
@@ -732,14 +751,13 @@ export const CaptureWorkbenchWindow: React.FC<{
 
   const applyRealCrop = async () => {
     const img = editImgRef.current;
-    const box = editBoxRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
       // First bake existing annotations + rotation + flipH + flipV onto full physical canvas, then crop!
       const bakedUrl = compositeImageWithAnnotationsToDataUrl(
         img,
         { sx: 0, sy: 0, sw: img.naturalWidth, sh: img.naturalHeight },
-        box?.clientWidth || img.naturalWidth,
-        box?.clientHeight || img.naturalHeight,
+        effW,
+        effH,
         annotations,
         { rotation, flipH, flipV },
       );
@@ -902,26 +920,31 @@ export const CaptureWorkbenchWindow: React.FC<{
 
   const beginEditDraw = (lx: number, ly: number) => {
     if (cropMode || !tool) return;
+    // Convert CSS display coords into canonical full-resolution image coords (`effW x effH`)
+    // so every annotation stays 100% locked to its exact image pixels across all zoom levels!
+    const inv = 1 / Math.max(0.01, effectiveEditScale);
+    const ix = lx * inv;
+    const iy = ly * inv;
     if (tool === 'eraser') {
       setSelectedAnnId(null);
-      const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, lx, ly, Math.max(10, eraserSize / 2)));
+      const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, ix, iy, Math.max(10, eraserSize / 2) * inv));
       if (hitIdx >= 0) {
         const idx = annotations.length - 1 - hitIdx;
         pushHistory(annotations.filter((_, i) => i !== idx));
       } else {
-        setDragOrigin({ x: lx, y: ly });
+        setDragOrigin({ x: ix, y: iy });
         setDraftAnn({
           id: `lann-${Date.now()}`,
           tool: 'eraserStroke',
-          x: lx,
-          y: ly,
+          x: ix,
+          y: iy,
           w: 0,
           h: 0,
-          points: [{ x: lx, y: ly }],
+          points: [{ x: ix, y: iy }],
           color,
-          strokeWidth,
+          strokeWidth: strokeWidth * inv,
           opacity: 100,
-          eraserSize,
+          eraserSize: eraserSize * inv,
         });
       }
       return;
@@ -937,15 +960,15 @@ export const CaptureWorkbenchWindow: React.FC<{
         {
           id,
           tool: 'text',
-          x: lx,
-          y: ly,
-          w: 140,
-          h: 28,
+          x: ix,
+          y: iy,
+          w: 140 * inv,
+          h: 28 * inv,
           color,
-          strokeWidth,
+          strokeWidth: strokeWidth * inv,
           opacity: Math.round(opacity * 100),
           text: '',
-          fontSize: textFontSize,
+          fontSize: textFontSize * inv,
           fontFamily: textFont,
           bold: textBold,
           italic: textItalic,
@@ -963,34 +986,37 @@ export const CaptureWorkbenchWindow: React.FC<{
       const sizeTag = stepSize <= 18 ? 'S' : stepSize >= 28 ? 'L' : 'M';
       pushHistory([
         ...annotations,
-        { id, tool: 'stepCounter', x: lx, y: ly, w: 26, h: 26, color, strokeWidth, opacity: Math.round(opacity * 100), stepNum: nextStepNumber(annotations), stepSize: sizeTag },
+        { id, tool: 'stepCounter', x: ix, y: iy, w: 26 * inv, h: 26 * inv, color, strokeWidth: strokeWidth * inv, opacity: Math.round(opacity * 100), stepNum: nextStepNumber(annotations), stepSize: sizeTag },
       ]);
       setSelectedAnnId(id);
       return;
     }
     const id = `lann-${Date.now()}`;
-    setDragOrigin({ x: lx, y: ly });
+    setDragOrigin({ x: ix, y: iy });
     if (tool === 'pen' || tool === 'highlighter') {
-      setDraftAnn({ id, tool, x: lx, y: ly, w: 0, h: 0, points: [{ x: lx, y: ly }], color, strokeWidth, opacity: Math.round((tool === 'highlighter' ? Math.min(opacity, 0.5) : opacity) * 100) });
+      setDraftAnn({ id, tool, x: ix, y: iy, w: 0, h: 0, points: [{ x: ix, y: iy }], color, strokeWidth: strokeWidth * inv, opacity: Math.round((tool === 'highlighter' ? Math.min(opacity, 0.5) : opacity) * 100) });
     } else if (tool === 'lineArrow') {
-      setDraftAnn({ id, tool: 'lineArrow', x: lx, y: ly, x2: lx, y2: ly, w: 0, h: 0, color, strokeWidth, opacity: Math.round(opacity * 100), lineKind });
+      setDraftAnn({ id, tool: 'lineArrow', x: ix, y: iy, x2: ix, y2: iy, w: 0, h: 0, color, strokeWidth: strokeWidth * inv, opacity: Math.round(opacity * 100), lineKind });
     } else if (tool === 'gaussianBlur') {
-      setDraftAnn({ id, tool: 'gaussianBlur', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, blurRadius, blurShape: 'rect', maskStyle: blurMode });
+      setDraftAnn({ id, tool: 'gaussianBlur', x: ix, y: iy, w: 0, h: 0, color, strokeWidth: strokeWidth * inv, opacity: 100, blurRadius: blurRadius * inv, blurShape: 'rect', maskStyle: blurMode });
     } else {
       const fillMode = shapeFilled ? 'solid' : shapeDashed ? 'dashed' : 'outline';
-      setDraftAnn({ id, tool: 'shape', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: Math.round(opacity * 100), shapeKind, shapeFill: fillMode });
+      setDraftAnn({ id, tool: 'shape', x: ix, y: iy, w: 0, h: 0, color, strokeWidth: strokeWidth * inv, opacity: Math.round(opacity * 100), shapeKind, shapeFill: fillMode });
     }
   };
 
   const moveEditDraw = (lx: number, ly: number, shiftKey: boolean) => {
     if (!dragOrigin || !draftAnn) return;
+    const inv = 1 / Math.max(0.01, effectiveEditScale);
+    const ix = lx * inv;
+    const iy = ly * inv;
     if (draftAnn.tool === 'pen' || draftAnn.tool === 'highlighter' || draftAnn.tool === 'eraserStroke') {
-      setDraftAnn({ ...draftAnn, points: [...(draftAnn.points || []), { x: lx, y: ly }] });
+      setDraftAnn({ ...draftAnn, points: [...(draftAnn.points || []), { x: ix, y: iy }] });
     } else if (draftAnn.tool === 'lineArrow') {
-      const end = snapLineEndpoint(dragOrigin.x, dragOrigin.y, lx, ly, shiftKey);
+      const end = snapLineEndpoint(dragOrigin.x, dragOrigin.y, ix, iy, shiftKey);
       setDraftAnn({ ...draftAnn, x2: end.x, y2: end.y, w: end.x - dragOrigin.x, h: end.y - dragOrigin.y });
     } else if (draftAnn.tool === 'shape' || draftAnn.tool === 'gaussianBlur') {
-      setDraftAnn({ ...draftAnn, ...constrainShapeBox(dragOrigin.x, dragOrigin.y, lx, ly, shiftKey) });
+      setDraftAnn({ ...draftAnn, ...constrainShapeBox(dragOrigin.x, dragOrigin.y, ix, iy, shiftKey) });
     }
   };
 
@@ -1597,7 +1623,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                   if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
                   if (tool === null) {
                     const rect = e.currentTarget.getBoundingClientRect();
-                    const hit = [...annotations].reverse().find((a) => hitTestAnnotation(a, e.clientX - rect.left, e.clientY - rect.top, 8));
+                    const inv = 1 / Math.max(0.01, effectiveEditScale);
+                    const hit = [...annotations]
+                      .reverse()
+                      .find((a) => hitTestAnnotation(a, (e.clientX - rect.left) * inv, (e.clientY - rect.top) * inv, 8 * inv));
                     if (hit) {
                       e.stopPropagation();
                       setSelectedAnnId(hit.id);
@@ -1725,21 +1754,28 @@ export const CaptureWorkbenchWindow: React.FC<{
 
                 {!cropMode && (
                   <AnnotationSelectionOverlay
-                    annotation={
-                      selectedAnnId && selectedAnnId !== editingTextId
-                        ? annotations.find((a) => a.id === selectedAnnId) ?? null
-                        : null
-                    }
+                    annotation={(() => {
+                      const raw =
+                        selectedAnnId && selectedAnnId !== editingTextId
+                          ? annotations.find((a) => a.id === selectedAnnId) ?? null
+                          : null;
+                      return raw ? scaleAnnotationCoords(raw, effectiveEditScale) : null;
+                    })()}
                     canvasWidth={editDisplayW}
                     canvasHeight={editDisplayH}
                     onPreviewUpdate={(nextAnn) => {
-                      setAnnotations((prev) => prev.map((a) => (a.id === nextAnn.id ? nextAnn : a)));
+                      const inv = 1 / Math.max(0.01, effectiveEditScale);
+                      const canonical = scaleAnnotationCoords(nextAnn, inv);
+                      setAnnotations((prev) => prev.map((a) => (a.id === canonical.id ? canonical : a)));
                     }}
                     onCommitTransform={(beforeAnn, afterAnn) => {
-                      const beforeSnapshot = annotations.map((a) => (a.id === beforeAnn.id ? beforeAnn : a));
+                      const inv = 1 / Math.max(0.01, effectiveEditScale);
+                      const canonicalBefore = scaleAnnotationCoords(beforeAnn, inv);
+                      const canonicalAfter = scaleAnnotationCoords(afterAnn, inv);
+                      const beforeSnapshot = annotations.map((a) => (a.id === canonicalBefore.id ? canonicalBefore : a));
                       setUndoStack((u) => pushAnnotationHistory(u, beforeSnapshot));
                       setRedoStack([]);
-                      setAnnotations((prev) => prev.map((a) => (a.id === afterAnn.id ? afterAnn : a)));
+                      setAnnotations((prev) => prev.map((a) => (a.id === canonicalAfter.id ? canonicalAfter : a)));
                     }}
                     onDoubleClickText={(ann) => {
                       setTool('text');
@@ -1756,8 +1792,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                       key={ann.id}
                       style={{
                         position: 'absolute',
-                        left: ann.x - 7,
-                        top: ann.y - 4,
+                        left: ann.x * effectiveEditScale - 7,
+                        top: ann.y * effectiveEditScale - 4,
                         padding: '3px 6px',
                         border: '1px dashed var(--sm-accent)',
                         borderRadius: 4,
@@ -1791,7 +1827,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                           whiteSpace: 'pre',
                           color: ann.color,
                           fontFamily: resolveAnnotationFontFamily(ann.fontFamily),
-                          fontSize: ann.fontSize || 16,
+                          fontSize: (ann.fontSize || 16) * effectiveEditScale,
                           fontWeight: 700,
                           lineHeight: `${(ann.fontSize || 16) * 1.32}px`,
                           height: `${Math.max(1, (ann.text || '').split('\n').length) * (ann.fontSize || 16) * 1.32}px`,
