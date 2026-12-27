@@ -8,6 +8,7 @@ import {
   nextStepNumber,
   pushAnnotationHistory,
   renderAnnotationsOntoCanvas,
+  resolveAnnotationFontFamily,
   sample11x11FromCanvas,
   snapLineEndpoint,
   WheelStepperFilter,
@@ -2476,14 +2477,12 @@ export const SelectionOverlayWindow: React.FC<{
                   }}
                   style={{
                     position: 'absolute',
-                    left: ann.x,
-                    top: ann.y,
+                    // Offset editing wrapper outward by exact (padding + border) so <textarea> content starts at EXACT (ann.x, ann.y) -> 0px shift on commit!
+                    left: isEditing ? ann.x - 7 : ann.x,
+                    top: isEditing ? ann.y - 4 : ann.y,
                     padding: isEditing ? '3px 6px' : '0',
-                    border: isEditing
-                      ? '1px dashed rgba(56,189,248,0.85)'
-                      : selectedAnnId === ann.id
-                        ? '1px solid rgba(56,189,248,0.45)'
-                        : '1px solid transparent',
+                    border: isEditing ? '1px dashed rgba(56,189,248,0.85)' : '0',
+                    outline: !isEditing && selectedAnnId === ann.id ? '1px solid rgba(56,189,248,0.45)' : 'none',
                     borderRadius: 4,
                     opacity: ann.opacity / 100,
                     cursor: 'move',
@@ -2520,6 +2519,9 @@ export const SelectionOverlayWindow: React.FC<{
                       }}
                       placeholder={t(lang, '输入文字…', 'Type text…')}
                       style={{
+                        display: 'block',
+                        margin: 0,
+                        padding: 0,
                         background: 'transparent',
                         border: 0,
                         outline: 'none',
@@ -2527,12 +2529,13 @@ export const SelectionOverlayWindow: React.FC<{
                         overflow: 'hidden',
                         whiteSpace: 'pre',
                         color: ann.color,
-                        fontFamily: ann.fontFamily === '系统默认' ? 'var(--font-sans)' : ann.fontFamily,
-                        fontSize: ann.fontSize,
+                        fontFamily: resolveAnnotationFontFamily(ann.fontFamily),
+                        fontSize: ann.fontSize || 16,
                         fontWeight: ann.bold ? 700 : 400,
                         fontStyle: ann.italic ? 'italic' : 'normal',
                         textDecoration: ann.underline ? 'underline' : 'none',
-                        lineHeight: 1.32,
+                        lineHeight: `${(ann.fontSize || 16) * 1.32}px`,
+                        height: `${Math.max(1, (ann.text || '').split('\n').length) * (ann.fontSize || 16) * 1.32}px`,
                         minWidth: Math.max(140, Math.min(480, Math.max(...(ann.text || '').split('\n').map((l) => l.length * ((ann.fontSize || 16) * 0.92) + 28)))),
                         textShadow: '0 1px 2px rgba(0,0,0,0.32)',
                       }}
@@ -2544,11 +2547,11 @@ export const SelectionOverlayWindow: React.FC<{
                         display: 'block',
                         whiteSpace: 'pre',
                         color: 'transparent',
-                        fontFamily: ann.fontFamily === '系统默认' ? 'var(--font-sans)' : ann.fontFamily,
-                        fontSize: ann.fontSize,
+                        fontFamily: resolveAnnotationFontFamily(ann.fontFamily),
+                        fontSize: ann.fontSize || 16,
                         fontWeight: ann.bold ? 700 : 400,
                         fontStyle: ann.italic ? 'italic' : 'normal',
-                        lineHeight: 1.32,
+                        lineHeight: `${(ann.fontSize || 16) * 1.32}px`,
                         minWidth: 40,
                         minHeight: (ann.fontSize || 16) * 1.32,
                       }}

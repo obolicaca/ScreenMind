@@ -8,6 +8,7 @@ import {
   nextStepNumber,
   pushAnnotationHistory,
   renderAnnotationsOntoCanvas,
+  resolveAnnotationFontFamily,
   snapLineEndpoint,
   WheelStepperFilter,
   type AnnotationToolId,
@@ -1283,37 +1284,54 @@ export const CaptureWorkbenchWindow: React.FC<{
                 {annotations
                   .filter((a) => a.tool === 'text' && editingTextId === a.id)
                   .map((ann) => (
-                    <textarea
+                    <div
                       key={ann.id}
-                      autoFocus
-                      rows={Math.max(1, (ann.text || '').split('\n').length)}
-                      value={ann.text || ''}
-                      {...ime.compositionProps}
-                      onChange={(e) =>
-                        setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))
-                      }
-                      onKeyDown={(e) => {
-                        if (ime.isComposing(e)) return;
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          setEditingTextId(null);
-                        }
-                      }}
                       style={{
                         position: 'absolute',
-                        left: ann.x,
-                        top: ann.y,
-                        background: 'transparent',
+                        left: ann.x - 7,
+                        top: ann.y - 4,
+                        padding: '3px 6px',
                         border: '1px dashed var(--sm-accent)',
                         borderRadius: 4,
-                        outline: 'none',
-                        color: ann.color,
-                        fontSize: ann.fontSize || 16,
-                        fontWeight: 700,
-                        minWidth: 110,
                         zIndex: 25,
                       }}
-                    />
+                    >
+                      <textarea
+                        autoFocus
+                        rows={Math.max(1, (ann.text || '').split('\n').length)}
+                        value={ann.text || ''}
+                        {...ime.compositionProps}
+                        onChange={(e) =>
+                          setAnnotations((prev) => prev.map((a) => (a.id === ann.id ? { ...a, text: e.target.value } : a)))
+                        }
+                        onKeyDown={(e) => {
+                          if (ime.isComposing(e)) return;
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            setEditingTextId(null);
+                          }
+                        }}
+                        style={{
+                          display: 'block',
+                          margin: 0,
+                          padding: 0,
+                          background: 'transparent',
+                          border: 0,
+                          outline: 'none',
+                          resize: 'none',
+                          overflow: 'hidden',
+                          whiteSpace: 'pre',
+                          color: ann.color,
+                          fontFamily: resolveAnnotationFontFamily(ann.fontFamily),
+                          fontSize: ann.fontSize || 16,
+                          fontWeight: 700,
+                          lineHeight: `${(ann.fontSize || 16) * 1.32}px`,
+                          height: `${Math.max(1, (ann.text || '').split('\n').length) * (ann.fontSize || 16) * 1.32}px`,
+                          minWidth: 110,
+                          textAlign: 'left',
+                        }}
+                      />
+                    </div>
                   ))}
 
                 {/* Interactive Anchored 4-Corner Crop Overlay */}

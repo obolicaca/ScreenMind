@@ -983,6 +983,8 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
     Ok(payload)
 }
 
+const PIN_SHADOW_PAD_LOGICAL: f64 = 16.0;
+
 pub fn create_pin_window(
     app: &AppHandle,
     image_path: String,
@@ -998,19 +1000,26 @@ pub fn create_pin_window(
     let h = (height.max(80)).min(1000) as f64;
     let win = WebviewWindowBuilder::new(app, &label, url)
         .title("ScreenMind Pin")
-        .inner_size(w, h)
+        .inner_size(w + PIN_SHADOW_PAD_LOGICAL * 2.0, h + PIN_SHADOW_PAD_LOGICAL * 2.0)
         .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .resizable(true)
+        .resizable(false)
         .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
     normalize_webview_zoom(&win);
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_window::make_frameless_transparent(hwnd.0 as isize);
+    }
     if let (Some(px), Some(py)) = (x, y) {
-        let _ = win.set_position(PhysicalPosition::new(px, py));
+        let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
+        let pad_px = (PIN_SHADOW_PAD_LOGICAL * scale).round() as i32;
+        let _ = win.set_position(PhysicalPosition::new(px - pad_px, py - pad_px));
     }
     let _ = win.show();
     if let Some(state) = app.try_state::<AppState>() {
@@ -1029,21 +1038,32 @@ pub fn update_pin_window(
     always_on_top: Option<bool>,
     shadow: Option<bool>,
     group_name: Option<String>,
+    anchor_mode: Option<String>,
 ) -> Result<(), String> {
     let win = app
         .get_webview_window(label)
         .ok_or_else(|| format!("pin window not found: {label}"))?;
     if let (Some(w), Some(h)) = (width, height) {
-        let clamped_w = w.clamp(56, 2200) as f64;
-        let clamped_h = h.clamp(56, 1600) as f64;
+        let clamped_w = w.clamp(80, 2400) as f64;
+        let clamped_h = h.clamp(80, 1800) as f64;
         let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
         if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
-            let cx = pos.x + (size.width as i32) / 2;
-            let cy = pos.y + (size.height as i32) / 2;
             let new_pw = (clamped_w * scale).round() as i32;
             let new_ph = (clamped_h * scale).round() as i32;
+            let mode = anchor_mode.as_deref().unwrap_or("center");
+            let (next_x, next_y) = match mode {
+                "top_left" => (pos.x, pos.y),
+                "top_right" => (pos.x + (size.width as i32) - new_pw, pos.y),
+                _ => {
+                    let cx = pos.x + (size.width as i32) / 2;
+                    let cy = pos.y + (size.height as i32) / 2;
+                    (cx - new_pw / 2, cy - new_ph / 2)
+                }
+            };
             let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
-            let _ = win.set_position(PhysicalPosition::new(cx - new_pw / 2, cy - new_ph / 2));
+            if next_x != pos.x || next_y != pos.y {
+                let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+            }
         } else {
             let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
         }
@@ -1051,8 +1071,14 @@ pub fn update_pin_window(
     if let Some(top) = always_on_top {
         let _ = win.set_always_on_top(top);
     }
-    if let Some(sh) = shadow {
-        let _ = win.set_shadow(sh);
+    // Pin renders its drop shadow purely via CSS around the image box so expanded toolbars/menus
+    // never gain a giant DWM window box or shadow; always keep native DWM frame/shadow disabled.
+    if shadow.is_some() {
+        let _ = win.set_shadow(false);
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            win32_window::make_frameless_transparent(hwnd.0 as isize);
+        }
     }
     if let Some(grp) = group_name {
         if let Some(state) = app.try_state::<AppState>() {

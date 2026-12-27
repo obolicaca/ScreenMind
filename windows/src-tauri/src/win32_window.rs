@@ -373,6 +373,64 @@ pub fn set_click_through(hwnd_raw: isize, enabled: bool) {
     }
 }
 
+/// Strips Windows 11 DWM rectangular window frame, rounded border, backdrop, and thick-frame border
+/// from a transparent overlay/Pin HWND so expanded floating toolbars never show an unwanted outer box.
+#[cfg(windows)]
+pub fn make_frameless_transparent(hwnd_raw: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMSBT_NONE, DWMWCP_DONOTROUND,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER, WS_CAPTION, WS_THICKFRAME,
+    };
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let strip = (WS_THICKFRAME.0 | WS_CAPTION.0 | WS_BORDER.0) as isize;
+        if (style & strip) != 0 {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style & !strip);
+        }
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &corner as *const _ as *const _,
+            std::mem::size_of_val(&corner) as u32,
+        );
+        let border_none: u32 = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &border_none as *const _ as *const _,
+            std::mem::size_of_val(&border_none) as u32,
+        );
+        if windows_build_number() >= 22621 {
+            let backdrop = DWMSBT_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                &backdrop as *const _ as *const _,
+                std::mem::size_of_val(&backdrop) as u32,
+            );
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn make_frameless_transparent(_hwnd_raw: isize) {}
+
 /// Applies native Win11 DWM Acrylic/Mica backdrop (and rounded corners) for the 4 glass themes.
 #[cfg(windows)]
 pub fn apply_window_backdrop(hwnd_raw: isize, is_glass: bool, is_dark: bool) {

@@ -179,6 +179,14 @@ export function stepBadgeRadius(sz?: 'S' | 'M' | 'L'): number {
   return sz === 'S' ? 11 : sz === 'L' ? 16 : 13;
 }
 
+/** Shared CSS & Canvas 2D font stack so live <textarea> and committed canvas text align with 0px shift. */
+export function resolveAnnotationFontFamily(fontFamily?: string): string {
+  if (!fontFamily || fontFamily === '系统默认') {
+    return '"Inter", "Microsoft YaHei UI", "Segoe UI", sans-serif';
+  }
+  return `"${fontFamily}", "Microsoft YaHei UI", sans-serif`;
+}
+
 /** Accurate hit test for whole-object eraser & interactive text selection/move. */
 export function hitTestAnnotation(ann: VectorAnnotation, px: number, py: number, tolerance = 8): boolean {
   if (ann.tool === 'eraserStroke') return false;
@@ -482,23 +490,20 @@ export function renderAnnotationsOntoCanvas(
       const fs = ann.fontSize || 16;
       const weight = ann.bold ? '700' : '400';
       const style = ann.italic ? 'italic' : 'normal';
-      const family =
-        !ann.fontFamily || ann.fontFamily === '系统默认'
-          ? '"Inter", "Microsoft YaHei UI", "Segoe UI", sans-serif'
-          : `"${ann.fontFamily}", sans-serif`;
+      const family = resolveAnnotationFontFamily(ann.fontFamily);
       ctx.font = `${style} ${weight} ${fs}px ${family}`;
-      ctx.textBaseline = 'top';
+      ctx.textBaseline = 'middle';
       ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
       ctx.shadowBlur = 2.5;
       ctx.shadowOffsetY = 1;
       const lines = ann.text.split('\n');
       const lineH = fs * 1.32;
       lines.forEach((line, idx) => {
-        const ly = ann.y + idx * lineH;
+        const ly = ann.y + idx * lineH + lineH / 2;
         ctx.fillText(line, ann.x, ly);
         if (ann.underline) {
           const metrics = ctx.measureText(line);
-          ctx.fillRect(ann.x, ly + fs * 1.06, metrics.width, Math.max(1.2, fs * 0.08));
+          ctx.fillRect(ann.x, ly + fs * 0.48, metrics.width, Math.max(1.2, fs * 0.08));
         }
       });
     }

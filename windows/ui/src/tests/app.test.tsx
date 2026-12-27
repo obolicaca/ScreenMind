@@ -142,7 +142,8 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     render(<PinWindow lang="zh-Hans" label="pin-test" imagePath="" />);
     expect(screen.getByText(/桌面置顶无边框贴图/)).toBeTruthy();
     fireEvent.keyDown(window, { code: 'Space' });
-    expect(screen.getByLabelText('Rotate')).toBeTruthy();
+    const pinBar = screen.getByTestId('pin-primary-toolbar');
+    expect(pinBar.querySelectorAll('button').length).toBe(20);
   });
 
   it('Stage 4: renders Scroll HUD, shadowless 178px preview, bottom 36px capsule & 28px pixel rulers Split Studio', async () => {
@@ -733,6 +734,57 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     unmount();
     HTMLCanvasElement.prototype.getContext = origGetCtx;
     renderSpy.mockRestore();
+    invokeSpy.mockRestore();
+  });
+
+  it('Stage 13 (Zero-Shift Inline Text Commit & Pin Space-Edit / Double-Click Close Parity): text aligns 0px on commit, Pin double-click closes reliably, Pin Space toolbar matches capture toolbar 1:1', () => {
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+
+    // 1. SelectionOverlayWindow zero-shift inline text commit geometry
+    const { container, unmount: uCap } = render(<SelectionOverlayWindow lang="zh-Hans" />);
+    const rootOverlay = container.firstElementChild as HTMLElement;
+    fireEvent.mouseDown(rootOverlay, { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 600, clientY: 500 });
+    fireEvent.mouseUp(rootOverlay);
+    fireEvent.click(screen.getByLabelText('文字'));
+    fireEvent.mouseDown(rootOverlay, { clientX: 250, clientY: 220 }); // local (150, 120)
+    const ta = screen.getByPlaceholderText('输入文字…') as HTMLTextAreaElement;
+    const wrapper = ta.parentElement as HTMLElement;
+    // Editing wrapper offsets outward by exact padding(6,3)+border(1,1) = (-7, -4) while textarea has padding:0 -> exact (150, 120)!
+    expect(wrapper.style.left).toBe('143px');
+    expect(wrapper.style.top).toBe('116px');
+    expect(ta.style.padding).toBe('0px');
+    expect(ta.style.margin).toBe('0px');
+    fireEvent.change(ta, { target: { value: '你好' } });
+    fireEvent.keyDown(ta, { key: 'Enter' });
+    // After commit, wrapper sits at exact (150, 120) with 0px padding and 0px border -> 0.0px shift!
+    expect(wrapper.style.left).toBe('150px');
+    expect(wrapper.style.top).toBe('120px');
+    expect(wrapper.style.padding).toBe('0px');
+    uCap();
+
+    // 2. PinWindow double-click closes reliably (even via mouseDown detail=2 without startDragging eating it)
+    const { unmount: uPin } = render(
+      <PinWindow lang="zh-Hans" label="pin-test-1" imagePath="" allowSpaceInlineEdit={true} />,
+    );
+    const surface = screen.getByTestId('pin-image-surface');
+    fireEvent.mouseDown(surface, { button: 0, detail: 2, screenX: 200, screenY: 200 });
+    expect(invokeSpy).toHaveBeenCalledWith('close_pin_window', { label: 'pin-test-1' });
+
+    // 3. PinWindow Space inline edit opens Screenshot-3 identical 20-button single-row bar (no pre-selected tool!)
+    fireEvent.keyDown(window, { code: 'Space', key: ' ' });
+    const pinBar = screen.getByTestId('pin-primary-toolbar');
+    expect(pinBar.querySelectorAll('button').length).toBe(20);
+    expect(screen.queryByTestId('pin-inline-property-bar')).toBeNull();
+    // Clicking Shape opens the 1:1 secondary property bar (with dot indicator, Rectangle+Ellipse only, slender opacity)
+    fireEvent.click(screen.getByLabelText('形状'));
+    const propBar = screen.getByTestId('pin-inline-property-bar');
+    expect(propBar).toBeTruthy();
+    expect(screen.getByLabelText('Rectangle')).toBeTruthy();
+    expect(screen.getByLabelText('Ellipse')).toBeTruthy();
+    expect(screen.queryByText('100%')).toBeNull();
+    uPin();
+
     invokeSpy.mockRestore();
   });
 });

@@ -4149,8 +4149,18 @@ async fn update_pin_window(
     always_on_top: Option<bool>,
     shadow: Option<bool>,
     group_name: Option<String>,
+    anchor_mode: Option<String>,
 ) -> Result<(), String> {
-    windows_pool::update_pin_window(&app, &label, width, height, always_on_top, shadow, group_name)
+    windows_pool::update_pin_window(
+        &app,
+        &label,
+        width,
+        height,
+        always_on_top,
+        shadow,
+        group_name,
+        anchor_mode,
+    )
 }
 
 #[tauri::command]
