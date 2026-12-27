@@ -1,13 +1,41 @@
 (function () {
   'use strict';
 
+  const OUTER_FLAME_64 = 'M33.4 9.5 C33.4 9.5 48.2 21.8 49.4 35.6 C50.3 46.2 42.6 54.6 32.0 54.6 C21.4 54.6 14.2 46.8 14.2 37.0 C14.2 30.8 16.9 25.0 20.5 21.1 C21.0 24.4 22.3 26.8 24.1 28.0 C23.6 20.2 27.6 13.8 33.4 9.5 Z';
+  const INNER_FLAME_64 = 'M32.6 25.2 C32.6 25.2 42.4 33.4 42.8 41.6 C43.1 47.9 38.4 52.2 32.1 52.2 C25.8 52.2 21.6 48.0 21.6 42.0 C21.6 35.8 26.8 29.8 32.6 25.2 Z';
+  const S_WISP_64 = 'M36.6 23.4 C30.8 25.6 28.2 29.2 30.8 32.8 C33.4 36.2 40.2 37.2 39.8 43.2 C39.4 47.8 33.8 50.8 26.8 49.4 C31.2 47.8 33.8 45.4 33.6 42.4 C33.4 39.2 26.6 37.8 24.8 33.6 C23.0 29.2 28.2 23.6 36.6 23.4 Z';
+
   const THEMES = [
-    { id: 'citrus_frost', zh: '柑橘冰霜', en: 'Citrus Frost', dot: '#ea580c', iconBg: ['#fff3e0', '#ffe0b2'], iconRim: '#f4c790', flame: ['#f97316', '#ea580c'], stroke: '#ffffff' },
-    { id: 'apple_monochrome', zh: '苹果黑白灰', en: 'Monochrome', dot: '#1d1d1f', iconBg: ['#ffffff', '#ededf0'], iconRim: '#d4d4d8', flame: ['#2c2c2e', '#141416'], stroke: '#ffffff' },
-    { id: 'mist_frosted', zh: '云雾亮玻璃', en: 'Mist Frosted', dot: '#0a84ff', iconBg: ['#f4f8fb', '#dde8f2'], iconRim: '#bfd4e8', flame: ['#38bdf8', '#0a84ff'], stroke: '#ffffff' },
-    { id: 'liquid_crystal', zh: '液态冰晶玻璃', en: 'Liquid Crystal', dot: '#38bdf8', iconBg: ['#2f4750', '#1d2f36'], iconRim: 'none', flame: ['#7dd3fc', '#0ea5e9'], stroke: '#ffffff' },
-    { id: 'obsidian_smoked', zh: '深邃烟熏玻璃', en: 'Obsidian Smoked', dot: '#181d27', iconBg: ['#232833', '#13161d'], iconRim: '#3a4252', flame: ['#7dd3fc', '#38bdf8'], stroke: '#0c131d' },
-    { id: 'sakura_mist', zh: '樱雾粉玻璃', en: 'Sakura Mist', dot: '#e11d74', iconBg: ['#fff1f6', '#fcdce8'], iconRim: '#f3bad0', flame: ['#f472b6', '#e11d74'], stroke: '#ffffff' }
+    {
+      id: 'citrus_frost', zh: '柑橘冰霜', en: 'Citrus Frost', dot: '#ea580c',
+      iconBg: ['#FFFFFF', '#FFFDFB', '#FFF5EE'], flameOuter: ['#FF7B29', '#FF4D14', '#E02805'],
+      flameInner: ['#FFBE7B', '#FF8E47'], frameStroke: '#FF5A1F', rim: 'rgba(234,88,12,0.16)', rimW: 1.3, isDarkIcon: false
+    },
+    {
+      id: 'apple_monochrome', zh: '苹果黑白灰', en: 'Monochrome', dot: '#1d1d1f',
+      iconBg: ['#FFFFFF', '#FAFAFC', '#F1F2F6'], flameOuter: ['#3A3B42', '#1F2024', '#0E0F12'],
+      flameInner: ['#B8BCC6', '#7A7F8C'], frameStroke: '#1D1D1F', rim: 'rgba(29,29,31,0.14)', rimW: 1.3, isDarkIcon: false
+    },
+    {
+      id: 'mist_frosted', zh: '云雾亮玻璃', en: 'Mist Frosted', dot: '#0a84ff',
+      iconBg: ['#FFFFFF', '#F5FAFF', '#E6F2FF'], flameOuter: ['#47AEFF', '#0A84FF', '#0056CC'],
+      flameInner: ['#C2E6FF', '#73C2FF'], frameStroke: '#0A84FF', rim: 'rgba(10,132,255,0.18)', rimW: 1.3, isDarkIcon: false
+    },
+    {
+      id: 'liquid_crystal', zh: '液态冰晶玻璃', en: 'Liquid Crystal', dot: '#38bdf8',
+      iconBg: ['#6B8D87', '#334E53', '#192B32'], flameOuter: ['#67E8F9', '#0EA5E9', '#0369A1'],
+      flameInner: ['#BAE6FD', '#38BDF8'], frameStroke: '#E0F2FE', rim: 'none', rimW: 0, isDarkIcon: true
+    },
+    {
+      id: 'obsidian_smoked', zh: '深邃烟熏玻璃', en: 'Obsidian Smoked', dot: '#181d27',
+      iconBg: ['#222F44', '#121A27', '#090D15'], flameOuter: ['#60D5FA', '#0EA5E9', '#0369A1'],
+      flameInner: ['#BAE6FD', '#38BDF8'], frameStroke: '#7DD3FC', rim: 'rgba(125,211,252,0.32)', rimW: 1.4, isDarkIcon: true
+    },
+    {
+      id: 'sakura_mist', zh: '樱雾粉玻璃', en: 'Sakura Mist', dot: '#e11d74',
+      iconBg: ['#FFFFFF', '#FFF6FA', '#FFE6F0'], flameOuter: ['#FB98BE', '#EA5B93', '#C42E68'],
+      flameInner: ['#FFE0EC', '#FBA8C8'], frameStroke: '#EA5B93', rim: 'rgba(232,106,152,0.22)', rimW: 1.35, isDarkIcon: false
+    }
   ];
 
   const LOGOS = [
@@ -43,47 +71,52 @@
 
   function renderBrandIconSVG(themeId, logoId, uid) {
     const t = THEMES.find((x) => x.id === themeId) || THEMES[0];
-    const bgId = 'sm-bg-' + uid;
-    const flId = 'sm-fl-' + uid;
-    const rim = t.iconRim === 'none' ? '' : `<rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="${t.iconRim}" stroke-width="1.6"/>`;
-
-    if (logoId === 'capture_flame') {
-      return `
-        <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <defs>
-            <linearGradient id="${bgId}" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="${t.iconBg[0]}"/>
-              <stop offset="100%" stop-color="${t.iconBg[1]}"/>
-            </linearGradient>
-            <linearGradient id="${flId}" x1="0.2" y1="0" x2="0.8" y2="1">
-              <stop offset="0%" stop-color="${t.flame[0]}"/>
-              <stop offset="100%" stop-color="${t.flame[1]}"/>
-            </linearGradient>
-          </defs>
-          <rect width="64" height="64" rx="16" fill="url(#${bgId})"/>
-          ${rim}
-          <path d="M13 24V15.5C13 14.1 14.1 13 15.5 13H24M51 40V48.5C51 49.9 49.9 51 48.5 51H40" fill="none" stroke="${t.flame[1]}" stroke-width="3" stroke-linecap="round" opacity="0.55"/>
-          <path d="M33.2 14.8C33.2 14.8 45.8 25.4 45.8 36.4C45.8 44.3 39.7 50.2 32 50.2C24.3 50.2 18.2 44.3 18.2 36.4C18.2 31.1 21 26.6 24.4 23.4C24.1 26.9 25.6 29.2 27.6 30.2C27.2 24.2 30.2 18.4 33.2 14.8Z" fill="url(#${flId})"/>
-          <path d="M32.4 30.6C35.8 33.8 37.6 37.2 37.6 40.6C37.6 43.9 35.1 46.2 32 46.2C28.9 46.2 26.5 43.9 26.5 40.7C26.5 37.7 28.6 34.4 32.4 30.6Z" fill="${t.stroke}" opacity="0.82"/>
-        </svg>`;
-    }
+    const id = 'sm-' + uid;
+    const rim = t.rimW > 0
+      ? `<rect x="0.85" y="0.85" width="62.3" height="62.3" rx="14.15" fill="none" stroke="${t.rim}" stroke-width="${t.rimW}"/>`
+      : '';
+    const mark = logoId === 'capture_flame'
+      ? `<g opacity="${t.isDarkIcon ? 0.72 : 0.42}" stroke="${t.frameStroke}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none">
+          <path d="M10.5 23.5 L10.5 15.8 C10.5 12.87 12.87 10.5 15.8 10.5 L23.5 10.5"/>
+          <path d="M53.5 40.5 L53.5 48.2 C53.5 51.13 51.13 53.5 48.2 53.5 L40.5 53.5"/>
+        </g>
+        <g transform="translate(32 32) scale(0.84) translate(-32 -32)">
+          <path d="${OUTER_FLAME_64}" fill="url(#${id}-fo)"/>
+          <path d="${INNER_FLAME_64}" fill="url(#${id}-fi)"/>
+        </g>`
+      : `<path d="${OUTER_FLAME_64}" fill="url(#${id}-fo)"/>
+         <path d="${INNER_FLAME_64}" fill="url(#${id}-fi)" opacity="0.68"/>
+         <path d="${S_WISP_64}" fill="rgba(255,255,255,0.96)"/>`;
 
     return `
       <svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
         <defs>
-          <linearGradient id="${bgId}" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="${id}-bg" gradientUnits="userSpaceOnUse" x1="10" y1="4" x2="54" y2="60">
             <stop offset="0%" stop-color="${t.iconBg[0]}"/>
-            <stop offset="100%" stop-color="${t.iconBg[1]}"/>
+            <stop offset="55%" stop-color="${t.iconBg[1]}"/>
+            <stop offset="100%" stop-color="${t.iconBg[2]}"/>
           </linearGradient>
-          <linearGradient id="${flId}" x1="0.2" y1="0" x2="0.8" y2="1">
-            <stop offset="0%" stop-color="${t.flame[0]}"/>
-            <stop offset="100%" stop-color="${t.flame[1]}"/>
+          <linearGradient id="${id}-fo" gradientUnits="userSpaceOnUse" x1="32" y1="9" x2="32" y2="55">
+            <stop offset="0%" stop-color="${t.flameOuter[0]}"/>
+            <stop offset="52%" stop-color="${t.flameOuter[1]}"/>
+            <stop offset="100%" stop-color="${t.flameOuter[2]}"/>
           </linearGradient>
+          <linearGradient id="${id}-fi" gradientUnits="userSpaceOnUse" x1="32" y1="24" x2="32" y2="53">
+            <stop offset="0%" stop-color="${t.flameInner[0]}"/>
+            <stop offset="100%" stop-color="${t.flameInner[1]}"/>
+          </linearGradient>
+          <linearGradient id="${id}-sh" gradientUnits="userSpaceOnUse" x1="32" y1="0" x2="32" y2="26">
+            <stop offset="0%" stop-color="#FFFFFF" stop-opacity="${t.isDarkIcon ? 0.28 : 0.55}"/>
+            <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+          </linearGradient>
+          <clipPath id="${id}-sq"><rect width="64" height="64" rx="15"/></clipPath>
         </defs>
-        <rect width="64" height="64" rx="16" fill="url(#${bgId})"/>
+        <g clip-path="url(#${id}-sq)">
+          <rect width="64" height="64" fill="url(#${id}-bg)"/>
+          <ellipse cx="32" cy="6" rx="34" ry="16" fill="url(#${id}-sh)"/>
+          ${mark}
+        </g>
         ${rim}
-        <path d="M33.6 11.8C33.6 11.8 48 24.2 48 37C48 46.1 40.9 52.8 32 52.8C23.1 52.8 16 46.1 16 37C16 30.9 19.3 25.7 23.2 22.1C22.8 26.1 24.5 28.7 26.8 29.9C26.4 22.8 29.8 16 33.6 11.8Z" fill="url(#${flId})"/>
-        <path d="M36.5 26.8C33.2 24.6 28.1 26.1 27.6 29.9C27.1 33.5 31.6 34.4 34.8 36.1C37.9 37.8 38.4 42.3 34.6 44.5C31.5 46.3 27.5 45.4 25.6 43.2" fill="none" stroke="${t.stroke}" stroke-width="3.6" stroke-linecap="round"/>
       </svg>`;
   }
 
@@ -162,6 +195,33 @@
     lb.classList.add('is-open');
   }
 
+  const langListeners = [];
+  const themeListeners = [];
+
+  function onLangChange(fn) {
+    langListeners.push(fn);
+  }
+
+  function onThemeChange(fn) {
+    themeListeners.push(fn);
+  }
+
+  function setTheme(themeId) {
+    if (!THEMES.some((t) => t.id === themeId)) return;
+    state.theme = themeId;
+    saveStored(STORAGE.theme, state.theme);
+    applyThemeVisuals();
+    themeListeners.forEach((fn) => fn(state.theme, state.logo));
+  }
+
+  function setLogo(logoId) {
+    if (!LOGOS.some((l) => l.id === logoId)) return;
+    state.logo = logoId;
+    saveStored(STORAGE.logo, state.logo);
+    applyThemeVisuals();
+    themeListeners.forEach((fn) => fn(state.theme, state.logo));
+  }
+
   function applyThemeVisuals() {
     document.documentElement.setAttribute('data-theme', state.theme);
     document.documentElement.setAttribute('lang', state.lang === 'zh' ? 'zh-Hans' : 'en');
@@ -187,7 +247,7 @@
     if (!pop) return;
     const isZH = state.lang === 'zh';
     pop.innerHTML = `
-      <div class="popover-label">${isZH ? '6 套原生内置主题' : '6 Built-in Native Themes'}</div>
+      <div class="popover-label">${isZH ? '6 套原生内置主题（实时联动全站与原型）' : '6 Built-in Themes (Live Sync)'}</div>
       <div class="popover-theme-grid">
         ${THEMES.map(
           (t) => `
@@ -198,7 +258,7 @@
         `
         ).join('')}
       </div>
-      <div class="popover-label">${isZH ? '2 套应用 Logo' : '2 Brand Logos'}</div>
+      <div class="popover-label">${isZH ? '2 套灵焰 Logo' : '2 Brand Logos'}</div>
       <div class="popover-logo-row">
         ${LOGOS.map(
           (l) => `
@@ -212,25 +272,12 @@
     `;
 
     pop.querySelectorAll('[data-pick-theme]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.theme = btn.getAttribute('data-pick-theme');
-        saveStored(STORAGE.theme, state.theme);
-        applyThemeVisuals();
-      });
+      btn.addEventListener('click', () => setTheme(btn.getAttribute('data-pick-theme')));
     });
 
     pop.querySelectorAll('[data-pick-logo]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.logo = btn.getAttribute('data-pick-logo');
-        saveStored(STORAGE.logo, state.logo);
-        applyThemeVisuals();
-      });
+      btn.addEventListener('click', () => setLogo(btn.getAttribute('data-pick-logo')));
     });
-  }
-
-  const listeners = [];
-  function onLangChange(fn) {
-    listeners.push(fn);
   }
 
   function mountShell(activePage) {
@@ -247,6 +294,8 @@
               </a>
               <nav class="nav-links" aria-label="${isZH ? '主导航' : 'Primary Navigation'}">
                 <a href="./index.html" class="nav-link ${activePage === 'home' ? 'is-active' : ''}">${isZH ? '首页' : 'Home'}</a>
+                <a href="./index.html#themes-showcase" class="nav-link">${isZH ? '6 套主题' : 'Themes'}</a>
+                <a href="./index.html#modules" class="nav-link">${isZH ? '核心功能' : 'Features'}</a>
                 <a href="./docs.html" class="nav-link ${activePage === 'docs' ? 'is-active' : ''}">${isZH ? '文档' : 'Docs'}</a>
                 <a href="./changelog.html" class="nav-link ${activePage === 'changelog' ? 'is-active' : ''}">${isZH ? '更新日志' : 'Changelog'}</a>
                 <a href="https://github.com/obolicaca/ScreenMind" target="_blank" rel="noopener noreferrer" class="nav-link">GitHub</a>
@@ -255,12 +304,12 @@
             <div class="nav-right">
               <button type="button" id="theme-popover-toggle" class="nav-icon-btn" aria-haspopup="true" aria-expanded="false" aria-label="${isZH ? '切换主题与 Logo' : 'Switch Theme & Logo'}">
                 <span class="nav-theme-dot" id="nav-current-theme-dot"></span>
-                <span>${isZH ? '外观' : 'Theme'}</span>
+                <span>${isZH ? '6 套主题' : 'Themes'}</span>
               </button>
               <button type="button" id="lang-toggle-btn" class="nav-icon-btn" aria-label="${isZH ? '切换语言' : 'Switch Language'}">
-                <span>${isZH ? '简体 / EN' : 'EN / 中文'}</span>
+                <span>${isZH ? '中 / EN' : 'EN / 中文'}</span>
               </button>
-              <a href="./index.html#download" class="nav-cta-btn">${isZH ? '下载 macOS 版' : 'Download'}</a>
+              <a href="./index.html#download" class="nav-cta-btn">${isZH ? '下载客户端' : 'Download'}</a>
               <button type="button" id="mobile-menu-btn" class="mobile-menu-btn" aria-label="${isZH ? '展开菜单' : 'Open Menu'}">
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
                   <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
@@ -272,9 +321,11 @@
         </header>
         <div class="mobile-drawer" id="mobile-drawer">
           <a href="./index.html" class="nav-link ${activePage === 'home' ? 'is-active' : ''}">${isZH ? '首页' : 'Home'}</a>
+          <a href="./index.html#themes-showcase" class="nav-link">${isZH ? '6 套主题' : 'Themes'}</a>
+          <a href="./index.html#modules" class="nav-link">${isZH ? '核心功能' : 'Features'}</a>
           <a href="./docs.html" class="nav-link ${activePage === 'docs' ? 'is-active' : ''}">${isZH ? '文档' : 'Docs'}</a>
           <a href="./changelog.html" class="nav-link ${activePage === 'changelog' ? 'is-active' : ''}">${isZH ? '更新日志' : 'Changelog'}</a>
-          <a href="./index.html#download" class="nav-link">${isZH ? '下载 macOS 版' : 'Download for macOS'}</a>
+          <a href="./index.html#download" class="nav-link">${isZH ? '下载 macOS / Windows 版' : 'Download macOS & Windows'}</a>
         </div>
       `;
     }
@@ -288,8 +339,8 @@
               <span class="brand-icon-slot" style="width:22px;height:22px;border-radius:6px;" data-brand-logo></span>
               <span>${
                 isZH
-                  ? 'ScreenMind · macOS 14+ 原生菜单栏 AI 效率套件（纯 Swift 6 + SwiftUI + AppKit）'
-                  : 'ScreenMind · Native macOS 14+ Menu Bar AI Efficiency Suite (Pure Swift 6 + SwiftUI + AppKit)'
+                  ? 'ScreenMind · macOS 原生 Swift 6 & Windows 11 原生 Rust 跨平台 AI 效率套件'
+                  : 'ScreenMind · Native macOS (Swift 6) & Windows 11 (Rust + Tauri 2) AI Efficiency Suite'
               }</span>
             </div>
             <div class="footer-links">
@@ -320,7 +371,7 @@
         state.lang = state.lang === 'zh' ? 'en' : 'zh';
         saveStored(STORAGE.lang, state.lang);
         mountShell(activePage);
-        listeners.forEach((fn) => fn(state.lang));
+        langListeners.forEach((fn) => fn(state.lang));
       });
     }
 
@@ -345,7 +396,10 @@
     THEMES,
     LOGOS,
     mountShell,
+    setTheme,
+    setLogo,
     onLangChange,
+    onThemeChange,
     openLightbox,
     showToast,
     copyText,

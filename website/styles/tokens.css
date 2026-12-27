@@ -1,16 +1,17 @@
 /* ==========================================================================
    ScreenMind Official Website — 6-Theme Design Tokens
-   Synced 1:1 from Sources/ScreenMindCore/ScreenMindCore.swift
+   Synced 1:1 from Sources/ScreenMindCore/ScreenMindCore.swift & themes.css
    Default theme: citrus_frost (warm editorial gallery aesthetic)
    ========================================================================== */
 
 :root,
 [data-theme="citrus_frost"] {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
-    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+    "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Segoe UI Variable Text", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-ui: var(--font-sans);
+  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --container-max: 1180px;
+  --container-max: 1200px;
   --docs-max: 1320px;
   --nav-height: 64px;
   --radius-xs: 6px;
@@ -21,11 +22,12 @@
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
 
   --bg-page: #faf7f2;
-  --bg-subtle: #f4efe6;
-  --bg-ambient-1: rgba(234, 88, 12, 0.08);
-  --bg-ambient-2: rgba(245, 158, 11, 0.07);
+  --bg-subtle: #f3ede3;
+  --bg-ambient-1: rgba(234, 88, 12, 0.11);
+  --bg-ambient-2: rgba(245, 158, 11, 0.09);
+  --bg-ambient-3: rgba(251, 146, 60, 0.07);
 
-  --surface-nav: rgba(250, 247, 242, 0.88);
+  --surface-nav: rgba(250, 247, 242, 0.86);
   --surface-card: #ffffff;
   --surface-card-alt: #fdfbf7;
   --surface-control: #f3ede4;
@@ -37,10 +39,11 @@
   --text-tertiary: #78716c;
   --text-on-accent: #ffffff;
 
-  --accent: #d97706;
-  --accent-strong: #b45309;
-  --accent-soft: rgba(217, 119, 6, 0.12);
-  --accent-border: rgba(217, 119, 6, 0.30);
+  --accent: #ea580c;
+  --accent-strong: #c2410c;
+  --accent-grad: linear-gradient(135deg, #ea580c 0%, #f59e0b 100%);
+  --accent-soft: rgba(234, 88, 12, 0.11);
+  --accent-border: rgba(234, 88, 12, 0.30);
 
   --badge-add-bg: rgba(22, 163, 74, 0.12);
   --badge-add-fg: #15803d;
@@ -53,9 +56,9 @@
   --border-card: rgba(28, 25, 23, 0.11);
   --border-strong: rgba(28, 25, 23, 0.18);
 
-  --glass-blur: blur(18px) saturate(140%);
+  --glass-blur: blur(20px) saturate(145%);
   --shadow-sm: 0 2px 8px rgba(28, 25, 23, 0.05);
-  --shadow-card: 0 12px 32px -12px rgba(28, 25, 23, 0.08), 0 1px 2px rgba(28, 25, 23, 0.04);
+  --shadow-card: 0 12px 32px -12px rgba(28, 25, 23, 0.09), 0 1px 2px rgba(28, 25, 23, 0.04);
   --shadow-shot: 0 32px 72px -18px rgba(28, 25, 23, 0.18), 0 8px 24px -8px rgba(28, 25, 23, 0.08);
 }
 
@@ -63,10 +66,11 @@
 [data-theme="apple_monochrome"] {
   --bg-page: #f5f5f7;
   --bg-subtle: #ededf0;
-  --bg-ambient-1: rgba(29, 29, 31, 0.03);
-  --bg-ambient-2: rgba(110, 110, 115, 0.03);
+  --bg-ambient-1: rgba(29, 29, 31, 0.045);
+  --bg-ambient-2: rgba(110, 110, 115, 0.04);
+  --bg-ambient-3: rgba(142, 142, 147, 0.035);
 
-  --surface-nav: rgba(255, 255, 255, 0.90);
+  --surface-nav: rgba(255, 255, 255, 0.88);
   --surface-card: #ffffff;
   --surface-card-alt: #fbfbfd;
   --surface-control: #f0f0f3;
@@ -80,6 +84,7 @@
 
   --accent: #1d1d1f;
   --accent-strong: #000000;
+  --accent-grad: linear-gradient(135deg, #1d1d1f 0%, #52525b 100%);
   --accent-soft: rgba(29, 29, 31, 0.08);
   --accent-border: rgba(29, 29, 31, 0.22);
 
@@ -91,14 +96,15 @@
 
 /* Mist Frosted */
 [data-theme="mist_frosted"] {
-  --bg-page: #eef3f7;
-  --bg-subtle: #e5edf3;
-  --bg-ambient-1: rgba(10, 132, 255, 0.12);
-  --bg-ambient-2: rgba(125, 211, 252, 0.14);
+  --bg-page: #edf3f8;
+  --bg-subtle: #e3ecf4;
+  --bg-ambient-1: rgba(10, 132, 255, 0.14);
+  --bg-ambient-2: rgba(56, 189, 248, 0.14);
+  --bg-ambient-3: rgba(147, 197, 253, 0.12);
 
-  --surface-nav: rgba(244, 248, 252, 0.82);
+  --surface-nav: rgba(244, 248, 252, 0.80);
   --surface-card: rgba(255, 255, 255, 0.84);
-  --surface-card-alt: rgba(247, 250, 253, 0.78);
+  --surface-card-alt: rgba(247, 250, 253, 0.80);
   --surface-control: rgba(15, 23, 42, 0.06);
   --surface-control-hover: rgba(15, 23, 42, 0.10);
   --surface-code: rgba(235, 242, 249, 0.9);
@@ -110,6 +116,7 @@
 
   --accent: #0a84ff;
   --accent-strong: #0066cc;
+  --accent-grad: linear-gradient(135deg, #0066cc 0%, #38bdf8 100%);
   --accent-soft: rgba(10, 132, 255, 0.12);
   --accent-border: rgba(10, 132, 255, 0.30);
 
@@ -120,27 +127,29 @@
 
 /* Liquid Crystal Glass */
 [data-theme="liquid_crystal"] {
-  --bg-page: #182328;
-  --bg-subtle: #1e2c32;
-  --bg-ambient-1: rgba(56, 189, 248, 0.16);
-  --bg-ambient-2: rgba(20, 184, 166, 0.14);
+  --bg-page: #152024;
+  --bg-subtle: #1b292e;
+  --bg-ambient-1: rgba(56, 189, 248, 0.20);
+  --bg-ambient-2: rgba(45, 212, 191, 0.16);
+  --bg-ambient-3: rgba(125, 211, 252, 0.10);
 
-  --surface-nav: rgba(24, 35, 40, 0.82);
-  --surface-card: rgba(34, 49, 56, 0.80);
-  --surface-card-alt: rgba(28, 41, 47, 0.86);
+  --surface-nav: rgba(21, 32, 36, 0.82);
+  --surface-card: rgba(34, 49, 55, 0.78);
+  --surface-card-alt: rgba(27, 40, 46, 0.86);
   --surface-control: rgba(255, 255, 255, 0.09);
-  --surface-control-hover: rgba(255, 255, 255, 0.14);
+  --surface-control-hover: rgba(255, 255, 255, 0.15);
   --surface-code: rgba(14, 23, 27, 0.76);
 
   --text-primary: #f2f8fa;
-  --text-secondary: #b9cdd4;
+  --text-secondary: #bfd2d9;
   --text-tertiary: #8aa5af;
-  --text-on-accent: #09141a;
+  --text-on-accent: #081824;
 
   --accent: #38bdf8;
   --accent-strong: #7dd3fc;
-  --accent-soft: rgba(56, 189, 248, 0.16);
-  --accent-border: rgba(125, 211, 252, 0.34);
+  --accent-grad: linear-gradient(135deg, #7dd3fc 0%, #2dd4bf 100%);
+  --accent-soft: rgba(56, 189, 248, 0.18);
+  --accent-border: rgba(125, 211, 252, 0.36);
 
   --badge-add-bg: rgba(74, 222, 128, 0.16);
   --badge-add-fg: #86efac;
@@ -150,22 +159,23 @@
   --badge-fix-fg: #fde68a;
 
   --border-subtle: rgba(255, 255, 255, 0.10);
-  --border-card: rgba(255, 255, 255, 0.14);
-  --border-strong: rgba(255, 255, 255, 0.24);
+  --border-card: rgba(255, 255, 255, 0.16);
+  --border-strong: rgba(255, 255, 255, 0.26);
   --shadow-card: 0 14px 36px -12px rgba(0, 0, 0, 0.45);
   --shadow-shot: 0 36px 80px -18px rgba(0, 0, 0, 0.56);
 }
 
 /* Obsidian Smoked Glass */
 [data-theme="obsidian_smoked"] {
-  --bg-page: #0f1116;
-  --bg-subtle: #151821;
-  --bg-ambient-1: rgba(56, 189, 248, 0.11);
-  --bg-ambient-2: rgba(99, 102, 241, 0.11);
+  --bg-page: #0c0f16;
+  --bg-subtle: #121620;
+  --bg-ambient-1: rgba(56, 189, 248, 0.15);
+  --bg-ambient-2: rgba(14, 165, 233, 0.12);
+  --bg-ambient-3: rgba(99, 102, 241, 0.08);
 
-  --surface-nav: rgba(15, 17, 22, 0.86);
-  --surface-card: rgba(25, 29, 38, 0.88);
-  --surface-card-alt: rgba(20, 23, 31, 0.92);
+  --surface-nav: rgba(12, 15, 22, 0.86);
+  --surface-card: rgba(22, 27, 37, 0.88);
+  --surface-card-alt: rgba(17, 21, 30, 0.92);
   --surface-control: rgba(255, 255, 255, 0.08);
   --surface-control-hover: rgba(255, 255, 255, 0.14);
   --surface-code: rgba(10, 12, 17, 0.85);
@@ -177,6 +187,7 @@
 
   --accent: #38bdf8;
   --accent-strong: #7dd3fc;
+  --accent-grad: linear-gradient(135deg, #38bdf8 0%, #bae6fd 100%);
   --accent-soft: rgba(56, 189, 248, 0.16);
   --accent-border: rgba(56, 189, 248, 0.34);
 
@@ -196,25 +207,27 @@
 
 /* Sakura Mist Glass */
 [data-theme="sakura_mist"] {
-  --bg-page: #fdf4f7;
-  --bg-subtle: #f8e8ee;
-  --bg-ambient-1: rgba(244, 114, 182, 0.14);
-  --bg-ambient-2: rgba(251, 207, 232, 0.20);
+  --bg-page: #fdf2f6;
+  --bg-subtle: #f8e6ee;
+  --bg-ambient-1: rgba(242, 139, 176, 0.20);
+  --bg-ambient-2: rgba(251, 207, 232, 0.28);
+  --bg-ambient-3: rgba(253, 186, 116, 0.12);
 
-  --surface-nav: rgba(253, 244, 247, 0.88);
-  --surface-card: rgba(255, 255, 255, 0.88);
-  --surface-card-alt: rgba(254, 248, 250, 0.85);
+  --surface-nav: rgba(253, 242, 246, 0.86);
+  --surface-card: rgba(255, 255, 255, 0.86);
+  --surface-card-alt: rgba(254, 247, 250, 0.85);
   --surface-control: rgba(131, 24, 67, 0.06);
   --surface-control-hover: rgba(131, 24, 67, 0.11);
   --surface-code: rgba(251, 236, 242, 0.9);
 
-  --text-primary: #2d1421;
-  --text-secondary: #684255;
-  --text-tertiary: #8c6377;
+  --text-primary: #2b1821;
+  --text-secondary: #684857;
+  --text-tertiary: #8f6b7d;
   --text-on-accent: #ffffff;
 
   --accent: #e11d74;
-  --accent-strong: #be185d;
+  --accent-strong: #b83264;
+  --accent-grad: linear-gradient(135deg, #be185d 0%, #f472b6 100%);
   --accent-soft: rgba(225, 29, 116, 0.12);
   --accent-border: rgba(225, 29, 116, 0.28);
 
