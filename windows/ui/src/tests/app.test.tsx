@@ -1150,11 +1150,13 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     const transformBar = screen.getByTestId('edit-floating-transform-bar');
     expect(transformBar.className).toContain('sm-edit-floating-capsule');
 
-    // 2. Selecting Shape mounts left property bar BEFORE transform bar with unified capsule class & upward tooltips
+    // 2. Selecting Shape mounts left property bar BEFORE transform bar with reused SelectionOverlay dot + slender opacity slider
     fireEvent.click(screen.getByLabelText('形状'));
     const propBar = screen.getByTestId('edit-floating-property-bar');
     expect(propBar.className).toContain('sm-edit-floating-capsule');
     expect(propBar.getAttribute('data-floating-capsule')).toBe('true');
+    expect(screen.getByTestId('edit-dot-indicator')).toBeTruthy();
+    expect(screen.getByTestId('edit-slender-opacity-slider')).toBeTruthy();
     // Strict Left -> Right DOM order
     expect(overlayRow.children[0]).toBe(propBar);
     expect(overlayRow.children[1]).toBe(transformBar);
@@ -1166,20 +1168,23 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     fireEvent.click(screen.getByLabelText('Crop'));
     expect(screen.queryByTestId('edit-floating-property-bar')).toBeNull();
 
-    // 4. Selecting Text exits crop and shows font/size/B/I/U controls with upward tooltips
+    // 4. Selecting Text exits crop and shows font/size/B/I/U + slender opacity controls with upward tooltips
     fireEvent.click(screen.getByLabelText('文字'));
     expect(screen.getByTestId('edit-floating-property-bar')).toBeTruthy();
     expect(screen.getByLabelText('Bold').getAttribute('data-sm-tip-pos')).toBe('top');
+    expect(screen.getByTestId('edit-slender-opacity-slider')).toBeTruthy();
 
-    // 5. Unified ScrollWheelRouter integration on LongImageStudio Edit tab:
-    // - With Text tool active, plain wheel adjusts text size (16 -> 17) while canvas stays in Fit mode (zero zoom)
+    // 5. Unified ScrollWheelRouter + cursor-anchored local zoom on LongImageStudio Edit tab:
     const zoomBtn = screen.getByLabelText('切换适配 / 1:1');
     expect(zoomBtn.textContent).toBe('适配');
     expect(zoomBtn.getAttribute('data-sm-tip')).toContain('Ctrl+滚轮随时缩放');
     const canvasArea = overlayRow.parentElement as HTMLElement;
+    // - With Text tool active, plain wheel adjusts text size while canvas stays in Fit mode (zero zoom)
     fireEvent.wheel(canvasArea, { deltaY: -120 });
     expect(zoomBtn.textContent).toBe('适配');
-    // - Ctrl+Wheel with Text tool active forces canvas zoom (100% -> 112%)
+    // - Switch to 100%, then Ctrl+Wheel with Text tool active forces canvas zoom (100% -> 112%)
+    fireEvent.click(zoomBtn);
+    expect(zoomBtn.textContent).toBe('100%');
     fireEvent.wheel(canvasArea, { deltaY: -120, ctrlKey: true });
     expect(zoomBtn.textContent).toBe('112%');
     // - Wheel over floating property bar is passthrough (does NOT zoom canvas even with Ctrl)

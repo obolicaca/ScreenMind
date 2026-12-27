@@ -137,6 +137,8 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [customHex, setCustomHex] = useState('#E30000');
   const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
+  const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 860, h: 460 });
   const [splitZoom, setSplitZoom] = useState<number>(1.0);
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
@@ -149,7 +151,13 @@ export const CaptureWorkbenchWindow: React.FC<{
     oy: number;
     init: CropNorm;
   } | null>(null);
-  const [panDrag, setPanDrag] = useState<{ ox: number; oy: number; sl: number; st: number } | null>(null);
+  const [panDrag, setPanDrag] = useState<{
+    ox: number;
+    oy: number;
+    px: number;
+    py: number;
+    moved: boolean;
+  } | null>(null);
 
   const [capture, setCapture] = useState<CaptureResult | null>(null);
   const [annotations, setAnnotations] = useState<VectorAnnotation[]>([]);
@@ -217,17 +225,58 @@ export const CaptureWorkbenchWindow: React.FC<{
 
   const totalW = capture?.width || 1080;
   const totalH = capture?.height || 5420;
-  const numericZoom = zoom === 'fit' ? 1.0 : zoom;
   const imgUrl = capture?.path && isTauriRuntime() ? convertFileSrc(capture.path) : null;
   const rot90 = ((rotation % 360) + 360) % 180 === 90;
   const effW = rot90 ? totalH : totalW;
   const effH = rot90 ? totalW : totalH;
-  const editFitScale = Math.min(540 / Math.max(1, effW), 340 / Math.max(1, effH));
-  const editDisplayW = Math.max(140, Math.round(effW * editFitScale * numericZoom));
-  const editDisplayH = Math.max(120, Math.round(effH * editFitScale * numericZoom));
+  const editFitScale = Math.min(
+    Math.max(180, viewportSize.w - 32) / Math.max(1, effW),
+    Math.max(140, viewportSize.h - 76) / Math.max(1, effH),
+  );
+  // Real pixel scale: in 'fit' mode uses editFitScale; in zoomed mode uses actual scale (0.20..4.0)
+  // so tall long-screenshots (e.g. 2154x8213) zoom straight into crisp, readable 1:1 local text!
+  const effectiveEditScale = zoom === 'fit' ? editFitScale : zoom;
+  const numericZoom = zoom === 'fit' ? editFitScale : zoom;
+  const editDisplayW = Math.max(64, Math.round(effW * effectiveEditScale));
+  const editDisplayH = Math.max(64, Math.round(effH * effectiveEditScale));
   const splitFitScale = Math.min(340 / Math.max(1, totalW), 360 / Math.max(1, totalH));
   const splitDisplayW = Math.max(140, Math.round(totalW * splitFitScale * splitZoom));
   const splitDisplayH = Math.max(160, Math.round(totalH * splitFitScale * splitZoom));
+
+  // Track live edit canvas viewport size via ResizeObserver for accurate fit & cursor-anchored zoom
+  useEffect(() => {
+    const el = editScrollRef.current;
+    if (!el) return;
+    const sync = () => {
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        setViewportSize({ w: el.clientWidth, h: el.clientHeight });
+      }
+    };
+    sync();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => sync());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [stage]);
+
+  // Cursor-anchored local zoom: keeps the exact image pixel under (clientX, clientY) stationary!
+  const zoomAroundPoint = (nextScaleRaw: number, clientX?: number, clientY?: number) => {
+    const minScale = Math.min(0.2, editFitScale);
+    const nextScale = Math.max(minScale, Math.min(4.0, Number(nextScaleRaw.toFixed(4))));
+    const prevScale = zoom === 'fit' ? editFitScale : zoom;
+    const vp = editScrollRef.current;
+    if (vp && clientX !== undefined && clientY !== undefined && prevScale > 0) {
+      const rect = vp.getBoundingClientRect();
+      const cx = clientX - (rect.left + rect.width / 2);
+      const cy = clientY - (rect.top + rect.height / 2);
+      const ratio = nextScale / prevScale;
+      setPanOffset((p) => ({
+        x: Math.round(cx - (cx - p.x) * ratio),
+        y: Math.round(cy - (cy - p.y) * ratio),
+      }));
+    }
+    setZoom(nextScale);
+  };
 
   const loadContext = async (ctx: LongImageContext) => {
     setSourceContext(ctx);
@@ -827,6 +876,85 @@ export const CaptureWorkbenchWindow: React.FC<{
 
   const splitCuts = splitDir === 'horizontal' ? xCuts : yCuts;
 
+  // Exact 1:1 reused 26×26 Single-Dot Scroll Indicator from SelectionOverlayWindow (Image 2)
+  const renderDotIndicator = (val: number, maxVal: number, neutral = false) => {
+    const dia = Math.max(4, Math.min(16, Math.round(4 + (val / maxVal) * 12)));
+    return (
+      <span
+        data-sm-wheel-adjust="true"
+        data-testid="edit-dot-indicator"
+        data-sm-tip={t(lang, `滚轮调节粗细 (${val}px)`, `Scroll to adjust (${val}px)`)}
+        data-sm-tip-pos="top"
+        style={{
+          width: 26,
+          height: 26,
+          borderRadius: 6,
+          background: 'var(--sm-control-fill)',
+          border: '1px solid var(--sm-border-card)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+        }}
+      >
+        <span
+          style={{
+            width: dia,
+            height: dia,
+            borderRadius: '50%',
+            background: neutral ? 'var(--sm-text-primary)' : color,
+          }}
+        />
+      </span>
+    );
+  };
+
+  // Exact 1:1 reused 58×22 Slender 3px Opacity Slider from SelectionOverlayWindow (Image 2)
+  const renderOpacitySlider = (pct: number, onChangePct: (next: number) => void) => {
+    const clamped = Math.max(20, Math.min(100, Math.round(pct)));
+    const ratio = (clamped - 20) / 80;
+    const thumbX = Math.round(ratio * 48);
+    return (
+      <span
+        data-testid="edit-slender-opacity-slider"
+        data-sm-tip={`${t(lang, '不透明度', 'Opacity')} ${clamped}%`}
+        data-sm-tip-pos="top"
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+      >
+        <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }}>
+          <SfIcon name="circle.lefthalf.filled" pt={10.5} />
+        </span>
+        <span style={{ width: 58, height: 22, display: 'inline-flex', alignItems: 'center', position: 'relative' }}>
+          <span style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-control-fill)', overflow: 'hidden', display: 'block' }}>
+            <i style={{ display: 'block', width: `${Math.round(ratio * 100)}%`, height: '100%', background: 'var(--sm-accent)' }} />
+          </span>
+          <i
+            style={{
+              position: 'absolute',
+              left: thumbX,
+              width: 10,
+              height: 10,
+              borderRadius: '50%',
+              background: '#fff',
+              border: '1.5px solid var(--sm-accent)',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.28)',
+              pointerEvents: 'none',
+            }}
+          />
+          <input
+            type="range"
+            min={20}
+            max={100}
+            value={clamped}
+            aria-label="Opacity"
+            onChange={(e) => onChangePct(Number(e.target.value))}
+            style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
+          />
+        </span>
+      </span>
+    );
+  };
+
   // L1: Enforce OS min_inner_size 820×540
   useEffect(() => {
     void syncWindowMinSize(820, 540, false);
@@ -1183,7 +1311,9 @@ export const CaptureWorkbenchWindow: React.FC<{
               if (action === 'zoomCanvas') {
                 e.preventDefault();
                 const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
-                setZoom((z) => computeCanvasZoomScale(z === 'fit' ? 1.0 : z, e.deltaY, precise));
+                const curScale = zoom === 'fit' ? editFitScale : zoom;
+                const nextScale = computeCanvasZoomScale(curScale, e.deltaY, precise);
+                zoomAroundPoint(nextScale, e.clientX, e.clientY);
                 return;
               }
               const steps = wheelFilterRef.current.feed(e.deltaY, { deltaMode: e.deltaMode });
@@ -1232,36 +1362,86 @@ export const CaptureWorkbenchWindow: React.FC<{
           >
             <div
               ref={editScrollRef}
+              onMouseDown={(e) => {
+                if (cropMode || tool !== null || e.button !== 0) return;
+                if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+                setPanDrag({
+                  ox: e.clientX,
+                  oy: e.clientY,
+                  px: panOffset.x,
+                  py: panOffset.y,
+                  moved: false,
+                });
+              }}
               onMouseMove={(e) => {
-                if (panDrag && editScrollRef.current) {
-                  editScrollRef.current.scrollLeft = panDrag.sl - (e.clientX - panDrag.ox);
-                  editScrollRef.current.scrollTop = panDrag.st - (e.clientY - panDrag.oy);
+                if (panDrag) {
+                  const dx = e.clientX - panDrag.ox;
+                  const dy = e.clientY - panDrag.oy;
+                  const moved = panDrag.moved || Math.hypot(dx, dy) >= 4;
+                  if (moved) {
+                    if (!panDrag.moved) setPanDrag({ ...panDrag, moved: true });
+                    setPanOffset({ x: panDrag.px + dx, y: panDrag.py + dy });
+                  }
                 }
               }}
-              onMouseUp={() => {
+              onMouseUp={(e) => {
+                if (panDrag) {
+                  const wasClick = !panDrag.moved;
+                  setPanDrag(null);
+                  // Local click-to-zoom-in when browsing with no tool selected:
+                  // clicking on the image zooms right into the clicked region so long screenshots become immediately readable!
+                  if (wasClick && tool === null && !cropMode && editBoxRef.current?.contains(e.target as Node)) {
+                    const readableScale = Math.max(
+                      editFitScale * 2.5,
+                      Math.min(1.0, (viewportSize.w - 48) / Math.max(1, effW)),
+                    );
+                    const nextScale = zoom === 'fit' ? readableScale : Math.min(4.0, zoom * 1.45);
+                    zoomAroundPoint(nextScale, e.clientX, e.clientY);
+                  }
+                }
+              }}
+              onMouseLeave={() => {
                 if (panDrag) setPanDrag(null);
               }}
-              style={{ flex: 1, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0, overflow: 'auto' }}
+              onDoubleClick={(e) => {
+                if (cropMode || tool !== null) return;
+                if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+                if (zoom === 'fit') {
+                  const readableScale = Math.max(
+                    editFitScale * 2.5,
+                    Math.min(1.0, (viewportSize.w - 48) / Math.max(1, effW)),
+                  );
+                  zoomAroundPoint(readableScale, e.clientX, e.clientY);
+                } else {
+                  setZoom('fit');
+                  setPanOffset({ x: 0, y: 0 });
+                }
+              }}
+              style={{
+                flex: 1,
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                minHeight: 0,
+                overflow: 'hidden',
+                cursor: cropMode ? 'default' : tool === null ? (panDrag?.moved ? 'grabbing' : zoom === 'fit' ? 'zoom-in' : 'grab') : 'default',
+              }}
             >
               <div
                 ref={editBoxRef}
                 onMouseDown={(e) => {
                   if (cropMode) return;
                   if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
-                  if (tool === null && editScrollRef.current) {
+                  if (tool === null) {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const hit = [...annotations].reverse().find((a) => hitTestAnnotation(a, e.clientX - rect.left, e.clientY - rect.top, 8));
                     if (hit) {
+                      e.stopPropagation();
                       setSelectedAnnId(hit.id);
                       return;
                     }
                     setSelectedAnnId(null);
-                    setPanDrag({
-                      ox: e.clientX,
-                      oy: e.clientY,
-                      sl: editScrollRef.current.scrollLeft,
-                      st: editScrollRef.current.scrollTop,
-                    });
                     return;
                   }
                   const rect = e.currentTarget.getBoundingClientRect();
@@ -1316,6 +1496,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                   width: editDisplayW,
                   height: editDisplayH,
                   flexShrink: 0,
+                  transform: `translate(${panOffset.x}px, ${panOffset.y}px)`,
                   borderRadius: 6,
                   border: '1px solid var(--sm-border-strong)',
                   background: 'var(--sm-bg-window)',
@@ -1323,9 +1504,11 @@ export const CaptureWorkbenchWindow: React.FC<{
                   cursor: cropMode
                     ? 'default'
                     : tool === null
-                      ? panDrag
+                      ? panDrag?.moved
                         ? 'grabbing'
-                        : 'grab'
+                        : zoom === 'fit'
+                          ? 'zoom-in'
+                          : 'grab'
                       : tool === 'eraser'
                         ? 'none'
                         : tool === 'text'
@@ -1529,9 +1712,11 @@ export const CaptureWorkbenchWindow: React.FC<{
                   data-floating-capsule="true"
                   className="sm-edit-floating-capsule sm-edit-capsule-fade"
                 >
-                  {/* Shape Properties */}
+                  {/* Shape Properties — 1:1 reused from SelectionOverlayWindow (Image 2) */}
                   {tool === 'shape' && (
                     <>
+                      {renderDotIndicator(strokeWidth, 18)}
+                      <span className="sm-capsule-divider" />
                       <button
                         type="button"
                         className={`sm-btn-26 ${shapeKind === 'rect' ? 'is-active' : ''}`}
@@ -1584,85 +1769,54 @@ export const CaptureWorkbenchWindow: React.FC<{
                         <SfIcon name="square.fill" pt={12} />
                       </button>
                       <span className="sm-capsule-divider" />
-                      <input
-                        type="range"
-                        aria-label={t(lang, '线宽', 'Stroke Width')}
-                        data-sm-tip={t(lang, `线宽 ${strokeWidth}px`, `Stroke ${strokeWidth}px`)}
-                        data-sm-tip-pos="top"
-                        min={1}
-                        max={18}
-                        value={strokeWidth}
-                        onChange={(e) => { const v = Number(e.target.value); setStrokeWidth(v); applyStyleToActiveAnnotation({ strokeWidth: v }, ['shape']); }}
-                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
-                      />
+                      {renderOpacitySlider(opacity * 100, (pct) => {
+                        setOpacity(pct / 100);
+                        applyStyleToActiveAnnotation({ opacity: pct }, ['shape']);
+                      })}
                     </>
                   )}
 
-                  {/* Line / Arrow Properties */}
+                  {/* Line / Arrow Properties — 1:1 reused 5-style bar from SelectionOverlayWindow */}
                   {tool === 'lineArrow' && (
                     <>
-                      {([
-                        { id: 'arrow', icon: 'arrow.up.right', zh: '实线箭头', en: 'Arrow' },
-                        { id: 'line', icon: 'line.diagonal', zh: '实线直线', en: 'Line' },
-                        { id: 'biArrow', icon: 'arrow.up.left.and.arrow.down.right', zh: '双向箭头', en: 'Double Arrow' },
-                      ] as const).map((lk) => (
-                        <button
-                          key={lk.id}
-                          type="button"
-                          className={`sm-btn-26 ${lineKind === lk.id ? 'is-active' : ''}`}
-                          data-sm-tip={t(lang, lk.zh, lk.en)}
-                          data-sm-tip-pos="top"
-                          aria-label={t(lang, lk.zh, lk.en)}
-                          onClick={() => { setLineKind(lk.id); applyStyleToActiveAnnotation({ lineKind: lk.id }, ['lineArrow']); }}
-                        >
-                          <SfIcon name={lk.icon} pt={12} />
-                        </button>
-                      ))}
+                      {renderDotIndicator(strokeWidth, 18)}
                       <span className="sm-capsule-divider" />
-                      <input
-                        type="range"
-                        aria-label={t(lang, '线宽', 'Stroke Width')}
-                        data-sm-tip={t(lang, `线宽 ${strokeWidth}px`, `Stroke ${strokeWidth}px`)}
-                        data-sm-tip-pos="top"
-                        min={1}
-                        max={18}
-                        value={strokeWidth}
-                        onChange={(e) => { const v = Number(e.target.value); setStrokeWidth(v); applyStyleToActiveAnnotation({ strokeWidth: v }, ['lineArrow']); }}
-                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
-                      />
+                      <button type="button" className={`sm-btn-26 ${lineKind === 'arrow' ? 'is-active' : ''}`} data-sm-tip={t(lang, '实线箭头', 'Solid Arrow')} data-sm-tip-pos="top" aria-label={t(lang, '实线箭头', 'Solid Arrow')} onClick={() => { setLineKind('arrow'); applyStyleToActiveAnnotation({ lineKind: 'arrow' }, ['lineArrow']); }}>
+                        <SfIcon name="arrow.up.right" pt={12} />
+                      </button>
+                      <button type="button" className={`sm-btn-26 ${lineKind === 'dashedArrow' ? 'is-active' : ''}`} data-sm-tip={t(lang, '虚线箭头', 'Dashed Arrow')} data-sm-tip-pos="top" aria-label={t(lang, '虚线箭头', 'Dashed Arrow')} onClick={() => { setLineKind('dashedArrow'); applyStyleToActiveAnnotation({ lineKind: 'dashedArrow' }, ['lineArrow']); }}>
+                        <CustomIcon name="dashed_arrow" size={14} />
+                      </button>
+                      <button type="button" className={`sm-btn-26 ${lineKind === 'line' ? 'is-active' : ''}`} data-sm-tip={t(lang, '纯实线', 'Solid Line')} data-sm-tip-pos="top" aria-label={t(lang, '纯实线', 'Solid Line')} onClick={() => { setLineKind('line'); applyStyleToActiveAnnotation({ lineKind: 'line' }, ['lineArrow']); }}>
+                        <SfIcon name="line.diagonal" pt={12} />
+                      </button>
+                      <button type="button" className={`sm-btn-26 ${lineKind === 'dashedLine' ? 'is-active' : ''}`} data-sm-tip={t(lang, '纯虚线', 'Dashed Line')} data-sm-tip-pos="top" aria-label={t(lang, '纯虚线', 'Dashed Line')} onClick={() => { setLineKind('dashedLine'); applyStyleToActiveAnnotation({ lineKind: 'dashedLine' }, ['lineArrow']); }}>
+                        <CustomIcon name="dashed_line" size={14} />
+                      </button>
+                      <button type="button" className={`sm-btn-26 ${lineKind === 'biArrow' ? 'is-active' : ''}`} data-sm-tip={t(lang, '双向箭头', 'Double Arrow')} data-sm-tip-pos="top" aria-label={t(lang, '双向箭头', 'Double Arrow')} onClick={() => { setLineKind('biArrow'); applyStyleToActiveAnnotation({ lineKind: 'biArrow' }, ['lineArrow']); }}>
+                        <SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} />
+                      </button>
+                      <span className="sm-capsule-divider" />
+                      {renderOpacitySlider(opacity * 100, (pct) => {
+                        setOpacity(pct / 100);
+                        applyStyleToActiveAnnotation({ opacity: pct }, ['lineArrow']);
+                      })}
                     </>
                   )}
 
-                  {/* Pen & Highlighter Properties */}
+                  {/* Pen & Highlighter Properties — 1:1 reused from SelectionOverlayWindow */}
                   {(tool === 'pen' || tool === 'highlighter') && (
                     <>
-                      <input
-                        type="range"
-                        aria-label={t(lang, '笔触粗细', 'Brush Size')}
-                        data-sm-tip={t(lang, `笔触 ${strokeWidth}px`, `Brush ${strokeWidth}px`)}
-                        data-sm-tip-pos="top"
-                        min={1}
-                        max={24}
-                        value={strokeWidth}
-                        onChange={(e) => { const v = Number(e.target.value); setStrokeWidth(v); applyStyleToActiveAnnotation({ strokeWidth: v }, ['pen', 'highlighter']); }}
-                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
-                      />
+                      {renderDotIndicator(strokeWidth, 18)}
                       <span className="sm-capsule-divider" />
-                      <input
-                        type="range"
-                        aria-label={t(lang, '不透明度', 'Opacity')}
-                        data-sm-tip={t(lang, `不透明度 ${Math.round(opacity * 100)}%`, `Opacity ${Math.round(opacity * 100)}%`)}
-                        data-sm-tip-pos="top"
-                        min={20}
-                        max={100}
-                        value={Math.round(opacity * 100)}
-                        onChange={(e) => { const v = Number(e.target.value) / 100; setOpacity(v); applyStyleToActiveAnnotation({ opacity: Math.round(v * 100) }, ['pen', 'highlighter']); }}
-                        style={{ width: 48, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
-                      />
+                      {renderOpacitySlider(tool === 'highlighter' ? Math.min(opacity * 100, 45) : opacity * 100, (pct) => {
+                        setOpacity(pct / 100);
+                        applyStyleToActiveAnnotation({ opacity: tool === 'highlighter' ? Math.min(pct, 42) : pct }, ['pen', 'highlighter']);
+                      })}
                     </>
                   )}
 
-                  {/* Blur / Mosaic Properties */}
+                  {/* Blur / Mosaic Properties — 1:1 reused from SelectionOverlayWindow */}
                   {tool === 'gaussianBlur' && (
                     <>
                       <button
@@ -1685,9 +1839,9 @@ export const CaptureWorkbenchWindow: React.FC<{
                       </button>
                       <span className="sm-capsule-divider" />
                       {([
-                        { v: 10, zh: '轻', en: 'Low' },
-                        { v: 18, zh: '中', en: 'Med' },
-                        { v: 28, zh: '强', en: 'High' },
+                        { v: 10, zh: '轻度', en: 'Light' },
+                        { v: 18, zh: '标准', en: 'Standard' },
+                        { v: 28, zh: '强模糊', en: 'Strong' },
                       ] as const).map((lvl) => (
                         <button
                           key={lvl.v}
@@ -1700,6 +1854,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                           {t(lang, lvl.zh, lvl.en)}
                         </button>
                       ))}
+                      <span className="sm-capsule-divider" />
+                      {renderDotIndicator(blurRadius, 42, true)}
                     </>
                   )}
 
@@ -1806,10 +1962,15 @@ export const CaptureWorkbenchWindow: React.FC<{
                       >
                         U
                       </button>
+                      <span className="sm-capsule-divider" />
+                      {renderOpacitySlider(opacity * 100, (pct) => {
+                        setOpacity(pct / 100);
+                        applyStyleToActiveAnnotation({ opacity: pct }, ['text']);
+                      })}
                     </>
                   )}
 
-                  {/* Eraser Properties */}
+                  {/* Eraser Properties — 1:1 reused from SelectionOverlayWindow */}
                   {tool === 'eraser' && (
                     <>
                       <button
@@ -1831,17 +1992,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                         {t(lang, '整条擦除', 'Whole')}
                       </button>
                       <span className="sm-capsule-divider" />
-                      <input
-                        type="range"
-                        aria-label={t(lang, '橡皮直径', 'Eraser Size')}
-                        data-sm-tip={t(lang, `橡皮 ${eraserSize}px`, `Eraser ${eraserSize}px`)}
-                        data-sm-tip-pos="top"
-                        min={8}
-                        max={48}
-                        value={eraserSize}
-                        onChange={(e) => setEraserSize(Number(e.target.value))}
-                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
-                      />
+                      {renderDotIndicator(eraserSize, 48, true)}
                     </>
                   )}
 
@@ -2015,7 +2166,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                   </span>
                 </button>
                 <span className="sm-capsule-divider" />
-                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '缩小', 'Zoom Out')} data-sm-tip-pos="top" aria-label="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
+                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '缩小', 'Zoom Out')} data-sm-tip-pos="top" aria-label="Zoom Out" onClick={() => zoomAroundPoint(numericZoom / 1.12)}>
                   <SfIcon name="minus.magnifyingglass" pt={12} />
                 </button>
                 <button
@@ -2023,13 +2174,21 @@ export const CaptureWorkbenchWindow: React.FC<{
                   data-sm-tip={t(lang, '切换适配 / 1:1（Ctrl+滚轮随时缩放）', 'Toggle Fit / 1:1 (Ctrl+Scroll to zoom anytime)')}
                   data-sm-tip-pos="top"
                   aria-label={t(lang, '切换适配 / 1:1', 'Toggle Fit / 1:1')}
-                  onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}
+                  onClick={() => {
+                    if (zoom === 'fit') {
+                      setZoom(1.0);
+                      setPanOffset({ x: 0, y: 0 });
+                    } else {
+                      setZoom('fit');
+                      setPanOffset({ x: 0, y: 0 });
+                    }
+                  }}
                   className="tabular"
                   style={{ minWidth: 44, height: 26, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
                 >
                   {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
                 </button>
-                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '放大', 'Zoom In')} data-sm-tip-pos="top" aria-label="Zoom In" onClick={() => setZoom(Math.min(4, Number((numericZoom * 1.12).toFixed(2))))}>
+                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '放大', 'Zoom In')} data-sm-tip-pos="top" aria-label="Zoom In" onClick={() => zoomAroundPoint(numericZoom * 1.12)}>
                   <SfIcon name="plus.magnifyingglass" pt={12} />
                 </button>
               </div>
