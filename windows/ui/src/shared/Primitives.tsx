@@ -744,10 +744,10 @@ export const ThemedSelect: React.FC<{
   const [highlightIdx, setHighlightIdx] = useState(0);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number; minW: number; ready: boolean }>({
+  const [coords, setCoords] = useState<{ left: number; top: number; menuW: number; ready: boolean }>({
     left: 10,
     top: 10,
-    minW: 120,
+    menuW: 120,
     ready: false,
   });
 
@@ -769,11 +769,11 @@ export const ThemedSelect: React.FC<{
       if (!tr || typeof window === 'undefined') return;
       const vw = window.innerWidth || 1080;
       const vh = window.innerHeight || 700;
-      const minW = Math.max(menuWidth || 0, Math.round(tr.width), 120);
-      const pw = Math.max(menuRef.current?.offsetWidth || 0, minW);
-      const ph = menuRef.current?.offsetHeight || Math.min(280, options.length * 30 + 18);
       const margin = 10;
       const gap = 5;
+      const rawW = menuWidth ?? Math.max(Math.round(tr.width), 108);
+      const pw = Math.min(rawW, Math.max(108, vw - margin * 2));
+      const ph = menuRef.current?.offsetHeight || Math.min(280, options.length * 28 + 14);
 
       let left = align === 'right' ? tr.right - pw : tr.left;
       left = Math.max(margin, Math.min(vw - pw - margin, left));
@@ -786,7 +786,7 @@ export const ThemedSelect: React.FC<{
       }
       top = Math.max(margin, Math.min(vh - ph - margin, top));
 
-      setCoords({ left: Math.round(left), top: Math.round(top), minW, ready: true });
+      setCoords({ left: Math.round(left), top: Math.round(top), menuW: pw, ready: true });
     };
     compute();
     window.addEventListener('resize', compute);
@@ -847,12 +847,12 @@ export const ThemedSelect: React.FC<{
         zIndex: 9700,
         left: coords.left,
         top: coords.top,
-        minWidth: coords.minW,
-        width: menuWidth,
+        width: coords.menuW,
         maxWidth: 'calc(100vw - 20px)',
         maxHeight: 268,
         overflowY: 'auto',
-        padding: 5,
+        padding: 4,
+        boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
         gap: 1.5,
@@ -876,6 +876,7 @@ export const ThemedSelect: React.FC<{
               type="button"
               role="option"
               aria-selected={isSelected}
+              data-sm-tip={opt.label.length > 20 ? opt.label : undefined}
               className={`sm-pop-row ${isSelected ? 'is-active' : ''}`}
               onMouseEnter={() => setHighlightIdx(idx)}
               onClick={() => {
@@ -883,14 +884,15 @@ export const ThemedSelect: React.FC<{
                 setOpen(false);
               }}
               style={{
-                padding: '5px 8px',
+                padding: '4.5px 7px',
+                gap: 5,
                 fontWeight: isSelected ? 600 : 400,
                 fontFamily: opt.fontFamily || (opt.mono ? 'var(--font-mono)' : undefined),
                 background: !isSelected && isHighlighted ? 'color-mix(in srgb, var(--sm-accent) 14%, transparent)' : undefined,
               }}
             >
-              <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-                <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <span style={{ display: 'block', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {opt.label}
                 </span>
                 {opt.subtitle && (
@@ -997,10 +999,10 @@ export const ThemedCombobox: React.FC<{
   const hostRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number; minW: number; ready: boolean }>({
+  const [coords, setCoords] = useState<{ left: number; top: number; menuW: number; ready: boolean }>({
     left: 10,
     top: 10,
-    minW: 180,
+    menuW: 196,
     ready: false,
   });
 
@@ -1026,11 +1028,11 @@ export const ThemedCombobox: React.FC<{
       if (!hr || typeof window === 'undefined') return;
       const vw = window.innerWidth || 1080;
       const vh = window.innerHeight || 700;
-      const minW = Math.max(menuWidth || 0, Math.round(hr.width), 196);
-      const pw = Math.max(menuRef.current?.offsetWidth || 0, minW);
-      const ph = menuRef.current?.offsetHeight || Math.min(260, Math.max(1, filtered.length) * 30 + 18);
       const margin = 10;
       const gap = 5;
+      const rawW = menuWidth ?? Math.max(Math.round(hr.width), 160);
+      const pw = Math.min(rawW, Math.max(160, vw - margin * 2));
+      const ph = menuRef.current?.offsetHeight || Math.min(256, Math.max(1, filtered.length) * 28 + 14);
 
       let left = align === 'right' ? hr.right - pw : hr.left;
       left = Math.max(margin, Math.min(vw - pw - margin, left));
@@ -1039,7 +1041,7 @@ export const ThemedCombobox: React.FC<{
         top = hr.top - ph - gap;
       }
       top = Math.max(margin, Math.min(vh - ph - margin, top));
-      setCoords({ left: Math.round(left), top: Math.round(top), minW, ready: true });
+      setCoords({ left: Math.round(left), top: Math.round(top), menuW: pw, ready: true });
     };
     compute();
     window.addEventListener('resize', compute);
@@ -1107,12 +1109,12 @@ export const ThemedCombobox: React.FC<{
         zIndex: 9700,
         left: coords.left,
         top: coords.top,
-        minWidth: coords.minW,
-        width: menuWidth,
+        width: coords.menuW,
         maxWidth: 'calc(100vw - 20px)',
         maxHeight: 256,
         overflowY: 'auto',
-        padding: 5,
+        padding: 4,
+        boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
         gap: 1.5,
@@ -1120,7 +1122,7 @@ export const ThemedCombobox: React.FC<{
       }}
     >
       {filtered.length === 0 ? (
-        <div style={{ padding: '7px 9px', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
+        <div style={{ padding: '6px 8px', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
           {emptyText}
         </div>
       ) : (
@@ -1133,6 +1135,7 @@ export const ThemedCombobox: React.FC<{
               type="button"
               role="option"
               aria-selected={isSelected}
+              data-sm-tip={opt.length > 22 ? opt : undefined}
               className={`sm-pop-row ${isSelected ? 'is-active' : ''}`}
               onMouseEnter={() => setHighlightIdx(idx)}
               onMouseDown={(e) => e.preventDefault()}
@@ -1141,17 +1144,18 @@ export const ThemedCombobox: React.FC<{
                 setOpen(false);
               }}
               style={{
-                padding: '5px 8px',
+                padding: '4.5px 7px',
+                gap: 5,
                 fontWeight: isSelected ? 600 : 400,
                 fontFamily: mono ? 'var(--font-mono)' : undefined,
-                fontSize: 11.6,
+                fontSize: 11.4,
                 background:
                   !isSelected && isHighlighted
                     ? 'color-mix(in srgb, var(--sm-accent) 14%, transparent)'
                     : undefined,
               }}
             >
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span style={{ flex: 1, minWidth: 0, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {opt}
               </span>
               {isSelected && (

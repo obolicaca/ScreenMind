@@ -1740,6 +1740,7 @@ export const SettingsWindow: React.FC<{
                       value={state.ocrEngine}
                       onChange={(v) => onChange({ ocrEngine: v as SettingsState['ocrEngine'] })}
                       width={136}
+                      menuWidth={168}
                       align="right"
                       options={[
                         { value: 'windows_media_ocr', label: 'Windows.Media.Ocr' },
