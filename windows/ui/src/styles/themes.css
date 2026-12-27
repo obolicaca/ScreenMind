@@ -852,6 +852,9 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
     0 12px 28px -4px rgba(0, 0, 0, 0.42),
     0 4px 10px -2px rgba(0, 0, 0, 0.24);
 }
+:root[data-maximized="true"] .sm-resize-handle {
+  display: none;
+}
 
 /* Shadow-free floating overlay panels (hasShadow = false in Swift) */
 .sm-floating-panel {

@@ -988,4 +988,38 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     unmount();
     invokeSpy.mockRestore();
   });
+
+  it('Stage 17 (All-Window Edge & Diagonal Corner Drag-Resize): mounts all 8 resize handles on resizable surfaces, hides when maximized, and declares Tauri ACL', async () => {
+    const fsName = 'node:fs';
+    const pathName = 'node:path';
+    const fs = (await import(/* @vite-ignore */ fsName)) as { readFileSync: (p: string, enc: string) => string };
+    const path = (await import(/* @vite-ignore */ pathName)) as { resolve: (...p: string[]) => string };
+
+    // 1. Default App surface (`settings`) mounts all 8 edge/corner resize handles
+    const { unmount } = render(<App />);
+    const expected: Record<string, string> = {
+      North: 'ns-resize',
+      South: 'ns-resize',
+      East: 'ew-resize',
+      West: 'ew-resize',
+      NorthWest: 'nwse-resize',
+      SouthEast: 'nwse-resize',
+      NorthEast: 'nesw-resize',
+      SouthWest: 'nesw-resize',
+    };
+    for (const [dir, cursor] of Object.entries(expected)) {
+      const el = screen.getByTestId(`window-resize-handle-${dir}`);
+      expect(el.className).toContain('sm-resize-handle');
+      expect(el.style.cursor).toBe(cursor);
+    }
+    unmount();
+
+    // 2. CSS hides resize handles when window is maximized
+    const css = fs.readFileSync(path.resolve('src/styles/themes.css'), 'utf8');
+    expect(css).toMatch(/:root\[data-maximized="true"\]\s+\.sm-resize-handle\s*\{\s*display:\s*none;\s*\}/);
+
+    // 3. Tauri v2 capability declares allow-start-resize-dragging
+    const cap = fs.readFileSync(path.resolve('../src-tauri/capabilities/default.json'), 'utf8');
+    expect(cap).toContain('"core:window:allow-start-resize-dragging"');
+  });
 });

@@ -1511,3 +1511,60 @@ export const WindowCaptionControls: React.FC<{
     </div>
   );
 };
+
+type ResizeDir =
+  | 'North'
+  | 'South'
+  | 'East'
+  | 'West'
+  | 'NorthEast'
+  | 'NorthWest'
+  | 'SouthEast'
+  | 'SouthWest';
+
+const RESIZE_ZONES: { dir: ResizeDir; cursor: string; style: React.CSSProperties }[] = [
+  { dir: 'North', cursor: 'ns-resize', style: { top: 6, left: 24, right: 24, height: 8 } },
+  { dir: 'South', cursor: 'ns-resize', style: { bottom: 10, left: 24, right: 24, height: 8 } },
+  { dir: 'West', cursor: 'ew-resize', style: { left: 8, top: 22, bottom: 26, width: 8 } },
+  { dir: 'East', cursor: 'ew-resize', style: { right: 8, top: 22, bottom: 26, width: 8 } },
+  { dir: 'NorthWest', cursor: 'nwse-resize', style: { top: 6, left: 8, width: 16, height: 16 } },
+  { dir: 'NorthEast', cursor: 'nesw-resize', style: { top: 6, right: 8, width: 16, height: 16 } },
+  { dir: 'SouthWest', cursor: 'nesw-resize', style: { bottom: 10, left: 8, width: 16, height: 16 } },
+  { dir: 'SouthEast', cursor: 'nwse-resize', style: { bottom: 10, right: 8, width: 16, height: 16 } },
+];
+
+/**
+ * 8-direction native Win32 drag-resize handles anchored strictly to the visible `.sm-win` border
+ * & 4 rounded corners (for borderless transparent windows with CSS rounded drop shadows).
+ * Automatically hidden when maximized via `:root[data-maximized="true"] .sm-resize-handle`.
+ */
+export const WindowResizeHandles: React.FC<{ enabled: boolean }> = ({ enabled }) => {
+  if (!enabled) return null;
+  return (
+    <>
+      {RESIZE_ZONES.map((z) => (
+        <div
+          key={z.dir}
+          className="sm-resize-handle"
+          data-testid={`window-resize-handle-${z.dir}`}
+          aria-hidden="true"
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (isTauriRuntime()) {
+              void getCurrentWindow().startResizeDragging(z.dir).catch(() => {});
+            }
+          }}
+          style={{
+            position: 'fixed',
+            zIndex: 9998,
+            cursor: z.cursor,
+            background: 'transparent',
+            ...z.style,
+          }}
+        />
+      ))}
+    </>
+  );
+};

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { GlobalDarkTooltipLayer, ToastHUD } from './shared/Primitives';
+import { GlobalDarkTooltipLayer, ToastHUD, WindowResizeHandles } from './shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent } from './shared/tauriBridge';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
@@ -254,6 +254,7 @@ export const App: React.FC = () => {
   // - Fullscreen overlays / Pins stay 0-padding flush, and maximized windows switch cleanly to 0px flush corners.
   useEffect(() => {
     const shadowedSurface =
+      surface === 'main' ||
       surface === 'settings' ||
       surface === 'tray-popover' ||
       surface === 'ocr-split' ||
@@ -642,9 +643,19 @@ export const App: React.FC = () => {
     );
   };
 
+  const resizableSurface =
+    surface === 'main' ||
+    surface === 'settings' ||
+    surface === 'ocr-split' ||
+    surface === 'recorder-studio' ||
+    surface === 'long-image-studio' ||
+    surface === 'clipboard-panel' ||
+    surface === 'active-window-ai';
+
   return (
     <>
       {renderSurface()}
+      <WindowResizeHandles enabled={resizableSurface} />
       <ToastHUD />
       <GlobalDarkTooltipLayer />
     </>

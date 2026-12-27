@@ -406,7 +406,6 @@ export const ActiveWindowAI: React.FC<{
       className="sm-win"
       style={{
         width: '100%',
-        maxWidth: 440,
         height: '100%',
         borderRadius: 'var(--sm-radius-window)',
         display: 'flex',
