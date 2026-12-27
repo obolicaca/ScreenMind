@@ -1112,31 +1112,42 @@ pub fn update_pin_window(
                 "top_left" => (pos.x, pos.y),
                 "top_right" => (pos.x + (size.width as i32) - new_pw, pos.y),
                 _ => {
-                    let cx = pos.x + (size.width as i32) / 2;
-                    let cy = pos.y + (size.height as i32) / 2;
-                    (cx - new_pw / 2, cy - new_ph / 2)
+                    let cx = pos.x as f64 + (size.width as f64) * 0.5;
+                    let cy = pos.y as f64 + (size.height as f64) * 0.5;
+                    (
+                        (cx - (new_pw as f64) * 0.5).round() as i32,
+                        (cy - (new_ph as f64) * 0.5).round() as i32,
+                    )
                 }
             };
-            #[cfg(windows)]
-            if let Ok(hwnd) = win.hwnd() {
-                win32_window::set_window_bounds_atomic(
-                    hwnd.0 as isize,
-                    next_x,
-                    next_y,
-                    new_pw,
-                    new_ph,
-                );
-            } else {
-                let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
-                if next_x != pos.x || next_y != pos.y {
-                    let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
-                }
-            }
-            #[cfg(not(windows))]
+            if next_x == pos.x
+                && next_y == pos.y
+                && new_pw == size.width as i32
+                && new_ph == size.height as i32
             {
-                let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
-                if next_x != pos.x || next_y != pos.y {
-                    let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+                // Skip no-op SetWindowPos to avoid redundant DWM recomposition
+            } else {
+                #[cfg(windows)]
+                if let Ok(hwnd) = win.hwnd() {
+                    win32_window::set_window_bounds_atomic(
+                        hwnd.0 as isize,
+                        next_x,
+                        next_y,
+                        new_pw,
+                        new_ph,
+                    );
+                } else {
+                    let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
+                    if next_x != pos.x || next_y != pos.y {
+                        let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
+                    if next_x != pos.x || next_y != pos.y {
+                        let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+                    }
                 }
             }
         } else {

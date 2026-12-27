@@ -212,8 +212,8 @@ export class WheelStepperFilter {
 
 /**
  * Computes next canvas zoom scale clamped strictly to `[minScale, 4.0]` (default 20%–400%):
- * - Discrete mouse wheel: smooth `× 1.06` (up) / `÷ 1.06` (down) per notch
- * - Precision trackpad: silky `× (1.0 + clamp((-deltaY) * 0.0028, -0.06, 0.06))`
+ * - Discrete mouse wheel: smooth `× 1.05` (up) / `÷ 1.05` (down) per notch
+ * - Precision trackpad: silky `× (1.0 + clamp((-deltaY) * 0.002, -0.04, 0.04))`
  */
 export function computeCanvasZoomScale(
   currentZoom: number,
@@ -225,9 +225,9 @@ export function computeCanvasZoomScale(
   if (deltaY === 0 || !Number.isFinite(deltaY)) return Math.max(floor, Math.min(4.0, currentZoom));
   let next: number;
   if (!isPrecise) {
-    next = deltaY < 0 ? currentZoom * 1.06 : currentZoom / 1.06;
+    next = deltaY < 0 ? currentZoom * 1.05 : currentZoom / 1.05;
   } else {
-    const factor = 1.0 + Math.max(-0.06, Math.min(0.06, (-deltaY) * 0.0028));
+    const factor = 1.0 + Math.max(-0.04, Math.min(0.04, (-deltaY) * 0.002));
     next = currentZoom * factor;
   }
   return Math.max(floor, Math.min(4.0, Number(next.toFixed(4))));

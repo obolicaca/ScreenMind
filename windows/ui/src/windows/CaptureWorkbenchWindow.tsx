@@ -927,26 +927,30 @@ export const CaptureWorkbenchWindow: React.FC<{
     const iy = ly * inv;
     if (tool === 'eraser') {
       setSelectedAnnId(null);
-      const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, ix, iy, Math.max(10, eraserSize / 2) * inv));
-      if (hitIdx >= 0) {
-        const idx = annotations.length - 1 - hitIdx;
-        pushHistory(annotations.filter((_, i) => i !== idx));
-      } else {
+      if (eraserMode === 'whole') {
+        const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, ix, iy, Math.max(10, eraserSize / 2) * inv));
+        if (hitIdx >= 0) {
+          const idx = annotations.length - 1 - hitIdx;
+          pushHistory(annotations.filter((_, i) => i !== idx));
+        }
         setDragOrigin({ x: ix, y: iy });
-        setDraftAnn({
-          id: `lann-${Date.now()}`,
-          tool: 'eraserStroke',
-          x: ix,
-          y: iy,
-          w: 0,
-          h: 0,
-          points: [{ x: ix, y: iy }],
-          color,
-          strokeWidth: strokeWidth * inv,
-          opacity: 100,
-          eraserSize: eraserSize * inv,
-        });
+        return;
       }
+      // Partial eraser (`局部擦除`): ALWAYS paint a destination-out stroke ONLY where the cursor touches!
+      setDragOrigin({ x: ix, y: iy });
+      setDraftAnn({
+        id: `lann-${Date.now()}`,
+        tool: 'eraserStroke',
+        x: ix,
+        y: iy,
+        w: 0,
+        h: 0,
+        points: [{ x: ix, y: iy }],
+        color: '#000000',
+        strokeWidth: eraserSize * inv,
+        opacity: 100,
+        eraserSize: eraserSize * inv,
+      });
       return;
     }
     if (tool === 'text') {
@@ -1006,10 +1010,19 @@ export const CaptureWorkbenchWindow: React.FC<{
   };
 
   const moveEditDraw = (lx: number, ly: number, shiftKey: boolean) => {
-    if (!dragOrigin || !draftAnn) return;
+    if (!dragOrigin) return;
     const inv = 1 / Math.max(0.01, effectiveEditScale);
     const ix = lx * inv;
     const iy = ly * inv;
+    if (tool === 'eraser' && eraserMode === 'whole') {
+      const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, ix, iy, Math.max(10, eraserSize / 2) * inv));
+      if (hitIdx >= 0) {
+        const idx = annotations.length - 1 - hitIdx;
+        pushHistory(annotations.filter((_, i) => i !== idx));
+      }
+      return;
+    }
+    if (!draftAnn) return;
     if (draftAnn.tool === 'pen' || draftAnn.tool === 'highlighter' || draftAnn.tool === 'eraserStroke') {
       setDraftAnn({ ...draftAnn, points: [...(draftAnn.points || []), { x: ix, y: iy }] });
     } else if (draftAnn.tool === 'lineArrow') {
@@ -1749,7 +1762,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                   x={eraserCursorPos?.x ?? 0}
                   y={eraserCursorPos?.y ?? 0}
                   size={eraserSize}
-                  mode="partial"
+                  mode={eraserMode}
                 />
 
                 {!cropMode && (
@@ -2516,11 +2529,11 @@ export const CaptureWorkbenchWindow: React.FC<{
         const tileCols = xCuts.length + 1;
         const effectiveTiles = tileRows * tileCols;
         return (
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', position: 'relative', background: 'var(--sm-bg-pane-alt)' }}>
+          <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', overflow: 'hidden' }}>
+              <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column', position: 'relative', background: 'var(--sm-bg-pane-alt)' }}>
                 {/* Tick-Marked 28px Top Pixel Ruler */}
-                <div className="tabular" style={{ height: 28, paddingLeft: 28, borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--sm-text-tertiary)' }}>
+                <div className="tabular" style={{ height: 28, flexShrink: 0, paddingLeft: 28, borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 9, color: 'var(--sm-text-tertiary)' }}>
                   {[0, 0.25, 0.5, 0.75, 1].map((f) => (
                     <span key={f} style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
                       <span>{Math.round(totalW * f)}</span>
@@ -2528,9 +2541,9 @@ export const CaptureWorkbenchWindow: React.FC<{
                     </span>
                   ))}
                 </div>
-                <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+                <div style={{ flex: 1, display: 'flex', minHeight: 0, minWidth: 0, overflow: 'hidden', position: 'relative' }}>
                   {/* Tick-Marked 28px Left Pixel Ruler */}
-                  <div className="tabular" style={{ width: 28, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--sm-text-tertiary)' }}>
+                  <div className="tabular" style={{ width: 28, flexShrink: 0, borderRight: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-around', fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--sm-text-tertiary)' }}>
                     {[0, 1 / 3, 2 / 3, 1].map((f, i) => (
                       <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
                         <span>{Math.round(totalH * f)}</span>
@@ -2597,6 +2610,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                     }}
                     style={{
                       flex: 1,
+                      minWidth: 0,
+                      minHeight: 0,
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',

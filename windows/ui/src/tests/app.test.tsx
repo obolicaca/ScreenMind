@@ -1186,10 +1186,10 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     fireEvent.click(zoomBtn);
     expect(zoomBtn.textContent).toBe('100%');
     fireEvent.wheel(canvasArea, { deltaY: -120, ctrlKey: true });
-    expect(zoomBtn.textContent).toBe('106%');
+    expect(zoomBtn.textContent).toBe('105%');
     // - Wheel over floating property bar is passthrough (does NOT zoom canvas even with Ctrl)
     fireEvent.wheel(screen.getByTestId('edit-floating-property-bar'), { deltaY: -120, ctrlKey: true });
-    expect(zoomBtn.textContent).toBe('106%');
+    expect(zoomBtn.textContent).toBe('105%');
 
     unmount();
     invokeSpy.mockRestore();

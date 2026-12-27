@@ -234,15 +234,29 @@ export const PinWindow: React.FC<{
     });
   }, [currentPath]);
 
-  // Synchronize real Win32 HWND dimensions atomically with in-flight serialization
-  // so rapid wheel scrolling NEVER queues overlapping SetWindowPos calls or jitters!
+  // Synchronize real Win32 HWND dimensions atomically with paced ~30Hz in-flight coalescing
+  // so WebView2's GPU swapchain finishes each frame cleanly with ZERO vibration or overshoot!
   const resizeInFlightRef = useRef(false);
+  const lastResizeCommitRef = useRef(0);
+  const resizeTimerRef = useRef<number | null>(null);
   const pendingResizeRef = useRef<{ width: number; height: number; anchorMode: string } | null>(null);
   const flushPinResize = useCallback(() => {
     if (resizeInFlightRef.current || !pendingResizeRef.current) return;
+    const now = performance.now();
+    const waitMs = Math.max(0, 32 - (now - lastResizeCommitRef.current));
+    if (waitMs > 2) {
+      if (resizeTimerRef.current === null) {
+        resizeTimerRef.current = window.setTimeout(() => {
+          resizeTimerRef.current = null;
+          flushPinResize();
+        }, waitMs);
+      }
+      return;
+    }
     const req = pendingResizeRef.current;
     pendingResizeRef.current = null;
     resizeInFlightRef.current = true;
+    lastResizeCommitRef.current = performance.now();
     void safeInvoke('update_pin_window', {
       label,
       width: req.width,
@@ -254,10 +268,19 @@ export const PinWindow: React.FC<{
     }).finally(() => {
       resizeInFlightRef.current = false;
       if (pendingResizeRef.current) {
-        requestAnimationFrame(() => flushPinResize());
+        flushPinResize();
       }
     });
   }, [label]);
+
+  useEffect(() => {
+    return () => {
+      if (resizeTimerRef.current !== null) {
+        window.clearTimeout(resizeTimerRef.current);
+        resizeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const prev = prevGeomRef.current;
@@ -1543,12 +1566,12 @@ export const PinWindow: React.FC<{
       const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
       if (miniMode) setMiniMode(false);
       setZoom((prev) => {
-        // Ultra-smooth Pin zoom step (3.5% per mouse notch; gentle 0.18% slope capped at ±3.5% on trackpad)
+        // Fine, ultra-smooth Pin zoom step (2% per discrete wheel notch; gentle 0.10% slope capped at ±2% on trackpad)
         const rawNext = precise
-          ? prev * (1.0 + Math.max(-0.035, Math.min(0.035, (-e.deltaY) * 0.0018)))
+          ? prev * (1.0 + Math.max(-0.02, Math.min(0.02, (-e.deltaY) * 0.001)))
           : e.deltaY < 0
-            ? prev * 1.035
-            : prev / 1.035;
+            ? prev * 1.02
+            : prev / 1.02;
         const next = Math.max(0.25, Math.min(2.5, Number(rawNext.toFixed(4))));
         flashHud(`${Math.round(next * 100)}%`);
         return next;
