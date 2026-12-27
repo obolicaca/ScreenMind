@@ -1341,7 +1341,7 @@ pub fn cleanup_destroyed_pin(app: &AppHandle, label: &str) {
 }
 
 pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
-    const HUD_W: f64 = 486.0;
+    const HUD_W: f64 = 452.0;
     const HUD_H: f64 = 44.0;
     let win = if let Some(existing) = app.get_webview_window("recorder-hud") {
         existing
@@ -1364,17 +1364,36 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?
     };
-    let anchor = app
-        .try_state::<AppState>()
-        .and_then(|s| lock_unpoisoned(&s.recording_config).as_ref().map(|c| (c.x + c.width as i32 / 2, c.y + c.height as i32 / 2)))
+    let rec_rect = app.try_state::<AppState>().and_then(|s| {
+        lock_unpoisoned(&s.recording_config)
+            .as_ref()
+            .map(|c| (c.x, c.y, c.width as i32, c.height as i32))
+    });
+    let anchor = rec_rect
+        .map(|(rx, ry, rw, rh)| (rx + rw / 2, ry + rh / 2))
         .unwrap_or((0, 0));
     let (area, mon_scale) = work_area_and_scale_at(anchor.0, anchor.1);
     let scale = win.scale_factor().unwrap_or(mon_scale).clamp(1.0, 4.0);
     let phys_w = (HUD_W * scale).round() as i32;
     let phys_h = (HUD_H * scale).round() as i32;
-    let margin = (22.0 * scale).round() as i32;
-    let px = area.x + (area.width - phys_w) / 2;
-    let py = (area.y + area.height - phys_h - margin).max(area.y + margin);
+    let gap = (12.0 * scale).round() as i32;
+    let margin = (14.0 * scale).round() as i32;
+    let (px, py) = if let Some((rx, ry, rw, rh)) = rec_rect {
+        let centered_x = rx + (rw - phys_w) / 2;
+        let clamped_x = centered_x.clamp(area.x + margin, (area.x + area.width - phys_w - margin).max(area.x + margin));
+        let below_y = ry + rh + gap;
+        let chosen_y = if below_y + phys_h <= area.y + area.height - margin {
+            below_y
+        } else {
+            (area.y + area.height - phys_h - (24.0 * scale).round() as i32).max(area.y + margin)
+        };
+        (clamped_x, chosen_y)
+    } else {
+        (
+            area.x + (area.width - phys_w) / 2,
+            (area.y + area.height - phys_h - (24.0 * scale).round() as i32).max(area.y + margin),
+        )
+    };
     let _ = win.set_size(LogicalSize::new(HUD_W, HUD_H));
     let _ = win.set_position(PhysicalPosition::new(px, py));
     #[cfg(windows)]
@@ -1396,14 +1415,19 @@ pub fn close_recorder_hud(app: &AppHandle) {
     close_recorder_live_overlay(app);
 }
 
-/// Opens an excluded-from-capture (`WDA_EXCLUDEFROMCAPTURE`) click-through red/accent border frame
-/// positioned cleanly outside `(x, y, width, height)` so the user sees live recording bounds & pause state.
+/// Opens an excluded-from-capture (`WDA_EXCLUDEFROMCAPTURE`) click-through theme-matched border frame
+/// with the top-left `● REC / PAUSED 00:xx` pill positioned cleanly OUTSIDE above the recording region
+/// (1:1 parity with macOS `RecordingBorderOverlayView`).
 pub fn open_recorder_border(app: &AppHandle, x: i32, y: i32, width: u32, height: u32) -> Result<(), String> {
-    const PAD: i32 = 4;
-    let bx = x - PAD;
-    let by = y - PAD;
-    let bw = width.max(64) + (PAD as u32) * 2;
-    let bh = height.max(64) + (PAD as u32) * 2;
+    let (area, mon_scale) = work_area_and_scale_at(x + width as i32 / 2, y + height as i32 / 2);
+    let pad = (3.0 * mon_scale).round() as i32;
+    let badge_h = (28.0 * mon_scale).round() as i32;
+    let badge_outside = y - badge_h >= area.y;
+    let top_extra = if badge_outside { badge_h } else { pad };
+    let bx = x - pad;
+    let by = y - top_extra;
+    let bw = width.max(64) + (pad as u32) * 2;
+    let bh = height.max(64) + (top_extra as u32) + (pad as u32);
     let win = if let Some(existing) = app.get_webview_window("recorder-border") {
         existing
     } else {
@@ -1429,6 +1453,7 @@ pub fn open_recorder_border(app: &AppHandle, x: i32, y: i32, width: u32, height:
     let _ = win.set_position(PhysicalPosition::new(bx, by));
     let _ = win.set_size(PhysicalSize::new(bw, bh));
     let _ = win.show();
+    let _ = win.emit("screenmind://recorder-border-layout", badge_outside);
     let _ = win.set_ignore_cursor_events(true);
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {

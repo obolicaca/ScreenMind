@@ -218,13 +218,20 @@ export const RecorderLiveOverlayWindow: React.FC = () => {
 
 /**
  * Excluded-from-capture (`WDA_EXCLUDEFROMCAPTURE` + `WS_EX_TRANSPARENT`) border window
- * framing the live recording region so the user always sees exact bounds & active/paused state.
+ * framing the live recording region (1:1 parity with macOS `RecordingBorderOverlayView`):
+ * - Crisp theme-matched border (`--sm-selection` solid when recording, `--sm-status-warning` dashed when paused)
+ * - Subtle contrast halo under the border so it stays readable on any light/dark wallpaper
+ * - Top-left charcoal `● REC 00:xx` / `● PAUSED 00:xx` pill sitting cleanly outside above the frame.
  */
 export const RecorderBorderWindow: React.FC = () => {
   const [paused, setPaused] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  const [badgeOutside, setBadgeOutside] = useState(true);
 
   useEffect(() => {
+    const unsub = subscribeEvent<boolean>('screenmind://recorder-border-layout', (outside) => {
+      setBadgeOutside(Boolean(outside));
+    });
     const poll = () => {
       safeInvoke<{ active: boolean; paused: boolean; elapsedSecs: number }>('get_recording_live_status').then((st) => {
         if (!st) return;
@@ -233,45 +240,98 @@ export const RecorderBorderWindow: React.FC = () => {
       });
     };
     poll();
-    const id = window.setInterval(poll, 350);
-    return () => window.clearInterval(id);
+    const id = window.setInterval(poll, 280);
+    return () => {
+      unsub();
+      window.clearInterval(id);
+    };
   }, []);
 
   const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
   const ss = String(elapsed % 60).padStart(2, '0');
+  const frameTop = badgeOutside ? 28 : 0;
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        border: paused ? '2.5px dashed #F59E0B' : '2.5px solid #EF4444',
-        borderRadius: 4,
-        boxSizing: 'border-box',
-        pointerEvents: 'none',
-      }}
-    >
+    <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', background: 'transparent' }}>
+      {/* Top-left charcoal `● REC / PAUSED 00:xx` pill matching macOS RecordingBorderOverlayView */}
       <div
         className="tabular"
         style={{
           position: 'fixed',
-          top: 4,
-          left: 8,
-          padding: '2px 7px',
-          borderRadius: 999,
-          background: paused ? 'rgba(245, 158, 11, 0.92)' : 'rgba(220, 38, 38, 0.92)',
+          top: badgeOutside ? 3 : 6,
+          left: badgeOutside ? 6 : 8,
+          height: 22,
+          padding: '0 8px',
+          borderRadius: 6,
+          background: 'rgba(28, 28, 30, 0.90)',
+          border: '1px solid rgba(255, 255, 255, 0.14)',
           color: '#FFFFFF',
           fontFamily: 'var(--font-mono)',
           fontSize: 10.5,
-          fontWeight: 700,
+          fontWeight: 600,
           display: 'inline-flex',
           alignItems: 'center',
           gap: 5,
+          zIndex: 2,
         }}
       >
-        <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#FFFFFF', display: 'inline-block' }} />
-        {paused ? `PAUSED ${mm}:${ss}` : `REC ${mm}:${ss}`}
+        <span
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: '50%',
+            background: paused ? 'var(--sm-status-warning)' : '#EF4444',
+            display: 'inline-block',
+            flexShrink: 0,
+          }}
+        />
+        <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.02em' }}>
+          {paused ? 'PAUSED' : 'REC'}
+        </span>
+        <span style={{ opacity: 0.94 }}>
+          {mm}:{ss}
+        </span>
       </div>
+
+      {/* Crisp theme-matched SVG recording frame with contrast halo (solid when REC, dashed [6,4] when PAUSED) */}
+      <svg
+        width="100%"
+        height={`calc(100% - ${frameTop}px)`}
+        style={{
+          position: 'fixed',
+          left: 0,
+          top: frameTop,
+          right: 0,
+          bottom: 0,
+          width: '100%',
+          height: `calc(100% - ${frameTop}px)`,
+          display: 'block',
+          overflow: 'visible',
+        }}
+      >
+        <rect
+          x="1.5"
+          y="1.5"
+          width="calc(100% - 3px)"
+          height="calc(100% - 3px)"
+          rx="2"
+          fill="none"
+          stroke="var(--sm-selection-halo)"
+          strokeWidth="4"
+          strokeDasharray={paused ? '6 4' : undefined}
+        />
+        <rect
+          x="1.5"
+          y="1.5"
+          width="calc(100% - 3px)"
+          height="calc(100% - 3px)"
+          rx="2"
+          fill="none"
+          stroke={paused ? 'var(--sm-status-warning)' : 'var(--sm-selection)'}
+          strokeWidth="2.4"
+          strokeDasharray={paused ? '6 4' : undefined}
+        />
+      </svg>
     </div>
   );
 };

@@ -54,7 +54,11 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
 
   const mm = String(Math.floor(secs / 60)).padStart(2, '0');
   const ss = String(secs % 60).padStart(2, '0');
-  const estMb = (estBytes > 0 ? estBytes / 1_000_000 : secs * 0.28).toFixed(1);
+  const rawBytes = estBytes > 0 ? estBytes : Math.round(secs * 100_000);
+  const sizeLabel =
+    rawBytes < 1_000_000
+      ? `${Math.max(1, Math.round(rawBytes / 1000))} KB`
+      : `${(rawBytes / 1_000_000).toFixed(1)} MB`;
   const meterHeights = [5, 7.5, 10, 12.5, 15];
   // Convert live RMS (0..1) to 0..5 active bars; fallback gently when non-Tauri preview
   const litBars = paused
@@ -89,7 +93,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
           {mm}:{ss}
         </strong>
         <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)', minWidth: 52 }}>
-          {estMb} MB
+          {sizeLabel}
         </span>
         {/* Exact 5-step ascending staircase green audio meter */}
         <span style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 16, padding: '0 2px' }}>
@@ -113,7 +117,18 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         <button
           type="button"
           aria-label={paused ? t(lang, '继续', 'Resume') : t(lang, '暂停', 'Pause')}
-          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+          style={{
+            width: 28,
+            height: 28,
+            borderRadius: 6,
+            border: 0,
+            background: paused ? 'color-mix(in srgb, var(--sm-status-warning) 18%, transparent)' : 'var(--sm-control-fill)',
+            color: paused ? 'var(--sm-status-warning)' : 'var(--sm-text-primary)',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
           onClick={async () => {
             if (paused) {
               await safeInvoke('resume_screen_recording');
