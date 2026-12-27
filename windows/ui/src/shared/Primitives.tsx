@@ -1510,7 +1510,7 @@ export const ContextMenu: React.FC<{
       const mh = ref.current?.offsetHeight || Math.min(420, items.length * 26 + 16);
       const hasSubmenus = items.some((e) => e.type !== 'sep' && Boolean(e.children?.length));
       // When menu has submenus and viewport is wide enough, keep a comfortable right runway so submenus open to the RIGHT
-      const rightReserve = hasSubmenus && vw >= mw + 160 ? 120 : 10;
+      const rightReserve = hasSubmenus && vw >= mw + 190 ? 168 : 10;
       const left = Math.max(10, Math.min(x, Math.max(10, vw - mw - rightReserve)));
       const top = Math.max(10, Math.min(y, Math.max(10, vh - mh - 10)));
       setPos({ left, top });
@@ -1628,7 +1628,7 @@ export const ContextMenu: React.FC<{
         top,
         width: 'max-content',
         minWidth: allowSub ? Math.min(width, 200) : 84,
-        maxWidth: allowSub ? 256 : 232,
+        maxWidth: allowSub ? 264 : 260,
         zIndex,
       }}
     >

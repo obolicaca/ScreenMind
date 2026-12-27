@@ -1005,9 +1005,9 @@ export const PinWindow: React.FC<{
       id: 'ocr-ai',
       label: t(lang, 'OCR / 问 AI', 'OCR / Ask AI'),
       children: [
-        { id: 'pin-ocr', label: t(lang, '识别文字 (OCR)', 'Extract Text (OCR)'), shortcut: 'Ctrl+Shift+O', onSelect: () => void runPinOcrAi(null, false) },
+        { id: 'pin-ocr', label: t(lang, '识别文字 (OCR)', 'Extract Text (OCR)'), onSelect: () => void runPinOcrAi(null, false) },
         { id: 'pin-translate', label: t(lang, '翻译图中文字', 'Translate Image'), onSelect: () => void runPinOcrAi(t(lang, '请翻译这张截图中的内容', 'Translate this capture'), true) },
-        { id: 'pin-ai', label: t(lang, '送入多模态 AI 问答', 'Ask Multimodal AI'), shortcut: 'Ctrl+Alt+A', onSelect: () => void runPinOcrAi(t(lang, '请结合截图内容回答问题', 'Analyze this capture'), true) },
+        { id: 'pin-ai', label: t(lang, '送入多模态 AI 问答', 'Ask Multimodal AI'), onSelect: () => void runPinOcrAi(t(lang, '请结合截图内容回答问题', 'Analyze this capture'), true) },
       ],
     },
     { type: 'sep' },
@@ -1134,7 +1134,6 @@ export const PinWindow: React.FC<{
         {
           id: 'grp-mini',
           label: t(lang, '迷你圆标模式', 'Mini Thumbnail Mode'),
-          shortcut: 'Shift+双击',
           checked: miniMode,
           onSelect: () => applyMiniMode(!miniMode),
         },

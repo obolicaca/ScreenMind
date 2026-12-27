@@ -19,8 +19,8 @@ enum PinContextMenuBuilder {
         menu.addItem(makeItem(AppCopy.saveAs(lang), key: "s", modifiers: [.command, .shift], target: panel, action: #selector(PinnedImagePanel.menuSaveAskPath)))
 
         let aiSubmenu = NSMenu(title: t("OCR / 问 AI", "OCR / AI"))
-        aiSubmenu.addItem(makeItem(t("OCR 识别", "OCR"), key: "o", modifiers: [.command, .shift], target: panel, action: #selector(PinnedImagePanel.menuSendToOCR)))
-        aiSubmenu.addItem(makeItem(AppCopy.askAI(lang), key: "a", modifiers: [.command, .option], target: panel, action: #selector(PinnedImagePanel.menuSendToAI)))
+        aiSubmenu.addItem(makeItem(t("OCR 识别", "OCR"), key: "", modifiers: [], target: panel, action: #selector(PinnedImagePanel.menuSendToOCR)))
+        aiSubmenu.addItem(makeItem(AppCopy.askAI(lang), key: "", modifiers: [], target: panel, action: #selector(PinnedImagePanel.menuSendToAI)))
         let aiParent = NSMenuItem(title: t("OCR / 问 AI", "OCR / AI"), action: nil, keyEquivalent: "")
         aiParent.submenu = aiSubmenu
         menu.addItem(aiParent)
