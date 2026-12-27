@@ -294,12 +294,15 @@ export const PinWindow: React.FC<{
   }, [currentPath, rotation, flipH, flipV, grayscale]);
 
   // Listen for native Win32 fixed-center zoom commit, reveal WebView2 cleanly, then hide the layered proxy
+  const lastCommittedZoomRef = useRef<number | null>(null);
   useEffect(() => {
     const unsub = subscribeEvent<{ label: string; zoom: number }>('screenmind://pin-zoom-commit', (payload) => {
       if (!payload || payload.label !== label) return;
       nativeZoomGenRef.current += 1;
+      const committed = Number(payload.zoom.toFixed(4));
+      lastCommittedZoomRef.current = committed;
       skipNextResizeRef.current = true;
-      setZoom(Number(payload.zoom.toFixed(4)));
+      setZoom(committed);
       setNativeZooming(false);
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
@@ -322,8 +325,24 @@ export const PinWindow: React.FC<{
     if (nativeZooming) return;
     if (skipNextResizeRef.current) {
       skipNextResizeRef.current = false;
+      if (!inlineEdit && !needsMenuRoom && !miniMode) {
+        return;
+      }
+    }
+    if (
+      lastCommittedZoomRef.current !== null &&
+      Math.abs(zoom - lastCommittedZoomRef.current) < 0.0002 &&
+      !inlineEdit &&
+      !needsMenuRoom &&
+      !miniMode &&
+      prev &&
+      !prev.inlineEdit &&
+      !prev.needsMenuRoom
+    ) {
+      lastCommittedZoomRef.current = null;
       return;
     }
+    lastCommittedZoomRef.current = null;
     const imageSizeChanged = !prev || prev.displayW !== displayW || prev.displayH !== displayH;
     const anchorMode = imageSizeChanged
       ? 'center'
@@ -332,7 +351,7 @@ export const PinWindow: React.FC<{
         : 'top_left';
     pendingResizeRef.current = { width: hwndW, height: hwndH, anchorMode };
     flushPinResize();
-  }, [label, hwndW, hwndH, displayW, displayH, inlineEdit, needsMenuRoom, nativeZooming, flushPinResize]);
+  }, [label, hwndW, hwndH, displayW, displayH, zoom, inlineEdit, needsMenuRoom, miniMode, nativeZooming, flushPinResize]);
 
   // Physically bake rotation / flip / grayscale onto an offscreen canvas so rotated pins fill 100% with zero letterboxing
   useEffect(() => {
@@ -1544,7 +1563,7 @@ export const PinWindow: React.FC<{
             style={{
               width: '100%',
               height: '100%',
-              objectFit: miniMode ? 'cover' : 'contain',
+              objectFit: miniMode ? 'cover' : 'fill',
               display: 'block',
             }}
           />
