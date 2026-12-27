@@ -73,12 +73,13 @@ mod imp {
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
-        PeekMessageW, PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow,
-        TranslateMessage, UpdateLayeredWindow, HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE,
-        ULW_ALPHA, WM_APP, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindowLongW, KillTimer,
+        LoadCursorW, PeekMessageW, PostMessageW, RegisterClassW, SetTimer, SetWindowPos,
+        ShowWindow, TranslateMessage, UpdateLayeredWindow, GWL_EXSTYLE, HWND_NOTOPMOST,
+        HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA, WM_APP, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+        WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_POPUP,
     };
 
     const WM_PROXY_CMD: u32 = WM_APP + 41;
@@ -447,10 +448,10 @@ mod imp {
         let dg = dst[1] as f32;
         let dr = dst[2] as f32;
         let da = dst[3] as f32;
-        dst[0] = (sb * sa + db * inv).clamp(0.0, 255.0) as u8;
-        dst[1] = (sg * sa + dg * inv).clamp(0.0, 255.0) as u8;
-        dst[2] = (sr * sa + dr * inv).clamp(0.0, 255.0) as u8;
-        dst[3] = (255.0 * sa + da * inv).clamp(0.0, 255.0) as u8;
+        dst[0] = (sb * sa + db * inv).round().clamp(0.0, 255.0) as u8;
+        dst[1] = (sg * sa + dg * inv).round().clamp(0.0, 255.0) as u8;
+        dst[2] = (sr * sa + dr * inv).round().clamp(0.0, 255.0) as u8;
+        dst[3] = (255.0 * sa + da * inv).round().clamp(0.0, 255.0) as u8;
     }
 
     #[inline]
@@ -466,85 +467,165 @@ mod imp {
         outside + inside - r
     }
 
-    unsafe fn render_proxy_frame(hwnd: HWND, cache: &CachedSource, sess: &mut ActiveSession) {
-        let (win_x, win_y, win_pw, win_ph, img_pw, img_ph, pad_px) = compute_centered_pin_bounds(
-            sess.center_x,
-            sess.center_y,
-            sess.fit_w,
-            sess.fit_h,
-            sess.zoom,
-            sess.scale_factor,
-            PIN_SHADOW_PAD_LOGICAL,
-        );
-        sess.last_bounds = (win_x, win_y, win_pw, win_ph);
+    /// Per-theme luminous rim + 2-layer glow recipe matching `themes.css` (`--sm-pin-rim-border` / `--sm-pin-glow-shadow`).
+    #[derive(Clone, Copy)]
+    pub(super) struct PinThemeGlow {
+        pub rim_rgb: (f32, f32, f32),
+        pub rim_a: f32,
+        pub outer_rgb: (f32, f32, f32),
+        pub outer_blur_dp: f32,
+        pub outer_a: f32,
+        pub inner_rgb: (f32, f32, f32),
+        pub inner_blur_dp: f32,
+        pub inner_a: f32,
+    }
 
-        let hdc_screen = GetDC(None);
-        let hdc_mem = CreateCompatibleDC(hdc_screen);
-        let bmi = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: win_pw,
-                biHeight: -win_ph, // top-down
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
+    pub(super) fn theme_pin_glow(theme: screenmind_core::AppTheme) -> PinThemeGlow {
+        match theme {
+            screenmind_core::AppTheme::AppleMonochrome => PinThemeGlow {
+                rim_rgb: (210.0, 214.0, 222.0),
+                rim_a: 0.56,
+                outer_rgb: (210.0, 214.0, 222.0),
+                outer_blur_dp: 8.0,
+                outer_a: 0.26,
+                inner_rgb: (255.0, 255.0, 255.0),
+                inner_blur_dp: 2.0,
+                inner_a: 0.20,
             },
-            ..Default::default()
-        };
-        let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-        let Ok(hbmp) = CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
-            let _ = DeleteDC(hdc_mem);
-            let _ = ReleaseDC(None, hdc_screen);
-            return;
-        };
-        if bits_ptr.is_null() {
-            let _ = DeleteObject(hbmp);
-            let _ = DeleteDC(hdc_mem);
-            let _ = ReleaseDC(None, hdc_screen);
-            return;
+            screenmind_core::AppTheme::CitrusFrost => PinThemeGlow {
+                rim_rgb: (234.0, 88.0, 12.0),
+                rim_a: 0.52,
+                outer_rgb: (234.0, 88.0, 12.0),
+                outer_blur_dp: 8.0,
+                outer_a: 0.28,
+                inner_rgb: (251.0, 146.0, 60.0),
+                inner_blur_dp: 2.0,
+                inner_a: 0.22,
+            },
+            screenmind_core::AppTheme::LiquidCrystal => PinThemeGlow {
+                rim_rgb: (56.0, 189.0, 248.0),
+                rim_a: 0.54,
+                outer_rgb: (56.0, 189.0, 248.0),
+                outer_blur_dp: 9.0,
+                outer_a: 0.30,
+                inner_rgb: (125.0, 211.0, 252.0),
+                inner_blur_dp: 2.0,
+                inner_a: 0.24,
+            },
+            screenmind_core::AppTheme::MistFrosted => PinThemeGlow {
+                rim_rgb: (10.0, 132.0, 255.0),
+                rim_a: 0.48,
+                outer_rgb: (10.0, 132.0, 255.0),
+                outer_blur_dp: 8.0,
+                outer_a: 0.26,
+                inner_rgb: (96.0, 165.0, 250.0),
+                inner_blur_dp: 2.0,
+                inner_a: 0.22,
+            },
+            screenmind_core::AppTheme::ObsidianSmoked => PinThemeGlow {
+                rim_rgb: (56.0, 189.0, 248.0),
+                rim_a: 0.58,
+                outer_rgb: (56.0, 189.0, 248.0),
+                outer_blur_dp: 9.0,
+                outer_a: 0.32,
+                inner_rgb: (125.0, 211.0, 252.0),
+                inner_blur_dp: 2.5,
+                inner_a: 0.24,
+            },
+            screenmind_core::AppTheme::SakuraMist => PinThemeGlow {
+                rim_rgb: (242.0, 139.0, 176.0),
+                rim_a: 0.56,
+                outer_rgb: (242.0, 139.0, 176.0),
+                outer_blur_dp: 8.0,
+                outer_a: 0.30,
+                inner_rgb: (249.0, 168.0, 212.0),
+                inner_blur_dp: 2.0,
+                inner_a: 0.24,
+            },
         }
-        let old_obj = SelectObject(hdc_mem, hbmp);
-        let buf = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (win_pw * win_ph * 4) as usize);
+    }
+
+    /// Analytical complementary error function `0.5 * erfc(d / (sigma * sqrt(2)))` matching
+    /// Chromium/Skia CSS `box-shadow` Gaussian blur across ALL signed distances `d` (both `d <= 0`
+    /// inside an offset shadow rect and `d > 0` outside). Strictly monotonically decreasing and C∞
+    /// smooth — eliminates the bright-gap + double-bottom-border artifact caused by skipping `d <= 0`.
+    #[inline]
+    fn gaussian_shadow_weight(d: f32, sigma: f32) -> f32 {
+        let z = d / (sigma.max(0.25) * std::f32::consts::SQRT_2);
+        let ax = z.abs();
+        if ax >= 5.0 {
+            return if z < 0.0 { 1.0 } else { 0.0 };
+        }
+        // Abramowitz & Stegun 7.1.26 (max error < 1.5e-7, branch-free & strictly monotonic).
+        let t = 1.0 / (1.0 + 0.3275911 * ax);
+        let poly = t
+            * (0.254829592
+                + t * (-0.284496736
+                    + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+        let erfc_abs = poly * (-ax * ax).exp();
+        if z >= 0.0 {
+            0.5 * erfc_abs
+        } else {
+            1.0 - 0.5 * erfc_abs
+        }
+    }
+
+    /// Smooth outer window-edge taper over the final `2.5dp` of the transparent shadow pad so
+    /// the shadow fades cleanly to `0.0` before the window boundary with zero clipping seam.
+    #[inline]
+    fn pad_edge_taper(d_img: f32, pad_px: f32, sf: f32) -> f32 {
+        let fade_end = (pad_px - 0.5).max(1.0);
+        let fade_start = (fade_end - 2.5 * sf).max(0.0);
+        if d_img <= fade_start {
+            1.0
+        } else if d_img >= fade_end {
+            0.0
+        } else {
+            let u = (d_img - fade_start) / (fade_end - fade_start).max(0.5);
+            let s = 1.0 - u;
+            s * s * (3.0 - 2.0 * s)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_pin_frame_bgra(
+        buf: &mut [u8],
+        src_rgba: &[u8],
+        src_w: u32,
+        src_h: u32,
+        win_pw: i32,
+        win_ph: i32,
+        img_pw: i32,
+        img_ph: i32,
+        pad_px: i32,
+        sf: f32,
+        shadow_enabled: bool,
+        glow: PinThemeGlow,
+        hud_text: Option<(i32, i32, &[u8])>,
+    ) {
         buf.fill(0);
 
-        let sf = sess.scale_factor as f32;
         let radius = 6.0 * sf;
         let left = pad_px as f32;
         let top = pad_px as f32;
         let iw = img_pw as f32;
         let ih = img_ph as f32;
 
-        // Resolve 6-theme subtle luminous rim + outer glow color matching `themes.css` (`--sm-pin-rim-border` / `--sm-pin-glow-shadow`).
-        let (glow_r, glow_g, glow_b, rim_a, glow_a): (f32, f32, f32, f32, f32) = sess
-            .app
-            .try_state::<crate::AppState>()
-            .map(|st| {
-                let theme = st.settings.lock().unwrap_or_else(|e| e.into_inner()).theme;
-                match theme {
-                    screenmind_core::AppTheme::AppleMonochrome => (210.0, 214.0, 222.0, 0.56, 0.26),
-                    screenmind_core::AppTheme::CitrusFrost => (234.0, 88.0, 12.0, 0.52, 0.28),
-                    screenmind_core::AppTheme::LiquidCrystal => (56.0, 189.0, 248.0, 0.54, 0.30),
-                    screenmind_core::AppTheme::MistFrosted => (10.0, 132.0, 255.0, 0.48, 0.26),
-                    screenmind_core::AppTheme::ObsidianSmoked => (56.0, 189.0, 248.0, 0.58, 0.32),
-                    screenmind_core::AppTheme::SakuraMist => (242.0, 139.0, 176.0, 0.56, 0.30),
-                }
-            })
-            .unwrap_or((56.0, 189.0, 248.0, 0.56, 0.30));
-
-        // 1. Exact 4-layer shadow parity with PinWindow CSS (`0 3px 10px 0.20`, `0 1px 3px 0.12`,
-        //    outer theme glow `8~9px`, tight inner glow `2~2.5px`) inside the 12dp transparent pad.
-        if sess.shadow_enabled {
+        // 1. Exact 4-layer CSS `box-shadow` parity (`0 3px 10px 0.20`, `0 1px 3px 0.12`,
+        //    outer theme glow `8..9px`, tight inner glow `2..2.5px`) using analytical Gaussian
+        //    blur across all `d` (including `d <= 0` below the bottom edge!).
+        if shadow_enabled {
             let shadow_far_y = 3.0 * sf;
             let shadow_near_y = 1.0 * sf;
-            let far_span = (10.5 * sf).max(3.0);
-            let near_span = (3.5 * sf).max(1.5);
-            let glow_span = (9.0 * sf).max(3.0);
-            let inner_glow_span = (2.5 * sf).max(1.2);
-            let inner_l = (left + radius + 1.0).ceil() as i32;
-            let inner_r = (left + iw - radius - 1.0).floor() as i32;
-            let inner_t = (top + radius + 1.0).ceil() as i32;
-            let inner_b = (top + ih - radius - 1.0).floor() as i32;
+            let far_sigma = (4.4 * sf).max(1.5);
+            let near_sigma = (1.5 * sf).max(0.75);
+            let outer_glow_sigma = (glow.outer_blur_dp * 0.5 * sf).max(1.2);
+            let inner_glow_sigma = (glow.inner_blur_dp * 0.5 * sf).max(0.6);
+            let pad_f = pad_px as f32;
+            let inner_l = (left + radius + 1.5).ceil() as i32;
+            let inner_r = (left + iw - radius - 1.5).floor() as i32;
+            let inner_t = (top + radius + 1.5).ceil() as i32;
+            let inner_b = (top + ih - radius - 1.5).floor() as i32;
             for y in 0..win_ph {
                 let fy = y as f32 + 0.5;
                 let in_mid_y = y > inner_t && y < inner_b && inner_r > inner_l;
@@ -555,30 +636,60 @@ mod imp {
                         continue;
                     }
                     let fx = x as f32 + 0.5;
+                    let d_img = rounded_rect_sdf(fx, fy, left, top, iw, ih, radius);
+                    // Skip strictly interior pixels (opaque image overwrites them anyway, and
+                    // semi-transparent PNGs must never receive an interior shadow smear).
+                    if d_img <= -1.0 {
+                        x += 1;
+                        continue;
+                    }
+                    let taper = pad_edge_taper(d_img, pad_f, sf);
+                    if taper <= 0.0005 {
+                        x += 1;
+                        continue;
+                    }
                     let idx = ((y * win_pw + x) * 4) as usize;
-                    let mut dark_a = 0.0f32;
+
+                    // Accumulate all 4 CSS shadow+glow layers in full `f32` premultiplied RGBA
+                    // (back-to-front: dark drop shadows -> outer theme glow -> tight inner glow)
+                    // and quantize once to `u8` to eliminate intermediate 8-bit truncation noise.
                     let d_far = rounded_rect_sdf(fx, fy - shadow_far_y, left, top, iw, ih, radius);
-                    if d_far > 0.0 && d_far < far_span {
-                        let t = 1.0 - d_far / far_span;
-                        dark_a += t * t * 0.20;
-                    }
+                    let a_far = gaussian_shadow_weight(d_far, far_sigma) * 0.20 * taper;
                     let d_near = rounded_rect_sdf(fx, fy - shadow_near_y, left, top, iw, ih, radius);
-                    if d_near > 0.0 && d_near < near_span {
-                        let t = 1.0 - d_near / near_span;
-                        dark_a += t * t * 0.12;
+                    let a_near = gaussian_shadow_weight(d_near, near_sigma) * 0.12 * taper;
+                    let mut pr = 0.0f32;
+                    let mut pg = 0.0f32;
+                    let mut pb = 0.0f32;
+                    let mut pa = (1.0 - (1.0 - a_far) * (1.0 - a_near)).clamp(0.0, 0.36);
+
+                    let outer_a = gaussian_shadow_weight(d_img, outer_glow_sigma) * glow.outer_a * taper;
+                    if outer_a > 0.0002 {
+                        let inv = 1.0 - outer_a;
+                        pr = glow.outer_rgb.0 * outer_a + pr * inv;
+                        pg = glow.outer_rgb.1 * outer_a + pg * inv;
+                        pb = glow.outer_rgb.2 * outer_a + pb * inv;
+                        pa = outer_a + pa * inv;
                     }
-                    if dark_a > 0.001 {
-                        buf[idx + 3] = (dark_a.min(0.36) * 255.0) as u8;
+                    let inner_a = gaussian_shadow_weight(d_img, inner_glow_sigma) * glow.inner_a * taper;
+                    if inner_a > 0.0002 {
+                        let inv = 1.0 - inner_a;
+                        pr = glow.inner_rgb.0 * inner_a + pr * inv;
+                        pg = glow.inner_rgb.1 * inner_a + pg * inv;
+                        pb = glow.inner_rgb.2 * inner_a + pb * inv;
+                        pa = inner_a + pa * inv;
                     }
-                    let d_glow = rounded_rect_sdf(fx, fy, left, top, iw, ih, radius);
-                    if d_glow > 0.0 && d_glow < glow_span {
-                        let t = 1.0 - d_glow / glow_span;
-                        let mut ga = t * t * glow_a;
-                        if d_glow < inner_glow_span {
-                            let ti = 1.0 - d_glow / inner_glow_span;
-                            ga += ti * ti * (glow_a * 0.72);
+                    if pa > 0.0005 {
+                        let a_f = (pa * 255.0).clamp(0.0, 255.0);
+                        let a_u8 = a_f.round() as u8;
+                        if a_u8 > 0 {
+                            // Preserve exact straight-color luminance when quantizing low-alpha pixels
+                            // (prevents a light glow with `a_u8=1` from rounding `r,g,b` down to black `0`).
+                            let scale = (a_u8 as f32) / a_f.max(0.001);
+                            buf[idx] = (pb * scale).round().clamp(0.0, a_u8 as f32) as u8;
+                            buf[idx + 1] = (pg * scale).round().clamp(0.0, a_u8 as f32) as u8;
+                            buf[idx + 2] = (pr * scale).round().clamp(0.0, a_u8 as f32) as u8;
+                            buf[idx + 3] = a_u8;
                         }
-                        blend_over_premul_bgra(&mut buf[idx..idx + 4], glow_r, glow_g, glow_b, ga.min(0.60));
                     }
                     x += 1;
                 }
@@ -586,17 +697,16 @@ mod imp {
         }
 
         // 2. High-speed integer fixed-point bilinear resampling with precomputed X LUT (~10x faster, true 120Hz on 4K!)
-        let sw = cache.w as f32;
-        let sh = cache.h as f32;
-        let src = &cache.rgba;
-        let max_sx = cache.w.saturating_sub(1) as i32;
-        let max_sy = cache.h.saturating_sub(1) as i32;
+        let sw = src_w as f32;
+        let sh = src_h as f32;
+        let src = src_rgba;
+        let max_sx = src_w.saturating_sub(1) as i32;
+        let max_sy = src_h.saturating_sub(1) as i32;
         let inv_iw = sw / iw.max(1.0);
         let inv_ih = sh / ih.max(1.0);
         let border_w = (1.0 * sf).max(1.0);
         let edge_band = (radius as i32 + 2).max(3);
 
-        // Precompute horizontal sampling indices and 0..=256 weights once per frame
         let mut sx0_lut = Vec::with_capacity(img_pw as usize);
         let mut sx1_lut = Vec::with_capacity(img_pw as usize);
         let mut wx1_lut = Vec::with_capacity(img_pw as usize);
@@ -618,8 +728,8 @@ mod imp {
             let sy1 = (sy0 + 1).min(max_sy);
             let wy1 = ((sy_f - sy0 as f32) * 256.0).round() as u32;
             let wy0 = 256 - wy1;
-            let row0 = (sy0 as u32 * cache.w) as usize;
-            let row1 = (sy1 as u32 * cache.w) as usize;
+            let row0 = (sy0 as u32 * src_w) as usize;
+            let row1 = (sy1 as u32 * src_w) as usize;
             let row_near_y = iy < edge_band || iy >= img_ph - edge_band;
             let dst_row = (py * win_pw + pad_px) as usize;
 
@@ -672,15 +782,20 @@ mod imp {
                 }
                 let a = (a_u32 as f32 / 255.0) * cov;
                 blend_over_premul_bgra(&mut buf[di..di + 4], r as f32, g as f32, b as f32, a);
-                if is_border && sess.shadow_enabled {
-                    blend_over_premul_bgra(&mut buf[di..di + 4], glow_r, glow_g, glow_b, rim_a * cov);
+                if is_border && shadow_enabled {
+                    blend_over_premul_bgra(
+                        &mut buf[di..di + 4],
+                        glow.rim_rgb.0,
+                        glow.rim_rgb.1,
+                        glow.rim_rgb.2,
+                        glow.rim_a * cov,
+                    );
                 }
             }
         }
 
         // 3. Crisp centered dark `%` HUD pill (`124%`) using unified anti-aliased Windows UI font
-        let pct_text = format!("{}%", (sess.zoom * 100.0).round() as i32);
-        if let Some((text_w, text_h, mask)) = rasterize_hud_text_mask(&pct_text, sf) {
+        if let Some((text_w, text_h, mask)) = hud_text {
             let pill_pad_x = (10.0 * sf).round() as i32;
             let pill_pad_y = (4.0 * sf).round() as i32;
             let pill_w = text_w + pill_pad_x * 2;
@@ -743,6 +858,75 @@ mod imp {
                 }
             }
         }
+    }
+
+    unsafe fn render_proxy_frame(hwnd: HWND, cache: &CachedSource, sess: &mut ActiveSession) {
+        let (win_x, win_y, win_pw, win_ph, img_pw, img_ph, pad_px) = compute_centered_pin_bounds(
+            sess.center_x,
+            sess.center_y,
+            sess.fit_w,
+            sess.fit_h,
+            sess.zoom,
+            sess.scale_factor,
+            PIN_SHADOW_PAD_LOGICAL,
+        );
+        sess.last_bounds = (win_x, win_y, win_pw, win_ph);
+
+        let hdc_screen = GetDC(None);
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: win_pw,
+                biHeight: -win_ph, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(hbmp) = CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
+            let _ = DeleteDC(hdc_mem);
+            let _ = ReleaseDC(None, hdc_screen);
+            return;
+        };
+        if bits_ptr.is_null() {
+            let _ = DeleteObject(hbmp);
+            let _ = DeleteDC(hdc_mem);
+            let _ = ReleaseDC(None, hdc_screen);
+            return;
+        }
+        let old_obj = SelectObject(hdc_mem, hbmp);
+        let buf = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (win_pw * win_ph * 4) as usize);
+
+        let sf = sess.scale_factor as f32;
+        let theme = sess
+            .app
+            .try_state::<crate::AppState>()
+            .map(|st| st.settings.lock().unwrap_or_else(|e| e.into_inner()).theme)
+            .unwrap_or(screenmind_core::AppTheme::ObsidianSmoked);
+        let glow = theme_pin_glow(theme);
+        let pct_text = format!("{}%", (sess.zoom * 100.0).round() as i32);
+        let hud_mask = rasterize_hud_text_mask(&pct_text, sf);
+        let hud_ref = hud_mask.as_ref().map(|(w, h, m)| (*w, *h, m.as_slice()));
+
+        render_pin_frame_bgra(
+            buf,
+            &cache.rgba,
+            cache.w,
+            cache.h,
+            win_pw,
+            win_ph,
+            img_pw,
+            img_ph,
+            pad_px,
+            sf,
+            sess.shadow_enabled,
+            glow,
+            hud_ref,
+        );
 
         let pt_dst = POINT { x: win_x, y: win_y };
         let sz = SIZE {
@@ -790,20 +974,39 @@ mod imp {
         let _ = ReleaseDC(None, hdc_screen);
     }
 
-    unsafe fn reveal_hidden_pin_if_needed(sess: &mut ActiveSession, proxy_hwnd: HWND) {
+    unsafe fn reveal_hidden_pin_if_needed(
+        sess: &mut ActiveSession,
+        proxy_hwnd: HWND,
+        bounds: Option<(i32, i32, i32, i32)>,
+    ) {
         if sess.pin_hidden && sess.pin_hwnd_raw != 0 {
-            let _ = ShowWindow(HWND(sess.pin_hwnd_raw as *mut _), SW_SHOWNOACTIVATE);
+            let pin_hwnd = HWND(sess.pin_hwnd_raw as *mut _);
+            let is_topmost = (GetWindowLongW(pin_hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            // Atomically insert `pin_hwnd` strictly BELOW `proxy_hwnd` in Z-order and show it
+            // without ever popping in front of `proxy_hwnd` even for a single microsecond!
+            let insert_after = if is_topmost { proxy_hwnd } else { HWND_NOTOPMOST };
+            if let Some((x, y, w, h)) = bounds {
+                let _ = SetWindowPos(
+                    pin_hwnd,
+                    insert_after,
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            } else {
+                let _ = SetWindowPos(
+                    pin_hwnd,
+                    insert_after,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
             sess.pin_hidden = false;
-            // Keep proxy strictly on top of PinWindow until WebView2 finishes painting 2 RAF frames
-            let _ = SetWindowPos(
-                proxy_hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
         }
     }
 
@@ -819,11 +1022,12 @@ mod imp {
         sess.committed = true;
         let (x, y, w, h) = sess.last_bounds;
         if let Some(pin_win) = sess.app.get_webview_window(&sess.label) {
-            if let Ok(pin_hwnd) = pin_win.hwnd() {
+            if sess.pin_hidden {
+                // Single atomic Win32 call: resize + move + Z-order below proxy + show
+                reveal_hidden_pin_if_needed(sess, hwnd, Some((x, y, w, h)));
+            } else if let Ok(pin_hwnd) = pin_win.hwnd() {
                 win32_window::set_window_bounds_atomic(pin_hwnd.0 as isize, x, y, w, h);
             }
-            // Reveal WebView2 behind the topmost proxy so it paints 2 RAF frames cleanly at exact bounds
-            reveal_hidden_pin_if_needed(sess, hwnd);
             let _ = pin_win.emit(
                 "screenmind://pin-zoom-commit",
                 PinZoomCommitPayload {
@@ -832,7 +1036,7 @@ mod imp {
                 },
             );
         } else {
-            reveal_hidden_pin_if_needed(sess, hwnd);
+            reveal_hidden_pin_if_needed(sess, hwnd, None);
         }
         // Keep proxy on top until PinWindow paints 2 RAF frames and calls `finish_hide`,
         // with a 350ms safety fallback so the proxy can never get stuck visible.
@@ -869,7 +1073,7 @@ mod imp {
                         let _ = KillTimer(hwnd, TIMER_SAFETY_HIDE);
                         if !force {
                             if let Some(ref mut sess) = st.session {
-                                reveal_hidden_pin_if_needed(sess, hwnd);
+                                reveal_hidden_pin_if_needed(sess, hwnd, None);
                             }
                         }
                         let _ = ShowWindow(hwnd, SW_HIDE);
@@ -910,7 +1114,7 @@ mod imp {
                     // If previous session was for another Pin, reveal it before switching.
                     if let Some(ref mut prev) = st.session {
                         if prev.label != label {
-                            reveal_hidden_pin_if_needed(prev, hwnd);
+                            reveal_hidden_pin_if_needed(prev, hwnd, None);
                         }
                     }
 
@@ -1046,7 +1250,7 @@ mod imp {
                     PROXY_STATE.with(|cell| {
                         if let Some(st) = cell.borrow_mut().as_mut() {
                             if let Some(ref mut sess) = st.session {
-                                reveal_hidden_pin_if_needed(sess, hwnd);
+                                reveal_hidden_pin_if_needed(sess, hwnd, None);
                             }
                             let _ = ShowWindow(hwnd, SW_HIDE);
                             st.session = None;
@@ -1184,5 +1388,152 @@ mod tests {
             has_antialiased_edge,
             "expected smooth grayscale anti-aliased edge pixels (not 1-bit pixel font)"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pin_zoom_shadow_is_strictly_monotonic_with_zero_double_border_on_all_edges_and_themes() {
+        use screenmind_core::AppTheme;
+
+        let themes = [
+            AppTheme::AppleMonochrome,
+            AppTheme::CitrusFrost,
+            AppTheme::LiquidCrystal,
+            AppTheme::MistFrosted,
+            AppTheme::ObsidianSmoked,
+            AppTheme::SakuraMist,
+        ];
+        // Synthetic opaque pure-white Pin image (exact worst-case scenario from user screenshot)
+        let src_w = 240u32;
+        let src_h = 160u32;
+        let src_rgba = vec![255u8; (src_w * src_h * 4) as usize];
+
+        for &sf in &[1.0f32, 1.5f32, 2.0f32] {
+            let pad_px = (12.0 * sf).round() as i32;
+            let img_pw = (240.0 * sf).round() as i32;
+            let img_ph = (160.0 * sf).round() as i32;
+            let win_pw = img_pw + pad_px * 2;
+            let win_ph = img_ph + pad_px * 2;
+            let mut buf = vec![0u8; (win_pw * win_ph * 4) as usize];
+
+            for theme in themes {
+                let glow = super::imp::theme_pin_glow(theme);
+                super::imp::render_pin_frame_bgra(
+                    &mut buf,
+                    &src_rgba,
+                    src_w,
+                    src_h,
+                    win_pw,
+                    win_ph,
+                    img_pw,
+                    img_ph,
+                    pad_px,
+                    sf,
+                    true,
+                    glow,
+                    None,
+                );
+
+                // Composite premultiplied BGRA over a pure white (255,255,255) background and return luma
+                let luma_over_white = |x: i32, y: i32| -> f32 {
+                    let i = ((y * win_pw + x) * 4) as usize;
+                    let b = buf[i] as f32;
+                    let g = buf[i + 1] as f32;
+                    let r = buf[i + 2] as f32;
+                    let a = buf[i + 3] as f32 / 255.0;
+                    let inv = 1.0 - a;
+                    let cr = r + 255.0 * inv;
+                    let cg = g + 255.0 * inv;
+                    let cb = b + 255.0 * inv;
+                    0.299 * cr + 0.587 * cg + 0.114 * cb
+                };
+
+                let mid_x = win_pw / 2;
+                let mid_y = win_ph / 2;
+
+                // 1) Bottom edge outward (`y = pad + img_ph .. win_ph`):
+                //    Must brighten monotonically toward 255 with ZERO dark dip/double border!
+                let mut prev = luma_over_white(mid_x, pad_px + img_ph);
+                assert!(
+                    prev < 245.0,
+                    "bottom shadow should be visibly present immediately below rim ({theme:?} sf={sf}, luma={prev})"
+                );
+                for y in (pad_px + img_ph + 1)..win_ph {
+                    let cur = luma_over_white(mid_x, y);
+                    assert!(
+                        cur + 0.5 >= prev,
+                        "DOUBLE-BORDER DIP on BOTTOM edge at y={y} ({theme:?} sf={sf}): prev={prev:.2}, cur={cur:.2}"
+                    );
+                    prev = cur;
+                }
+                // Outer boundary pixel must cleanly fade to 0 (no clipping edge)
+                let bot_edge_a = buf[(((win_ph - 1) * win_pw + mid_x) * 4 + 3) as usize];
+                assert!(
+                    bot_edge_a <= 2,
+                    "bottom shadow clipped at window edge ({theme:?} sf={sf}): alpha={bot_edge_a}"
+                );
+
+                // 2) Top edge outward (`y = pad - 1` down to `0`)
+                let mut prev_top = luma_over_white(mid_x, pad_px - 1);
+                for y in (0..(pad_px - 1)).rev() {
+                    let cur = luma_over_white(mid_x, y);
+                    assert!(
+                        cur + 0.5 >= prev_top,
+                        "DOUBLE-BORDER DIP on TOP edge at y={y} ({theme:?} sf={sf}): prev={prev_top:.2}, cur={cur:.2}"
+                    );
+                    prev_top = cur;
+                }
+
+                // 3) Left edge outward (`x = pad - 1` down to `0`)
+                let mut prev_left = luma_over_white(pad_px - 1, mid_y);
+                for x in (0..(pad_px - 1)).rev() {
+                    let cur = luma_over_white(x, mid_y);
+                    assert!(
+                        cur + 0.5 >= prev_left,
+                        "DOUBLE-BORDER DIP on LEFT edge at x={x} ({theme:?} sf={sf}): prev={prev_left:.2}, cur={cur:.2}"
+                    );
+                    prev_left = cur;
+                }
+
+                // 4) Right edge outward (`x = pad + img_pw .. win_pw`)
+                let mut prev_right = luma_over_white(pad_px + img_pw, mid_y);
+                for x in (pad_px + img_pw + 1)..win_pw {
+                    let cur = luma_over_white(x, mid_y);
+                    assert!(
+                        cur + 0.5 >= prev_right,
+                        "DOUBLE-BORDER DIP on RIGHT edge at x={x} ({theme:?} sf={sf}): prev={prev_right:.2}, cur={cur:.2}"
+                    );
+                    prev_right = cur;
+                }
+            }
+
+            // 5) Shadow-disabled mode: outer pad must be 100% transparent AND no rim drawn
+            super::imp::render_pin_frame_bgra(
+                &mut buf,
+                &src_rgba,
+                src_w,
+                src_h,
+                win_pw,
+                win_ph,
+                img_pw,
+                img_ph,
+                pad_px,
+                sf,
+                false,
+                super::imp::theme_pin_glow(AppTheme::ObsidianSmoked),
+                None,
+            );
+            let mid_x = win_pw / 2;
+            for y in (pad_px + img_ph)..win_ph {
+                let a = buf[((y * win_pw + mid_x) * 4 + 3) as usize];
+                assert_eq!(a, 0, "shadow-off mode must have zero outer pixels at y={y}");
+            }
+            let rim_idx = (((pad_px + img_ph - 1) * win_pw + mid_x) * 4) as usize;
+            assert_eq!(
+                (buf[rim_idx], buf[rim_idx + 1], buf[rim_idx + 2], buf[rim_idx + 3]),
+                (255, 255, 255, 255),
+                "shadow-off mode must preserve pure image edge color with zero rim"
+            );
+        }
     }
 }
