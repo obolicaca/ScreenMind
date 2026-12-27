@@ -471,6 +471,8 @@ pub struct LongImageContextPayload {
     pub source_kind: Option<String>,
     pub source_id: Option<String>,
     pub start_scroll: Option<bool>,
+    #[serde(default)]
+    pub initial_tab: Option<String>,
 }
 
 pub fn open_long_image_studio_window(
@@ -1452,9 +1454,9 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         win32_window::set_click_through(hwnd.0 as isize, true);
     }
 
-    // 2. Draggable 38px Scroll HUD anchored below (or above) the region
-    const HUD_W: f64 = 520.0;
-    const HUD_H: f64 = 46.0;
+    // 2. Draggable 38px Scroll HUD (exact Image 6 `.sm-floating-bar` style, right-aligned below selection)
+    const HUD_W: f64 = 344.0;
+    const HUD_H: f64 = 44.0;
     let hud = if let Some(existing) = app.get_webview_window("scroll-hud") {
         existing
     } else {
@@ -1477,14 +1479,15 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         .map_err(|e| e.to_string())?
     };
     normalize_webview_zoom(&hud);
+    let _ = hud.set_size(LogicalSize::new(HUD_W, HUD_H));
     let hud_pw = (HUD_W * scale).round() as i32;
     let hud_ph = (HUD_H * scale).round() as i32;
-    let hud_x = (x + (width as i32 - hud_pw) / 2).clamp(area.x + 8, (area.x + area.width - hud_pw - 8).max(area.x + 8));
-    let below_y = y + height as i32 + 12;
+    let hud_x = (x + width as i32 - hud_pw).clamp(area.x + 8, (area.x + area.width - hud_pw - 8).max(area.x + 8));
+    let below_y = y + height as i32 + 8;
     let hud_y = if below_y + hud_ph <= area.y + area.height - 8 {
         below_y
     } else {
-        (y - hud_ph - 12).max(area.y + 8)
+        (y - hud_ph - 8).max(area.y + 8)
     };
     let _ = hud.set_position(PhysicalPosition::new(hud_x, hud_y));
     #[cfg(windows)]
@@ -1493,9 +1496,9 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
     }
     let _ = hud.show();
 
-    // 3. 178px live stitched preview beside the capture region
+    // 3. 178px shadowless live stitched preview beside the capture region
     const PREV_W: f64 = 186.0;
-    const PREV_H: f64 = 320.0;
+    let prev_h_logical: f64 = ((height as f64) / scale).clamp(240.0, 440.0);
     let preview = if let Some(existing) = app.get_webview_window("scroll-preview") {
         existing
     } else {
@@ -1505,7 +1508,7 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
             surface_url(app, "surface=scroll-preview"),
         )
         .title("ScreenMind Scroll Preview")
-        .inner_size(PREV_W, PREV_H)
+        .inner_size(PREV_W, prev_h_logical)
         .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
@@ -1518,8 +1521,9 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         .map_err(|e| e.to_string())?
     };
     normalize_webview_zoom(&preview);
+    let _ = preview.set_size(LogicalSize::new(PREV_W, prev_h_logical));
     let prev_pw = (PREV_W * scale).round() as i32;
-    let prev_ph = (PREV_H * scale).round() as i32;
+    let prev_ph = (prev_h_logical * scale).round() as i32;
     let right_x = x + width as i32 + 12;
     let prev_x = if right_x + prev_pw <= area.x + area.width - 8 {
         right_x

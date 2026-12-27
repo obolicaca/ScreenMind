@@ -48,6 +48,7 @@ interface LongImageContext {
   sourceKind?: string | null;
   sourceId?: string | null;
   startScroll?: boolean | null;
+  initialTab?: 'edit' | 'split' | null;
 }
 
 interface ScrollProgressPayload {
@@ -223,7 +224,7 @@ export const CaptureWorkbenchWindow: React.FC<{
       setRotation(0);
       setFlipH(false);
       setFlipV(false);
-      setStage('studio_edit');
+      setStage(ctx.initialTab === 'split' ? 'studio_split' : 'studio_edit');
     } else if (ctx.startScroll) {
       setStage('capturing');
       void startRealScrollCapture();
@@ -818,9 +819,11 @@ export const CaptureWorkbenchWindow: React.FC<{
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <WindowBrandBadge theme={theme} logo={logo} size={18} />
           <strong style={{ fontSize: 13, fontWeight: 600 }}>
-            {stage === 'capturing'
-              ? t(lang, '滚动长截图', 'Scrolling Capture')
-              : t(lang, '图像编辑与分割', 'Image Edit & Split')}
+            {stage === 'studio_split'
+              ? t(lang, '图像分割', 'Image Split')
+              : stage === 'capturing'
+                ? t(lang, '滚动长截图', 'Scrolling Capture')
+                : t(lang, '图像编辑', 'Image Edit')}
           </strong>
         </div>
 
@@ -832,38 +835,18 @@ export const CaptureWorkbenchWindow: React.FC<{
             display: 'inline-flex',
             gap: 3,
             padding: 2,
-            borderRadius: 8,
+            borderRadius: 'var(--sm-radius-control-lg)',
             background: 'var(--sm-control-fill)',
             border: '1px solid var(--sm-border-card)',
           }}
         >
           <button
             type="button"
-            onClick={() => setStage('capturing')}
-            style={{
-              height: 26,
-              padding: '0 10px',
-              borderRadius: 6,
-              border: 0,
-              fontSize: 11.8,
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              background: stage === 'capturing' ? 'var(--sm-accent)' : 'transparent',
-              color: stage === 'capturing' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
-              cursor: 'pointer',
-            }}
-          >
-            <SfIcon name="arrow.up.and.down.text.horizontal" pt={11.5} /> {t(lang, '滚动捕获', 'Scroll')}
-          </button>
-          <button
-            type="button"
             onClick={() => setStage('studio_edit')}
             style={{
               height: 26,
               padding: '0 12px',
-              borderRadius: 6,
+              borderRadius: 'var(--sm-radius-menu-item)',
               border: 0,
               fontSize: 11.8,
               fontWeight: 600,
@@ -883,7 +866,7 @@ export const CaptureWorkbenchWindow: React.FC<{
             style={{
               height: 26,
               padding: '0 12px',
-              borderRadius: 6,
+              borderRadius: 'var(--sm-radius-menu-item)',
               border: 0,
               fontSize: 11.8,
               fontWeight: 600,
@@ -901,7 +884,7 @@ export const CaptureWorkbenchWindow: React.FC<{
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="tabular" style={{ padding: '3px 7px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
-            {totalW} × {totalH}
+            {totalW} × {totalH} px
           </span>
           <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
           {sourceContext?.sourceKind !== 'ocr' && sourceContext?.sourceKind !== 'clipboard' && (

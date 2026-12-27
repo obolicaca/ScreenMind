@@ -23,6 +23,7 @@ import { OCRAISplitWindow } from '../windows/OCRAISplitWindow';
 import { PinWindow } from '../windows/PinWindow';
 import { RecorderHudWindow } from '../windows/RecorderHudWindow';
 import { RecorderStudioWindow } from '../windows/RecorderStudioWindow';
+import { ScrollHudOverlayWindow, ScrollPreviewOverlayWindow } from '../windows/ScrollOverlaySurfaces';
 import {
   ANNOTATION_TEXT_FONTS_10,
   CURATED_PALETTE_18,
@@ -146,10 +147,21 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(pinBar.querySelectorAll('button').length).toBe(20);
   });
 
-  it('Stage 4: renders Scroll HUD, shadowless 178px preview, bottom 36px capsule & 28px pixel rulers Split Studio', async () => {
-    render(<CaptureWorkbenchWindow lang="zh-Hans" />);
-    fireEvent.click(screen.getByText('滚动捕获'));
+  it('Stage 4: renders Image-6-style Scroll HUD (with Split/Edit buttons), shadowless 178px preview, and 2-tab Edit & Split Studio', async () => {
+    const hud = render(<ScrollHudOverlayWindow lang="zh-Hans" />);
+    const hudBar = screen.getByTestId('scroll-hud-bar');
+    expect(hudBar.className).toContain('sm-floating-bar');
+    expect(hudBar.querySelectorAll('button').length).toBe(9);
+    expect(screen.getByLabelText('图像分割')).toBeTruthy();
+    expect(screen.getByLabelText('图像编辑')).toBeTruthy();
+    hud.unmount();
+
+    const prev = render(<ScrollPreviewOverlayWindow lang="zh-Hans" />);
     expect(screen.getByText('滚动截图预览')).toBeTruthy();
+    prev.unmount();
+
+    render(<CaptureWorkbenchWindow lang="zh-Hans" />);
+    expect(screen.getAllByText('图像编辑').length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByText('图像分割'));
     expect(screen.getByText('分割方向')).toBeTruthy();
     const input = screen.getByLabelText('split-pieces') as HTMLInputElement;
