@@ -270,4 +270,28 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
     fireEvent.click(screen.getByText('系统取色'));
     expect(onSystemPick).toHaveBeenCalledTimes(1);
   });
+
+  it('aligns ALL ContextMenu rows on a uniform left checkmark gutter when any item is checkable (1:1 macOS NSMenu)', () => {
+    const { unmount } = render(
+      <ContextMenu
+        open={true}
+        x={40}
+        y={40}
+        onClose={() => {}}
+        items={[
+          { id: 'copy', label: '复制', shortcut: 'Ctrl+C' },
+          { type: 'sep' },
+          { id: 'shadow', label: '阴影', checked: true },
+          { id: 'top', label: '始终置顶', checked: false },
+          { id: 'close', label: '关闭' },
+        ]}
+      />,
+    );
+    const menu = screen.getByRole('menu');
+    expect(menu.getAttribute('data-has-check-column')).toBe('true');
+    // Every single one of the 4 menuitem rows reserves the exact same fixed left checkmark gutter
+    expect(menu.querySelectorAll('[data-menu-check-gutter="true"]').length).toBe(4);
+    expect(menu.textContent).not.toContain('✓'); // uses crisp SF checkmark icon instead of Unicode tick
+    unmount();
+  });
 });

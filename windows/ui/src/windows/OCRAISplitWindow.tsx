@@ -2491,7 +2491,7 @@ export const OCRAISplitWindow: React.FC<{
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 7, minWidth: 0 }}>
-                              <span style={{ color: act ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', paddingTop: 1, display: 'inline-flex' }}>
+                              <span style={{ color: act ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)', paddingTop: 1, width: 16, justifyContent: 'center', flexShrink: 0, display: 'inline-flex' }}>
                                 <SfIcon name={ic} pt={11.5} />
                               </span>
                               <div style={{ minWidth: 0 }}>
@@ -3195,7 +3195,7 @@ export const OCRAISplitWindow: React.FC<{
                                   }}
                                 >
                                   <span>{t(lang, '切换模型重答…', 'Switch Model…')}</span>
-                                  <SfIcon name="cpu" pt={10.5} />
+                                  <span style={{ width: 14, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}><SfIcon name="cpu" pt={10.5} /></span>
                                 </button>
                                 <button
                                   type="button"
@@ -3213,7 +3213,7 @@ export const OCRAISplitWindow: React.FC<{
                                   }}
                                 >
                                   <span>{t(lang, '导出 Markdown', 'Export Markdown')}</span>
-                                  <SfIcon name="arrow.down.doc" pt={10.5} />
+                                  <span style={{ width: 14, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}><SfIcon name="arrow.down.doc" pt={10.5} /></span>
                                 </button>
                                 <div className="sm-menu-sep" />
                                 <button
@@ -3227,7 +3227,7 @@ export const OCRAISplitWindow: React.FC<{
                                   }}
                                 >
                                   <span>{t(lang, '删除此条回复', 'Delete Reply')}</span>
-                                  <SfIcon name="trash" pt={10.5} />
+                                  <span style={{ width: 14, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}><SfIcon name="trash" pt={10.5} /></span>
                                 </button>
                               </CompactPopover>
                             </span>

@@ -1554,11 +1554,16 @@ export const ContextMenu: React.FC<{
     w: number,
     zIndex: number,
     allowSub: boolean,
-  ) => (
+  ) => {
+    // 1:1 macOS NSMenu rule: if ANY item in this menu level is checkable, EVERY row reserves
+    // the exact same fixed left checkmark gutter so all text labels align on one straight vertical line.
+    const hasCheckColumn = entries.some((e) => e.type !== 'sep' && e.checked !== undefined);
+    return (
     <div
       ref={nodeRef}
       role="menu"
       className="sm-menu"
+      data-has-check-column={hasCheckColumn ? 'true' : 'false'}
       style={{
         position: 'fixed',
         left,
@@ -1578,16 +1583,18 @@ export const ContextMenu: React.FC<{
             disabled={item.disabled}
             className={`sm-menu-item ${item.danger ? 'is-danger' : ''}`}
             style={{
+              padding: hasCheckColumn ? '0 9px 0 6px' : '0 9px',
               opacity: item.disabled ? 0.45 : 1,
               background: allowSub && openSub?.id === item.id ? 'var(--sm-accent)' : undefined,
               color: allowSub && openSub?.id === item.id ? 'var(--sm-accent-fg)' : undefined,
             }}
             onMouseEnter={(e) => {
-              if (!allowSub) return;
+              if (!allowSub || item.disabled) return;
               if (item.children?.length) triggerSubmenu(item, e.currentTarget);
               else setOpenSub(null);
             }}
             onClick={(e) => {
+              if (item.disabled) return;
               if (allowSub && item.children?.length) {
                 triggerSubmenu(item, e.currentTarget);
                 return;
@@ -1596,24 +1603,57 @@ export const ContextMenu: React.FC<{
               onClose();
             }}
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {item.checked !== undefined && (
-                <span style={{ width: 12, display: 'inline-flex', justifyContent: 'center' }}>
-                  {item.checked ? '✓' : ''}
+            <span
+              style={{
+                flex: 1,
+                minWidth: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: hasCheckColumn ? 5 : 0,
+                overflow: 'hidden',
+              }}
+            >
+              {hasCheckColumn && (
+                <span
+                  data-menu-check-gutter="true"
+                  style={{
+                    width: 15,
+                    height: 15,
+                    flexShrink: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {item.checked ? <SfIcon name="checkmark" pt={10.5} /> : null}
                 </span>
               )}
-              <span>{item.label}</span>
+              <span
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  textAlign: 'left',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {item.label}
+              </span>
             </span>
             {item.children?.length ? (
-              <SfIcon name="chevron.right" pt={9.5} />
+              <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: 0.72 }}>
+                <SfIcon name="chevron.right" pt={9.5} />
+              </span>
             ) : (
-              item.shortcut && <span className="sm-kbd">{item.shortcut}</span>
+              item.shortcut && <span className="sm-kbd" style={{ flexShrink: 0 }}>{item.shortcut}</span>
             )}
           </button>
         ),
       )}
     </div>
-  );
+    );
+  };
 
   const content = (
     <>
