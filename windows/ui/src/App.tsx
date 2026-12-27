@@ -248,9 +248,21 @@ export const App: React.FC = () => {
     }
   }, [settings.theme, settings.lang]);
 
-  // Synchronize `data-maximized="true|false"` on document root so `--sm-radius-window` transitions
-  // seamlessly between 16px concentric corners (normal) and 0px flush corners (maximized).
+  // Synchronize `data-maximized="true|false"` and `data-window-shadow="true|false"` on document root so:
+  // - Standard app windows render a true GPU-rounded 16px drop shadow inside a small transparent halo
+  //   (clearly separating light/dark windows from any background with ZERO sharp DWM corners),
+  // - Fullscreen overlays / Pins stay 0-padding flush, and maximized windows switch cleanly to 0px flush corners.
   useEffect(() => {
+    const shadowedSurface =
+      surface === 'settings' ||
+      surface === 'tray-popover' ||
+      surface === 'ocr-split' ||
+      surface === 'recorder-studio' ||
+      surface === 'long-image-studio' ||
+      surface === 'clipboard-panel' ||
+      surface === 'active-window-ai' ||
+      surface === 'recorder-hud';
+    document.documentElement.setAttribute('data-window-shadow', shadowedSurface ? 'true' : 'false');
     document.documentElement.setAttribute('data-maximized', 'false');
     if (!isTauriRuntime()) return;
     let active = true;

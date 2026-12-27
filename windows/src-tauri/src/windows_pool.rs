@@ -283,8 +283,8 @@ pub fn prewarm_tray_popover_hidden(app: &AppHandle) -> Result<(), String> {
     if app.get_webview_window("tray-popover").is_some() {
         return Ok(());
     }
-    const POP_W_LOGICAL: f64 = 340.0;
-    const POP_H_LOGICAL: f64 = 356.0;
+    const POP_W_LOGICAL: f64 = 364.0;
+    const POP_H_LOGICAL: f64 = 380.0;
     let win = WebviewWindowBuilder::new(
         app,
         "tray-popover",
@@ -538,7 +538,7 @@ fn open_or_position_tray_popover(
     anchor_y: i32,
     toggle_if_visible: bool,
 ) -> Result<(), String> {
-    const POP_W_LOGICAL: f64 = 340.0;
+    const POP_W_LOGICAL: f64 = 364.0;
     let (is_recording, has_click_through) = app
         .try_state::<AppState>()
         .map(|s| {
@@ -548,7 +548,7 @@ fn open_or_position_tray_popover(
             )
         })
         .unwrap_or((false, false));
-    let pop_h_logical: f64 = 356.0
+    let pop_h_logical: f64 = 380.0
         + if is_recording { 54.0 } else { 0.0 }
         + if has_click_through { 40.0 } else { 0.0 };
     let (area, monitor_scale) = work_area_and_scale_at(anchor_x, anchor_y);

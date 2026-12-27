@@ -119,7 +119,7 @@
   --sm-popover-border: rgba(29, 29, 31, 0.11);
   --sm-tooltip-bg: rgba(26, 26, 30, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
-  --sm-border-outer: rgba(29, 29, 31, 0.09);
+  --sm-border-outer: rgba(29, 29, 31, 0.14);
   --sm-border-outer-w: 1px;
   --sm-rim-width: 1px;
   --sm-border-card: rgba(29, 29, 31, 0.075);
@@ -207,7 +207,7 @@
   --sm-popover-border: rgba(214, 174, 142, 0.44);
   --sm-tooltip-bg: rgba(26, 26, 30, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
-  --sm-border-outer: rgba(180, 128, 92, 0.16);
+  --sm-border-outer: rgba(160, 108, 72, 0.22);
   --sm-border-outer-w: 1px;
   --sm-rim-width: 1px;
   --sm-border-card: rgba(120, 88, 66, 0.10);
@@ -835,6 +835,22 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   border: var(--sm-border-outer-w) solid var(--sm-border-outer);
   box-shadow: var(--sm-rim);
   text-shadow: var(--sm-text-shadow);
+}
+
+/* Native-grade rounded 16px floating window shadow (zero sharp DWM corners, clearly separated from any background) */
+:root[data-window-shadow="true"]:not([data-maximized="true"]) #root {
+  padding: 10px 12px 14px 12px;
+}
+:root[data-window-shadow="true"]:not([data-maximized="true"]) .sm-win {
+  box-shadow:
+    0 10px 24px -4px rgba(0, 0, 0, 0.22),
+    0 3px 8px -2px rgba(0, 0, 0, 0.12);
+}
+:root[data-theme="obsidian_smoked"][data-window-shadow="true"]:not([data-maximized="true"]) .sm-win,
+:root[data-theme="liquid_crystal"][data-window-shadow="true"]:not([data-maximized="true"]) .sm-win {
+  box-shadow:
+    0 12px 28px -4px rgba(0, 0, 0, 0.42),
+    0 4px 10px -2px rgba(0, 0, 0, 0.24);
 }
 
 /* Shadow-free floating overlay panels (hasShadow = false in Swift) */

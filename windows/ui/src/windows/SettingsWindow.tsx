@@ -3500,7 +3500,7 @@ export const SettingsWindow: React.FC<{
         })}
       </aside>
       <main style={{ flex: 1, padding: '18px 22px', overflowY: 'auto', minWidth: 0, background: 'var(--sm-pane-bg)' }}>
-        <div style={{ maxWidth: 540 }}>{renderContent()}</div>
+        <div style={{ width: '100%' }}>{renderContent()}</div>
       </main>
       </div>
     </div>
