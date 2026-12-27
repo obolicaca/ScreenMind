@@ -1292,8 +1292,8 @@ export const OCRAISplitWindow: React.FC<{
             const logicalH = Math.round(sz.height / (sf || 1));
             preSettingsSizeRef.current = { w: logicalW, h: logicalH };
             await syncWindowMinSize(740, 520, false);
-            if (logicalW > 800) {
-              await win.setSize(new LogicalSize(780, Math.max(540, logicalH)));
+            if (logicalW > 780) {
+              await win.setSize(new LogicalSize(760, Math.max(540, logicalH)));
             }
           })
           .catch(() => {});

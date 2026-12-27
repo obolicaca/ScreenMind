@@ -1089,7 +1089,7 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     // 5. SettingsWindow centered max-width: 820px container + ActiveWindowAI 400×340 & maximize 820px stream
     minSizeSpy.mockClear();
     const appSet = render(<App />);
-    expect(screen.getByTestId('settings-content-inner').style.maxWidth).toBe('580px');
+    expect(screen.getByTestId('settings-content-inner').style.maxWidth).toBe('540px');
     expect(minSizeSpy).toHaveBeenCalledWith(720, 500, false);
     appSet.unmount();
 

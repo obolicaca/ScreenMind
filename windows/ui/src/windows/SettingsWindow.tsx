@@ -599,7 +599,7 @@ export const SettingsWindow: React.FC<{
     return () => clearInterval(id);
   }, [testingMic]);
 
-  const SETTINGS_CONTROL_W = 228;
+  const SETTINGS_CONTROL_W = 200;
   const inputStyle: React.CSSProperties = {
     height: 28,
     padding: '0 9px',
@@ -1734,12 +1734,12 @@ export const SettingsWindow: React.FC<{
                     : t(lang, '默认 Windows.Media.Ocr，可选按需下载 RapidOCR / ONNX 增强', 'Windows.Media.Ocr default; optional RapidOCR / ONNX')
                 }
                 right={
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', width: SETTINGS_CONTROL_W, flexShrink: 0 }}>
+                  <div style={{ display: 'flex', gap: 4, alignItems: 'center', width: SETTINGS_CONTROL_W, flexShrink: 0 }}>
                     <ThemedSelect
                       ariaLabel={t(lang, '离线 OCR 引擎', 'Offline OCR Engine')}
                       value={state.ocrEngine}
                       onChange={(v) => onChange({ ocrEngine: v as SettingsState['ocrEngine'] })}
-                      width={148}
+                      width={136}
                       align="right"
                       options={[
                         { value: 'windows_media_ocr', label: 'Windows.Media.Ocr' },
@@ -3504,11 +3504,11 @@ export const SettingsWindow: React.FC<{
           );
         })}
       </aside>
-      <main style={{ flex: 1, padding: '18px 22px', overflowY: 'auto', minWidth: 0, background: 'var(--sm-pane-bg)', containerType: 'inline-size' }}>
+      <main style={{ flex: 1, padding: '16px 20px', overflowY: 'auto', minWidth: 0, background: 'var(--sm-pane-bg)', containerType: 'inline-size' }}>
         <div
           className="sm-settings-content-inner"
           data-testid="settings-content-inner"
-          style={{ width: '100%', maxWidth: 580, margin: '0 auto' }}
+          style={{ width: '100%', maxWidth: 540, margin: '0 auto' }}
         >
           {renderContent()}
         </div>

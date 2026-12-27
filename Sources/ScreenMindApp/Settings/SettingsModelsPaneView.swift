@@ -99,7 +99,7 @@ struct SettingsModelsPaneView: View {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
-                    .frame(width: 224, alignment: .leading)
+                    .frame(width: 200, alignment: .leading)
                 }
                 .padding(.vertical, 6)
 
@@ -121,7 +121,7 @@ struct SettingsModelsPaneView: View {
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 12, design: .monospaced))
                             .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                            .frame(width: fetchedModelInfos.isEmpty ? 224 : 192)
+                            .frame(width: fetchedModelInfos.isEmpty ? 200 : 168)
                             .onChange(of: settingsStore.settings.defaultAIModelName) { _, newVal in
                                 settingsStore.settings.providerDefaultModels[currentProviderKind.rawValue] = newVal
                             }
@@ -254,7 +254,7 @@ struct SettingsModelsPaneView: View {
                             .darkTooltip(L10n.text("清除已存钥匙串密钥", "Clear Stored Keychain Key", language: lang), edge: .bottom)
                         }
                     }
-                    .frame(width: 224)
+                    .frame(width: 200)
                 }
                 .padding(.vertical, 6)
 
@@ -275,7 +275,7 @@ struct SettingsModelsPaneView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(Color(hex: palette.textPrimaryHex))
-                        .frame(width: 224)
+                        .frame(width: 200)
                         .onChange(of: settingsStore.settings.customAIBaseURL) { _, newURL in
                             settingsStore.settings.providerBaseURLs[currentProviderKind.rawValue] = newURL
                         }

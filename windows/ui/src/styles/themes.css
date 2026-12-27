@@ -1686,15 +1686,15 @@ button:focus-visible,
    ========================================================================== */
 
 .sm-settings-sidebar {
-  width: clamp(212px, 28%, 256px);
+  width: clamp(200px, 27%, 248px);
   transition: width 140ms ease;
 }
 [data-maximized="true"] .sm-settings-sidebar {
-  width: 248px;
+  width: 240px;
 }
 @container (max-width: 780px) {
   .sm-settings-sidebar {
-    width: 196px;
+    width: 192px;
   }
 }
 @container (max-width: 460px) {
