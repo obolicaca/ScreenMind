@@ -981,3 +981,55 @@ export function sample11x11FromCanvas(
   }
   return { hex: centerHex, pixels };
 }
+
+/**
+ * Computes the default horizontal-centered position of a floating primary toolbar
+ * relative to an anchor rect (selection / pin / full screen), returning both `left`
+ * and `right` (distance from viewport right edge) so double-layer containers using
+ * `right` + `align-items: flex-end` keep the primary bar horizontally centered while
+ * aligning any expanded secondary property bar strictly flush-right with the primary bar.
+ */
+export function computeCenteredFloatingBarPos(params: {
+  anchorX: number;
+  anchorY: number;
+  anchorW: number;
+  anchorH: number;
+  barW: number;
+  barH: number;
+  viewportW: number;
+  viewportH: number;
+  gap?: number;
+  margin?: number;
+}): { left: number; right: number; top: number } {
+  const {
+    anchorX,
+    anchorY,
+    anchorW,
+    anchorH,
+    barW,
+    barH,
+    viewportW,
+    viewportH,
+    gap = 8,
+    margin = 10,
+  } = params;
+
+  const maxLeft = Math.max(margin, viewportW - barW - margin);
+  const left = Math.round(
+    Math.max(margin, Math.min(maxLeft, anchorX + anchorW / 2 - barW / 2)),
+  );
+  const right = Math.max(margin, Math.round(viewportW - (left + barW)));
+
+  const belowTop = anchorY + anchorH + gap;
+  const aboveTop = anchorY - barH - gap;
+  let top: number;
+  if (belowTop + barH <= viewportH - margin) {
+    top = belowTop;
+  } else if (aboveTop >= margin) {
+    top = aboveTop;
+  } else {
+    top = Math.max(margin, Math.min(viewportH - barH - margin, anchorY + anchorH - barH - margin));
+  }
+
+  return { left, right, top: Math.round(top) };
+}

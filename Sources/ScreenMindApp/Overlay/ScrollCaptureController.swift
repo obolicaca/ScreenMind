@@ -271,19 +271,21 @@ final class ScrollCaptureController {
         let gap: CGFloat = 8
         let margin: CGFloat = 10
 
-        // Right-aligned directly underneath the selection (exact same anchor as Fig 7 AnnotationToolbarView / Fig 4)
-        var originX = anchorRect.maxX - size.width
+        // Horizontally centered directly underneath the selection, clamped cleanly inside visible screen bounds
+        var originX = anchorRect.midX - size.width / 2.0
         originX = max(visible.minX + margin, min(originX, visible.maxX - size.width - margin))
 
         var originY = anchorRect.minY - gap - size.height
         if originY < visible.minY + margin {
-            originY = anchorRect.maxY + gap
-        }
-        if originY + size.height > visible.maxY - margin {
-            originY = visible.minY + margin + 12
+            let aboveY = anchorRect.maxY + gap
+            if aboveY + size.height <= visible.maxY - margin {
+                originY = aboveY
+            } else {
+                originY = visible.minY + margin + 12
+            }
         }
 
-        panel.setFrame(NSRect(x: originX, y: originY, width: size.width, height: size.height), display: true)
+        panel.setFrame(NSRect(x: originX.rounded(), y: originY.rounded(), width: size.width, height: size.height), display: true)
     }
 
     private func screenContaining(rect: CGRect) -> NSScreen {

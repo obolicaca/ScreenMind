@@ -331,7 +331,7 @@ export const PinWindow: React.FC<{
     const anchorMode = imageSizeChanged
       ? 'center'
       : inlineEdit || prev?.inlineEdit
-        ? 'top_right'
+        ? 'top_center'
         : 'top_left';
     pendingResizeRef.current = { width: hwndW, height: hwndH, anchorMode };
     flushPinResize();
@@ -562,7 +562,7 @@ export const PinWindow: React.FC<{
         const pos = await win.outerPosition();
         const sf = (await win.scaleFactor()) || dpr;
         const padPx = Math.round(PIN_SHADOW_PAD * sf);
-        const extraLeft = inlineEdit ? Math.round(Math.max(0, 657 - displayW) * sf) : 0;
+        const extraLeft = inlineEdit ? Math.round(Math.max(0, 657 - displayW) * 0.5 * sf) : 0;
         return {
           x: pos.x + padPx + extraLeft,
           y: pos.y + padPx,
@@ -1636,7 +1636,7 @@ export const PinWindow: React.FC<{
         inset: 0,
         display: 'flex',
         flexDirection: 'column',
-        alignItems: inlineEdit ? 'flex-end' : 'flex-start',
+        alignItems: inlineEdit ? 'center' : 'flex-start',
         justifyContent: 'flex-start',
         padding: PIN_SHADOW_PAD,
         background: 'transparent',

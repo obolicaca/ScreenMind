@@ -1111,6 +1111,15 @@ pub fn update_pin_window(
             let (next_x, next_y) = match mode {
                 "top_left" => (pos.x, pos.y),
                 "top_right" => (pos.x + (size.width as i32) - new_pw, pos.y),
+                "top_center" => {
+                    let cx = pos.x as f64 + (size.width as f64) * 0.5;
+                    let cy = pos.y as f64 + (size.height as f64) * 0.5;
+                    let (area, _) = work_area_and_scale_at(cx.round() as i32, cy.round() as i32);
+                    let margin = (8.0 * scale).round() as i32;
+                    let max_x = (area.x + area.width - new_pw - margin).max(area.x + margin);
+                    let centered_x = (cx - (new_pw as f64) * 0.5).round() as i32;
+                    (centered_x.clamp(area.x + margin, max_x), pos.y)
+                }
                 _ => {
                     let cx = pos.x as f64 + (size.width as f64) * 0.5;
                     let cy = pos.y as f64 + (size.height as f64) * 0.5;
@@ -1351,6 +1360,38 @@ pub fn cleanup_destroyed_pin(app: &AppHandle, label: &str) {
     }
 }
 
+/// Computes the horizontal-centered physical origin `(x, y)` for a floating HUD / control bar
+/// relative to an anchor region `(ax, ay, aw, ah)` within monitor work area `area`:
+/// - Horizontal: strictly centered on `ax + aw / 2`, clamped to `[area.x + margin, area.x + area.width - bar_w - margin]`;
+/// - Vertical: prefers below (`ay + ah + gap`), flips above (`ay - bar_h - gap`), else clamps inside bottom margin.
+pub(crate) fn compute_centered_bar_origin(
+    anchor_x: i32,
+    anchor_y: i32,
+    anchor_w: i32,
+    anchor_h: i32,
+    bar_w: i32,
+    bar_h: i32,
+    area: ScreenRect,
+    gap: i32,
+    margin: i32,
+    bottom_fallback_margin: i32,
+) -> (i32, i32) {
+    let max_x = (area.x + area.width - bar_w - margin).max(area.x + margin);
+    let centered_x = anchor_x + (anchor_w - bar_w) / 2;
+    let x = centered_x.clamp(area.x + margin, max_x);
+
+    let below_y = anchor_y + anchor_h + gap;
+    let above_y = anchor_y - bar_h - gap;
+    let y = if below_y + bar_h <= area.y + area.height - margin {
+        below_y
+    } else if above_y >= area.y + margin {
+        above_y
+    } else {
+        (area.y + area.height - bar_h - bottom_fallback_margin).max(area.y + margin)
+    };
+    (x, y)
+}
+
 pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
     const HUD_W: f64 = 476.0;
     const HUD_H: f64 = 58.0;
@@ -1387,22 +1428,26 @@ pub fn open_recorder_hud(app: &AppHandle) -> Result<(), String> {
     let scale = win.scale_factor().unwrap_or(mon_scale).clamp(1.0, 4.0);
     let phys_w = (HUD_W * scale).round() as i32;
     let phys_h = (HUD_H * scale).round() as i32;
-    let gap = (12.0 * scale).round() as i32;
+    let gap = (10.0 * scale).round() as i32;
     let margin = (14.0 * scale).round() as i32;
+    let fallback_margin = (24.0 * scale).round() as i32;
     let (px, py) = if let Some((rx, ry, rw, rh)) = rec_rect {
-        let centered_x = rx + (rw - phys_w) / 2;
-        let clamped_x = centered_x.clamp(area.x + margin, (area.x + area.width - phys_w - margin).max(area.x + margin));
-        let below_y = ry + rh + gap;
-        let chosen_y = if below_y + phys_h <= area.y + area.height - margin {
-            below_y
-        } else {
-            (area.y + area.height - phys_h - (24.0 * scale).round() as i32).max(area.y + margin)
-        };
-        (clamped_x, chosen_y)
+        compute_centered_bar_origin(
+            rx,
+            ry,
+            rw,
+            rh,
+            phys_w,
+            phys_h,
+            area,
+            gap,
+            margin,
+            fallback_margin,
+        )
     } else {
         (
             area.x + (area.width - phys_w) / 2,
-            (area.y + area.height - phys_h - (24.0 * scale).round() as i32).max(area.y + margin),
+            (area.y + area.height - phys_h - fallback_margin).max(area.y + margin),
         )
     };
     let _ = win.set_size(LogicalSize::new(HUD_W, HUD_H));
@@ -1518,7 +1563,7 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         win32_window::set_click_through(hwnd.0 as isize, true);
     }
 
-    // 2. Draggable 38px Scroll HUD (exact Image 6 `.sm-floating-bar` style, right-aligned below selection, no grip icon)
+    // 2. Draggable 38px Scroll HUD (exact Image 6 `.sm-floating-bar` style, horizontally centered below selection)
     const HUD_W: f64 = 324.0;
     const HUD_H: f64 = 44.0;
     let hud = if let Some(existing) = app.get_webview_window("scroll-hud") {
@@ -1546,13 +1591,20 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
     let _ = hud.set_size(LogicalSize::new(HUD_W, HUD_H));
     let hud_pw = (HUD_W * scale).round() as i32;
     let hud_ph = (HUD_H * scale).round() as i32;
-    let hud_x = (x + width as i32 - hud_pw).clamp(area.x + 8, (area.x + area.width - hud_pw - 8).max(area.x + 8));
-    let below_y = y + height as i32 + 8;
-    let hud_y = if below_y + hud_ph <= area.y + area.height - 8 {
-        below_y
-    } else {
-        (y - hud_ph - 8).max(area.y + 8)
-    };
+    let gap = (8.0 * scale).round() as i32;
+    let margin = (10.0 * scale).round() as i32;
+    let (hud_x, hud_y) = compute_centered_bar_origin(
+        x,
+        y,
+        width as i32,
+        height as i32,
+        hud_pw,
+        hud_ph,
+        area,
+        gap,
+        margin,
+        margin,
+    );
     let _ = hud.set_position(PhysicalPosition::new(hud_x, hud_y));
     #[cfg(windows)]
     if let Ok(hwnd) = hud.hwnd() {
@@ -1852,5 +1904,33 @@ mod tests {
         let (lx, ly) = clamp_tray_popover_pos(-120, 900, left_mon, 312, 356, 8);
         assert!(lx >= -1912 && lx <= -1920 + 1920 - 312 - 8);
         assert!(ly >= 8 && ly <= 1040 - 356 - 8);
+    }
+
+    #[test]
+    fn centered_bar_origin_centers_under_anchor_clamps_edges_and_flips_vertically() {
+        let area = ScreenRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        // Normal centered region: anchor [400..1000] (midX = 700), barW = 324 -> x = 700 - 162 = 538, below y = 600 + 8 = 608
+        assert_eq!(
+            compute_centered_bar_origin(400, 200, 600, 400, 324, 44, area, 8, 10, 10),
+            (538, 608)
+        );
+        // Near left screen edge: clamps to area.x + margin = 10
+        let (lx, _) = compute_centered_bar_origin(0, 200, 120, 300, 324, 44, area, 8, 10, 10);
+        assert_eq!(lx, 10);
+        // Near right screen edge: clamps to 1920 - 324 - 10 = 1586
+        let (rx, _) = compute_centered_bar_origin(1800, 200, 120, 300, 324, 44, area, 8, 10, 10);
+        assert_eq!(rx, 1586);
+        // Near bottom screen edge: flips above anchor (ay - bar_h - gap = 700 - 44 - 8 = 648)
+        let (_, flip_y) = compute_centered_bar_origin(400, 700, 600, 320, 324, 44, area, 8, 10, 10);
+        assert_eq!(flip_y, 648);
+        // Full-height anchor (neither below nor above fits): falls back inside bottom margin
+        let (fx, fy) = compute_centered_bar_origin(0, 0, 1920, 1040, 476, 58, area, 10, 14, 24);
+        assert_eq!(fx, (1920 - 476) / 2);
+        assert_eq!(fy, 1040 - 58 - 24);
     }
 }

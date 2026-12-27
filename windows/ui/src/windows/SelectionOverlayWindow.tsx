@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   compositeImageWithAnnotationsToDataUrl,
+  computeCenteredFloatingBarPos,
   constrainShapeBox,
   hitTestAnnotation,
   isEventOverWheelPassthrough,
@@ -221,6 +222,10 @@ export const SelectionOverlayWindow: React.FC<{
   const [captureBarDrag, setCaptureBarDrag] = useState<{ ox: number; oy: number; initRight: number; initTop: number } | null>(null);
   const [userRecBarPos, setUserRecBarPos] = useState<{ right: number; top: number } | null>(null);
   const [recBarDrag, setRecBarDrag] = useState<{ ox: number; oy: number; initRight: number; initTop: number } | null>(null);
+  const capturePrimaryRef = useRef<HTMLDivElement | null>(null);
+  const recSetupBarRef = useRef<HTMLDivElement | null>(null);
+  const [captureBarW, setCaptureBarW] = useState(657);
+  const [recBarW, setRecBarW] = useState(560);
 
   const isToolbarEdgeOrBlank = (e: React.MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -243,14 +248,16 @@ export const SelectionOverlayWindow: React.FC<{
       if (captureBarDrag) {
         const dx = e.clientX - captureBarDrag.ox;
         const dy = e.clientY - captureBarDrag.oy;
-        const nextRight = Math.max(10, Math.min(vw - 260, captureBarDrag.initRight - dx));
+        const maxRight = Math.max(10, vw - Math.min(captureBarW, vw - 20) - 10);
+        const nextRight = Math.max(10, Math.min(maxRight, captureBarDrag.initRight - dx));
         const nextTop = Math.max(10, Math.min(vh - 48, captureBarDrag.initTop + dy));
         setUserCaptureBarPos({ right: nextRight, top: nextTop });
       }
       if (recBarDrag) {
         const dx = e.clientX - recBarDrag.ox;
         const dy = e.clientY - recBarDrag.oy;
-        const nextRight = Math.max(10, Math.min(vw - 260, recBarDrag.initRight - dx));
+        const maxRight = Math.max(10, vw - Math.min(recBarW, vw - 20) - 10);
+        const nextRight = Math.max(10, Math.min(maxRight, recBarDrag.initRight - dx));
         const nextTop = Math.max(10, Math.min(vh - 96, recBarDrag.initTop + dy));
         setUserRecBarPos({ right: nextRight, top: nextTop });
       }
@@ -265,7 +272,7 @@ export const SelectionOverlayWindow: React.FC<{
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [captureBarDrag, recBarDrag]);
+  }, [captureBarDrag, recBarDrag, captureBarW, recBarW]);
 
   const [strokeWidth, setStrokeWidth] = useState(4);
   const [opacity, setOpacity] = useState(100);
@@ -341,9 +348,22 @@ export const SelectionOverlayWindow: React.FC<{
       setPaletteOpen(false);
       setPickingPaletteColor(false);
       setExportOpen(false);
+      setUserCaptureBarPos(null);
+      setUserRecBarPos(null);
       if (typeof window !== 'undefined') window.focus();
     });
   }, []);
+
+  useLayoutEffect(() => {
+    const cw = capturePrimaryRef.current?.offsetWidth;
+    if (cw && cw > 100 && Math.abs(cw - captureBarW) > 1) {
+      setCaptureBarW(cw);
+    }
+    const rw = recSetupBarRef.current?.offsetWidth;
+    if (rw && rw > 100 && Math.abs(rw - recBarW) > 1) {
+      setRecBarW(rw);
+    }
+  }, [payload?.mode, lang, sel !== null, recCountdownVal, captureBarW, recBarW]);
 
   const bgSrc = payload?.path && isTauriRuntime() ? convertFileSrc(payload.path) : null;
   const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
@@ -1659,10 +1679,6 @@ export const SelectionOverlayWindow: React.FC<{
     const physW = Math.max(64, Math.round(r.w * dpr));
     const physH = Math.max(64, Math.round(r.h * dpr));
     const setupBarH = 78;
-    const barTop =
-      r.y + r.h + setupBarH + 22 <= vh
-        ? r.y + r.h + 12
-        : Math.max(58, Math.min(vh - setupBarH - 18, r.y + r.h - setupBarH - 16));
 
     const handles: { id: HandleId; style: React.CSSProperties; cursor: string }[] = [
       { id: 'nw', style: { top: -4.5, left: -4.5 }, cursor: 'nwse-resize' },
@@ -1705,6 +1721,7 @@ export const SelectionOverlayWindow: React.FC<{
         onMouseDown={(e) => {
           if (e.button !== 0 || recCountdownVal !== null) return;
           if ((e.target as HTMLElement).closest('[data-sm-toolbar]')) return;
+          setUserRecBarPos(null);
           setRecPreset('free');
           setRecDrag({ kind: 'draw', sx: e.clientX, sy: e.clientY });
           setSel({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
@@ -1810,6 +1827,7 @@ export const SelectionOverlayWindow: React.FC<{
             if (e.button !== 0 || recCountdownVal !== null) return;
             e.stopPropagation();
             if (isFullScreenRec) {
+              setUserRecBarPos(null);
               setRecPreset('free');
               setRecDrag({ kind: 'draw', sx: e.clientX, sy: e.clientY });
               setSel({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
@@ -1924,18 +1942,38 @@ export const SelectionOverlayWindow: React.FC<{
         </div>
 
         {recCountdownVal === null && (() => {
-          const defaultRecRight =
-            recPreset === 'full'
-              ? 24
-              : Math.max(10, vw - Math.min(vw - 10, r.x + r.w));
-          const defaultRecTop =
-            recPreset === 'full'
-              ? Math.max(58, vh - setupBarH - 24)
-              : barTop;
+          const recCentered = isFullScreenRec
+            ? computeCenteredFloatingBarPos({
+                anchorX: 0,
+                anchorY: 0,
+                anchorW: vw,
+                anchorH: vh,
+                barW: recBarW,
+                barH: setupBarH,
+                viewportW: vw,
+                viewportH: vh,
+                gap: 10,
+                margin: 14,
+              })
+            : computeCenteredFloatingBarPos({
+                anchorX: r.x,
+                anchorY: r.y,
+                anchorW: r.w,
+                anchorH: r.h,
+                barW: recBarW,
+                barH: setupBarH,
+                viewportW: vw,
+                viewportH: vh,
+                gap: 10,
+                margin: 14,
+              });
+          const defaultRecRight = recCentered.right;
+          const defaultRecTop = isFullScreenRec ? Math.max(58, vh - setupBarH - 24) : recCentered.top;
           const activeRecRight = userRecBarPos ? userRecBarPos.right : defaultRecRight;
           const activeRecTop = userRecBarPos ? userRecBarPos.top : defaultRecTop;
           return (
           <div
+            ref={recSetupBarRef}
             data-sm-toolbar
             data-testid="recorder-stage1-setup-bar"
             data-user-dragged={userRecBarPos ? 'true' : 'false'}
@@ -2167,15 +2205,22 @@ export const SelectionOverlayWindow: React.FC<{
     );
   }
 
-  // Exact 8px gap below selection, right-aligned to selection right edge (clamped 10px inside display)
-  const toolbarTop = sel
-    ? sel.y + sel.h + 88 > window.innerHeight
-      ? Math.max(10, sel.y - 88)
-      : sel.y + sel.h + 8
-    : 56;
-  const toolbarRightEdge = sel
-    ? Math.max(667, Math.min(window.innerWidth - 10, sel.x + sel.w))
-    : Math.min(window.innerWidth - 10, 690);
+  // Horizontally centered primary toolbar (8px below selection, flips above/inside; secondary property bar stays flush-right)
+  const capViewportW = typeof window !== 'undefined' && window.innerWidth > 200 ? window.innerWidth : 1440;
+  const capViewportH = typeof window !== 'undefined' && window.innerHeight > 200 ? window.innerHeight : 900;
+  const capDefaultPlacement = computeCenteredFloatingBarPos({
+    anchorX: sel ? sel.x : 0,
+    anchorY: sel ? sel.y : 0,
+    anchorW: sel ? sel.w : capViewportW,
+    anchorH: sel ? sel.h : 0,
+    barW: captureBarW,
+    barH: 88,
+    viewportW: capViewportW,
+    viewportH: capViewportH,
+    gap: 8,
+    margin: 10,
+  });
+  const toolbarTop = sel ? capDefaultPlacement.top : 56;
 
   const pixels121 =
     loupePixels.length === 121
@@ -2265,6 +2310,7 @@ export const SelectionOverlayWindow: React.FC<{
         setUndoStack([]);
         setRedoStack([]);
         setStepNext(1);
+        setUserCaptureBarPos(null);
         setSelAction({ kind: 'draw', sx: e.clientX, sy: e.clientY, moved: false });
         setSel({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
       }}
@@ -2748,14 +2794,17 @@ export const SelectionOverlayWindow: React.FC<{
         </div>
       )}
 
-      {/* Exact 657×38px Right-Aligned Primary Bar (8px below selection) + 6px gap + 36px Property Bar */}
+      {/* Horizontally-Centered Primary Bar (8px below selection) + 6px gap + Right-Aligned 36px Property Bar */}
       {showCaptureToolbar && (() => {
-        const defaultCapRight = Math.max(10, (typeof window !== 'undefined' ? window.innerWidth : 1440) - toolbarRightEdge);
+        const defaultCapRight = capDefaultPlacement.right;
         const activeCapRight = userCaptureBarPos ? userCaptureBarPos.right : defaultCapRight;
-        const activeCapTop = userCaptureBarPos ? userCaptureBarPos.top : toolbarTop;
+        const activeCapTop = userCaptureBarPos
+          ? Math.max(10, Math.min(Math.max(10, capViewportH - (tool ? 84 : 40) - 10), userCaptureBarPos.top))
+          : toolbarTop;
         return (
       <div
         data-sm-toolbar
+        data-testid="capture-toolbar-stack"
         data-user-dragged={userCaptureBarPos ? 'true' : 'false'}
         onMouseDown={(e) => {
           if (e.button !== 0 || !isToolbarEdgeOrBlank(e)) return;
@@ -2775,7 +2824,7 @@ export const SelectionOverlayWindow: React.FC<{
           cursor: captureBarDrag ? 'grabbing' : 'grab',
         }}
       >
-        <div className="sm-floating-bar" data-testid="capture-primary-toolbar">
+        <div ref={capturePrimaryRef} className="sm-floating-bar" data-testid="capture-primary-toolbar">
           {tools.map((item) => (
             <DarkTooltip key={item.id} text={item.label} placement="top">
               <button

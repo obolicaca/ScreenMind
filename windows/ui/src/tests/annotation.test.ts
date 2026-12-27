@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ANNOTATION_HISTORY_LIMIT,
   computeCanvasZoomScale,
+  computeCenteredFloatingBarPos,
   constrainShapeBox,
   hitTestAnnotation,
   nextStepNumber,
@@ -193,5 +194,63 @@ describe('AnnotationEngine core geometry & state logic (F2)', () => {
     const scaled = scaleSelectedAnnotationBySteps(rectAnn, 2);
     expect(scaled?.w).toBeCloseTo(100 * Math.pow(1.06, 2), 2);
     expect(scaled?.h).toBeCloseTo(50 * Math.pow(1.06, 2), 2);
+  });
+
+  it('centers floating primary toolbars horizontally under anchor with edge clamp and vertical flip', () => {
+    // Centered under mid-screen selection [300..900] (midX=600), barW=657 -> left=272, right=1440-(272+657)=511, top=500+8=508
+    const mid = computeCenteredFloatingBarPos({
+      anchorX: 300,
+      anchorY: 100,
+      anchorW: 600,
+      anchorH: 400,
+      barW: 657,
+      barH: 88,
+      viewportW: 1440,
+      viewportH: 900,
+    });
+    expect(mid.left).toBe(272);
+    expect(mid.right).toBe(511);
+    expect(mid.top).toBe(508);
+
+    // Near left edge -> clamps to margin=10
+    const leftEdge = computeCenteredFloatingBarPos({
+      anchorX: 0,
+      anchorY: 100,
+      anchorW: 120,
+      anchorH: 200,
+      barW: 657,
+      barH: 88,
+      viewportW: 1440,
+      viewportH: 900,
+    });
+    expect(leftEdge.left).toBe(10);
+    expect(leftEdge.right).toBe(1440 - 667);
+
+    // Near right edge -> clamps to right margin=10
+    const rightEdge = computeCenteredFloatingBarPos({
+      anchorX: 1320,
+      anchorY: 100,
+      anchorW: 120,
+      anchorH: 200,
+      barW: 657,
+      barH: 88,
+      viewportW: 1440,
+      viewportH: 900,
+    });
+    expect(rightEdge.right).toBe(10);
+    expect(rightEdge.left).toBe(1440 - 657 - 10);
+
+    // Near bottom edge -> flips above anchor
+    const flip = computeCenteredFloatingBarPos({
+      anchorX: 400,
+      anchorY: 600,
+      anchorW: 500,
+      anchorH: 280,
+      barW: 657,
+      barH: 88,
+      viewportW: 1440,
+      viewportH: 900,
+    });
+    expect(flip.top).toBe(600 - 88 - 8);
   });
 });

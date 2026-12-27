@@ -1266,7 +1266,7 @@ export const CaptureWorkbenchWindow: React.FC<{
       {/* Stage 1: Real Scroll Capturing + Completed HUD + Shadowless 178px Side Live Preview */}
       {stage === 'capturing' && (
         <div style={{ flex: 1, padding: 20, display: 'flex', gap: 16, alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto', background: 'rgba(0,0,0,0.28)' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
             <div
               style={{
                 position: 'relative',

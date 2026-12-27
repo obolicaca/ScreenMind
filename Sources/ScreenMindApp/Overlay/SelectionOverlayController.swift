@@ -335,7 +335,8 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         positionToolbar(near: canvas.selectionRect, on: canvas)
     }
 
-    /// Anchors the double-layer toolbar right below the bottom-right corner of the selection,
+    /// Centers the double-layer primary toolbar horizontally beneath the selection (`AnnotationToolbarView`
+    /// uses `VStack(alignment: .trailing)` so any expanded secondary property bar stays flush-right with the primary bar),
     /// flipping above or inside when approaching display edges so it never clips off-screen (`FR-02`).
     private func positionToolbar(near flippedSelection: CGRect, on canvas: SelectionCanvasView) {
         guard let panel = toolbarPanel, let hosting = toolbarHosting else { return }
@@ -353,11 +354,12 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
         let gap: CGFloat = 8
         let margin: CGFloat = 10
 
-        // Prefer right-aligned with selection's right edge
-        var originX = selGlobalMaxX - size.width
+        // Center primary toolbar horizontally beneath selection; clamp cleanly inside display bounds
+        let selMidX = (selGlobalMinX + selGlobalMaxX) / 2.0
+        var originX = selMidX - size.width / 2.0
         originX = max(screenFrame.minX + margin, min(screenFrame.maxX - size.width - margin, originX))
 
-        // Prefer below selection; flip above if bottom edge doesn't fit; fallback inside bottom-right
+        // Prefer below selection; flip above if bottom edge doesn't fit; fallback inside bottom
         var originY = selGlobalMinY - size.height - gap
         if originY < screenFrame.minY + margin {
             let aboveY = selGlobalMaxY + gap
@@ -368,12 +370,7 @@ final class SelectionOverlayController: SelectionCanvasDelegate {
             }
         }
 
-        // Prevent toolbar from blocking narrow edge space when right-aligned
-        if selGlobalMinX < screenFrame.minX + margin {
-            originX = max(originX, screenFrame.minX + margin)
-        }
-
-        panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: size), display: true)
+        panel.setFrame(NSRect(origin: NSPoint(x: originX.rounded(), y: originY.rounded()), size: size), display: true)
         panel.orderFrontRegardless()
     }
 

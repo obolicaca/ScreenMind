@@ -300,9 +300,15 @@ final class RecordingActiveHUDController {
             screenFrame.maxX - hudW - 14
         )
         let preferredBelow = captureAppKitRect.minY - hudH - 12
-        let hudY = preferredBelow >= screenFrame.minY + 14
-            ? preferredBelow
-            : (screenFrame.minY + 24)
+        let preferredAbove = captureAppKitRect.maxY + 12
+        let hudY: CGFloat
+        if preferredBelow >= screenFrame.minY + 14 {
+            hudY = preferredBelow
+        } else if preferredAbove + hudH <= screenFrame.maxY - 14 {
+            hudY = preferredAbove
+        } else {
+            hudY = screenFrame.minY + 24
+        }
         hPanel.setFrame(
             NSRect(x: hudX.rounded(), y: hudY.rounded(), width: hudW, height: hudH),
             display: true

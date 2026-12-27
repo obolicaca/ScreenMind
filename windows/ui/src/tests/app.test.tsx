@@ -1211,10 +1211,12 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(prevPanel.textContent).not.toContain('滚动过快');
     prev.unmount();
 
-    // 2. Recording Stage-1 Setup Bar: right-aligned bottom-right anchor (not centered) + edge-drag sets data-user-dragged="true"
+    // 2. Recording Stage-1 Setup Bar: horizontally centered relative to screen in full-screen mode + edge-drag sets data-user-dragged="true"
     const rec = render(<SelectionOverlayWindow lang="zh-Hans" initialMode="record" />);
     const recBar = screen.getByTestId('recorder-stage1-setup-bar');
-    expect(recBar.style.right).toBe('24px');
+    const recVw = window.innerWidth > 200 ? window.innerWidth : 1280;
+    const expectedRecRight = `${Math.max(14, Math.round((recVw - 560) / 2))}px`;
+    expect(recBar.style.right).toBe(expectedRecRight);
     expect(recBar.style.transform).toBe('');
     expect(recBar.getAttribute('data-user-dragged')).toBe('false');
     // Drag on blank/edge area moves bar and remembers position
@@ -1223,6 +1225,31 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     fireEvent.mouseUp(window);
     expect(recBar.getAttribute('data-user-dragged')).toBe('true');
     rec.unmount();
+
+    // 2b. Capture Annotation Toolbar Stack: primary bar centered, secondary property bar flush-right, drag preserves position on toggle
+    const cap = render(<SelectionOverlayWindow lang="zh-Hans" />);
+    const capStack = screen.getByTestId('capture-toolbar-stack');
+    expect(capStack.style.alignItems).toBe('flex-end');
+    expect(capStack.getAttribute('data-user-dragged')).toBe('false');
+    fireEvent.mouseDown(capStack, { button: 0, clientX: 2, clientY: 2 });
+    fireEvent.mouseMove(window, { clientX: 40, clientY: 30 });
+    fireEvent.mouseUp(window);
+    expect(capStack.getAttribute('data-user-dragged')).toBe('true');
+    const draggedRight = capStack.style.right;
+    const draggedTop = capStack.style.top;
+    // Toggle secondary property bar (文字 -> 形状 -> off): top-right anchor stays locked (no bounce-back!)
+    fireEvent.click(screen.getByLabelText('文字'));
+    expect(capStack.style.right).toBe(draggedRight);
+    expect(capStack.style.top).toBe(draggedTop);
+    cap.unmount();
+
+    // 2c. Pin Inline Edit: root centers primary bar under pin, inner stack keeps secondary property bar flush-right
+    const pin = render(<PinWindow lang="zh-Hans" label="pin-center-test" imagePath="" />);
+    fireEvent.keyDown(window, { code: 'Space' });
+    const pinToolbar = screen.getByTestId('pin-primary-toolbar').parentElement!;
+    expect(pinToolbar.style.alignItems).toBe('flex-end');
+    expect(pinToolbar.parentElement!.style.alignItems).toBe('center');
+    pin.unmount();
 
     // 3. Image Split 3-Group Floating Capsule: exact `.sm-edit-floating-capsule` + Crop switches directly to Edit+Crop
     const wb = render(<CaptureWorkbenchWindow lang="zh-Hans" />);
