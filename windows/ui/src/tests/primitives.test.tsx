@@ -283,15 +283,30 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
           { type: 'sep' },
           { id: 'shadow', label: '阴影', checked: true },
           { id: 'top', label: '始终置顶', checked: false },
+          {
+            id: 'zoom',
+            label: '缩放 (100%)',
+            children: [
+              { id: 'z50', label: '50%', checked: false },
+              { id: 'z100', label: '100%', checked: true },
+            ],
+          },
           { id: 'close', label: '关闭' },
         ]}
       />,
     );
-    const menu = screen.getByRole('menu');
+    const menu = screen.getByTestId('context-menu-primary');
     expect(menu.getAttribute('data-has-check-column')).toBe('true');
-    // Every single one of the 4 menuitem rows reserves the exact same fixed left checkmark gutter
-    expect(menu.querySelectorAll('[data-menu-check-gutter="true"]').length).toBe(4);
+    // Every single one of the 5 menuitem rows reserves the exact same fixed left checkmark gutter
+    expect(menu.querySelectorAll('[data-menu-check-gutter="true"]').length).toBe(5);
     expect(menu.textContent).not.toContain('✓'); // uses crisp SF checkmark icon instead of Unicode tick
+
+    // Hovering submenu opens compact max-content submenu to the RIGHT of the primary menu
+    fireEvent.mouseEnter(screen.getByText('缩放 (100%)').closest('button')!);
+    const sub = screen.getByTestId('context-menu-submenu');
+    expect(sub.style.width).toBe('max-content');
+    expect(sub.style.minWidth).toBe('84px');
+    expect(parseFloat(sub.style.left)).toBeGreaterThan(parseFloat(menu.style.left) + 200);
     unmount();
   });
 });

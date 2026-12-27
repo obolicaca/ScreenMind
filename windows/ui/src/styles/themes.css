@@ -1442,7 +1442,7 @@ button:focus-visible,
 
 /* Context Menu (236px, r=12px, 23px row) */
 .sm-menu {
-  width: 236px;
+  width: max-content;
   border-radius: var(--sm-radius-popover);
   padding: 5px;
   background: var(--sm-popover-surface);
@@ -1453,6 +1453,7 @@ button:focus-visible,
   color: var(--sm-text-primary);
   font-size: 12px;
   text-shadow: none;
+  box-sizing: border-box;
 }
 .sm-menu-item {
   width: 100%;

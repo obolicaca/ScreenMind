@@ -213,12 +213,12 @@ export const PinWindow: React.FC<{
   const hwndW = needsToolbarRoom
     ? Math.max(displayW, 657) + PIN_SHADOW_PAD * 2
     : needsMenuRoom
-      ? Math.max(displayW + PIN_SHADOW_PAD * 2, 460)
+      ? Math.min(1280, Math.max(displayW + 440, 560) + PIN_SHADOW_PAD * 2)
       : displayW + PIN_SHADOW_PAD * 2;
   const hwndH = needsToolbarRoom
     ? displayH + PIN_SHADOW_PAD * 2 + toolbarExtraH
     : needsMenuRoom
-      ? Math.max(displayH + PIN_SHADOW_PAD * 2, 480)
+      ? Math.max(displayH + PIN_SHADOW_PAD * 2, 520)
       : displayH + PIN_SHADOW_PAD * 2;
 
   useEffect(() => {

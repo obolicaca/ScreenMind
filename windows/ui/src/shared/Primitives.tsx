@@ -1483,11 +1483,19 @@ export const ContextMenu: React.FC<{
   items: ContextMenuEntry[];
   onClose: () => void;
   width?: number;
-}> = ({ open, x, y, items, onClose, width = 236 }) => {
+}> = ({ open, x, y, items, onClose, width = 224 }) => {
   const ref = useRef<HTMLDivElement>(null);
   const subRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: x, top: y });
-  const [openSub, setOpenSub] = useState<{ id: string; items: ContextMenuEntry[]; top: number; left: number } | null>(null);
+  const [openSub, setOpenSub] = useState<{
+    id: string;
+    items: ContextMenuEntry[];
+    anchorLeft: number;
+    anchorRight: number;
+    anchorTop: number;
+    left: number;
+    top: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!open) setOpenSub(null);
@@ -1495,14 +1503,44 @@ export const ContextMenu: React.FC<{
 
   useLayoutEffect(() => {
     if (!open || typeof window === 'undefined') return;
+    const recompute = () => {
+      const vw = window.innerWidth || 1080;
+      const vh = window.innerHeight || 700;
+      const mw = ref.current?.offsetWidth || width;
+      const mh = ref.current?.offsetHeight || Math.min(420, items.length * 26 + 16);
+      const hasSubmenus = items.some((e) => e.type !== 'sep' && Boolean(e.children?.length));
+      // When menu has submenus and viewport is wide enough, keep a comfortable right runway so submenus open to the RIGHT
+      const rightReserve = hasSubmenus && vw >= mw + 160 ? 120 : 10;
+      const left = Math.max(10, Math.min(x, Math.max(10, vw - mw - rightReserve)));
+      const top = Math.max(10, Math.min(y, Math.max(10, vh - mh - 10)));
+      setPos({ left, top });
+    };
+    recompute();
+    window.addEventListener('resize', recompute);
+    return () => window.removeEventListener('resize', recompute);
+  }, [open, x, y, width, items]);
+
+  useLayoutEffect(() => {
+    if (!openSub || typeof window === 'undefined') return;
     const vw = window.innerWidth || 1080;
     const vh = window.innerHeight || 700;
-    const mw = ref.current?.offsetWidth || width;
-    const mh = ref.current?.offsetHeight || Math.min(420, items.length * 25 + 16);
-    const left = Math.max(10, Math.min(x, vw - mw - 10));
-    const top = Math.max(10, Math.min(y, vh - mh - 10));
-    setPos({ left, top });
-  }, [open, x, y, width, items.length]);
+    const subW = subRef.current?.offsetWidth || 120;
+    const subH = subRef.current?.offsetHeight || Math.min(320, openSub.items.length * 26 + 14);
+    const gap = 3;
+    const margin = 8;
+    const rightX = openSub.anchorRight + gap;
+    const leftX = openSub.anchorLeft - subW - gap;
+    const nextLeft =
+      rightX + subW <= vw - margin
+        ? rightX
+        : leftX >= margin
+          ? leftX
+          : Math.max(margin, Math.min(rightX, vw - subW - margin));
+    const nextTop = Math.max(margin, Math.min(openSub.anchorTop - 5, Math.max(margin, vh - subH - margin)));
+    if (nextLeft !== openSub.left || nextTop !== openSub.top) {
+      setOpenSub((prev) => (prev ? { ...prev, left: Math.round(nextLeft), top: Math.round(nextTop) } : null));
+    }
+  }, [openSub?.id, openSub?.anchorLeft, openSub?.anchorRight, openSub?.anchorTop, openSub?.items.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -1537,13 +1575,33 @@ export const ContextMenu: React.FC<{
       return;
     }
     const rr = rowEl.getBoundingClientRect();
+    const rawMr = ref.current?.getBoundingClientRect() ?? rr;
+    const mrLeft = rawMr.width > 0 ? rawMr.left : pos.left;
+    const mrRight = rawMr.width > 0 ? rawMr.right : pos.left + width;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 1080;
     const vh = typeof window !== 'undefined' ? window.innerHeight : 700;
-    const subW = 196;
-    const subH = Math.min(320, item.children.length * 25 + 14);
-    const left = rr.right + subW + 10 <= vw ? rr.right + 4 : Math.max(10, rr.left - subW - 4);
-    const top = Math.max(10, Math.min(rr.top - 4, vh - subH - 10));
-    setOpenSub({ id: item.id, items: item.children, left, top });
+    const estW = 112;
+    const estH = Math.min(320, item.children.length * 26 + 14);
+    const gap = 3;
+    const margin = 8;
+    const rightX = mrRight + gap;
+    const leftX = mrLeft - estW - gap;
+    const left =
+      rightX + estW <= vw - margin
+        ? rightX
+        : leftX >= margin
+          ? leftX
+          : Math.max(margin, Math.min(rightX, vw - estW - margin));
+    const top = Math.max(margin, Math.min(rr.top - 5, Math.max(margin, vh - estH - margin)));
+    setOpenSub({
+      id: item.id,
+      items: item.children,
+      anchorLeft: mrLeft,
+      anchorRight: mrRight,
+      anchorTop: rr.top,
+      left: Math.round(left),
+      top: Math.round(top),
+    });
   };
 
   const renderMenuNode = (
@@ -1551,7 +1609,6 @@ export const ContextMenu: React.FC<{
     entries: ContextMenuEntry[],
     left: number,
     top: number,
-    w: number,
     zIndex: number,
     allowSub: boolean,
   ) => {
@@ -1562,13 +1619,16 @@ export const ContextMenu: React.FC<{
     <div
       ref={nodeRef}
       role="menu"
+      data-testid={allowSub ? 'context-menu-primary' : 'context-menu-submenu'}
       className="sm-menu"
       data-has-check-column={hasCheckColumn ? 'true' : 'false'}
       style={{
         position: 'fixed',
         left,
         top,
-        width: w,
+        width: 'max-content',
+        minWidth: allowSub ? Math.min(width, 200) : 84,
+        maxWidth: allowSub ? 256 : 232,
         zIndex,
       }}
     >
@@ -1583,7 +1643,7 @@ export const ContextMenu: React.FC<{
             disabled={item.disabled}
             className={`sm-menu-item ${item.danger ? 'is-danger' : ''}`}
             style={{
-              padding: hasCheckColumn ? '0 9px 0 6px' : '0 9px',
+              padding: hasCheckColumn ? '0 10px 0 6px' : '0 10px',
               opacity: item.disabled ? 0.45 : 1,
               background: allowSub && openSub?.id === item.id ? 'var(--sm-accent)' : undefined,
               color: allowSub && openSub?.id === item.id ? 'var(--sm-accent-fg)' : undefined,
@@ -1657,8 +1717,8 @@ export const ContextMenu: React.FC<{
 
   const content = (
     <>
-      {renderMenuNode(ref, items, pos.left, pos.top, width, 9800, true)}
-      {openSub && renderMenuNode(subRef, openSub.items, openSub.left, openSub.top, 196, 9810, false)}
+      {renderMenuNode(ref, items, pos.left, pos.top, 9800, true)}
+      {openSub && renderMenuNode(subRef, openSub.items, openSub.left, openSub.top, 9810, false)}
     </>
   );
 
