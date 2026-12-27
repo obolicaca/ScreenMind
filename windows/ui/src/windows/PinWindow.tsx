@@ -42,7 +42,7 @@ import { useImeGuard } from '../shared/useImeGuard';
 import { ANNOTATION_TEXT_FONTS_10, CURATED_PALETTE_18, SWATCHES_5 } from './SelectionOverlayWindow';
 
 const FONT_SIZES_12 = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 64];
-const PIN_SHADOW_PAD = 16;
+const PIN_SHADOW_PAD = 12;
 
 /**
  * Exact 1:1 port of `screenmind-ui-blueprint-pure.html` Section 06 Desktop Pin (`PinnedImagePanel`):
@@ -1623,10 +1623,10 @@ export const PinWindow: React.FC<{
           height: isTauriRuntime() ? displayH : '100%',
           opacity,
           background: activeSrc ? 'transparent' : 'var(--sm-bg-window)',
-          border: inlineEdit ? '1.8px solid var(--sm-selection)' : '1px solid rgba(0, 0, 0, 0.14)',
+          border: inlineEdit ? '1.8px solid var(--sm-selection)' : '1px solid rgba(0, 0, 0, 0.10)',
           borderRadius: miniMode ? 'var(--sm-radius-pill)' : inlineEdit ? 0 : 'var(--sm-radius-pin)',
           boxShadow: shadowEnabled
-            ? '0 10px 28px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.14)'
+            ? '0 3px 10px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.10)'
             : 'none',
           overflow: 'hidden',
           cursor: inlineEdit
@@ -1636,8 +1636,8 @@ export const PinWindow: React.FC<{
                 ? 'text'
                 : activeTool
                   ? 'crosshair'
-                  : 'move'
-            : 'move',
+                  : 'default'
+            : 'default',
           flexShrink: 0,
         }}
       >

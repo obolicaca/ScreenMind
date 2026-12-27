@@ -1029,7 +1029,7 @@ pub fn open_active_window_ai(app: &AppHandle) -> Result<ActiveWindowReadyPayload
     Ok(payload)
 }
 
-const PIN_SHADOW_PAD_LOGICAL: f64 = 16.0;
+const PIN_SHADOW_PAD_LOGICAL: f64 = 12.0;
 
 pub fn create_pin_window(
     app: &AppHandle,
