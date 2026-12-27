@@ -438,10 +438,28 @@ mod imp {
         let iw = img_pw as f32;
         let ih = img_ph as f32;
 
-        // 1. Refined narrow macOS-style drop shadow inside the 12dp pad (skips interior O(perimeter))
+        // Resolve 6-theme subtle luminous rim + outer glow color matching `themes.css` (`--sm-pin-rim-border` / `--sm-pin-glow-shadow`).
+        let (glow_r, glow_g, glow_b, rim_a, glow_a): (f32, f32, f32, f32, f32) = sess
+            .app
+            .try_state::<crate::AppState>()
+            .map(|st| {
+                let theme = st.settings.lock().unwrap_or_else(|e| e.into_inner()).theme;
+                match theme {
+                    screenmind_core::AppTheme::AppleMonochrome => (210.0, 214.0, 222.0, 0.56, 0.26),
+                    screenmind_core::AppTheme::CitrusFrost => (234.0, 88.0, 12.0, 0.52, 0.28),
+                    screenmind_core::AppTheme::LiquidCrystal => (56.0, 189.0, 248.0, 0.54, 0.30),
+                    screenmind_core::AppTheme::MistFrosted => (10.0, 132.0, 255.0, 0.48, 0.26),
+                    screenmind_core::AppTheme::ObsidianSmoked => (56.0, 189.0, 248.0, 0.58, 0.32),
+                    screenmind_core::AppTheme::SakuraMist => (242.0, 139.0, 176.0, 0.56, 0.30),
+                }
+            })
+            .unwrap_or((56.0, 189.0, 248.0, 0.56, 0.30));
+
+        // 1. Subtle theme-colored luminous outer glow + narrow depth shadow inside the 12dp pad
         if sess.shadow_enabled {
             let shadow_y_off = 3.0 * sf;
             let blur_span = (9.5 * sf).max(3.0);
+            let glow_span = (9.0 * sf).max(3.0);
             let inner_l = (left + radius + 1.0).ceil() as i32;
             let inner_r = (left + iw - radius - 1.0).floor() as i32;
             let inner_t = (top + radius + 1.0).ceil() as i32;
@@ -456,12 +474,18 @@ mod imp {
                         continue;
                     }
                     let fx = x as f32 + 0.5;
-                    let d = rounded_rect_sdf(fx, fy - shadow_y_off, left, top, iw, ih, radius);
-                    if d > 0.0 && d < blur_span {
-                        let t = 1.0 - d / blur_span;
-                        let sa = t * t * 0.17;
-                        let idx = ((y * win_pw + x) * 4) as usize;
+                    let idx = ((y * win_pw + x) * 4) as usize;
+                    let d_shadow = rounded_rect_sdf(fx, fy - shadow_y_off, left, top, iw, ih, radius);
+                    if d_shadow > 0.0 && d_shadow < blur_span {
+                        let t = 1.0 - d_shadow / blur_span;
+                        let sa = t * t * 0.18;
                         buf[idx + 3] = (sa * 255.0) as u8;
+                    }
+                    let d_glow = rounded_rect_sdf(fx, fy, left, top, iw, ih, radius);
+                    if d_glow > 0.0 && d_glow < glow_span {
+                        let t = 1.0 - d_glow / glow_span;
+                        let ga = t * t * glow_a;
+                        blend_over_premul_bgra(&mut buf[idx..idx + 4], glow_r, glow_g, glow_b, ga);
                     }
                     x += 1;
                 }
@@ -549,7 +573,7 @@ mod imp {
                 let di = ((py * win_pw + px) * 4) as usize;
                 blend_over_premul_bgra(&mut buf[di..di + 4], r, g, b, a);
                 if is_border {
-                    blend_over_premul_bgra(&mut buf[di..di + 4], 0.0, 0.0, 0.0, 0.10 * cov);
+                    blend_over_premul_bgra(&mut buf[di..di + 4], glow_r, glow_g, glow_b, rim_a * cov);
                 }
             }
         }

@@ -134,6 +134,20 @@ final class PinnedImageCanvasView: NSView {
 
             AnnotationCanvasInteractor.drawEditingOverlays(editor: editor, offset: .zero, clipRect: bounds, in: ctx)
             AnnotationCanvasInteractor.drawEraserRingCursor(editor: editor, at: currentMousePoint, within: bounds, in: ctx)
+        } else {
+            // Subtle 6-theme luminous rim so pinned images stay cleanly legible against dark backgrounds
+            let rimPath = CGPath(
+                roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                cornerWidth: 4,
+                cornerHeight: 4,
+                transform: nil
+            )
+            ctx.saveGState()
+            ctx.setStrokeColor(NSColor(hex: palette.pinRimGlowHex, alpha: palette.pinRimBorderAlpha).cgColor)
+            ctx.setLineWidth(1.0)
+            ctx.addPath(rimPath)
+            ctx.strokePath()
+            ctx.restoreGState()
         }
 
         if let hud = transientHUDText, !hud.isEmpty {

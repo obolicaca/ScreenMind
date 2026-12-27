@@ -1506,10 +1506,10 @@ export const PinWindow: React.FC<{
           height: isTauriRuntime() && (inlineEdit || needsMenuRoom || miniMode) ? displayH : '100%',
           opacity: nativeZooming ? 0 : opacity,
           background: activeSrc ? 'transparent' : 'var(--sm-bg-window)',
-          border: inlineEdit ? '1.8px solid var(--sm-selection)' : '1px solid rgba(0, 0, 0, 0.10)',
+          border: inlineEdit ? '1.8px solid var(--sm-selection)' : '1px solid var(--sm-pin-rim-border)',
           borderRadius: miniMode ? 'var(--sm-radius-pill)' : inlineEdit ? 0 : 'var(--sm-radius-pin)',
           boxShadow: shadowEnabled
-            ? '0 3px 10px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.10)'
+            ? 'var(--sm-pin-glow-shadow), 0 3px 10px rgba(0, 0, 0, 0.20), 0 1px 3px rgba(0, 0, 0, 0.12)'
             : 'none',
           overflow: 'hidden',
           cursor: inlineEdit

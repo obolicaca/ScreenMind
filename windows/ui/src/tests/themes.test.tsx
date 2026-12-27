@@ -1,7 +1,9 @@
+/// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { App } from '../App';
 import { ALL_LOGOS, ALL_THEMES } from '../shared/types';
+import { PinWindow } from '../windows/PinWindow';
 
 describe('ScreenMind Windows Phase 0 Theme & Logo Parity', () => {
   it('defines all 6 themes matching macOS AppTheme', () => {
@@ -24,5 +26,13 @@ describe('ScreenMind Windows Phase 0 Theme & Logo Parity', () => {
     for (const t of ALL_THEMES) {
       expect(screen.getByText(t.nameZh)).toBeTruthy();
     }
+  });
+
+  it('wires 6-theme Pin luminous rim & subtle glow tokens to PinWindow', () => {
+    const { unmount } = render(<PinWindow lang="zh-Hans" label="pin-glow-test" imagePath="" />);
+    const surface = screen.getByTestId('pin-image-surface');
+    expect(surface.style.border).toContain('var(--sm-pin-rim-border)');
+    expect(surface.style.boxShadow).toContain('var(--sm-pin-glow-shadow)');
+    unmount();
   });
 });

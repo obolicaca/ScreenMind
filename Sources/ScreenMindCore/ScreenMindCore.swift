@@ -738,6 +738,20 @@ public struct ThemePalette: Equatable, Sendable {
         return isGlass ? 0.80 : 0.92
     }
 
+    /// Theme-adapted subtle luminous rim color for floating desktop Pins (readable on dark & light screens).
+    public var pinRimGlowHex: UInt32 {
+        if accentPrimaryHex == 0x1D1D1F { return 0xD2D6DE } // Apple Monochrome pearl-silver rim
+        return accentPrimaryHex
+    }
+
+    public var pinRimBorderAlpha: Double {
+        if accentPrimaryHex == 0x1D1D1F { return 0.56 }
+        if accentPrimaryHex == 0xEA580C { return 0.52 }
+        if accentPrimaryHex == 0x0A84FF { return 0.48 }
+        if accentPrimaryHex == 0xF28BB0 { return 0.56 }
+        return isDarkSurface && !hasLuminousRim ? 0.58 : 0.54
+    }
+
     public init(
         bgCanvasHex: UInt32,
         bgWindowHex: UInt32,
