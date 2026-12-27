@@ -6,6 +6,7 @@ import {
   AIMcpApprovalCard,
   AIMessageBubble,
   AIReasoningFold,
+  RecentClipboardPopover,
 } from '../shared/AIChatComponents';
 import { ThemedSwitch } from '../shared/components';
 import { CustomIcon, SfIcon } from '../shared/Icons';
@@ -571,7 +572,7 @@ export const OCRAISplitWindow: React.FC<{
   }, []);
 
   useEffect(() => {
-    if (activePopover === 'clipref' || activePopover === 'ocrclip') refreshRecentClipboard(activePopover === 'ocrclip' ? 'all' : clipRefFilter);
+    if (activePopover === 'clipref' || activePopover === 'ocrclip') refreshRecentClipboard(clipRefFilter);
   }, [activePopover, clipRefFilter]);
 
   useEffect(() => {
@@ -1642,53 +1643,40 @@ export const OCRAISplitWindow: React.FC<{
               >
                 <SfIcon name="clipboard" pt={12.5} />
               </button>
-              <CompactPopover open={activePopover === 'ocrclip'} onClose={() => setActivePopover('none')} width={300} align="right" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '2px 4px' }}>
-                  <strong style={{ fontSize: 11.6 }}>{t(lang, '从剪贴板加载至左栏', 'Load from Clipboard')}</strong>
-                  <button type="button" onClick={() => { setActivePopover('none'); void safeInvoke('toggle_clipboard_panel'); }} style={{ border: 0, background: 'none', color: 'var(--sm-accent-ink)', fontSize: 10.6, cursor: 'pointer', padding: 0 }}>
-                    {t(lang, '超级剪贴板 ↗', 'Full Panel ↗')}
-                  </button>
-                </div>
-                <div className="sm-hdiv" />
-                <div style={{ maxHeight: 190, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  {recentClipItems.length === 0 ? (
-                    <div style={{ padding: '10px 4px', textAlign: 'center', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
-                      {t(lang, '暂无剪贴板记录', 'No clipboard history')}
-                    </div>
-                  ) : (
-                    recentClipItems.slice(0, 8).map((ci) => (
-                      <button
-                        key={ci.id}
-                        type="button"
-                        className="sm-pop-row"
-                        onClick={async () => {
-                          setActivePopover('none');
-                          if (ci.contentType === 'image' && ci.mediaPath) {
-                            setCapturedImagePath(ci.mediaPath);
-                            setShowOriginalImage(true);
-                            if (ci.ocrText) {
-                              updateOcrWithHistory(ci.ocrText);
-                            } else {
-                              const res = await safeInvoke<{ text: string; engineUsed?: string }>('run_ocr_on_file', { path: ci.mediaPath });
-                              if (res?.text) {
-                                updateOcrWithHistory(res.text);
-                                if (res.engineUsed) setOcrEngineLabel(res.engineUsed);
-                              }
-                            }
-                          } else if (ci.textContent || ci.ocrText) {
-                            updateOcrWithHistory(ci.textContent || ci.ocrText || '');
-                          }
-                        }}
-                      >
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11.2 }}>
-                          {ci.contentType === 'image' ? `[图片] ${ci.ocrText || ci.sourceAppName}` : ci.textContent || ci.metaSummary}
-                        </span>
-                        <span style={{ fontSize: 10, color: 'var(--sm-text-tertiary)', flexShrink: 0 }}>{ci.sourceAppName}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </CompactPopover>
+              <RecentClipboardPopover
+                open={activePopover === 'ocrclip'}
+                onClose={() => setActivePopover('none')}
+                lang={lang}
+                placement="bottom"
+                align="right"
+                testId="ocr-toolbar-clipboard-popover"
+                headerTitle={t(lang, '最近剪贴板记录（点击载入）', 'Recent Clipboard (Click to Load)')}
+                items={recentClipItems}
+                filter={clipRefFilter}
+                onChangeFilter={setClipRefFilter}
+                onOpenFullClipboard={() => {
+                  setActivePopover('none');
+                  void safeInvoke('toggle_clipboard_panel');
+                }}
+                onSelectItem={async (ci) => {
+                  setActivePopover('none');
+                  if (ci.contentType === 'image' && ci.mediaPath) {
+                    setCapturedImagePath(ci.mediaPath);
+                    setShowOriginalImage(true);
+                    if (ci.ocrText) {
+                      updateOcrWithHistory(ci.ocrText);
+                    } else {
+                      const res = await safeInvoke<{ text: string; engineUsed?: string }>('run_ocr_on_file', { path: ci.mediaPath });
+                      if (res?.text) {
+                        updateOcrWithHistory(res.text);
+                        if (res.engineUsed) setOcrEngineLabel(res.engineUsed);
+                      }
+                    }
+                  } else if (ci.textContent || ci.ocrText) {
+                    updateOcrWithHistory(ci.textContent || ci.ocrText || '');
+                  }
+                }}
+              />
             </span>
             <div style={{ flex: 1 }} />
             <DarkTooltip
@@ -3492,98 +3480,35 @@ export const OCRAISplitWindow: React.FC<{
                         >
                           <SfIcon name="clipboard" pt={13.5} />
                         </button>
-                        <CompactPopover open={activePopover === 'clipref'} onClose={() => setActivePopover('none')} width={332} placement="top" align="right" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.6, fontWeight: 600, padding: '2px 4px 0' }}>
-                            <SfIcon name="clipboard" pt={11.5} />
-                            <span>{t(lang, '最近剪贴板记录（点击插入提问）', 'Recent Clipboard (Click to Attach)')}</span>
-                          </div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '0 2px' }}>
-                            {[
-                              ['all', t(lang, '全部', 'All')],
-                              ['image', t(lang, '图片', 'Images')],
-                              ['text', t(lang, '文本', 'Text')],
-                              ['code', t(lang, '代码', 'Code')],
-                              ['link', t(lang, '链接', 'Links')],
-                              ['file', t(lang, '文件', 'Files')],
-                            ].map(([id, lbl]) => {
-                              const act = clipRefFilter === id;
-                              return (
-                                <button
-                                  key={id}
-                                  type="button"
-                                  onClick={() => setClipRefFilter(id)}
-                                  style={{
-                                    padding: '2px 7px',
-                                    borderRadius: 'var(--sm-radius-sm)',
-                                    border: 0,
-                                    fontSize: 10.2,
-                                    fontWeight: act ? 600 : 500,
-                                    background: act ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
-                                    color: act ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
-                                    cursor: 'pointer',
-                                  }}
-                                >
-                                  {lbl}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
-                            {recentClipItems.length === 0 ? (
-                              <div style={{ padding: '12px 6px', textAlign: 'center', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
-                                {t(lang, '暂无匹配剪贴板记录', 'No clipboard items yet')}
-                              </div>
-                            ) : (
-                              recentClipItems.slice(0, 6).map((ci) => {
-                                const isImg = ci.contentType === 'image' && ci.mediaPath;
-                                const thUrl = isImg && isTauriRuntime() ? convertFileSrc(ci.thumbPath || ci.mediaPath!) : null;
-                                return (
-                                  <button
-                                    key={ci.id}
-                                    type="button"
-                                    className="sm-pop-row"
-                                    style={{ gap: 8 }}
-                                    onClick={() => {
-                                      if (isImg) {
-                                        setAttachedChips((prev) => [
-                                          ...prev,
-                                          { id: `clip-${ci.id}`, kind: 'image', label: `${ci.sourceAppName || 'Image'}.png`, path: ci.mediaPath! },
-                                        ]);
-                                      } else {
-                                        const txt = ci.textContent || ci.ocrText || '';
-                                        if (txt) setComposer((p) => (p ? `${p}\n${txt}` : txt));
-                                      }
-                                      setActivePopover('none');
-                                    }}
-                                  >
-                                    <div style={{ width: 44, height: 30, borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-code-bg)', border: '0.7px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-mono)', fontSize: 8.5, flexShrink: 0, overflow: 'hidden' }}>
-                                      {thUrl ? <img src={thUrl} alt="clip" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : ci.contentType.toUpperCase()}
-                                    </div>
-                                    <div style={{ minWidth: 0, flex: 1 }}>
-                                      <div style={{ fontSize: 10.4, color: 'var(--sm-text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                                        <span>{ci.sourceAppName}</span>
-                                        {ci.ocrText && <span style={{ padding: '1px 4px', borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9, fontWeight: 600 }}>OCR</span>}
-                                        <span className="tabular">{ci.metaSummary}</span>
-                                      </div>
-                                      <div style={{ fontSize: 11.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {ci.textContent || ci.ocrText || ci.metaSummary || 'Image'}
-                                      </div>
-                                    </div>
-                                  </button>
-                                );
-                              })
-                            )}
-                          </div>
-                          <div className="sm-hdiv" />
-                          <button
-                            type="button"
-                            onClick={() => { setActivePopover('none'); safeInvoke('toggle_clipboard_panel'); }}
-                            style={{ width: '100%', border: 0, background: 'none', color: 'var(--sm-accent-ink)', fontSize: 11, fontWeight: 500, display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', padding: '2px 6px' }}
-                          >
-                            <span>{t(lang, '打开完整超级剪贴板 (Ctrl+Shift+V)', 'Open Super Clipboard (Ctrl+Shift+V)')}</span>
-                            <SfIcon name="arrow.up.right" pt={10} />
-                          </button>
-                        </CompactPopover>
+                        <RecentClipboardPopover
+                          open={activePopover === 'clipref'}
+                          onClose={() => setActivePopover('none')}
+                          lang={lang}
+                          placement="top"
+                          align="right"
+                          testId="ai-composer-clipboard-popover"
+                          headerTitle={t(lang, '最近剪贴板记录（点击插入提问）', 'Recent Clipboard (Click to Attach)')}
+                          items={recentClipItems}
+                          filter={clipRefFilter}
+                          onChangeFilter={setClipRefFilter}
+                          onOpenFullClipboard={() => {
+                            setActivePopover('none');
+                            void safeInvoke('toggle_clipboard_panel');
+                          }}
+                          onSelectItem={(ci) => {
+                            const isImg = ci.contentType === 'image' && ci.mediaPath;
+                            if (isImg) {
+                              setAttachedChips((prev) => [
+                                ...prev,
+                                { id: `clip-${ci.id}`, kind: 'image', label: `${ci.sourceAppName || 'Image'}.png`, path: ci.mediaPath! },
+                              ]);
+                            } else {
+                              const txt = ci.textContent || ci.ocrText || '';
+                              if (txt) setComposer((p) => (p ? `${p}\n${txt}` : txt));
+                            }
+                            setActivePopover('none');
+                          }}
+                        />
                       </span>
                       <button
                         type="button"

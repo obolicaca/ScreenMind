@@ -1,8 +1,21 @@
 import React from 'react';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import { SfIcon } from './Icons';
 import { t } from './i18n';
+import { CompactPopover } from './Primitives';
 import { isTauriRuntime, safeInvoke } from './tauriBridge';
 import type { AppLanguageId } from './types';
+
+export interface RecentClipboardSnippetItem {
+  id: string;
+  contentType: string;
+  textContent?: string | null;
+  ocrText?: string | null;
+  mediaPath?: string | null;
+  thumbPath?: string | null;
+  sourceAppName: string;
+  metaSummary: string;
+}
 
 export interface SharedMcpApprovalRequest {
   id: string;
@@ -243,4 +256,173 @@ export const AIMessageBubble: React.FC<{
   >
     {children}
   </div>
+);
+
+/**
+ * Unified 332px Recent Clipboard Popover shared identically across:
+ * 1. OCRAISplitWindow top-left OCR toolbar ("Load into OCR", placement="bottom")
+ * 2. OCRAISplitWindow bottom-right AI composer ("Attach to AI", placement="top")
+ * Matches macOS `RightAIChatClipboardPopover` 1:1.
+ */
+export const RecentClipboardPopover: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  lang: AppLanguageId;
+  headerTitle: string;
+  items: RecentClipboardSnippetItem[];
+  filter: string;
+  onChangeFilter: (next: string) => void;
+  onSelectItem: (item: RecentClipboardSnippetItem) => void | Promise<void>;
+  onOpenFullClipboard: () => void;
+  placement?: 'top' | 'bottom';
+  align?: 'left' | 'right';
+  testId?: string;
+}> = ({
+  open,
+  onClose,
+  lang,
+  headerTitle,
+  items,
+  filter,
+  onChangeFilter,
+  onSelectItem,
+  onOpenFullClipboard,
+  placement = 'top',
+  align = 'right',
+  testId,
+}) => (
+  <CompactPopover
+    open={open}
+    onClose={onClose}
+    width={332}
+    placement={placement}
+    align={align}
+    style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+  >
+    <div data-testid={testId} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.6, fontWeight: 600, padding: '2px 4px 0' }}>
+        <SfIcon name="clipboard" pt={11.5} />
+        <span>{headerTitle}</span>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, padding: '0 2px' }}>
+        {[
+          ['all', t(lang, '全部', 'All')],
+          ['image', t(lang, '图片', 'Images')],
+          ['text', t(lang, '文本', 'Text')],
+          ['code', t(lang, '代码', 'Code')],
+          ['link', t(lang, '链接', 'Links')],
+          ['file', t(lang, '文件', 'Files')],
+        ].map(([id, lbl]) => {
+          const act = filter === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onChangeFilter(id)}
+              style={{
+                padding: '2px 7px',
+                borderRadius: 'var(--sm-radius-sm)',
+                border: 0,
+                fontSize: 10.2,
+                fontWeight: act ? 600 : 500,
+                background: act ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
+                color: act ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
+                cursor: 'pointer',
+              }}
+            >
+              {lbl}
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+        {items.length === 0 ? (
+          <div style={{ padding: '12px 6px', textAlign: 'center', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
+            {t(lang, '暂无匹配剪贴板记录', 'No clipboard items yet')}
+          </div>
+        ) : (
+          items.slice(0, 8).map((ci) => {
+            const isImg = ci.contentType === 'image' && ci.mediaPath;
+            const thUrl = isImg && isTauriRuntime() ? convertFileSrc(ci.thumbPath || ci.mediaPath!) : null;
+            return (
+              <button
+                key={ci.id}
+                type="button"
+                className="sm-pop-row"
+                style={{ gap: 8 }}
+                onClick={() => void onSelectItem(ci)}
+              >
+                <div
+                  style={{
+                    width: 44,
+                    height: 30,
+                    borderRadius: 'var(--sm-radius-sm)',
+                    background: 'var(--sm-code-bg)',
+                    border: '0.7px solid var(--sm-border-card)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 8.5,
+                    flexShrink: 0,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {thUrl ? (
+                    <img src={thUrl} alt="clip" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    ci.contentType.toUpperCase()
+                  )}
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 10.4, color: 'var(--sm-text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <span>{ci.sourceAppName}</span>
+                    {ci.ocrText && (
+                      <span
+                        style={{
+                          padding: '1px 4px',
+                          borderRadius: 'var(--sm-radius-xs)',
+                          background: 'var(--sm-accent-soft)',
+                          color: 'var(--sm-accent-ink)',
+                          fontSize: 9,
+                          fontWeight: 600,
+                        }}
+                      >
+                        OCR
+                      </span>
+                    )}
+                    <span className="tabular">{ci.metaSummary}</span>
+                  </div>
+                  <div style={{ fontSize: 11.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {ci.textContent || ci.ocrText || ci.metaSummary || 'Image'}
+                  </div>
+                </div>
+              </button>
+            );
+          })
+        )}
+      </div>
+      <div className="sm-hdiv" />
+      <button
+        type="button"
+        onClick={onOpenFullClipboard}
+        style={{
+          width: '100%',
+          border: 0,
+          background: 'none',
+          color: 'var(--sm-accent-ink)',
+          fontSize: 11,
+          fontWeight: 500,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          cursor: 'pointer',
+          padding: '2px 6px',
+        }}
+      >
+        <span>{t(lang, '打开完整超级剪贴板 (Ctrl+Shift+V)', 'Open Super Clipboard (Ctrl+Shift+V)')}</span>
+        <SfIcon name="arrow.up.right" pt={10} />
+      </button>
+    </div>
+  </CompactPopover>
 );

@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { AICitationList, AIMcpApprovalCard, AIReasoningFold } from '../shared/AIChatComponents';
+import {
+  AICitationList,
+  AIMcpApprovalCard,
+  AIReasoningFold,
+  RecentClipboardPopover,
+} from '../shared/AIChatComponents';
 import { ANNOTATION_TEXT_FONTS_10, AnnotationPropertyBar } from '../shared/AnnotationPropertyBar';
 import { BrandLogo, ICON_SPECS, MenuBarGlyph } from '../shared/BrandLogo';
 import {
@@ -494,6 +499,54 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
     fireEvent.click(screen.getByText('允许一次'));
     expect(onDecision).toHaveBeenCalledWith('allow_once');
     expect(screen.getByText('[1] ScreenMind Docs ↗')).toBeTruthy();
+    unmount();
+  });
+
+  it('renders unified RecentClipboardPopover with 6 filter pills, OCR badge, item select & open full clipboard', () => {
+    const onFilter = vi.fn();
+    const onSelect = vi.fn();
+    const onOpenFull = vi.fn();
+
+    const { unmount } = render(
+      <RecentClipboardPopover
+        open={true}
+        onClose={() => {}}
+        lang="zh-Hans"
+        headerTitle="最近剪贴板记录（点击载入）"
+        filter="all"
+        onChangeFilter={onFilter}
+        onSelectItem={onSelect}
+        onOpenFullClipboard={onOpenFull}
+        testId="test-recent-clip"
+        items={[
+          {
+            id: 'c1',
+            contentType: 'image',
+            ocrText: '识别出的示例文本',
+            sourceAppName: 'ScreenMind',
+            metaSummary: '1376×784',
+          },
+        ]}
+      />,
+    );
+
+    const pop = screen.getByTestId('test-recent-clip');
+    expect(pop.textContent).toContain('全部');
+    expect(pop.textContent).toContain('图片');
+    expect(pop.textContent).toContain('文本');
+    expect(pop.textContent).toContain('代码');
+    expect(pop.textContent).toContain('链接');
+    expect(pop.textContent).toContain('文件');
+    expect(pop.textContent).toContain('OCR');
+
+    fireEvent.click(screen.getByText('图片'));
+    expect(onFilter).toHaveBeenCalledWith('image');
+
+    fireEvent.click(screen.getByText('识别出的示例文本'));
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'c1' }));
+
+    fireEvent.click(screen.getByText('打开完整超级剪贴板 (Ctrl+Shift+V)'));
+    expect(onOpenFull).toHaveBeenCalledTimes(1);
     unmount();
   });
 
