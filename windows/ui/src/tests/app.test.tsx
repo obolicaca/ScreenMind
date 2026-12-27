@@ -1194,4 +1194,51 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     unmount();
     invokeSpy.mockRestore();
   });
+
+  it('Stage 20 (Unified 4 Edge-Draggable Toolbars, Bidirectional Scroll HUD/Preview, & 3-Group Split Floating Capsule): all 3 specs pass', () => {
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+
+    // 1. Scroll HUD: no left grip icon (`line.3.horizontal`), 9 action buttons intact; Preview has bidirectional hint & zero "滚动过快"
+    const hud = render(<ScrollHudOverlayWindow lang="zh-Hans" />);
+    const hudBar = screen.getByTestId('scroll-hud-bar');
+    expect(hudBar.innerHTML).not.toContain('line.3.horizontal');
+    expect(hudBar.querySelectorAll('button').length).toBe(9);
+    hud.unmount();
+
+    const prev = render(<ScrollPreviewOverlayWindow lang="zh-Hans" />);
+    const prevPanel = screen.getByTestId('scroll-preview-panel');
+    expect(prevPanel.textContent).toContain('上下滚动页面');
+    expect(prevPanel.textContent).not.toContain('滚动过快');
+    prev.unmount();
+
+    // 2. Recording Stage-1 Setup Bar: right-aligned bottom-right anchor (not centered) + edge-drag sets data-user-dragged="true"
+    const rec = render(<SelectionOverlayWindow lang="zh-Hans" initialMode="record" />);
+    const recBar = screen.getByTestId('recorder-stage1-setup-bar');
+    expect(recBar.style.right).toBe('24px');
+    expect(recBar.style.transform).toBe('');
+    expect(recBar.getAttribute('data-user-dragged')).toBe('false');
+    // Drag on blank/edge area moves bar and remembers position
+    fireEvent.mouseDown(recBar, { button: 0, clientX: 2, clientY: 2 });
+    fireEvent.mouseMove(window, { clientX: 50, clientY: 40 });
+    fireEvent.mouseUp(window);
+    expect(recBar.getAttribute('data-user-dragged')).toBe('true');
+    rec.unmount();
+
+    // 3. Image Split 3-Group Floating Capsule: exact `.sm-edit-floating-capsule` + Crop switches directly to Edit+Crop
+    const wb = render(<CaptureWorkbenchWindow lang="zh-Hans" />);
+    fireEvent.click(screen.getByText('图像分割'));
+    const splitBar = screen.getByTestId('split-floating-bar');
+    expect(splitBar.className).toContain('sm-edit-floating-capsule');
+    expect(screen.getByLabelText('裁剪')).toBeTruthy();
+    expect(screen.getByLabelText('向左旋转 90°')).toBeTruthy();
+    expect(screen.getByLabelText('向右旋转 90°')).toBeTruthy();
+    expect(screen.getByLabelText('水平翻转')).toBeTruthy();
+    expect(screen.getByLabelText('重置为适配').getAttribute('data-sm-tip')).toContain('Ctrl+滚轮随时缩放');
+    // Clicking Crop in Split switches to Edit tab and opens Crop Confirm bar
+    fireEvent.click(screen.getByLabelText('裁剪'));
+    expect(screen.getByText('应用裁剪')).toBeTruthy();
+    wb.unmount();
+
+    invokeSpy.mockRestore();
+  });
 });

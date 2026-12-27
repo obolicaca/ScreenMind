@@ -2454,7 +2454,14 @@ export const CaptureWorkbenchWindow: React.FC<{
                           src={imgUrl}
                           alt="split-base"
                           draggable={false}
-                          style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', opacity: 0.92 }}
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'contain',
+                            display: 'block',
+                            opacity: 0.92,
+                            transform: `rotate(${rotation}deg) scaleX(${flipH ? -1 : 1}) scaleY(${flipV ? -1 : 1})`,
+                          }}
                         />
                       )}
                       {/* Tile index badges */}
@@ -2558,12 +2565,174 @@ export const CaptureWorkbenchWindow: React.FC<{
                           : t(lang, `切割线 y = [${splitCuts.join(', ')}]`, `Cut lines y = [${splitCuts.join(', ')}]`)}
                     </div>
                   </div>
-                  {/* 4-Button Floating Bottom Split Capsule */}
-                  <div data-sm-wheel-passthrough="true" className="sm-floating-bar" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
-                    <button type="button" className="sm-btn-26" disabled={splitUndoStack.length === 0} style={{ opacity: splitUndoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '撤销分割调整', 'Undo Split')} data-sm-tip-pos="top" aria-label="Undo Split" onClick={handleSplitUndo}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" disabled={splitRedoStack.length === 0} style={{ opacity: splitRedoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '重做分割调整', 'Redo Split')} data-sm-tip-pos="top" aria-label="Redo Split" onClick={handleSplitRedo}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '适配预览', 'Fit Preview')} data-sm-tip-pos="top" aria-label="Fit Preview" onClick={() => { setSplitZoom('fit'); setSplitPanOffset({ x: 0, y: 0 }); }}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '重置分割', 'Reset Split')} aria-label="Reset Split" onClick={() => { setSplitUndoStack((u) => [...u.slice(-29), { yCuts, xCuts }]); setSplitPieces(3); setGridRows(2); setGridCols(2); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
+                  {/* Unified 3-Group Floating Bottom Split Capsule (100% identical 36px/10px visual spec to Edit tab) */}
+                  <div
+                    data-testid="split-floating-bar"
+                    data-sm-wheel-passthrough="true"
+                    className="sm-edit-floating-capsule"
+                    style={{ position: 'absolute', bottom: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 20 }}
+                  >
+                    {/* Group 1: Image Transform (Crop switches to Edit+Crop; Rotate/Flip apply immediately & recalculate split) */}
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      data-sm-tip={t(lang, '裁剪', 'Crop')}
+                      data-sm-tip-pos="top"
+                      aria-label={t(lang, '裁剪', 'Crop')}
+                      onClick={() => {
+                        setTool(null);
+                        setCropMode(true);
+                        setStage('studio_edit');
+                      }}
+                    >
+                      <SfIcon name="crop" pt={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      data-sm-tip={t(lang, '向左旋转 90°', 'Rotate Left')}
+                      data-sm-tip-pos="top"
+                      aria-label={t(lang, '向左旋转 90°', 'Rotate Left')}
+                      onClick={() => {
+                        setRotation((r) => (r - 90 + 360) % 360);
+                        setSplitUndoStack([]);
+                        setSplitRedoStack([]);
+                        setSplitPieces((p) => p);
+                      }}
+                    >
+                      <SfIcon name="rotate.left" pt={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      data-sm-tip={t(lang, '向右旋转 90°', 'Rotate Right')}
+                      data-sm-tip-pos="top"
+                      aria-label={t(lang, '向右旋转 90°', 'Rotate Right')}
+                      onClick={() => {
+                        setRotation((r) => (r + 90) % 360);
+                        setSplitUndoStack([]);
+                        setSplitRedoStack([]);
+                        setSplitPieces((p) => p);
+                      }}
+                    >
+                      <SfIcon name="rotate.right" pt={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`sm-btn-26 ${flipH ? 'is-active' : ''}`}
+                      data-sm-tip={t(lang, '水平翻转', 'Flip Horizontal')}
+                      data-sm-tip-pos="top"
+                      aria-label={t(lang, '水平翻转', 'Flip Horizontal')}
+                      onClick={() => {
+                        setFlipH((f) => !f);
+                        setSplitUndoStack([]);
+                        setSplitRedoStack([]);
+                      }}
+                    >
+                      <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
+                    </button>
+
+                    <span className="sm-capsule-divider" />
+
+                    {/* Group 2: Split Line Controls (Undo / Redo / Reset Split Lines) */}
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      disabled={splitUndoStack.length === 0}
+                      style={{ opacity: splitUndoStack.length === 0 ? 0.45 : 1 }}
+                      data-sm-tip={t(lang, '撤销分割调整', 'Undo Split')}
+                      data-sm-tip-pos="top"
+                      aria-label="Undo Split"
+                      onClick={handleSplitUndo}
+                    >
+                      <SfIcon name="arrow.uturn.backward" pt={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      disabled={splitRedoStack.length === 0}
+                      style={{ opacity: splitRedoStack.length === 0 ? 0.45 : 1 }}
+                      data-sm-tip={t(lang, '重做分割调整', 'Redo Split')}
+                      data-sm-tip-pos="top"
+                      aria-label="Redo Split"
+                      onClick={handleSplitRedo}
+                    >
+                      <SfIcon name="arrow.uturn.forward" pt={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      data-sm-tip={t(lang, '重置分割线', 'Reset Split Lines')}
+                      data-sm-tip-pos="top"
+                      aria-label="Reset Split"
+                      onClick={() => {
+                        setSplitUndoStack((u) => [...u.slice(-29), { yCuts, xCuts }]);
+                        setSplitPieces(3);
+                        setGridRows(2);
+                        setGridCols(2);
+                        setOverlapPx(0);
+                      }}
+                    >
+                      <SfIcon name="arrow.counterclockwise" pt={12} />
+                    </button>
+
+                    <span className="sm-capsule-divider" />
+
+                    {/* Group 3: Zoom Controls (×0.8 min 25% | Fit / xx% | ×1.25 max 400%) */}
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      data-sm-tip={t(lang, '缩小', 'Zoom Out')}
+                      data-sm-tip-pos="top"
+                      aria-label={t(lang, '缩小', 'Zoom Out')}
+                      onClick={() => {
+                        const cur = splitZoom === 'fit' ? 1.0 : splitZoom;
+                        splitZoomAroundPoint(Math.max(0.25, Number((cur * 0.8).toFixed(3))));
+                      }}
+                    >
+                      <SfIcon name="minus.magnifyingglass" pt={12} />
+                    </button>
+                    <button
+                      type="button"
+                      data-sm-tip={t(lang, '重置为适配（Ctrl+滚轮随时缩放）', 'Reset to Fit (Ctrl+Scroll to zoom anytime)')}
+                      data-sm-tip-pos="top"
+                      aria-label={t(lang, '重置为适配', 'Reset to Fit')}
+                      onClick={() => {
+                        setSplitZoom('fit');
+                        setSplitPanOffset({ x: 0, y: 0 });
+                      }}
+                      className="tabular"
+                      style={{
+                        minWidth: 44,
+                        height: 26,
+                        borderRadius: 6,
+                        border: 0,
+                        background: 'var(--sm-control-fill)',
+                        color: 'var(--sm-text-primary)',
+                        textAlign: 'center',
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: 11,
+                        fontWeight: 500,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {splitZoom === 'fit' || Math.round(splitZoom * 100) === 100
+                        ? t(lang, '适配', 'Fit')
+                        : `${Math.round(splitZoom * 100)}%`}
+                    </button>
+                    <button
+                      type="button"
+                      className="sm-btn-26"
+                      data-sm-tip={t(lang, '放大', 'Zoom In')}
+                      data-sm-tip-pos="top"
+                      aria-label={t(lang, '放大', 'Zoom In')}
+                      onClick={() => {
+                        const cur = splitZoom === 'fit' ? 1.0 : splitZoom;
+                        splitZoomAroundPoint(Math.min(4.0, Number((cur * 1.25).toFixed(3))));
+                      }}
+                    >
+                      <SfIcon name="plus.magnifyingglass" pt={12} />
+                    </button>
                   </div>
                 </div>
               </div>

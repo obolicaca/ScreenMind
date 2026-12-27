@@ -222,6 +222,56 @@ export const SelectionOverlayWindow: React.FC<{
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [pickingPaletteColor, setPickingPaletteColor] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  // Part 1: Floating toolbar drag memory (top-right anchored so expanding/collapsing property bar never bounces back)
+  const [userCaptureBarPos, setUserCaptureBarPos] = useState<{ right: number; top: number } | null>(null);
+  const [captureBarDrag, setCaptureBarDrag] = useState<{ ox: number; oy: number; initRight: number; initTop: number } | null>(null);
+  const [userRecBarPos, setUserRecBarPos] = useState<{ right: number; top: number } | null>(null);
+  const [recBarDrag, setRecBarDrag] = useState<{ ox: number; oy: number; initRight: number; initTop: number } | null>(null);
+
+  const isToolbarEdgeOrBlank = (e: React.MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const edgePad = 6.5;
+    const onEdge =
+      e.clientX - rect.left <= edgePad ||
+      rect.right - e.clientX <= edgePad ||
+      e.clientY - rect.top <= edgePad ||
+      rect.bottom - e.clientY <= edgePad;
+    if (onEdge) return true;
+    const target = e.target as HTMLElement;
+    return !target.closest('button, input, textarea, select, [role="button"]');
+  };
+
+  useEffect(() => {
+    if (!captureBarDrag && !recBarDrag) return;
+    const onMove = (e: MouseEvent) => {
+      const vw = window.innerWidth || 1440;
+      const vh = window.innerHeight || 900;
+      if (captureBarDrag) {
+        const dx = e.clientX - captureBarDrag.ox;
+        const dy = e.clientY - captureBarDrag.oy;
+        const nextRight = Math.max(10, Math.min(vw - 260, captureBarDrag.initRight - dx));
+        const nextTop = Math.max(10, Math.min(vh - 48, captureBarDrag.initTop + dy));
+        setUserCaptureBarPos({ right: nextRight, top: nextTop });
+      }
+      if (recBarDrag) {
+        const dx = e.clientX - recBarDrag.ox;
+        const dy = e.clientY - recBarDrag.oy;
+        const nextRight = Math.max(10, Math.min(vw - 260, recBarDrag.initRight - dx));
+        const nextTop = Math.max(10, Math.min(vh - 96, recBarDrag.initTop + dy));
+        setUserRecBarPos({ right: nextRight, top: nextTop });
+      }
+    };
+    const onUp = () => {
+      setCaptureBarDrag(null);
+      setRecBarDrag(null);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [captureBarDrag, recBarDrag]);
 
   const [strokeWidth, setStrokeWidth] = useState(4);
   const [opacity, setOpacity] = useState(100);
@@ -1676,7 +1726,6 @@ export const SelectionOverlayWindow: React.FC<{
     const physW = Math.max(64, Math.round(r.w * dpr));
     const physH = Math.max(64, Math.round(r.h * dpr));
     const setupBarH = 78;
-    const barCenterX = Math.max(255, Math.min(vw - 255, r.x + r.w / 2));
     const barTop =
       r.y + r.h + setupBarH + 22 <= vh
         ? r.y + r.h + 12
@@ -1941,21 +1990,39 @@ export const SelectionOverlayWindow: React.FC<{
           )}
         </div>
 
-        {recCountdownVal === null && (
+        {recCountdownVal === null && (() => {
+          const defaultRecRight =
+            recPreset === 'full'
+              ? 24
+              : Math.max(10, vw - Math.min(vw - 10, r.x + r.w));
+          const defaultRecTop =
+            recPreset === 'full'
+              ? Math.max(58, vh - setupBarH - 24)
+              : barTop;
+          const activeRecRight = userRecBarPos ? userRecBarPos.right : defaultRecRight;
+          const activeRecTop = userRecBarPos ? userRecBarPos.top : defaultRecTop;
+          return (
           <div
             data-sm-toolbar
             data-testid="recorder-stage1-setup-bar"
+            data-user-dragged={userRecBarPos ? 'true' : 'false'}
             className="sm-floating-panel"
+            onMouseDown={(e) => {
+              if (e.button !== 0 || !isToolbarEdgeOrBlank(e)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setRecBarDrag({ ox: e.clientX, oy: e.clientY, initRight: activeRecRight, initTop: activeRecTop });
+            }}
             style={{
               position: 'fixed',
-              left: barCenterX,
-              top: barTop,
-              transform: 'translateX(-50%)',
+              right: activeRecRight,
+              top: activeRecTop,
               padding: '8px 10px',
               display: 'flex',
               flexDirection: 'column',
               gap: 6,
               zIndex: 75,
+              cursor: recBarDrag ? 'grabbing' : 'grab',
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -2161,7 +2228,8 @@ export const SelectionOverlayWindow: React.FC<{
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
       </div>
     );
   }
@@ -2751,18 +2819,30 @@ export const SelectionOverlayWindow: React.FC<{
       )}
 
       {/* Exact 657×38px Right-Aligned Primary Bar (8px below selection) + 6px gap + 36px Property Bar */}
-      {showCaptureToolbar && (
+      {showCaptureToolbar && (() => {
+        const defaultCapRight = Math.max(10, (typeof window !== 'undefined' ? window.innerWidth : 1440) - toolbarRightEdge);
+        const activeCapRight = userCaptureBarPos ? userCaptureBarPos.right : defaultCapRight;
+        const activeCapTop = userCaptureBarPos ? userCaptureBarPos.top : toolbarTop;
+        return (
       <div
         data-sm-toolbar
+        data-user-dragged={userCaptureBarPos ? 'true' : 'false'}
+        onMouseDown={(e) => {
+          if (e.button !== 0 || !isToolbarEdgeOrBlank(e)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setCaptureBarDrag({ ox: e.clientX, oy: e.clientY, initRight: activeCapRight, initTop: activeCapTop });
+        }}
         style={{
           position: 'fixed',
-          left: Math.max(10, toolbarRightEdge - 657),
-          top: toolbarTop,
+          right: activeCapRight,
+          top: activeCapTop,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'flex-end',
           gap: 6,
           zIndex: 50,
+          cursor: captureBarDrag ? 'grabbing' : 'grab',
         }}
       >
         <div className="sm-floating-bar" data-testid="capture-primary-toolbar">
@@ -2884,7 +2964,8 @@ export const SelectionOverlayWindow: React.FC<{
           </div>
         )}
       </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

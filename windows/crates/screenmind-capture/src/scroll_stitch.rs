@@ -11,6 +11,21 @@ pub enum ScrollDirection {
     Horizontal,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StitchEdge {
+    None,
+    Forward,
+    Reverse,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StitchStepResult {
+    pub added_px: u32,
+    pub edge: StitchEdge,
+    pub scroll_offset_px: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct ScrollStitcher {
     pub direction: ScrollDirection,
@@ -20,6 +35,10 @@ pub struct ScrollStitcher {
     last_frame: Vec<u8>,
     last_frame_w: u32,
     last_frame_h: u32,
+    scroll_offset_px: i32,
+    min_scroll_offset_px: i32,
+    max_scroll_offset_px: i32,
+    low_conf_streak: u32,
 }
 
 impl ScrollStitcher {
@@ -32,11 +51,19 @@ impl ScrollStitcher {
             last_frame: first_frame.data.clone(),
             last_frame_w: first_frame.width,
             last_frame_h: first_frame.height,
+            scroll_offset_px: 0,
+            min_scroll_offset_px: 0,
+            max_scroll_offset_px: 0,
+            low_conf_streak: 0,
         }
     }
 
     pub fn dimensions(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+
+    pub fn scroll_bounds(&self) -> (i32, i32, i32) {
+        (self.scroll_offset_px, self.min_scroll_offset_px, self.max_scroll_offset_px)
     }
 
     pub fn current_image(&self) -> RgbaImage {
@@ -47,13 +74,24 @@ impl ScrollStitcher {
         }
     }
 
-    /// Appends a newly scrolled frame by matching a strip from the previous tail
-    /// inside the new frame using mean absolute luma difference, with dynamic sticky
-    /// header/footer detection, cross-axis stationary sidebar exclusion, and jump recovery.
+    /// Backwards-compatible wrapper returning newly stitched pixels.
     pub fn append_frame(&mut self, next: &RgbaImage) -> Result<u32, String> {
+        self.append_frame_bidirectional(next).map(|r| r.added_px)
+    }
+
+    /// Bidirectional coarse-to-fine stitcher (1:1 parity with macOS):
+    /// - Searches BOTH forward (+minShift..+maxShift) and reverse (-maxShift..-minShift);
+    /// - Adaptive coarse step (4px if body > 520px else 2px) + 1px fine search in ±coarseStep;
+    /// - `maxShiftFraction = 0.90`, `maxAcceptedMAD = 11.5`;
+    /// - Tracks 1D virtual viewport offset `[min_scroll_offset_px, max_scroll_offset_px]`:
+    ///   - beyond max -> append to bottom/right (`StitchEdge::Forward`)
+    ///   - beyond min -> prepend to top/left (`StitchEdge::Reverse`)
+    ///   - inside already-captured range -> update reference only, zero duplicate stitch
+    /// - 2 consecutive low-confidence large jumps silently force-append & re-anchor (no warning!).
+    pub fn append_frame_bidirectional(&mut self, next: &RgbaImage) -> Result<StitchStepResult, String> {
         let res = match self.direction {
-            ScrollDirection::Vertical => self.append_vertical(next),
-            ScrollDirection::Horizontal => self.append_horizontal(next),
+            ScrollDirection::Vertical => self.stitch_vertical_bidirectional(next),
+            ScrollDirection::Horizontal => self.stitch_horizontal_bidirectional(next),
         };
         if res.is_ok() {
             self.last_frame = next.data.clone();
@@ -142,152 +180,398 @@ impl ScrollStitcher {
         (0, right_trim)
     }
 
-    fn append_vertical(&mut self, next: &RgbaImage) -> Result<u32, String> {
+    fn stitch_vertical_bidirectional(&mut self, next: &RgbaImage) -> Result<StitchStepResult, String> {
         if next.width != self.width {
             return Err("frame width mismatch during vertical stitch".into());
         }
-        let (dyn_header, dyn_footer) = self.detect_vertical_sticky_bounds(next);
-        let header_guard = dyn_header;
-        let footer_guard = dyn_footer;
+        if self.last_frame_w != next.width || self.last_frame_h != next.height {
+            return Ok(StitchStepResult {
+                added_px: 0,
+                edge: StitchEdge::None,
+                scroll_offset_px: self.scroll_offset_px,
+            });
+        }
+        let (header_guard, footer_guard) = self.detect_vertical_sticky_bounds(next);
         let usable_h = next.height.saturating_sub(footer_guard);
-        let strip_h = (usable_h.saturating_sub(header_guard) / 5)
-            .clamp(16, 48)
-            .min(self.height.saturating_sub(footer_guard))
-            .min(usable_h.saturating_sub(header_guard));
-        if strip_h < 8 {
-            return Ok(0);
+        let body_h = usable_h.saturating_sub(header_guard);
+        if body_h < 24 {
+            return Ok(StitchStepResult {
+                added_px: 0,
+                edge: StitchEdge::None,
+                scroll_offset_px: self.scroll_offset_px,
+            });
         }
-        let tail_y = self.height.saturating_sub(footer_guard).saturating_sub(strip_h);
-        let max_search = usable_h.saturating_sub(strip_h);
-        if max_search <= header_guard {
-            return Ok(0);
-        }
-
         let (x_lo, x_hi) = self.compute_moving_columns_mask(next, header_guard, usable_h);
         let sampled_cols = ((x_hi.saturating_sub(x_lo)) / 2).max(1);
 
-        let mut best_y = header_guard;
-        let mut best_sad = u64::MAX;
-        for cand_y in header_guard..=max_search {
+        // Quick frame-change check against previous frame
+        let check_h = body_h.min(96);
+        let body_diff = luma_sad_vertical_range(
+            &self.last_frame,
+            next.width,
+            header_guard,
+            &next.data,
+            next.width,
+            header_guard,
+            check_h,
+            x_lo,
+            x_hi,
+        ) as f64
+            / (sampled_cols as f64 * check_h.max(1) as f64);
+        if body_diff < 1.2 {
+            self.low_conf_streak = 0;
+            return Ok(StitchStepResult {
+                added_px: 0,
+                edge: StitchEdge::None,
+                scroll_offset_px: self.scroll_offset_px,
+            });
+        }
+
+        // Bidirectional coarse-to-fine displacement search:
+        // shift > 0 => scrolled DOWN (next moved up; last[header+shift..] matches next[header..])
+        // shift < 0 => scrolled UP   (next moved down; last[header..] matches next[header+(-shift)..])
+        const MIN_SHIFT: i32 = 4;
+        const MAX_ACCEPTED_MAD: f64 = 11.5;
+        let max_shift = (((body_h as f64) * 0.90).round() as i32).min(body_h as i32 - 12);
+        if max_shift < MIN_SHIFT {
+            return Ok(StitchStepResult {
+                added_px: 0,
+                edge: StitchEdge::None,
+                scroll_offset_px: self.scroll_offset_px,
+            });
+        }
+        let coarse_step: i32 = if body_h > 520 { 4 } else { 2 };
+
+        let eval_shift = |shift: i32| -> f64 {
+            let abs_s = shift.unsigned_abs();
+            let overlap_h = body_h.saturating_sub(abs_s);
+            if overlap_h < 12 {
+                return 255.0;
+            }
+            // Sample up to 64 rows across the overlap band for fast, accurate MAD
+            let band_h = overlap_h.min(64);
+            let band_off = (overlap_h - band_h) / 2;
+            let (ay, by) = if shift > 0 {
+                (header_guard + abs_s + band_off, header_guard + band_off)
+            } else {
+                (header_guard + band_off, header_guard + abs_s + band_off)
+            };
             let sad = luma_sad_vertical_range(
-                &self.pixels,
-                self.width,
-                tail_y,
+                &self.last_frame,
+                next.width,
+                ay,
                 &next.data,
                 next.width,
-                cand_y,
-                strip_h,
+                by,
+                band_h,
                 x_lo,
                 x_hi,
             );
-            if sad < best_sad {
-                best_sad = sad;
-                best_y = cand_y;
+            sad as f64 / (sampled_cols as f64 * band_h as f64)
+        };
+
+        let mut best_shift = 0i32;
+        let mut best_mad = f64::MAX;
+
+        // Coarse sweep: both forward (+MIN_SHIFT..=+max_shift) and reverse (-max_shift..=-MIN_SHIFT)
+        let mut s = MIN_SHIFT;
+        while s <= max_shift {
+            let mf = eval_shift(s);
+            if mf < best_mad {
+                best_mad = mf;
+                best_shift = s;
+            }
+            let mr = eval_shift(-s);
+            if mr < best_mad {
+                best_mad = mr;
+                best_shift = -s;
+            }
+            s += coarse_step;
+        }
+
+        // Fine 1px refinement around best coarse candidate (±coarse_step)
+        let fine_lo = (best_shift - coarse_step).max(-max_shift);
+        let fine_hi = (best_shift + coarse_step).min(max_shift);
+        for cand in fine_lo..=fine_hi {
+            if cand.abs() < MIN_SHIFT {
+                continue;
+            }
+            let m = eval_shift(cand);
+            if m < best_mad {
+                best_mad = m;
+                best_shift = cand;
             }
         }
-        let avg_err = best_sad as f64 / (sampled_cols as f64 * strip_h as f64);
 
-        // Check if the frame actually changed at all vs previous frame
-        let body_diff = if self.last_frame_w == next.width && self.last_frame_h == next.height {
-            luma_sad_vertical_range(
-                &self.last_frame,
-                next.width,
-                header_guard,
-                &next.data,
-                next.width,
-                header_guard,
-                usable_h.saturating_sub(header_guard).min(80),
-                x_lo,
-                x_hi,
-            ) as f64
-                / (sampled_cols as f64 * usable_h.saturating_sub(header_guard).min(80).max(1) as f64)
-        } else {
-            10.0
-        };
-        if body_diff < 1.5 {
-            return Ok(0);
+        if best_mad <= MAX_ACCEPTED_MAD && best_shift != 0 {
+            self.low_conf_streak = 0;
+            let new_offset = self.scroll_offset_px + best_shift;
+            if new_offset > self.max_scroll_offset_px {
+                // Scrolled DOWN past bottom watermark -> append newly revealed bottom rows
+                let added_body = ((new_offset - self.max_scroll_offset_px) as u32).min(body_h);
+                if added_body == 0 {
+                    self.scroll_offset_px = new_offset;
+                    return Ok(StitchStepResult {
+                        added_px: 0,
+                        edge: StitchEdge::None,
+                        scroll_offset_px: self.scroll_offset_px,
+                    });
+                }
+                let append_start = usable_h.saturating_sub(added_body);
+                if footer_guard > 0 && self.height > footer_guard {
+                    let keep_rows = (self.height - footer_guard) as usize;
+                    self.pixels.truncate(keep_rows * self.width as usize * 4);
+                    self.height = keep_rows as u32;
+                }
+                let byte_start = (append_start as usize) * (next.width as usize) * 4;
+                self.pixels.extend_from_slice(&next.data[byte_start..]);
+                self.height += next.height - append_start;
+                self.max_scroll_offset_px = new_offset;
+                self.scroll_offset_px = new_offset;
+                return Ok(StitchStepResult {
+                    added_px: added_body,
+                    edge: StitchEdge::Forward,
+                    scroll_offset_px: self.scroll_offset_px,
+                });
+            } else if new_offset < self.min_scroll_offset_px {
+                // Scrolled UP past top watermark -> prepend newly revealed top rows
+                let added_body = ((self.min_scroll_offset_px - new_offset) as u32).min(body_h);
+                if added_body == 0 {
+                    self.scroll_offset_px = new_offset;
+                    return Ok(StitchStepResult {
+                        added_px: 0,
+                        edge: StitchEdge::None,
+                        scroll_offset_px: self.scroll_offset_px,
+                    });
+                }
+                let row_bytes = (self.width as usize) * 4;
+                let prepend_end = (header_guard + added_body).min(usable_h) as usize;
+                let existing_start = (header_guard.min(self.height) as usize) * row_bytes;
+                let mut merged = Vec::with_capacity(
+                    prepend_end * row_bytes + self.pixels.len().saturating_sub(existing_start),
+                );
+                merged.extend_from_slice(&next.data[..prepend_end * row_bytes]);
+                merged.extend_from_slice(&self.pixels[existing_start..]);
+                self.height = (merged.len() / row_bytes) as u32;
+                self.pixels = merged;
+                self.min_scroll_offset_px = new_offset;
+                self.scroll_offset_px = new_offset;
+                return Ok(StitchStepResult {
+                    added_px: added_body,
+                    edge: StitchEdge::Reverse,
+                    scroll_offset_px: self.scroll_offset_px,
+                });
+            } else {
+                // Scrolled back inside already-captured interval -> update offset only, zero duplicate stitch
+                self.scroll_offset_px = new_offset;
+                return Ok(StitchStepResult {
+                    added_px: 0,
+                    edge: StitchEdge::None,
+                    scroll_offset_px: self.scroll_offset_px,
+                });
+            }
         }
 
-        let append_start = if avg_err < 18.0 {
-            best_y + strip_h
-        } else if body_diff >= 8.0 {
-            // Large-jump recovery (fast PageDown / wheel burst): append new body below sticky header
-            header_guard
-        } else {
-            return Ok(0);
-        };
-        if append_start >= usable_h {
-            return Ok(0);
+        // Low-confidence large jump (>90% PageDown / scrollbar drag):
+        // After 2 consecutive frames, silently force-append & re-anchor (ZERO "滚动过快" warning!).
+        if body_diff >= 4.0 {
+            self.low_conf_streak += 1;
+            if self.low_conf_streak >= 2 {
+                self.low_conf_streak = 0;
+                if footer_guard > 0 && self.height > footer_guard {
+                    let keep_rows = (self.height - footer_guard) as usize;
+                    self.pixels.truncate(keep_rows * self.width as usize * 4);
+                    self.height = keep_rows as u32;
+                }
+                let byte_start = (header_guard as usize) * (next.width as usize) * 4;
+                self.pixels.extend_from_slice(&next.data[byte_start..]);
+                self.height += next.height - header_guard;
+                self.max_scroll_offset_px += body_h as i32;
+                self.scroll_offset_px = self.max_scroll_offset_px;
+                return Ok(StitchStepResult {
+                    added_px: body_h,
+                    edge: StitchEdge::Forward,
+                    scroll_offset_px: self.scroll_offset_px,
+                });
+            }
         }
-        let added_h = next.height - append_start;
-        // Trim previously kept sticky footer rows before extending if footer_guard > 0
-        if footer_guard > 0 && self.height > footer_guard {
-            let keep_rows = (self.height - footer_guard) as usize;
-            self.pixels.truncate(keep_rows * self.width as usize * 4);
-            self.height = keep_rows as u32;
-        }
-        let byte_start = (append_start as usize) * (next.width as usize) * 4;
-        self.pixels.extend_from_slice(&next.data[byte_start..]);
-        self.height += added_h;
-        Ok(added_h.saturating_sub(footer_guard))
+
+        Ok(StitchStepResult {
+            added_px: 0,
+            edge: StitchEdge::None,
+            scroll_offset_px: self.scroll_offset_px,
+        })
     }
 
-    fn append_horizontal(&mut self, next: &RgbaImage) -> Result<u32, String> {
+    fn stitch_horizontal_bidirectional(&mut self, next: &RgbaImage) -> Result<StitchStepResult, String> {
         if next.height != self.height {
             return Err("frame height mismatch during horizontal stitch".into());
         }
-        // Exclude bottom 24px horizontal scrollbar when matching wide horizontal captures
+        if self.last_frame_w != next.width || self.last_frame_h != next.height {
+            return Ok(StitchStepResult {
+                added_px: 0,
+                edge: StitchEdge::None,
+                scroll_offset_px: self.scroll_offset_px,
+            });
+        }
         let match_h = if self.height > 120 { self.height - 24 } else { self.height };
-        let strip_w = (next.width / 6).clamp(16, 48).min(self.width).min(next.width);
-        let tail_x = self.width - strip_w;
-        let max_search = next.width.saturating_sub(strip_w);
-        if max_search == 0 {
-            return Ok(0);
+        let body_w = next.width;
+        if body_w < 24 {
+            return Ok(StitchStepResult {
+                added_px: 0,
+                edge: StitchEdge::None,
+                scroll_offset_px: self.scroll_offset_px,
+            });
         }
 
-        let mut best_x = 0u32;
-        let mut best_sad = u64::MAX;
-        for cand_x in 0..=max_search {
+        const MIN_SHIFT: i32 = 4;
+        const MAX_ACCEPTED_MAD: f64 = 11.5;
+        let max_shift = (((body_w as f64) * 0.90).round() as i32).min(body_w as i32 - 12);
+        if max_shift < MIN_SHIFT {
+            return Ok(StitchStepResult {
+                added_px: 0,
+                edge: StitchEdge::None,
+                scroll_offset_px: self.scroll_offset_px,
+            });
+        }
+        let coarse_step: i32 = if body_w > 520 { 4 } else { 2 };
+
+        let eval_shift = |shift: i32| -> f64 {
+            let abs_s = shift.unsigned_abs();
+            let overlap_w = body_w.saturating_sub(abs_s);
+            if overlap_w < 12 {
+                return 255.0;
+            }
+            let band_w = overlap_w.min(48);
+            let band_off = (overlap_w - band_w) / 2;
+            let (ax, bx) = if shift > 0 {
+                (abs_s + band_off, band_off)
+            } else {
+                (band_off, abs_s + band_off)
+            };
             let sad = luma_sad_horizontal(
-                &self.pixels,
-                self.width,
-                tail_x,
+                &self.last_frame,
+                next.width,
+                ax,
                 &next.data,
                 next.width,
-                cand_x,
+                bx,
                 match_h,
-                strip_w,
+                band_w,
             );
-            if sad < best_sad {
-                best_sad = sad;
-                best_x = cand_x;
+            sad as f64 / ((match_h as usize / 2).max(1) as f64 * band_w as f64)
+        };
+
+        let mut best_shift = 0i32;
+        let mut best_mad = f64::MAX;
+        let mut s = MIN_SHIFT;
+        while s <= max_shift {
+            let mf = eval_shift(s);
+            if mf < best_mad {
+                best_mad = mf;
+                best_shift = s;
+            }
+            let mr = eval_shift(-s);
+            if mr < best_mad {
+                best_mad = mr;
+                best_shift = -s;
+            }
+            s += coarse_step;
+        }
+        let fine_lo = (best_shift - coarse_step).max(-max_shift);
+        let fine_hi = (best_shift + coarse_step).min(max_shift);
+        for cand in fine_lo..=fine_hi {
+            if cand.abs() < MIN_SHIFT {
+                continue;
+            }
+            let m = eval_shift(cand);
+            if m < best_mad {
+                best_mad = m;
+                best_shift = cand;
             }
         }
-        let avg_err = best_sad as f64 / ((match_h as usize / 2).max(1) as f64 * strip_w as f64);
-        let append_start = if avg_err < 18.0 {
-            best_x + strip_w
-        } else {
-            return Ok(0);
-        };
-        if append_start >= next.width {
-            return Ok(0);
+
+        if best_mad <= MAX_ACCEPTED_MAD && best_shift != 0 {
+            self.low_conf_streak = 0;
+            let new_offset = self.scroll_offset_px + best_shift;
+            if new_offset > self.max_scroll_offset_px {
+                let added_w = ((new_offset - self.max_scroll_offset_px) as u32).min(next.width);
+                if added_w == 0 {
+                    self.scroll_offset_px = new_offset;
+                    return Ok(StitchStepResult {
+                        added_px: 0,
+                        edge: StitchEdge::None,
+                        scroll_offset_px: self.scroll_offset_px,
+                    });
+                }
+                let append_start = next.width - added_w;
+                let new_w = self.width + added_w;
+                let mut out = vec![0u8; (new_w as usize) * (self.height as usize) * 4];
+                for y in 0..self.height as usize {
+                    let dst_row = y * new_w as usize * 4;
+                    let src_a = y * self.width as usize * 4;
+                    let a_len = self.width as usize * 4;
+                    out[dst_row..dst_row + a_len].copy_from_slice(&self.pixels[src_a..src_a + a_len]);
+                    let src_b = (y * next.width as usize + append_start as usize) * 4;
+                    let b_len = added_w as usize * 4;
+                    out[dst_row + a_len..dst_row + a_len + b_len]
+                        .copy_from_slice(&next.data[src_b..src_b + b_len]);
+                }
+                self.pixels = out;
+                self.width = new_w;
+                self.max_scroll_offset_px = new_offset;
+                self.scroll_offset_px = new_offset;
+                return Ok(StitchStepResult {
+                    added_px: added_w,
+                    edge: StitchEdge::Forward,
+                    scroll_offset_px: self.scroll_offset_px,
+                });
+            } else if new_offset < self.min_scroll_offset_px {
+                let added_w = ((self.min_scroll_offset_px - new_offset) as u32).min(next.width);
+                if added_w == 0 {
+                    self.scroll_offset_px = new_offset;
+                    return Ok(StitchStepResult {
+                        added_px: 0,
+                        edge: StitchEdge::None,
+                        scroll_offset_px: self.scroll_offset_px,
+                    });
+                }
+                let new_w = self.width + added_w;
+                let mut out = vec![0u8; (new_w as usize) * (self.height as usize) * 4];
+                for y in 0..self.height as usize {
+                    let dst_row = y * new_w as usize * 4;
+                    let b_len = added_w as usize * 4;
+                    let src_b = (y * next.width as usize) * 4;
+                    out[dst_row..dst_row + b_len].copy_from_slice(&next.data[src_b..src_b + b_len]);
+                    let src_a = y * self.width as usize * 4;
+                    let a_len = self.width as usize * 4;
+                    out[dst_row + b_len..dst_row + b_len + a_len]
+                        .copy_from_slice(&self.pixels[src_a..src_a + a_len]);
+                }
+                self.pixels = out;
+                self.width = new_w;
+                self.min_scroll_offset_px = new_offset;
+                self.scroll_offset_px = new_offset;
+                return Ok(StitchStepResult {
+                    added_px: added_w,
+                    edge: StitchEdge::Reverse,
+                    scroll_offset_px: self.scroll_offset_px,
+                });
+            } else {
+                self.scroll_offset_px = new_offset;
+                return Ok(StitchStepResult {
+                    added_px: 0,
+                    edge: StitchEdge::None,
+                    scroll_offset_px: self.scroll_offset_px,
+                });
+            }
         }
-        let added_w = next.width - append_start;
-        let new_w = self.width + added_w;
-        let mut out = vec![0u8; (new_w as usize) * (self.height as usize) * 4];
-        for y in 0..self.height as usize {
-            let dst_row = y * new_w as usize * 4;
-            let src_a = y * self.width as usize * 4;
-            let a_len = self.width as usize * 4;
-            out[dst_row..dst_row + a_len].copy_from_slice(&self.pixels[src_a..src_a + a_len]);
-            let src_b = (y * next.width as usize + append_start as usize) * 4;
-            let b_len = added_w as usize * 4;
-            out[dst_row + a_len..dst_row + a_len + b_len]
-                .copy_from_slice(&next.data[src_b..src_b + b_len]);
-        }
-        self.pixels = out;
-        self.width = new_w;
-        Ok(added_w)
+
+        Ok(StitchStepResult {
+            added_px: 0,
+            edge: StitchEdge::None,
+            scroll_offset_px: self.scroll_offset_px,
+        })
     }
 
     pub fn to_png(&self) -> Result<Vec<u8>, String> {
@@ -666,6 +950,34 @@ mod tests {
         let added = stitcher.append_frame(&f2).unwrap();
         assert_eq!(added, 60);
         assert_eq!(stitcher.current_image().height, 180);
+    }
+
+    #[test]
+    fn bidirectional_vertical_stitcher_handles_down_up_and_rollback_without_duplicates() {
+        // Start at virtual offset y=100 (120px tall viewport)
+        let f0 = synthetic_striped_image(64, 100, 120);
+        let mut stitcher = ScrollStitcher::new(ScrollDirection::Vertical, &f0);
+
+        // 1. Scroll DOWN +50px -> appends 50px to bottom (height 120 -> 170)
+        let f1 = synthetic_striped_image(64, 150, 120);
+        let r1 = stitcher.append_frame_bidirectional(&f1).unwrap();
+        assert_eq!(r1.edge, StitchEdge::Forward);
+        assert_eq!(r1.added_px, 50);
+        assert_eq!(stitcher.current_image().height, 170);
+
+        // 2. Scroll BACK UP -30px (still inside [0, 50]) -> zero duplicate stitch!
+        let f2 = synthetic_striped_image(64, 120, 120);
+        let r2 = stitcher.append_frame_bidirectional(&f2).unwrap();
+        assert_eq!(r2.edge, StitchEdge::None);
+        assert_eq!(r2.added_px, 0);
+        assert_eq!(stitcher.current_image().height, 170);
+
+        // 3. Scroll UP past initial top (-60px -> y=60, min offset -40) -> prepends 40px to top (height 170 -> 210)!
+        let f3 = synthetic_striped_image(64, 60, 120);
+        let r3 = stitcher.append_frame_bidirectional(&f3).unwrap();
+        assert_eq!(r3.edge, StitchEdge::Reverse);
+        assert_eq!(r3.added_px, 40);
+        assert_eq!(stitcher.current_image().height, 210);
     }
 
     #[test]

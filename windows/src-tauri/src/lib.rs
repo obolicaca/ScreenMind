@@ -18,7 +18,7 @@ use screenmind_capture::{
     compute_equal_split_cuts,
     scroll_stitch::{
         build_multipage_pdf, compute_exact_split_cuts, compute_smart_seam_cuts,
-        send_scroll_wheel_at, slice_image_tiles, ScrollDirection, ScrollStitcher,
+        send_scroll_wheel_at, slice_image_tiles, ScrollDirection, ScrollStitcher, StitchEdge,
     },
     DetectedWindow,
 };
@@ -1167,6 +1167,7 @@ pub struct ScrollProgressPayload {
     pub frame_count: u32,
     pub completed: bool,
     pub auto_paused: bool,
+    pub edge: String,
 }
 
 #[tauri::command]
@@ -1225,43 +1226,124 @@ async fn start_scroll_capture(
     let join_handle = std::thread::Builder::new()
         .name("sm-scroll-capture".into())
         .spawn(move || {
+            // Zero-latency 60 FPS producer + bounded 6-frame ring buffer + 28ms smooth auto-scroll
+            let ring = Arc::new((
+                Mutex::new(std::collections::VecDeque::<screenmind_capture::capture_win32::RgbaImage>::with_capacity(6)),
+                std::sync::Condvar::new(),
+            ));
+
+            // Producer thread: continuous ~60 FPS capture into bounded 6-frame ring (drops oldest when full)
+            let prod_running = Arc::clone(&running_bg);
+            let prod_paused = Arc::clone(&paused_bg);
+            let prod_ring = Arc::clone(&ring);
+            let prod_join = std::thread::Builder::new()
+                .name("sm-scroll-producer".into())
+                .spawn(move || {
+                    let frame_interval = std::time::Duration::from_millis(16);
+                    while prod_running.load(Ordering::SeqCst) {
+                        let t0 = std::time::Instant::now();
+                        if !prod_paused.load(Ordering::SeqCst) {
+                            if let Ok(frame) =
+                                capture_region_rgba(rect.0, rect.1, rect.2 as i32, rect.3 as i32)
+                            {
+                                let (lock, cvar) = &*prod_ring;
+                                let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                                if q.len() >= 6 {
+                                    q.pop_front();
+                                }
+                                q.push_back(frame);
+                                cvar.notify_one();
+                            }
+                        }
+                        if let Some(rem) = frame_interval.checked_sub(t0.elapsed()) {
+                            std::thread::sleep(rem);
+                        }
+                    }
+                    let (_, cvar) = &*prod_ring;
+                    cvar.notify_all();
+                })
+                .ok();
+
+            // Smooth high-frequency auto-scroll thread: 28ms cadence (~35 steps/s), 8% region step (24..58px V / 24..64px H)
+            let auto_running = Arc::clone(&running_bg);
+            let auto_enabled = Arc::clone(&auto_bg);
+            let auto_paused = Arc::clone(&paused_bg);
+            let auto_dir = Arc::clone(&dir_bg);
+            let auto_join = std::thread::Builder::new()
+                .name("sm-scroll-autoscroll".into())
+                .spawn(move || {
+                    let step_interval = std::time::Duration::from_millis(28);
+                    while auto_running.load(Ordering::SeqCst) {
+                        let t0 = std::time::Instant::now();
+                        if auto_enabled.load(Ordering::SeqCst) && !auto_paused.load(Ordering::SeqCst) {
+                            let cur_dir = *lock_unpoisoned(&auto_dir);
+                            let step_px = match cur_dir {
+                                ScrollDirection::Vertical => ((rect.3 as f64) * 0.08).round().clamp(24.0, 58.0),
+                                ScrollDirection::Horizontal => ((rect.2 as f64) * 0.08).round().clamp(24.0, 64.0),
+                            };
+                            let notches = ((step_px / 36.0).round() as i32).max(1);
+                            let cx = rect.0 + (rect.2 as i32) / 2;
+                            let cy = rect.1 + (rect.3 as i32) / 2;
+                            send_scroll_wheel_at(cx, cy, cur_dir, notches);
+                        }
+                        if let Some(rem) = step_interval.checked_sub(t0.elapsed()) {
+                            std::thread::sleep(rem);
+                        }
+                    }
+                })
+                .ok();
+
+            // Consumer / Bidirectional Stitcher loop: wakes immediately (<16ms), 45ms preview throttle, 1.1s bottom detect
             let mut frame_count = 1u32;
-            let mut static_streak = 0u32;
             let preview_file = app_data.join("media").join("captures").join("scroll_live_preview.png");
             let mut last_preview_write = std::time::Instant::now()
                 .checked_sub(std::time::Duration::from_secs(1))
                 .unwrap_or_else(std::time::Instant::now);
+            let mut last_stitch_at = std::time::Instant::now();
+            let mut was_auto = auto_bg.load(Ordering::SeqCst);
+
             while running_bg.load(Ordering::SeqCst) {
                 let is_auto = auto_bg.load(Ordering::SeqCst);
-                std::thread::sleep(std::time::Duration::from_millis(if is_auto { 120 } else { 55 }));
+                if is_auto && !was_auto {
+                    last_stitch_at = std::time::Instant::now();
+                }
+                was_auto = is_auto;
+
+                let next_frame_opt = {
+                    let (lock, cvar) = &*ring;
+                    let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let (mut guard, _) = cvar
+                        .wait_timeout(guard, std::time::Duration::from_millis(40))
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard.pop_front()
+                };
+
                 if !running_bg.load(Ordering::SeqCst) {
                     break;
                 }
                 if paused_bg.load(Ordering::SeqCst) {
                     continue;
                 }
-                let cur_dir = *lock_unpoisoned(&dir_bg);
-                if is_auto {
-                    let cx = rect.0 + (rect.2 as i32) / 2;
-                    let cy = rect.1 + (rect.3 as i32) / 2;
-                    send_scroll_wheel_at(cx, cy, cur_dir, 3);
-                    std::thread::sleep(std::time::Duration::from_millis(120));
-                }
-                if let Ok(next_frame) =
-                    capture_region_rgba(rect.0, rect.1, rect.2 as i32, rect.3 as i32)
-                {
-                    let added_res = {
+
+                if let Some(next_frame) = next_frame_opt {
+                    let cur_dir = *lock_unpoisoned(&dir_bg);
+                    let step_res = {
                         let mut st = lock_unpoisoned(&stitch_bg);
                         st.direction = cur_dir;
-                        st.append_frame(&next_frame)
+                        st.append_frame_bidirectional(&next_frame)
                     };
-                    if let Ok(added) = added_res {
-                        if added > 0 {
-                            static_streak = 0;
+                    if let Ok(res) = step_res {
+                        if res.added_px > 0 {
+                            last_stitch_at = std::time::Instant::now();
                             frame_count += 1;
                             let (w, h) = lock_unpoisoned(&stitch_bg).dimensions();
                             let hit_cap = h >= 18_000 || w >= 18_000;
-                            if hit_cap || last_preview_write.elapsed() >= std::time::Duration::from_millis(260) {
+                            let edge_str = match res.edge {
+                                StitchEdge::Forward => "forward",
+                                StitchEdge::Reverse => "reverse",
+                                StitchEdge::None => "none",
+                            };
+                            if hit_cap || last_preview_write.elapsed() >= std::time::Duration::from_millis(45) {
                                 last_preview_write = std::time::Instant::now();
                                 let png_opt = lock_unpoisoned(&stitch_bg).to_png().ok();
                                 if let Some(png) = png_opt {
@@ -1279,6 +1361,7 @@ async fn start_scroll_capture(
                                                 frame_count,
                                                 completed: hit_cap,
                                                 auto_paused: false,
+                                                edge: edge_str.to_string(),
                                             },
                                         );
                                     }
@@ -1288,28 +1371,35 @@ async fn start_scroll_capture(
                                 running_bg.store(false, Ordering::SeqCst);
                                 break;
                             }
-                        } else if is_auto {
-                            static_streak += 1;
-                            if static_streak >= 6 {
-                                auto_bg.store(false, Ordering::SeqCst);
-                                static_streak = 0;
-                                let p = lock_unpoisoned(&path_bg).to_string_lossy().to_string();
-                                let (w, h) = lock_unpoisoned(&stitch_bg).dimensions();
-                                let _ = app_clone.emit(
-                                    "screenmind://scroll-progress",
-                                    ScrollProgressPayload {
-                                        path: p,
-                                        width: w,
-                                        height: h,
-                                        frame_count,
-                                        completed: false,
-                                        auto_paused: true,
-                                    },
-                                );
-                            }
                         }
                     }
                 }
+
+                // Time-window bottom detection: 1.1s without new stitched pixels during auto-scroll -> auto-stop
+                if is_auto && last_stitch_at.elapsed() >= std::time::Duration::from_millis(1100) {
+                    auto_bg.store(false, Ordering::SeqCst);
+                    let p = lock_unpoisoned(&path_bg).to_string_lossy().to_string();
+                    let (w, h) = lock_unpoisoned(&stitch_bg).dimensions();
+                    let _ = app_clone.emit(
+                        "screenmind://scroll-progress",
+                        ScrollProgressPayload {
+                            path: p,
+                            width: w,
+                            height: h,
+                            frame_count,
+                            completed: false,
+                            auto_paused: true,
+                            edge: "forward".to_string(),
+                        },
+                    );
+                }
+            }
+
+            if let Some(h) = prod_join {
+                let _ = h.join();
+            }
+            if let Some(h) = auto_join {
+                let _ = h.join();
             }
         })
         .ok();
@@ -1333,6 +1423,7 @@ async fn start_scroll_capture(
         frame_count: 1,
         completed: false,
         auto_paused: false,
+        edge: "forward".to_string(),
     })
 }
 
@@ -1380,6 +1471,7 @@ fn reset_scroll_capture(state: State<'_, AppState>) -> Result<Option<ScrollProgr
         frame_count: 1,
         completed: false,
         auto_paused: false,
+        edge: "forward".to_string(),
     }))
 }
 

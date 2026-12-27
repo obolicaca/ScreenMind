@@ -1454,8 +1454,8 @@ pub fn open_scroll_overlay_windows(app: &AppHandle, x: i32, y: i32, width: u32, 
         win32_window::set_click_through(hwnd.0 as isize, true);
     }
 
-    // 2. Draggable 38px Scroll HUD (exact Image 6 `.sm-floating-bar` style, right-aligned below selection)
-    const HUD_W: f64 = 344.0;
+    // 2. Draggable 38px Scroll HUD (exact Image 6 `.sm-floating-bar` style, right-aligned below selection, no grip icon)
+    const HUD_W: f64 = 324.0;
     const HUD_H: f64 = 44.0;
     let hud = if let Some(existing) = app.get_webview_window("scroll-hud") {
         existing

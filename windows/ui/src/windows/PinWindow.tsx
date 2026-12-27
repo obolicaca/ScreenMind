@@ -111,6 +111,32 @@ export const PinWindow: React.FC<{
   const [eraserMode, setEraserMode] = useState<'partial' | 'whole'>('partial');
   const [eraserSize, setEraserSize] = useState(18);
   const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
+  const [userPinBarOffset, setUserPinBarOffset] = useState<{ x: number; y: number } | null>(null);
+  const [pinBarDrag, setPinBarDrag] = useState<{ ox: number; oy: number; ix: number; iy: number } | null>(null);
+
+  useEffect(() => {
+    if (!inlineEdit) {
+      setUserPinBarOffset(null);
+      setPinBarDrag(null);
+    }
+  }, [inlineEdit]);
+
+  useEffect(() => {
+    if (!pinBarDrag) return;
+    const onMove = (e: MouseEvent) => {
+      setUserPinBarOffset({
+        x: pinBarDrag.ix + (e.clientX - pinBarDrag.ox),
+        y: pinBarDrag.iy + (e.clientY - pinBarDrag.oy),
+      });
+    };
+    const onUp = () => setPinBarDrag(null);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [pinBarDrag]);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [defaultDir, setDefaultDir] = useState('%USERPROFILE%\\Pictures\\ScreenMind');
@@ -1891,11 +1917,28 @@ export const PinWindow: React.FC<{
         </div>
       )}
 
-      {/* Space Zero-Veil 1:1 Screenshot-3 Double-Layer Floating Annotation Bar (Right-Aligned, Zero Outer Box) */}
+      {/* Space Zero-Veil 1:1 Screenshot-3 Double-Layer Floating Annotation Bar (Right-Aligned, Edge-Draggable, Zero Bounce) */}
       {inlineEdit && (
         <div
           data-pin-ui
           data-pin-toolbar
+          data-user-dragged={userPinBarOffset ? 'true' : 'false'}
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const edgePad = 6.5;
+            const onEdge =
+              e.clientX - rect.left <= edgePad ||
+              rect.right - e.clientX <= edgePad ||
+              e.clientY - rect.top <= edgePad ||
+              rect.bottom - e.clientY <= edgePad;
+            const target = e.target as HTMLElement;
+            if (!onEdge && target.closest('button, input, textarea, select, [role="button"]')) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const cur = userPinBarOffset ?? { x: 0, y: 0 };
+            setPinBarDrag({ ox: e.clientX, oy: e.clientY, ix: cur.x, iy: cur.y });
+          }}
           style={{
             marginTop: 8,
             display: 'flex',
@@ -1903,6 +1946,8 @@ export const PinWindow: React.FC<{
             alignItems: 'flex-end',
             gap: 6,
             zIndex: 30,
+            transform: userPinBarOffset ? `translate(${userPinBarOffset.x}px, ${userPinBarOffset.y}px)` : undefined,
+            cursor: pinBarDrag ? 'grabbing' : 'grab',
           }}
         >
           <div className="sm-floating-bar" data-testid="pin-primary-toolbar">

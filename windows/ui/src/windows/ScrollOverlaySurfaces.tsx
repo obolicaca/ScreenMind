@@ -14,6 +14,7 @@ interface ScrollProgressPayload {
   frameCount: number;
   completed: boolean;
   autoPaused?: boolean;
+  edge?: 'forward' | 'reverse' | 'none';
 }
 
 /**
@@ -45,13 +46,14 @@ export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
   const [direction, setDirection] = useState<'vertical' | 'horizontal'>('vertical');
   const [autoScroll, setAutoScroll] = useState(true);
   const [capturing, setCapturing] = useState(true);
+  const [draggingHud, setDraggingHud] = useState(false);
 
   useEffect(() => {
     const unsub = subscribeEvent<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
       if (!p) return;
       if (p.autoPaused) {
         setAutoScroll(false);
-        emitToast(t(lang, '检测到页面触底，已切为手动滚动或点击「完成」', 'Reached scroll end — scroll manually or click Done'));
+        emitToast(t(lang, '已滚动到底', 'Reached scroll end'));
       }
     });
     const onKey = (e: KeyboardEvent) => {
@@ -95,40 +97,45 @@ export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
     });
   };
 
+  const isEdgeOrBlankDrag = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const edgePad = 6.5;
+    const onEdge =
+      e.clientX - rect.left <= edgePad ||
+      rect.right - e.clientX <= edgePad ||
+      e.clientY - rect.top <= edgePad ||
+      rect.bottom - e.clientY <= edgePad;
+    if (onEdge) return true;
+    return !target.closest('button, input, textarea, [role="button"]');
+  };
+
   return (
     <div
       data-testid="scroll-hud-bar"
       className="sm-floating-bar"
       onMouseDown={(e) => {
-        if ((e.target as HTMLElement).closest('button')) return;
-        if (isTauriRuntime()) getCurrentWindow().startDragging().catch(() => {});
+        if (e.button !== 0) return;
+        if (!isEdgeOrBlankDrag(e)) return;
+        e.preventDefault();
+        setDraggingHud(true);
+        if (isTauriRuntime()) {
+          getCurrentWindow()
+            .startDragging()
+            .finally(() => setDraggingHud(false))
+            .catch(() => setDraggingHud(false));
+        }
       }}
+      onMouseUp={() => setDraggingHud(false)}
       style={{
         position: 'fixed',
         top: 3,
         left: '50%',
         transform: 'translateX(-50%)',
-        cursor: 'grab',
+        cursor: draggingHud ? 'grabbing' : 'grab',
       }}
     >
-      {/* 14×24 Drag Grip */}
-      <span
-        data-sm-tip={t(lang, '拖动工具条', 'Drag Toolbar')}
-        style={{
-          width: 14,
-          height: 24,
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'var(--sm-text-tertiary)',
-          cursor: 'grab',
-          flexShrink: 0,
-        }}
-      >
-        <SfIcon name="line.3.horizontal" pt={10.5} />
-      </span>
-
-      {/* Auto-scroll toggle (pause.circle / play.circle) */}
+      {/* Auto-scroll toggle (pause.circle / play.circle) — no left grip icon */}
       <button
         type="button"
         className={`sm-tile-28 ${autoScroll ? 'is-soft-active' : ''}`}
@@ -245,15 +252,35 @@ export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang
 /** 178px shadowless floating live stitched preview window matching Blueprint Section 07 (Image 1). */
 export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [meta, setMeta] = useState({ w: 0, h: 0, frames: 1, autoPaused: false });
+  const [meta, setMeta] = useState<{ w: number; h: number; frames: number; autoPaused: boolean; edge: 'forward' | 'reverse' | 'none' }>({
+    w: 0,
+    h: 0,
+    frames: 1,
+    autoPaused: false,
+    edge: 'forward',
+  });
+  const scrollBoxRef = React.useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return subscribeEvent<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
       if (!p) return;
-      setMeta({ w: p.width, h: p.height, frames: p.frameCount, autoPaused: Boolean(p.autoPaused) });
+      const edge = p.edge || 'forward';
+      setMeta({ w: p.width, h: p.height, frames: p.frameCount, autoPaused: Boolean(p.autoPaused), edge });
       if (p.path && isTauriRuntime()) {
         setPreviewUrl(`${convertFileSrc(p.path)}?v=${p.frameCount}_${Date.now()}`);
       }
+      // Instant zero-animation scroll anchor: bottom/right on forward stitch, top/left on reverse stitch
+      requestAnimationFrame(() => {
+        const box = scrollBoxRef.current;
+        if (!box) return;
+        if (edge === 'reverse') {
+          box.scrollTop = 0;
+          box.scrollLeft = 0;
+        } else if (edge === 'forward') {
+          box.scrollTop = box.scrollHeight;
+          box.scrollLeft = box.scrollWidth;
+        }
+      });
     });
   }, []);
 
@@ -278,7 +305,7 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
           <span>{t(lang, '滚动截图预览', 'Scroll Preview')}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>
-          <span>{meta.autoPaused ? t(lang, '手动滚动中', 'Manual') : t(lang, '自动滚动中', 'Auto-Scrolling')}</span>
+          <span>{meta.autoPaused ? t(lang, '上下滚动页面', 'Scroll Up / Down') : t(lang, '自动滚动中', 'Auto-Scrolling')}</span>
           <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10 }}>
             {meta.w > 0 ? `${meta.w} × ${meta.h} px` : `${meta.frames}f`}
           </span>
@@ -286,9 +313,11 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
       </div>
 
       <div
+        ref={scrollBoxRef}
         style={{
           flex: 1,
           overflowY: 'auto',
+          overflowX: 'auto',
           borderRadius: 'var(--sm-radius-control)',
           background: 'var(--sm-control-fill)',
           border: '1px solid var(--sm-border-card)',
@@ -298,10 +327,25 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
         }}
       >
         {previewUrl ? (
-          <img src={previewUrl} alt="scroll-live-preview" style={{ width: '100%', height: 'auto', display: 'block' }} />
+          <img
+            src={previewUrl}
+            alt="scroll-live-preview"
+            onLoad={() => {
+              const box = scrollBoxRef.current;
+              if (!box) return;
+              if (meta.edge === 'reverse') {
+                box.scrollTop = 0;
+                box.scrollLeft = 0;
+              } else if (meta.edge === 'forward') {
+                box.scrollTop = box.scrollHeight;
+                box.scrollLeft = box.scrollWidth;
+              }
+            }}
+            style={{ width: '100%', height: 'auto', display: 'block' }}
+          />
         ) : (
           <div style={{ padding: 12, fontSize: 10.8, color: 'var(--sm-text-tertiary)', textAlign: 'center', alignSelf: 'center' }}>
-            {t(lang, '连续实时拼接长图流', 'Live Stitched Stream')}
+            {t(lang, '上下滚动页面 / 左右滑动页面', 'Scroll Up/Down or Left/Right')}
           </div>
         )}
       </div>
