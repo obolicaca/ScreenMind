@@ -111,6 +111,10 @@ export const PinWindow: React.FC<{
   const [undoStack, setUndoStack] = useState<VectorAnnotation[][]>([]);
   const [redoStack, setRedoStack] = useState<VectorAnnotation[][]>([]);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
+
+  const liveStyleRef = useRef({ annStroke, fontSize, blurRadius, eraserSize, stepSize });
+  liveStyleRef.current = { annStroke, fontSize, blurRadius, eraserSize, stepSize };
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -251,15 +255,30 @@ export const PinWindow: React.FC<{
 
   const finishEditingText = (pruneEmpty = true) => {
     if (!editingTextId) return;
+    const finishedId = editingTextId;
     if (pruneEmpty) {
-      setAnnotations((prev) => prev.filter((a) => !(a.id === editingTextId && a.tool === 'text' && !(a.text || '').trim())));
+      const target = annotations.find((a) => a.id === finishedId);
+      if (target && target.tool === 'text' && !(target.text || '').trim()) {
+        setAnnotations((prev) => prev.filter((a) => a.id !== finishedId));
+        if (selectedAnnId === finishedId) setSelectedAnnId(null);
+      }
     }
     setEditingTextId(null);
   };
 
-  const syncEditingTextStyle = (patch: Partial<VectorAnnotation>) => {
-    if (!editingTextId) return;
-    setAnnotations((prev) => prev.map((a) => (a.id === editingTextId ? { ...a, ...patch } : a)));
+  const applyStyleToActiveAnnotation = (
+    patch: Partial<VectorAnnotation>,
+    allowedTools?: AnnotationToolId[],
+  ) => {
+    const activeId = editingTextId ?? selectedAnnId;
+    if (!activeId) return;
+    setAnnotations((prev) =>
+      prev.map((a) => {
+        if (a.id !== activeId) return a;
+        if (allowedTools && !allowedTools.includes(a.tool as AnnotationToolId)) return a;
+        return { ...a, ...patch };
+      }),
+    );
   };
 
   // Render live dual-layer annotation canvas inside Pin image box (1:1 WYSIWYG with transformed image)
@@ -313,6 +332,8 @@ export const PinWindow: React.FC<{
     setUndoStack((u) => u.slice(0, -1));
     setAnnotations(prev);
     setStepNext(nextStepNumber(prev));
+    if (selectedAnnId && !prev.some((a) => a.id === selectedAnnId)) setSelectedAnnId(null);
+    if (editingTextId && !prev.some((a) => a.id === editingTextId)) setEditingTextId(null);
   };
 
   const handleRedo = () => {
@@ -322,6 +343,8 @@ export const PinWindow: React.FC<{
     setRedoStack((r) => r.slice(0, -1));
     setAnnotations(next);
     setStepNext(nextStepNumber(next));
+    if (selectedAnnId && !next.some((a) => a.id === selectedAnnId)) setSelectedAnnId(null);
+    if (editingTextId && !next.some((a) => a.id === editingTextId)) setEditingTextId(null);
   };
 
   /** Produces a lossless composite PNG dataUrl incorporating all transforms & inline annotations (and normalizes JPG/BMP/WebP to PNG). */
@@ -610,12 +633,17 @@ export const PinWindow: React.FC<{
       const existing = [...annotations].reverse().find((a) => a.tool === 'text' && hitTestAnnotation(a, lx, ly, 4));
       if (existing) {
         preMoveRef.current = annotations;
+        setSelectedAnnId(existing.id);
         setMovingText({ id: existing.id, ox: lx, oy: ly, initX: existing.x, initY: existing.y });
         return;
       }
+      const baseList =
+        editingTextId
+          ? annotations.filter((a) => !(a.id === editingTextId && a.tool === 'text' && !(a.text || '').trim()))
+          : annotations;
       const id = `pann-${Date.now()}`;
       pushHistory([
-        ...annotations,
+        ...baseList,
         {
           id,
           tool: 'text',
@@ -635,8 +663,11 @@ export const PinWindow: React.FC<{
         },
       ]);
       setEditingTextId(id);
+      setSelectedAnnId(id);
       return;
     }
+    finishEditingText(true);
+    setSelectedAnnId(null);
     if (activeTool === 'stepCounter') {
       const id = `pann-${Date.now()}`;
       pushHistory(
@@ -646,6 +677,7 @@ export const PinWindow: React.FC<{
         ],
         stepNext + 1,
       );
+      setSelectedAnnId(id);
       return;
     }
     const id = `pann-${Date.now()}`;
@@ -718,6 +750,7 @@ export const PinWindow: React.FC<{
     }
     if (draftAnn) {
       pushHistory([...annotations, draftAnn]);
+      setSelectedAnnId(draftAnn.tool === 'eraserStroke' ? null : draftAnn.id);
       setDraftAnn(null);
     }
     setDragOrigin(null);
@@ -924,7 +957,7 @@ export const PinWindow: React.FC<{
           onClick={() => {
             setAnnColor(c);
             setCustomHex(c);
-            syncEditingTextStyle({ color: c });
+            applyStyleToActiveAnnotation({ color: c });
           }}
           style={{
             width: 14,
@@ -965,7 +998,7 @@ export const PinWindow: React.FC<{
               onClick={() => {
                 setAnnColor(c);
                 setCustomHex(c);
-                syncEditingTextStyle({ color: c });
+                applyStyleToActiveAnnotation({ color: c });
                 setPaletteOpen(false);
               }}
               style={{
@@ -995,7 +1028,7 @@ export const PinWindow: React.FC<{
             onClick={() => {
               if (/^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
                 setAnnColor(customHex.trim());
-                syncEditingTextStyle({ color: customHex.trim() });
+                applyStyleToActiveAnnotation({ color: customHex.trim() });
                 setPaletteOpen(false);
               }
             }}
@@ -1015,7 +1048,7 @@ export const PinWindow: React.FC<{
         onChange={(e) => {
           const v = Number(e.target.value);
           setAnnOpacity(v);
-          syncEditingTextStyle({ opacity: v });
+          applyStyleToActiveAnnotation({ opacity: v });
         }}
         style={{ width: 52 }}
       />
@@ -1030,15 +1063,14 @@ export const PinWindow: React.FC<{
       return (
         <>
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'rect' ? 'is-active' : ''}`} onClick={() => setShapeKind('rect')} aria-label="Rect"><SfIcon name="square" pt={11} /></button>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'rounded' ? 'is-active' : ''}`} onClick={() => setShapeKind('rounded')} aria-label="Rounded"><SfIcon name="rectangle.roundedtop" pt={11} /></button>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'oval' ? 'is-active' : ''}`} onClick={() => setShapeKind('oval')} aria-label="Oval"><SfIcon name="circle" pt={11} /></button>
+            <button type="button" className={`sm-prop-choice ${shapeKind === 'rect' ? 'is-active' : ''}`} onClick={() => { setShapeKind('rect'); applyStyleToActiveAnnotation({ shapeKind: 'rect' }, ['shape']); }} aria-label="Rect"><SfIcon name="square" pt={11} /></button>
+            <button type="button" className={`sm-prop-choice ${shapeKind === 'oval' ? 'is-active' : ''}`} onClick={() => { setShapeKind('oval'); applyStyleToActiveAnnotation({ shapeKind: 'oval' }, ['shape']); }} aria-label="Oval"><SfIcon name="circle" pt={11} /></button>
           </div>
           <span className="sm-vdiv-16" />
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'outline' ? 'is-active' : ''}`} onClick={() => setShapeFill('outline')} aria-label="Outline"><SfIcon name="square" pt={11} /></button>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'dashed' ? 'is-active' : ''}`} onClick={() => setShapeFill('dashed')} aria-label="Dashed"><SfIcon name="square.dashed" pt={11} /></button>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'solid' ? 'is-active' : ''}`} onClick={() => setShapeFill('solid')} aria-label="Solid"><SfIcon name="square.fill" pt={11} /></button>
+            <button type="button" className={`sm-prop-choice ${shapeFill === 'outline' ? 'is-active' : ''}`} onClick={() => { setShapeFill('outline'); applyStyleToActiveAnnotation({ shapeFill: 'outline' }, ['shape']); }} aria-label="Outline"><SfIcon name="square" pt={11} /></button>
+            <button type="button" className={`sm-prop-choice ${shapeFill === 'dashed' ? 'is-active' : ''}`} onClick={() => { setShapeFill('dashed'); applyStyleToActiveAnnotation({ shapeFill: 'dashed' }, ['shape']); }} aria-label="Dashed"><SfIcon name="square.dashed" pt={11} /></button>
+            <button type="button" className={`sm-prop-choice ${shapeFill === 'solid' ? 'is-active' : ''}`} onClick={() => { setShapeFill('solid'); applyStyleToActiveAnnotation({ shapeFill: 'solid' }, ['shape']); }} aria-label="Solid"><SfIcon name="square.fill" pt={11} /></button>
           </div>
           <span className="sm-vdiv-16" />
           {renderInlineSwatches()}
@@ -1049,11 +1081,11 @@ export const PinWindow: React.FC<{
       return (
         <>
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'arrow' ? 'is-active' : ''}`} onClick={() => setLineKind('arrow')} aria-label="Arrow"><SfIcon name="arrow.up.right" pt={11} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedArrow' ? 'is-active' : ''}`} onClick={() => setLineKind('dashedArrow')} aria-label="Dashed Arrow"><CustomIcon name="dashed_arrow" size={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'line' ? 'is-active' : ''}`} onClick={() => setLineKind('line')} aria-label="Line"><SfIcon name="line.diagonal" pt={11} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedLine' ? 'is-active' : ''}`} onClick={() => setLineKind('dashedLine')} aria-label="Dashed Line"><CustomIcon name="dashed_line" size={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'biArrow' ? 'is-active' : ''}`} onClick={() => setLineKind('biArrow')} aria-label="Bi Arrow"><SfIcon name="arrow.up.left.and.arrow.down.right" pt={10.5} /></button>
+            <button type="button" className={`sm-prop-choice ${lineKind === 'arrow' ? 'is-active' : ''}`} onClick={() => { setLineKind('arrow'); applyStyleToActiveAnnotation({ lineKind: 'arrow' }, ['lineArrow']); }} aria-label="Arrow"><SfIcon name="arrow.up.right" pt={11} /></button>
+            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedArrow' ? 'is-active' : ''}`} onClick={() => { setLineKind('dashedArrow'); applyStyleToActiveAnnotation({ lineKind: 'dashedArrow' }, ['lineArrow']); }} aria-label="Dashed Arrow"><CustomIcon name="dashed_arrow" size={11.5} /></button>
+            <button type="button" className={`sm-prop-choice ${lineKind === 'line' ? 'is-active' : ''}`} onClick={() => { setLineKind('line'); applyStyleToActiveAnnotation({ lineKind: 'line' }, ['lineArrow']); }} aria-label="Line"><SfIcon name="line.diagonal" pt={11} /></button>
+            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedLine' ? 'is-active' : ''}`} onClick={() => { setLineKind('dashedLine'); applyStyleToActiveAnnotation({ lineKind: 'dashedLine' }, ['lineArrow']); }} aria-label="Dashed Line"><CustomIcon name="dashed_line" size={11.5} /></button>
+            <button type="button" className={`sm-prop-choice ${lineKind === 'biArrow' ? 'is-active' : ''}`} onClick={() => { setLineKind('biArrow'); applyStyleToActiveAnnotation({ lineKind: 'biArrow' }, ['lineArrow']); }} aria-label="Bi Arrow"><SfIcon name="arrow.up.left.and.arrow.down.right" pt={10.5} /></button>
           </div>
           <span className="sm-vdiv-16" />
           {renderInlineSwatches()}
@@ -1063,18 +1095,18 @@ export const PinWindow: React.FC<{
     if (activeTool === 'gaussianBlur') {
       return (
         <>
-          <button type="button" className={`sm-prop-pill ${maskStyle === 'frosted_gaussian' ? 'is-active' : ''}`} onClick={() => setMaskStyle('frosted_gaussian')}>{t(lang, '高斯', 'Blur')}</button>
-          <button type="button" className={`sm-prop-pill ${maskStyle === 'pixel_mosaic' ? 'is-active' : ''}`} onClick={() => setMaskStyle('pixel_mosaic')}>{t(lang, '马赛克', 'Mosaic')}</button>
+          <button type="button" className={`sm-prop-pill ${maskStyle === 'frosted_gaussian' ? 'is-active' : ''}`} onClick={() => { setMaskStyle('frosted_gaussian'); applyStyleToActiveAnnotation({ maskStyle: 'frosted_gaussian' }, ['gaussianBlur']); }}>{t(lang, '高斯', 'Blur')}</button>
+          <button type="button" className={`sm-prop-pill ${maskStyle === 'pixel_mosaic' ? 'is-active' : ''}`} onClick={() => { setMaskStyle('pixel_mosaic'); applyStyleToActiveAnnotation({ maskStyle: 'pixel_mosaic' }, ['gaussianBlur']); }}>{t(lang, '马赛克', 'Mosaic')}</button>
           <span className="sm-vdiv-16" />
-          <button type="button" className={`sm-prop-choice ${blurShape === 'rect' ? 'is-active' : ''}`} onClick={() => setBlurShape('rect')} aria-label="Rect Blur"><SfIcon name="square" pt={11} /></button>
-          <button type="button" className={`sm-prop-choice ${blurShape === 'oval' ? 'is-active' : ''}`} onClick={() => setBlurShape('oval')} aria-label="Oval Blur"><SfIcon name="circle" pt={11} /></button>
+          <button type="button" className={`sm-prop-choice ${blurShape === 'rect' ? 'is-active' : ''}`} onClick={() => { setBlurShape('rect'); applyStyleToActiveAnnotation({ blurShape: 'rect' }, ['gaussianBlur']); }} aria-label="Rect Blur"><SfIcon name="square" pt={11} /></button>
+          <button type="button" className={`sm-prop-choice ${blurShape === 'oval' ? 'is-active' : ''}`} onClick={() => { setBlurShape('oval'); applyStyleToActiveAnnotation({ blurShape: 'oval' }, ['gaussianBlur']); }} aria-label="Oval Blur"><SfIcon name="circle" pt={11} /></button>
           <span className="sm-vdiv-16" />
           {[
             { r: 8, zh: '轻度', en: 'Light' },
             { r: 16, zh: '标准', en: 'Med' },
             { r: 28, zh: '强模糊', en: 'Strong' },
           ].map((p) => (
-            <button key={p.r} type="button" className={`sm-prop-pill ${blurRadius === p.r ? 'is-active' : ''}`} onClick={() => setBlurRadius(p.r)}>
+            <button key={p.r} type="button" className={`sm-prop-pill ${blurRadius === p.r ? 'is-active' : ''}`} onClick={() => { liveStyleRef.current.blurRadius = p.r; setBlurRadius(p.r); applyStyleToActiveAnnotation({ blurRadius: p.r }, ['gaussianBlur']); }}>
               {t(lang, p.zh, p.en)}
             </button>
           ))}
@@ -1088,7 +1120,7 @@ export const PinWindow: React.FC<{
           <button type="button" className="sm-prop-pill" onClick={() => setStepNext(1)}>{t(lang, '重置为 1', 'Reset 1')}</button>
           <span className="sm-vdiv-16" />
           {(['S', 'M', 'L'] as const).map((sz) => (
-            <button key={sz} type="button" className={`sm-prop-choice ${stepSize === sz ? 'is-active' : ''}`} style={{ fontSize: 10.5, fontWeight: 600 }} onClick={() => setStepSize(sz)}>
+            <button key={sz} type="button" className={`sm-prop-choice ${stepSize === sz ? 'is-active' : ''}`} style={{ fontSize: 10.5, fontWeight: 600 }} onClick={() => { liveStyleRef.current.stepSize = sz; setStepSize(sz); applyStyleToActiveAnnotation({ stepSize: sz }, ['stepCounter']); }}>
               {sz}
             </button>
           ))}
@@ -1104,7 +1136,7 @@ export const PinWindow: React.FC<{
           <ThemedSelect
             ariaLabel={t(lang, '贴图文字字体', 'Pin Text Font')}
             value={fontFamily}
-            onChange={(f) => { setFontFamily(f); syncEditingTextStyle({ fontFamily: f }); }}
+            onChange={(f) => { setFontFamily(f); applyStyleToActiveAnnotation({ fontFamily: f }, ['text']); }}
             width={96}
             height={22}
             menuWidth={172}
@@ -1114,16 +1146,16 @@ export const PinWindow: React.FC<{
           <ThemedSelect
             ariaLabel={t(lang, '贴图文字字号', 'Pin Text Size')}
             value={String(nearest)}
-            onChange={(v) => { const n = Number(v); setFontSize(n); syncEditingTextStyle({ fontSize: n }); }}
+            onChange={(v) => { const n = Number(v); liveStyleRef.current.fontSize = n; setFontSize(n); applyStyleToActiveAnnotation({ fontSize: n }, ['text']); }}
             width={52}
             height={22}
             menuWidth={84}
             placement="top"
             options={FONT_SIZES_12.map((sz) => ({ value: String(sz), label: `${sz}pt`, mono: true }))}
           />
-          <button type="button" className={`sm-btn-24 ${textBold ? 'is-active' : ''}`} onClick={() => setTextBold((v) => { syncEditingTextStyle({ bold: !v }); return !v; })}><strong>B</strong></button>
-          <button type="button" className={`sm-btn-24 ${textItalic ? 'is-active' : ''}`} onClick={() => setTextItalic((v) => { syncEditingTextStyle({ italic: !v }); return !v; })}><em>I</em></button>
-          <button type="button" className={`sm-btn-24 ${textUnderline ? 'is-active' : ''}`} onClick={() => setTextUnderline((v) => { syncEditingTextStyle({ underline: !v }); return !v; })}><u>U</u></button>
+          <button type="button" className={`sm-btn-24 ${textBold ? 'is-active' : ''}`} onClick={() => { const next = !textBold; setTextBold(next); applyStyleToActiveAnnotation({ bold: next }, ['text']); }}><strong>B</strong></button>
+          <button type="button" className={`sm-btn-24 ${textItalic ? 'is-active' : ''}`} onClick={() => { const next = !textItalic; setTextItalic(next); applyStyleToActiveAnnotation({ italic: next }, ['text']); }}><em>I</em></button>
+          <button type="button" className={`sm-btn-24 ${textUnderline ? 'is-active' : ''}`} onClick={() => { const next = !textUnderline; setTextUnderline(next); applyStyleToActiveAnnotation({ underline: next }, ['text']); }}><u>U</u></button>
           <span className="sm-vdiv-16" />
           {renderInlineSwatches()}
         </>
@@ -1198,18 +1230,33 @@ export const PinWindow: React.FC<{
           const step = wheelFilterRef.current.feed(e.deltaY);
           if (step === 0) return;
           if (inlineEdit) {
+            e.preventDefault();
             if (activeTool === 'text') {
-              setFontSize((s) => {
-                const n = Math.max(12, Math.min(64, s + step * 2));
-                syncEditingTextStyle({ fontSize: n });
-                return n;
-              });
+              const n = Math.max(12, Math.min(64, liveStyleRef.current.fontSize + step * 2));
+              liveStyleRef.current.fontSize = n;
+              setFontSize(n);
+              applyStyleToActiveAnnotation({ fontSize: n }, ['text']);
             } else if (activeTool === 'gaussianBlur') {
-              setBlurRadius((r) => Math.max(4, Math.min(48, r + step * 2)));
+              const n = Math.max(4, Math.min(48, liveStyleRef.current.blurRadius + step * 2));
+              liveStyleRef.current.blurRadius = n;
+              setBlurRadius(n);
+              applyStyleToActiveAnnotation({ blurRadius: n }, ['gaussianBlur']);
             } else if (activeTool === 'eraser') {
-              setEraserSize((s) => Math.max(6, Math.min(64, s + step * 2)));
+              const n = Math.max(6, Math.min(64, liveStyleRef.current.eraserSize + step * 2));
+              liveStyleRef.current.eraserSize = n;
+              setEraserSize(n);
+            } else if (activeTool === 'stepCounter') {
+              const order: ('S' | 'M' | 'L')[] = ['S', 'M', 'L'];
+              const idx = order.indexOf(liveStyleRef.current.stepSize);
+              const n = order[Math.max(0, Math.min(2, idx + (step > 0 ? 1 : -1)))];
+              liveStyleRef.current.stepSize = n;
+              setStepSize(n);
+              applyStyleToActiveAnnotation({ stepSize: n }, ['stepCounter']);
             } else {
-              setAnnStroke((w) => Math.max(1, Math.min(20, w + step)));
+              const n = Math.max(1, Math.min(24, liveStyleRef.current.annStroke + step));
+              liveStyleRef.current.annStroke = n;
+              setAnnStroke(n);
+              applyStyleToActiveAnnotation({ strokeWidth: n }, ['shape', 'lineArrow', 'pen', 'highlighter']);
             }
             return;
           }
@@ -1466,7 +1513,11 @@ export const PinWindow: React.FC<{
                 type="button"
                 aria-label={tl.label}
                 className={`sm-tile-28 ${activeTool === tl.id ? 'is-active' : ''}`}
-                onClick={() => setActiveTool(tl.id)}
+                onClick={() => {
+                  finishEditingText(true);
+                  setSelectedAnnId(null);
+                  setActiveTool(tl.id);
+                }}
               >
                 {tl.glyph ? (
                   <span style={{ fontFamily: 'Georgia, serif', fontSize: 15, fontWeight: activeTool === tl.id ? 600 : 400 }}>{tl.glyph}</span>
@@ -1482,7 +1533,7 @@ export const PinWindow: React.FC<{
             <button type="button" className={`sm-tile-28 ${redoStack.length === 0 ? 'is-disabled' : ''}`} onClick={handleRedo} disabled={redoStack.length === 0} aria-label="Redo">
               <SfIcon name="arrow.uturn.forward" pt={12} />
             </button>
-            <button type="button" className={`sm-tile-28 ${annotations.length === 0 ? 'is-disabled' : ''}`} onClick={() => pushHistory([], 1)} disabled={annotations.length === 0} aria-label={t(lang, '清空标注', 'Clear')}>
+            <button type="button" className={`sm-tile-28 ${annotations.length === 0 ? 'is-disabled' : ''}`} onClick={() => { pushHistory([], 1); setSelectedAnnId(null); setEditingTextId(null); }} disabled={annotations.length === 0} aria-label={t(lang, '清空标注', 'Clear')}>
               <SfIcon name="trash" pt={12} />
             </button>
             <span className="sm-vdiv-18" />

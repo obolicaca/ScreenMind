@@ -423,15 +423,33 @@ export const SelectionOverlayWindow: React.FC<{
 
   const finishEditingText = (pruneEmpty = true) => {
     if (!editingTextId) return;
+    const finishedId = editingTextId;
     if (pruneEmpty) {
-      setAnnotations((prev) => prev.filter((a) => !(a.id === editingTextId && a.tool === 'text' && !(a.text || '').trim())));
+      const target = annotations.find((a) => a.id === finishedId);
+      if (target && target.tool === 'text' && !(target.text || '').trim()) {
+        setAnnotations((prev) => prev.filter((a) => a.id !== finishedId));
+        if (selectedAnnId === finishedId) setSelectedAnnId(null);
+      }
     }
     setEditingTextId(null);
   };
 
-  const syncEditingTextStyle = (patch: Partial<VectorAnnotation>) => {
-    if (!editingTextId) return;
-    setAnnotations((prev) => prev.map((a) => (a.id === editingTextId ? { ...a, ...patch } : a)));
+  const liveStyleRef = useRef({ strokeWidth, fontSize, blurRadius, eraserSize, stepSize });
+  liveStyleRef.current = { strokeWidth, fontSize, blurRadius, eraserSize, stepSize };
+
+  const applyStyleToActiveAnnotation = (
+    patch: Partial<VectorAnnotation>,
+    allowedTools?: AnnotationToolId[],
+  ) => {
+    const activeId = editingTextId ?? selectedAnnId;
+    if (!activeId) return;
+    setAnnotations((prev) =>
+      prev.map((a) => {
+        if (a.id !== activeId) return a;
+        if (allowedTools && !allowedTools.includes(a.tool as AnnotationToolId)) return a;
+        return { ...a, ...patch };
+      }),
+    );
   };
 
   const pushHistory = (next: VectorAnnotation[], customNextStep?: number) => {
@@ -448,6 +466,8 @@ export const SelectionOverlayWindow: React.FC<{
     setUndoStack((u) => u.slice(0, -1));
     setAnnotations(prev);
     setStepNext(nextStepNumber(prev));
+    if (selectedAnnId && !prev.some((a) => a.id === selectedAnnId)) setSelectedAnnId(null);
+    if (editingTextId && !prev.some((a) => a.id === editingTextId)) setEditingTextId(null);
   };
 
   const handleRedo = () => {
@@ -457,6 +477,8 @@ export const SelectionOverlayWindow: React.FC<{
     setRedoStack((r) => r.slice(0, -1));
     setAnnotations(next);
     setStepNext(nextStepNumber(next));
+    if (selectedAnnId && !next.some((a) => a.id === selectedAnnId)) setSelectedAnnId(null);
+    if (editingTextId && !next.some((a) => a.id === editingTextId)) setEditingTextId(null);
   };
 
   const hoverWindow =
@@ -792,34 +814,53 @@ export const SelectionOverlayWindow: React.FC<{
     return () => window.removeEventListener('keydown', onKey);
   }, [pickedColor, hexMode, sel, tool, editingTextId, paletteOpen, pickingPaletteColor, exportOpen, recCountdownVal, undoStack, redoStack, annotations, lang, payload, ime]);
 
-  // Unified scroll-wheel routing (macOS 5290b62): ignores toolbar & portaled popovers/menus, uses WheelStepperFilter
+  // Unified scroll-wheel routing (macOS 5290b62 + FR-02.3): adjusts active tool & live-resizes the
+  // currently active/most-recent annotation until the next annotation is placed (or tool changes).
   const handleWheel = (e: React.WheelEvent) => {
     const el = e.target as HTMLElement | null;
-    if (el?.closest('[data-sm-toolbar], [data-sm-popover], [data-sm-select-menu]')) return;
+    const isWheelAdjustZone = Boolean(el?.closest('[data-sm-wheel-adjust]'));
+    if (!isWheelAdjustZone && el?.closest('[data-sm-toolbar], [data-sm-popover], [data-sm-select-menu]')) return;
     if (!tool) return;
     const step = wheelFilterRef.current.feed(e.deltaY);
     if (step === 0) return;
+    e.preventDefault();
     if (tool === 'text') {
-      setFontSize((s) => {
-        const next = Math.max(12, Math.min(64, s + step * 2));
-        syncEditingTextStyle({ fontSize: next });
-        return next;
-      });
+      const next = Math.max(12, Math.min(64, liveStyleRef.current.fontSize + step * 2));
+      liveStyleRef.current.fontSize = next;
+      setFontSize(next);
+      applyStyleToActiveAnnotation({ fontSize: next }, ['text']);
     } else if (tool === 'gaussianBlur') {
-      setBlurRadius((r) => Math.max(4, Math.min(48, r + step * 2)));
+      const next = Math.max(4, Math.min(48, liveStyleRef.current.blurRadius + step * 2));
+      liveStyleRef.current.blurRadius = next;
+      setBlurRadius(next);
+      applyStyleToActiveAnnotation({ blurRadius: next }, ['gaussianBlur']);
+      if (draftAnn?.tool === 'gaussianBlur') setDraftAnn((d) => (d ? { ...d, blurRadius: next } : null));
     } else if (tool === 'eraser') {
-      setEraserSize((s) => Math.max(6, Math.min(64, s + step * 2)));
+      const next = Math.max(6, Math.min(64, liveStyleRef.current.eraserSize + step * 2));
+      liveStyleRef.current.eraserSize = next;
+      setEraserSize(next);
     } else if (tool === 'stepCounter') {
       const order: ('S' | 'M' | 'L')[] = ['S', 'M', 'L'];
-      setStepSize((cur) => order[Math.max(0, Math.min(2, order.indexOf(cur) + (step > 0 ? 1 : -1)))]);
+      const curIdx = order.indexOf(liveStyleRef.current.stepSize);
+      const next = order[Math.max(0, Math.min(2, curIdx + (step > 0 ? 1 : -1)))];
+      liveStyleRef.current.stepSize = next;
+      setStepSize(next);
+      applyStyleToActiveAnnotation({ stepSize: next }, ['stepCounter']);
     } else {
-      setStrokeWidth((w) => Math.max(1, Math.min(24, w + step)));
+      const next = Math.max(1, Math.min(24, liveStyleRef.current.strokeWidth + step));
+      liveStyleRef.current.strokeWidth = next;
+      setStrokeWidth(next);
+      applyStyleToActiveAnnotation({ strokeWidth: next }, ['shape', 'lineArrow', 'pen', 'highlighter']);
+      if (draftAnn && ['shape', 'lineArrow', 'pen', 'highlighter'].includes(draftAnn.tool)) {
+        setDraftAnn((d) => (d ? { ...d, strokeWidth: next } : null));
+      }
     }
   };
 
   // Start real drag annotation inside selection
   const beginAnnotationDrag = (lx: number, ly: number) => {
     if (tool === 'eraser') {
+      setSelectedAnnId(null);
       if (eraserMode === 'whole') {
         const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, lx, ly, Math.max(8, eraserSize / 2)));
         if (hitIdx >= 0) {
@@ -855,7 +896,12 @@ export const SelectionOverlayWindow: React.FC<{
         setMovingText({ id: existing.id, ox: lx, oy: ly, initX: existing.x, initY: existing.y });
         return;
       }
-      const id = `ann-${Date.now()}-${annotations.length}`;
+      // Finalize/prune previous inline text before placing the next text annotation (locking the previous one)
+      const baseList =
+        editingTextId
+          ? annotations.filter((a) => !(a.id === editingTextId && a.tool === 'text' && !(a.text || '').trim()))
+          : annotations;
+      const id = `ann-${Date.now()}-${baseList.length}`;
       const next: VectorAnnotation = {
         id,
         tool: 'text',
@@ -873,11 +919,15 @@ export const SelectionOverlayWindow: React.FC<{
         italic: textItalic,
         underline: textUnderline,
       };
-      pushHistory([...annotations, next]);
+      pushHistory([...baseList, next]);
       setEditingTextId(id);
       setSelectedAnnId(id);
       return;
     }
+
+    // Starting a new annotation locks any previously selected annotation so wheel adjustments only target the new one
+    finishEditingText(true);
+    setSelectedAnnId(null);
 
     if (tool === 'stepCounter') {
       const id = `ann-${Date.now()}-${annotations.length}`;
@@ -1017,7 +1067,7 @@ export const SelectionOverlayWindow: React.FC<{
         Math.hypot((draftAnn.x2 ?? draftAnn.x) - draftAnn.x, (draftAnn.y2 ?? draftAnn.y) - draftAnn.y) < 4;
       if (!isTinyBox && !isTinyLine) {
         pushHistory([...annotations, draftAnn]);
-        setSelectedAnnId(draftAnn.id);
+        setSelectedAnnId(draftAnn.tool === 'eraserStroke' ? null : draftAnn.id);
       }
       setDraftAnn(null);
     }
@@ -1054,6 +1104,8 @@ export const SelectionOverlayWindow: React.FC<{
     const dia = Math.max(4, Math.min(16, Math.round(4 + (val / maxVal) * 12)));
     return (
       <span
+        data-sm-wheel-adjust="true"
+        data-testid="capture-dot-indicator"
         data-sm-tip={t(lang, `滚轮调节粗细 (${val}px)`, `Scroll to adjust (${val}px)`)}
         style={{
           width: 26,
@@ -1133,7 +1185,7 @@ export const SelectionOverlayWindow: React.FC<{
           onClick={() => {
             setColor(c);
             setCustomHex(c);
-            syncEditingTextStyle({ color: c });
+            applyStyleToActiveAnnotation({ color: c });
           }}
           style={{
             width: 15,
@@ -1197,7 +1249,7 @@ export const SelectionOverlayWindow: React.FC<{
               onClick={() => {
                 setColor(c);
                 setCustomHex(c);
-                syncEditingTextStyle({ color: c });
+                applyStyleToActiveAnnotation({ color: c });
                 setPaletteOpen(false);
               }}
               style={{
@@ -1229,7 +1281,7 @@ export const SelectionOverlayWindow: React.FC<{
               if (/^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
                 const c = customHex.trim();
                 setColor(c);
-                syncEditingTextStyle({ color: c });
+                applyStyleToActiveAnnotation({ color: c });
                 setPaletteOpen(false);
               }
             }}
@@ -1245,33 +1297,55 @@ export const SelectionOverlayWindow: React.FC<{
     if (tool === 'shape') {
       return (
         <>
-          {renderDotIndicator(strokeWidth, 20)}
+          {renderDotIndicator(strokeWidth, 24)}
           <span className="sm-vdiv-16" />
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'rect' ? 'is-active' : ''}`} onClick={() => setShapeKind('rect')} aria-label="Rectangle">
+            <button
+              type="button"
+              className={`sm-prop-choice ${shapeKind === 'rect' ? 'is-active' : ''}`}
+              onClick={() => { setShapeKind('rect'); applyStyleToActiveAnnotation({ shapeKind: 'rect' }, ['shape']); }}
+              aria-label="Rectangle"
+            >
               <SfIcon name="square" pt={11.5} />
             </button>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'rounded' ? 'is-active' : ''}`} onClick={() => setShapeKind('rounded')} aria-label="Rounded Rectangle">
-              <SfIcon name="rectangle.roundedtop" pt={11.5} />
-            </button>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'oval' ? 'is-active' : ''}`} onClick={() => setShapeKind('oval')} aria-label="Ellipse">
+            <button
+              type="button"
+              className={`sm-prop-choice ${shapeKind === 'oval' ? 'is-active' : ''}`}
+              onClick={() => { setShapeKind('oval'); applyStyleToActiveAnnotation({ shapeKind: 'oval' }, ['shape']); }}
+              aria-label="Ellipse"
+            >
               <SfIcon name="circle" pt={11.5} />
             </button>
           </div>
           <span className="sm-vdiv-16" />
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'outline' ? 'is-active' : ''}`} onClick={() => setShapeFill('outline')} aria-label="Outline">
+            <button
+              type="button"
+              className={`sm-prop-choice ${shapeFill === 'outline' ? 'is-active' : ''}`}
+              onClick={() => { setShapeFill('outline'); applyStyleToActiveAnnotation({ shapeFill: 'outline' }, ['shape']); }}
+              aria-label="Outline"
+            >
               <SfIcon name="square" pt={11.5} />
             </button>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'dashed' ? 'is-active' : ''}`} onClick={() => setShapeFill('dashed')} aria-label="Dashed">
+            <button
+              type="button"
+              className={`sm-prop-choice ${shapeFill === 'dashed' ? 'is-active' : ''}`}
+              onClick={() => { setShapeFill('dashed'); applyStyleToActiveAnnotation({ shapeFill: 'dashed' }, ['shape']); }}
+              aria-label="Dashed"
+            >
               <SfIcon name="square.dashed" pt={11.5} />
             </button>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'solid' ? 'is-active' : ''}`} onClick={() => setShapeFill('solid')} aria-label="Filled">
+            <button
+              type="button"
+              className={`sm-prop-choice ${shapeFill === 'solid' ? 'is-active' : ''}`}
+              onClick={() => { setShapeFill('solid'); applyStyleToActiveAnnotation({ shapeFill: 'solid' }, ['shape']); }}
+              aria-label="Filled"
+            >
               <SfIcon name="square.fill" pt={11.5} />
             </button>
           </div>
           <span className="sm-vdiv-16" />
-          {renderOpacitySlider(opacity, setOpacity)}
+          {renderOpacitySlider(opacity, (pct) => { setOpacity(pct); applyStyleToActiveAnnotation({ opacity: pct }, ['shape']); })}
           <span className="sm-vdiv-16" />
           {renderSwatches()}
         </>
@@ -1280,27 +1354,52 @@ export const SelectionOverlayWindow: React.FC<{
     if (tool === 'lineArrow') {
       return (
         <>
-          {renderDotIndicator(strokeWidth, 20)}
+          {renderDotIndicator(strokeWidth, 24)}
           <span className="sm-vdiv-16" />
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'arrow' ? 'is-active' : ''}`} onClick={() => setLineKind('arrow')} aria-label="Arrow">
+            <button
+              type="button"
+              className={`sm-prop-choice ${lineKind === 'arrow' ? 'is-active' : ''}`}
+              onClick={() => { setLineKind('arrow'); applyStyleToActiveAnnotation({ lineKind: 'arrow' }, ['lineArrow']); }}
+              aria-label="Arrow"
+            >
               <SfIcon name="arrow.up.right" pt={11.5} />
             </button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedArrow' ? 'is-active' : ''}`} onClick={() => setLineKind('dashedArrow')} aria-label="Dashed Arrow">
+            <button
+              type="button"
+              className={`sm-prop-choice ${lineKind === 'dashedArrow' ? 'is-active' : ''}`}
+              onClick={() => { setLineKind('dashedArrow'); applyStyleToActiveAnnotation({ lineKind: 'dashedArrow' }, ['lineArrow']); }}
+              aria-label="Dashed Arrow"
+            >
               <CustomIcon name="dashed_arrow" size={12} />
             </button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'line' ? 'is-active' : ''}`} onClick={() => setLineKind('line')} aria-label="Line">
+            <button
+              type="button"
+              className={`sm-prop-choice ${lineKind === 'line' ? 'is-active' : ''}`}
+              onClick={() => { setLineKind('line'); applyStyleToActiveAnnotation({ lineKind: 'line' }, ['lineArrow']); }}
+              aria-label="Line"
+            >
               <SfIcon name="line.diagonal" pt={11.5} />
             </button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedLine' ? 'is-active' : ''}`} onClick={() => setLineKind('dashedLine')} aria-label="Dashed Line">
+            <button
+              type="button"
+              className={`sm-prop-choice ${lineKind === 'dashedLine' ? 'is-active' : ''}`}
+              onClick={() => { setLineKind('dashedLine'); applyStyleToActiveAnnotation({ lineKind: 'dashedLine' }, ['lineArrow']); }}
+              aria-label="Dashed Line"
+            >
               <CustomIcon name="dashed_line" size={12} />
             </button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'biArrow' ? 'is-active' : ''}`} onClick={() => setLineKind('biArrow')} aria-label="Double Arrow">
+            <button
+              type="button"
+              className={`sm-prop-choice ${lineKind === 'biArrow' ? 'is-active' : ''}`}
+              onClick={() => { setLineKind('biArrow'); applyStyleToActiveAnnotation({ lineKind: 'biArrow' }, ['lineArrow']); }}
+              aria-label="Double Arrow"
+            >
               <SfIcon name="arrow.up.left.and.arrow.down.right" pt={11} />
             </button>
           </div>
           <span className="sm-vdiv-16" />
-          {renderOpacitySlider(opacity, setOpacity)}
+          {renderOpacitySlider(opacity, (pct) => { setOpacity(pct); applyStyleToActiveAnnotation({ opacity: pct }, ['lineArrow']); })}
           <span className="sm-vdiv-16" />
           {renderSwatches()}
         </>
@@ -1310,19 +1409,37 @@ export const SelectionOverlayWindow: React.FC<{
       return (
         <>
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-pill ${maskStyle === 'frosted_gaussian' ? 'is-active' : ''}`} onClick={() => setMaskStyle('frosted_gaussian')}>
+            <button
+              type="button"
+              className={`sm-prop-pill ${maskStyle === 'frosted_gaussian' ? 'is-active' : ''}`}
+              onClick={() => { setMaskStyle('frosted_gaussian'); applyStyleToActiveAnnotation({ maskStyle: 'frosted_gaussian' }, ['gaussianBlur']); }}
+            >
               {t(lang, '高斯', 'Blur')}
             </button>
-            <button type="button" className={`sm-prop-pill ${maskStyle === 'pixel_mosaic' ? 'is-active' : ''}`} onClick={() => setMaskStyle('pixel_mosaic')}>
+            <button
+              type="button"
+              className={`sm-prop-pill ${maskStyle === 'pixel_mosaic' ? 'is-active' : ''}`}
+              onClick={() => { setMaskStyle('pixel_mosaic'); applyStyleToActiveAnnotation({ maskStyle: 'pixel_mosaic' }, ['gaussianBlur']); }}
+            >
               {t(lang, '马赛克', 'Mosaic')}
             </button>
           </div>
           <span className="sm-vdiv-16" />
           <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${blurShape === 'rect' ? 'is-active' : ''}`} onClick={() => setBlurShape('rect')} aria-label="Rect Blur">
+            <button
+              type="button"
+              className={`sm-prop-choice ${blurShape === 'rect' ? 'is-active' : ''}`}
+              onClick={() => { setBlurShape('rect'); applyStyleToActiveAnnotation({ blurShape: 'rect' }, ['gaussianBlur']); }}
+              aria-label="Rect Blur"
+            >
               <SfIcon name="square" pt={11.5} />
             </button>
-            <button type="button" className={`sm-prop-choice ${blurShape === 'oval' ? 'is-active' : ''}`} onClick={() => setBlurShape('oval')} aria-label="Circle Blur">
+            <button
+              type="button"
+              className={`sm-prop-choice ${blurShape === 'oval' ? 'is-active' : ''}`}
+              onClick={() => { setBlurShape('oval'); applyStyleToActiveAnnotation({ blurShape: 'oval' }, ['gaussianBlur']); }}
+              aria-label="Circle Blur"
+            >
               <SfIcon name="circle" pt={11.5} />
             </button>
           </div>
@@ -1337,7 +1454,11 @@ export const SelectionOverlayWindow: React.FC<{
                 key={preset.r}
                 type="button"
                 className={`sm-prop-pill ${blurRadius === preset.r ? 'is-active' : ''}`}
-                onClick={() => setBlurRadius(preset.r)}
+                onClick={() => {
+                  liveStyleRef.current.blurRadius = preset.r;
+                  setBlurRadius(preset.r);
+                  applyStyleToActiveAnnotation({ blurRadius: preset.r }, ['gaussianBlur']);
+                }}
               >
                 {t(lang, preset.zh, preset.en)}
               </button>
@@ -1368,7 +1489,11 @@ export const SelectionOverlayWindow: React.FC<{
                 type="button"
                 className={`sm-prop-choice ${stepSize === sz ? 'is-active' : ''}`}
                 style={{ fontSize: 11, fontWeight: 600 }}
-                onClick={() => setStepSize(sz)}
+                onClick={() => {
+                  liveStyleRef.current.stepSize = sz;
+                  setStepSize(sz);
+                  applyStyleToActiveAnnotation({ stepSize: sz }, ['stepCounter']);
+                }}
               >
                 {sz === 'S' ? t(lang, '小', 'S') : sz === 'M' ? t(lang, '中', 'M') : t(lang, '大', 'L')}
               </button>
@@ -1391,7 +1516,7 @@ export const SelectionOverlayWindow: React.FC<{
             value={fontFamily}
             onChange={(f) => {
               setFontFamily(f);
-              syncEditingTextStyle({ fontFamily: f });
+              applyStyleToActiveAnnotation({ fontFamily: f }, ['text']);
             }}
             width={lang === 'zh-Hans' ? 102 : 112}
             height={24}
@@ -1417,13 +1542,12 @@ export const SelectionOverlayWindow: React.FC<{
           <span style={{ display: 'inline-flex', alignItems: 'center', height: 24, borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)' }}>
             <button
               type="button"
-              onClick={() =>
-                setFontSize((s) => {
-                  const next = Math.max(12, s - 2);
-                  syncEditingTextStyle({ fontSize: next });
-                  return next;
-                })
-              }
+              onClick={() => {
+                const next = Math.max(12, liveStyleRef.current.fontSize - 2);
+                liveStyleRef.current.fontSize = next;
+                setFontSize(next);
+                applyStyleToActiveAnnotation({ fontSize: next }, ['text']);
+              }}
               style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
             >
               <SfIcon name="minus" pt={9.5} />
@@ -1434,8 +1558,9 @@ export const SelectionOverlayWindow: React.FC<{
               value={String(nearestSize)}
               onChange={(v) => {
                 const next = Number(v);
+                liveStyleRef.current.fontSize = next;
                 setFontSize(next);
-                syncEditingTextStyle({ fontSize: next });
+                applyStyleToActiveAnnotation({ fontSize: next }, ['text']);
               }}
               width={48}
               height={22}
@@ -1447,13 +1572,12 @@ export const SelectionOverlayWindow: React.FC<{
             <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
             <button
               type="button"
-              onClick={() =>
-                setFontSize((s) => {
-                  const next = Math.min(64, s + 2);
-                  syncEditingTextStyle({ fontSize: next });
-                  return next;
-                })
-              }
+              onClick={() => {
+                const next = Math.min(64, liveStyleRef.current.fontSize + 2);
+                liveStyleRef.current.fontSize = next;
+                setFontSize(next);
+                applyStyleToActiveAnnotation({ fontSize: next }, ['text']);
+              }}
               style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
             >
               <SfIcon name="plus" pt={9.5} />
@@ -1461,14 +1585,14 @@ export const SelectionOverlayWindow: React.FC<{
           </span>
           <span className="sm-vdiv-16" />
           <div style={{ display: 'inline-flex', gap: 3, fontFamily: 'Georgia, serif', fontSize: 12.5 }}>
-            <button type="button" className={`sm-btn-24 ${textBold ? 'is-active' : ''}`} onClick={() => setTextBold((v) => { syncEditingTextStyle({ bold: !v }); return !v; })}><strong>B</strong></button>
-            <button type="button" className={`sm-btn-24 ${textItalic ? 'is-active' : ''}`} onClick={() => setTextItalic((v) => { syncEditingTextStyle({ italic: !v }); return !v; })}><em>I</em></button>
-            <button type="button" className={`sm-btn-24 ${textUnderline ? 'is-active' : ''}`} onClick={() => setTextUnderline((v) => { syncEditingTextStyle({ underline: !v }); return !v; })}><u>U</u></button>
+            <button type="button" className={`sm-btn-24 ${textBold ? 'is-active' : ''}`} onClick={() => { const next = !textBold; setTextBold(next); applyStyleToActiveAnnotation({ bold: next }, ['text']); }}><strong>B</strong></button>
+            <button type="button" className={`sm-btn-24 ${textItalic ? 'is-active' : ''}`} onClick={() => { const next = !textItalic; setTextItalic(next); applyStyleToActiveAnnotation({ italic: next }, ['text']); }}><em>I</em></button>
+            <button type="button" className={`sm-btn-24 ${textUnderline ? 'is-active' : ''}`} onClick={() => { const next = !textUnderline; setTextUnderline(next); applyStyleToActiveAnnotation({ underline: next }, ['text']); }}><u>U</u></button>
           </div>
           <span className="sm-vdiv-16" />
           {renderOpacitySlider(opacity, (pct) => {
             setOpacity(pct);
-            syncEditingTextStyle({ opacity: pct });
+            applyStyleToActiveAnnotation({ opacity: pct }, ['text']);
           })}
           <span className="sm-vdiv-16" />
           {renderSwatches()}
@@ -1493,9 +1617,12 @@ export const SelectionOverlayWindow: React.FC<{
     }
     return (
       <>
-        {renderDotIndicator(tool === 'highlighter' ? 14 : strokeWidth, 24)}
+        {renderDotIndicator(strokeWidth, 24)}
         <span className="sm-vdiv-16" />
-        {renderOpacitySlider(tool === 'highlighter' ? Math.min(opacity, 45) : opacity, setOpacity)}
+        {renderOpacitySlider(tool === 'highlighter' ? Math.min(opacity, 45) : opacity, (pct) => {
+          setOpacity(pct);
+          applyStyleToActiveAnnotation({ opacity: tool === 'highlighter' ? Math.min(pct, 42) : pct }, ['pen', 'highlighter']);
+        })}
         <span className="sm-vdiv-16" />
         {renderSwatches()}
       </>
@@ -2035,7 +2162,7 @@ export const SelectionOverlayWindow: React.FC<{
           sampleLoupeLocally(e.clientX, e.clientY);
           setColor(pickedColor);
           setCustomHex(pickedColor);
-          syncEditingTextStyle({ color: pickedColor });
+          applyStyleToActiveAnnotation({ color: pickedColor });
           setPickingPaletteColor(false);
           return;
         }
@@ -2319,6 +2446,8 @@ export const SelectionOverlayWindow: React.FC<{
                 <div
                   key={ann.id}
                   data-sm-toolbar
+                  data-sm-wheel-adjust="true"
+                  data-testid={`text-annotation-${ann.id}`}
                   onMouseDown={(e) => {
                     if (isEditing && (e.target as HTMLElement).tagName === 'TEXTAREA') return;
                     e.stopPropagation();
@@ -2524,7 +2653,11 @@ export const SelectionOverlayWindow: React.FC<{
                 type="button"
                 aria-label={item.label}
                 className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
-                onClick={() => setTool((cur) => (cur === item.id ? null : item.id))}
+                onClick={() => {
+                  finishEditingText(true);
+                  setSelectedAnnId(null);
+                  setTool((cur) => (cur === item.id ? null : item.id));
+                }}
               >
                 {item.textGlyph ? (
                   <span style={{ fontFamily: 'Georgia, serif', fontSize: 15.5, fontWeight: tool === item.id ? 600 : 400 }}>T</span>
@@ -2541,7 +2674,17 @@ export const SelectionOverlayWindow: React.FC<{
           <button type="button" className={`sm-tile-28 ${redoStack.length === 0 ? 'is-disabled' : ''}`} aria-label={t(lang, '重做', 'Redo')} onClick={handleRedo} disabled={redoStack.length === 0}>
             <SfIcon name="arrow.uturn.forward" pt={12.5} />
           </button>
-          <button type="button" className={`sm-tile-28 ${annotations.length === 0 ? 'is-disabled' : ''}`} aria-label={t(lang, '清空标注', 'Clear')} onClick={() => pushHistory([])} disabled={annotations.length === 0}>
+          <button
+            type="button"
+            className={`sm-tile-28 ${annotations.length === 0 ? 'is-disabled' : ''}`}
+            aria-label={t(lang, '清空标注', 'Clear')}
+            onClick={() => {
+              pushHistory([]);
+              setSelectedAnnId(null);
+              setEditingTextId(null);
+            }}
+            disabled={annotations.length === 0}
+          >
             <SfIcon name="trash" pt={12.5} />
           </button>
           <span className="sm-vdiv-18" />

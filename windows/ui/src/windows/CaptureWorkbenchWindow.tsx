@@ -132,7 +132,26 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [undoStack, setUndoStack] = useState<VectorAnnotation[][]>([]);
   const [redoStack, setRedoStack] = useState<VectorAnnotation[][]>([]);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+
+  const liveStyleRef = useRef({ strokeWidth, textFontSize, blurRadius, eraserSize });
+  liveStyleRef.current = { strokeWidth, textFontSize, blurRadius, eraserSize };
+
+  const applyStyleToActiveAnnotation = (
+    patch: Partial<VectorAnnotation>,
+    allowedTools?: AnnotationToolId[],
+  ) => {
+    const activeId = editingTextId ?? selectedAnnId;
+    if (!activeId) return;
+    setAnnotations((prev) =>
+      prev.map((a) => {
+        if (a.id !== activeId) return a;
+        if (allowedTools && !allowedTools.includes(a.tool as AnnotationToolId)) return a;
+        return { ...a, ...patch };
+      }),
+    );
+  };
   const [busyAction, setBusyAction] = useState<'crop' | 'pdf' | 'slices' | null>(null);
 
   // Split inspector state (280px right pane — supports vertical / horizontal / grid & smart / equal / exact px/%)
@@ -670,6 +689,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   const beginEditDraw = (lx: number, ly: number) => {
     if (cropMode || !tool) return;
     if (tool === 'eraser') {
+      setSelectedAnnId(null);
       const hitIdx = [...annotations].reverse().findIndex((a) => hitTestAnnotation(a, lx, ly, Math.max(10, eraserSize / 2)));
       if (hitIdx >= 0) {
         const idx = annotations.length - 1 - hitIdx;
@@ -693,20 +713,28 @@ export const CaptureWorkbenchWindow: React.FC<{
       return;
     }
     if (tool === 'text') {
+      const baseList =
+        editingTextId
+          ? annotations.filter((a) => !(a.id === editingTextId && a.tool === 'text' && !(a.text || '').trim()))
+          : annotations;
       const id = `lann-${Date.now()}`;
       pushHistory([
-        ...annotations,
+        ...baseList,
         { id, tool: 'text', x: lx, y: ly, w: 140, h: 28, color, strokeWidth, opacity: 100, text: '', fontSize: textFontSize, bold: true },
       ]);
       setEditingTextId(id);
+      setSelectedAnnId(id);
       return;
     }
+    setEditingTextId(null);
+    setSelectedAnnId(null);
     if (tool === 'stepCounter') {
       const id = `lann-${Date.now()}`;
       pushHistory([
         ...annotations,
         { id, tool: 'stepCounter', x: lx, y: ly, w: 26, h: 26, color, strokeWidth, opacity: 100, stepNum: nextStepNumber(annotations), stepSize: 'M' },
       ]);
+      setSelectedAnnId(id);
       return;
     }
     const id = `lann-${Date.now()}`;
@@ -737,6 +765,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   const endEditDraw = () => {
     if (draftAnn) {
       pushHistory([...annotations, draftAnn]);
+      setSelectedAnnId(draftAnn.tool === 'eraserStroke' ? null : draftAnn.id);
       setDraftAnn(null);
     }
     setDragOrigin(null);
@@ -1111,13 +1140,28 @@ export const CaptureWorkbenchWindow: React.FC<{
                   return Math.max(0.25, Math.min(3, Number((cur + step * 0.1).toFixed(2))));
                 });
               } else if (tool === 'text') {
-                setTextFontSize((s) => Math.max(12, Math.min(64, s + step * 2)));
+                e.preventDefault();
+                const next = Math.max(12, Math.min(64, liveStyleRef.current.textFontSize + step * 2));
+                liveStyleRef.current.textFontSize = next;
+                setTextFontSize(next);
+                applyStyleToActiveAnnotation({ fontSize: next }, ['text']);
               } else if (tool === 'gaussianBlur') {
-                setBlurRadius((r) => Math.max(6, Math.min(36, r + step * 2)));
+                e.preventDefault();
+                const next = Math.max(6, Math.min(36, liveStyleRef.current.blurRadius + step * 2));
+                liveStyleRef.current.blurRadius = next;
+                setBlurRadius(next);
+                applyStyleToActiveAnnotation({ blurRadius: next }, ['gaussianBlur']);
               } else if (tool === 'eraser') {
-                setEraserSize((s) => Math.max(8, Math.min(48, s + step * 3)));
+                e.preventDefault();
+                const next = Math.max(8, Math.min(48, liveStyleRef.current.eraserSize + step * 3));
+                liveStyleRef.current.eraserSize = next;
+                setEraserSize(next);
               } else {
-                setStrokeWidth((w) => Math.max(1, Math.min(20, w + step)));
+                e.preventDefault();
+                const next = Math.max(1, Math.min(24, liveStyleRef.current.strokeWidth + step));
+                liveStyleRef.current.strokeWidth = next;
+                setStrokeWidth(next);
+                applyStyleToActiveAnnotation({ strokeWidth: next }, ['shape', 'lineArrow', 'pen', 'highlighter']);
               }
             }}
             style={{ flex: 1, minHeight: 0, padding: '16px 14px 12px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
@@ -1364,7 +1408,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                     key={c}
                     type="button"
                     aria-label={`Edit color ${c}`}
-                    onClick={() => setColor(c)}
+                    onClick={() => {
+                      setColor(c);
+                      applyStyleToActiveAnnotation({ color: c });
+                    }}
                     style={{
                       width: 13,
                       height: 13,
@@ -1401,7 +1448,11 @@ export const CaptureWorkbenchWindow: React.FC<{
                   type="button"
                   aria-label={t(lang, item.zh, item.en)}
                   className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
-                  onClick={() => setTool((cur) => (cur === item.id ? null : item.id))}
+                  onClick={() => {
+                    setEditingTextId(null);
+                    setSelectedAnnId(null);
+                    setTool((cur) => (cur === item.id ? null : item.id));
+                  }}
                   data-sm-tip={t(lang, item.zh, item.en)}
                 >
                   {item.glyph ? (
@@ -1418,7 +1469,7 @@ export const CaptureWorkbenchWindow: React.FC<{
               <button type="button" className={`sm-tile-28 ${redoStack.length === 0 ? 'is-disabled' : ''}`} onClick={handleRedo} disabled={redoStack.length === 0}>
                 <SfIcon name="arrow.uturn.forward" pt={12.5} />
               </button>
-              <button type="button" className={`sm-tile-28 ${annotations.length === 0 ? 'is-disabled' : ''}`} onClick={() => pushHistory([])} disabled={annotations.length === 0}>
+              <button type="button" className={`sm-tile-28 ${annotations.length === 0 ? 'is-disabled' : ''}`} onClick={() => { pushHistory([]); setSelectedAnnId(null); setEditingTextId(null); }} disabled={annotations.length === 0}>
                 <SfIcon name="trash" pt={12.5} />
               </button>
               <span className="sm-vdiv-18" />

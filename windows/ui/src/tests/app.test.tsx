@@ -1,6 +1,9 @@
+/// <reference types="vite/client" />
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { App } from '../App';
+import * as AnnotationEngine from '../shared/AnnotationEngine';
+import { SF_METRICS } from '../shared/Icons';
 import {
   BUILTIN_WEB_ENGINES,
   HOTKEY_SPECS,
@@ -613,6 +616,123 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     fireEvent.mouseUp(window);
     uRec();
 
+    invokeSpy.mockRestore();
+  });
+
+  it('Stage 12 (Shape Bar Zero Blank Icons & Live Mouse-Wheel Annotation Resizing): no missing SF icons, wheel resizes active annotation and locks previous once next is placed', () => {
+    // 1. Static guard: every SF symbol literal in windows/ui/src must exist in SF_METRICS (zero blank boxes)
+    const rawModules = import.meta.glob('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const missingSf: string[] = [];
+    for (const [file, txt] of Object.entries(rawModules)) {
+      if (file.includes('/tests/')) continue;
+      for (const m of txt.matchAll(/(?:<SfIcon[^>]*name=|sfName:\s*|sfIcon:\s*)["']([^"']+)["']/g)) {
+        if (!SF_METRICS[m[1]]) missingSf.push(`${file}:${m[1]}`);
+      }
+    }
+    expect(missingSf).toEqual([]);
+
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+    const renderSpy = vi.spyOn(AnnotationEngine, 'renderAnnotationsOntoCanvas');
+    // Mock canvas 2d context so SelectionOverlayWindow invokes renderAnnotationsOntoCanvas in jsdom
+    const origGetCtx = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      setTransform: vi.fn(),
+      drawImage: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      rect: vi.fn(),
+      ellipse: vi.fn(),
+      arc: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      setLineDash: vi.fn(),
+      fillText: vi.fn(),
+      measureText: vi.fn(() => ({ width: 40 })),
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+    const { container, unmount } = render(<SelectionOverlayWindow lang="zh-Hans" />);
+
+    // 2. Shape bar renders strictly Rectangle (square) and Ellipse (circle) — no blank Rounded Rectangle icon
+    const rootOverlay = container.firstElementChild as HTMLElement;
+    // First drag a selection box (100,100) -> (600,500) so annotations can be drawn inside it
+    fireEvent.mouseDown(rootOverlay, { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 600, clientY: 500 });
+    fireEvent.mouseUp(rootOverlay);
+    if (!screen.queryByLabelText('Rectangle')) {
+      fireEvent.click(screen.getByLabelText('形状'));
+    }
+    expect(screen.getByLabelText('Rectangle')).toBeTruthy();
+    expect(screen.getByLabelText('Ellipse')).toBeTruthy();
+    expect(screen.queryByLabelText('Rounded Rectangle')).toBeNull();
+
+    // 3. Text annotation: wheel over text resizes 1st text live (during & right after commit), then placing 2nd text locks 1st
+    fireEvent.click(screen.getByLabelText('文字'));
+    fireEvent.mouseDown(rootOverlay, { clientX: 200, clientY: 180 });
+    const text1Area = screen.getByPlaceholderText('输入文字…') as HTMLTextAreaElement;
+    fireEvent.change(text1Area, { target: { value: 'First Line' } });
+    expect(text1Area.style.fontSize).toBe('16px');
+    fireEvent.wheel(text1Area, { deltaY: -120 });
+    fireEvent.wheel(text1Area, { deltaY: -120 });
+    expect(text1Area.style.fontSize).toBe('20px');
+    fireEvent.keyDown(text1Area, { key: 'Enter' });
+    const textNodesAfterCommit = container.querySelectorAll('[data-testid^="text-annotation-"]');
+    expect(textNodesAfterCommit.length).toBe(1);
+    const text1Span = textNodesAfterCommit[0].querySelector('span') as HTMLElement;
+    expect(text1Span.style.fontSize).toBe('20px');
+    fireEvent.wheel(rootOverlay, { deltaY: -120 });
+    expect(text1Span.style.fontSize).toBe('22px');
+
+    // Place 2nd text elsewhere -> 1st text stays locked at 22px, wheel only resizes 2nd text (22 -> 26)
+    fireEvent.mouseDown(rootOverlay, { clientX: 200, clientY: 320 });
+    const text2Area = screen.getByPlaceholderText('输入文字…') as HTMLTextAreaElement;
+    fireEvent.change(text2Area, { target: { value: 'Second Line' } });
+    expect(text2Area.style.fontSize).toBe('22px');
+    fireEvent.wheel(text2Area, { deltaY: -120 });
+    fireEvent.wheel(text2Area, { deltaY: -120 });
+    expect(text2Area.style.fontSize).toBe('26px');
+    expect(text1Span.style.fontSize).toBe('22px');
+
+    // 4. Arrow annotation: wheel live-resizes 1st arrow's strokeWidth; once 2nd arrow is drawn, 1st stays locked & only 2nd resizes
+    fireEvent.click(screen.getByLabelText('线条/箭头'));
+    const dot = screen.getByTestId('capture-dot-indicator');
+    expect(dot.getAttribute('data-sm-tip')).toContain('4px');
+    // Draw 1st arrow
+    fireEvent.mouseDown(rootOverlay, { clientX: 180, clientY: 160 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 340, clientY: 220 });
+    fireEvent.mouseUp(rootOverlay);
+    // Scroll UP twice (canvas + dot indicator) -> 1st arrow grows 4 -> 6
+    fireEvent.wheel(rootOverlay, { deltaY: -120 });
+    fireEvent.wheel(dot, { deltaY: -120 });
+    expect(dot.getAttribute('data-sm-tip')).toContain('6px');
+    let latestAnns = renderSpy.mock.calls[renderSpy.mock.calls.length - 1]?.[3] ?? [];
+    let arrows = latestAnns.filter((a) => a.tool === 'lineArrow');
+    expect(arrows.length).toBe(1);
+    expect(arrows[0].strokeWidth).toBe(6);
+
+    // Draw 2nd arrow -> inherits 6px, locks 1st arrow at 6px
+    fireEvent.mouseDown(rootOverlay, { clientX: 200, clientY: 260 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 380, clientY: 310 });
+    fireEvent.mouseUp(rootOverlay);
+    // Scroll UP 3 times -> ONLY 2nd arrow grows 6 -> 9, 1st arrow remains locked at 6!
+    fireEvent.wheel(rootOverlay, { deltaY: -120 });
+    fireEvent.wheel(rootOverlay, { deltaY: -120 });
+    fireEvent.wheel(rootOverlay, { deltaY: -120 });
+    latestAnns = renderSpy.mock.calls[renderSpy.mock.calls.length - 1]?.[3] ?? [];
+    arrows = latestAnns.filter((a) => a.tool === 'lineArrow');
+    expect(arrows.length).toBe(2);
+    expect(arrows[0].strokeWidth).toBe(6);
+    expect(arrows[1].strokeWidth).toBe(9);
+
+    unmount();
+    HTMLCanvasElement.prototype.getContext = origGetCtx;
+    renderSpy.mockRestore();
     invokeSpy.mockRestore();
   });
 });
