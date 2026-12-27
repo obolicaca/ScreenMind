@@ -5,11 +5,14 @@ import {
   compositeImageWithAnnotationsToDataUrl,
   constrainShapeBox,
   hitTestAnnotation,
+  isEventOverWheelPassthrough,
   nextStepNumber,
   pushAnnotationHistory,
   renderAnnotationsOntoCanvas,
   resolveAnnotationFontFamily,
   sample11x11FromCanvas,
+  scaleSelectedAnnotationBySteps,
+  ScrollWheelRouter,
   snapLineEndpoint,
   WheelStepperFilter,
   type AnnotationToolId,
@@ -832,40 +835,56 @@ export const SelectionOverlayWindow: React.FC<{
     return () => window.removeEventListener('keydown', onKey);
   }, [pickedColor, hexMode, sel, tool, editingTextId, selectedAnnId, paletteOpen, pickingPaletteColor, exportOpen, recCountdownVal, undoStack, redoStack, annotations, lang, payload, ime]);
 
-  // Unified scroll-wheel routing (macOS 5290b62 + FR-02.3): adjusts active tool & live-resizes the
-  // currently active/most-recent annotation until the next annotation is placed (or tool changes).
+  // Unified scroll-wheel routing (ScrollWheelRouter + WheelStepperFilter):
+  // supportsCanvasZoom = false -> only adjusts active tool / selected annotation, never zooms.
   const handleWheel = (e: React.WheelEvent) => {
-    const el = e.target as HTMLElement | null;
-    const isWheelAdjustZone = Boolean(el?.closest('[data-sm-wheel-adjust]'));
-    if (!isWheelAdjustZone && el?.closest('[data-sm-toolbar], [data-sm-popover], [data-sm-select-menu]')) return;
-    if (!tool) return;
-    const step = wheelFilterRef.current.feed(e.deltaY);
-    if (step === 0) return;
+    const action = ScrollWheelRouter.route({
+      isOverPassthroughRegion: isEventOverWheelPassthrough(e.target),
+      ctrlPressed: e.ctrlKey,
+      hasActiveAnnotationTool: Boolean(tool),
+      hasSelectedAnnotation: Boolean(selectedAnnId || editingTextId),
+      supportsCanvasZoom: false,
+    });
+    if (action !== 'adjustAnnotation') return;
+    const steps = wheelFilterRef.current.feed(e.deltaY, { deltaMode: e.deltaMode });
+    if (steps === 0) return;
     e.preventDefault();
+    if (!tool) {
+      const targetId = editingTextId ?? selectedAnnId;
+      if (!targetId) return;
+      setAnnotations((prev) =>
+        prev.map((a) => {
+          if (a.id !== targetId) return a;
+          const patch = scaleSelectedAnnotationBySteps(a, steps);
+          return patch ? { ...a, ...patch } : a;
+        }),
+      );
+      return;
+    }
     if (tool === 'text') {
-      const next = Math.max(12, Math.min(64, liveStyleRef.current.fontSize + step * 2));
+      const next = Math.max(10, Math.min(72, Math.round(liveStyleRef.current.fontSize + steps)));
       liveStyleRef.current.fontSize = next;
       setFontSize(next);
       applyStyleToActiveAnnotation({ fontSize: next }, ['text']);
     } else if (tool === 'gaussianBlur') {
-      const next = Math.max(4, Math.min(48, liveStyleRef.current.blurRadius + step * 2));
+      const next = Math.max(4, Math.min(42, Math.round(liveStyleRef.current.blurRadius + steps * 2)));
       liveStyleRef.current.blurRadius = next;
       setBlurRadius(next);
       applyStyleToActiveAnnotation({ blurRadius: next }, ['gaussianBlur']);
       if (draftAnn?.tool === 'gaussianBlur') setDraftAnn((d) => (d ? { ...d, blurRadius: next } : null));
     } else if (tool === 'eraser') {
-      const next = Math.max(6, Math.min(64, liveStyleRef.current.eraserSize + step * 2));
+      const next = Math.max(3, Math.min(48, Math.round(liveStyleRef.current.eraserSize + steps * 2)));
       liveStyleRef.current.eraserSize = next;
       setEraserSize(next);
     } else if (tool === 'stepCounter') {
       const order: ('S' | 'M' | 'L')[] = ['S', 'M', 'L'];
       const curIdx = order.indexOf(liveStyleRef.current.stepSize);
-      const next = order[Math.max(0, Math.min(2, curIdx + (step > 0 ? 1 : -1)))];
+      const next = order[Math.max(0, Math.min(2, curIdx + (steps > 0 ? 1 : -1)))];
       liveStyleRef.current.stepSize = next;
       setStepSize(next);
       applyStyleToActiveAnnotation({ stepSize: next }, ['stepCounter']);
     } else {
-      const next = Math.max(1, Math.min(24, liveStyleRef.current.strokeWidth + step));
+      const next = Math.max(1, Math.min(18, Math.round(liveStyleRef.current.strokeWidth + steps)));
       liveStyleRef.current.strokeWidth = next;
       setStrokeWidth(next);
       applyStyleToActiveAnnotation({ strokeWidth: next }, ['shape', 'lineArrow', 'pen', 'highlighter']);

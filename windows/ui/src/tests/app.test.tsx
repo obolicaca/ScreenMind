@@ -694,24 +694,24 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     expect(text1Area.style.fontSize).toBe('16px');
     fireEvent.wheel(text1Area, { deltaY: -120 });
     fireEvent.wheel(text1Area, { deltaY: -120 });
-    expect(text1Area.style.fontSize).toBe('20px');
+    expect(text1Area.style.fontSize).toBe('18px');
     fireEvent.keyDown(text1Area, { key: 'Enter' });
     const textNodesAfterCommit = container.querySelectorAll('[data-testid^="text-annotation-"]');
     expect(textNodesAfterCommit.length).toBe(1);
     const text1Span = textNodesAfterCommit[0].querySelector('span') as HTMLElement;
-    expect(text1Span.style.fontSize).toBe('20px');
+    expect(text1Span.style.fontSize).toBe('18px');
     fireEvent.wheel(rootOverlay, { deltaY: -120 });
-    expect(text1Span.style.fontSize).toBe('22px');
+    expect(text1Span.style.fontSize).toBe('19px');
 
-    // Place 2nd text elsewhere -> 1st text stays locked at 22px, wheel only resizes 2nd text (22 -> 26)
+    // Place 2nd text elsewhere -> 1st text stays locked at 19px, wheel only resizes 2nd text (19 -> 21)
     fireEvent.mouseDown(rootOverlay, { clientX: 200, clientY: 320 });
     const text2Area = screen.getByPlaceholderText('输入文字…') as HTMLTextAreaElement;
     fireEvent.change(text2Area, { target: { value: 'Second Line' } });
-    expect(text2Area.style.fontSize).toBe('22px');
+    expect(text2Area.style.fontSize).toBe('19px');
     fireEvent.wheel(text2Area, { deltaY: -120 });
     fireEvent.wheel(text2Area, { deltaY: -120 });
-    expect(text2Area.style.fontSize).toBe('26px');
-    expect(text1Span.style.fontSize).toBe('22px');
+    expect(text2Area.style.fontSize).toBe('21px');
+    expect(text1Span.style.fontSize).toBe('19px');
 
     // 4. Arrow annotation: wheel live-resizes 1st arrow's strokeWidth; once 2nd arrow is drawn, 1st stays locked & only 2nd resizes
     fireEvent.click(screen.getByLabelText('线条/箭头'));
@@ -1170,6 +1170,21 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     fireEvent.click(screen.getByLabelText('文字'));
     expect(screen.getByTestId('edit-floating-property-bar')).toBeTruthy();
     expect(screen.getByLabelText('Bold').getAttribute('data-sm-tip-pos')).toBe('top');
+
+    // 5. Unified ScrollWheelRouter integration on LongImageStudio Edit tab:
+    // - With Text tool active, plain wheel adjusts text size (16 -> 17) while canvas stays in Fit mode (zero zoom)
+    const zoomBtn = screen.getByLabelText('切换适配 / 1:1');
+    expect(zoomBtn.textContent).toBe('适配');
+    expect(zoomBtn.getAttribute('data-sm-tip')).toContain('Ctrl+滚轮随时缩放');
+    const canvasArea = overlayRow.parentElement as HTMLElement;
+    fireEvent.wheel(canvasArea, { deltaY: -120 });
+    expect(zoomBtn.textContent).toBe('适配');
+    // - Ctrl+Wheel with Text tool active forces canvas zoom (100% -> 112%)
+    fireEvent.wheel(canvasArea, { deltaY: -120, ctrlKey: true });
+    expect(zoomBtn.textContent).toBe('112%');
+    // - Wheel over floating property bar is passthrough (does NOT zoom canvas even with Ctrl)
+    fireEvent.wheel(screen.getByTestId('edit-floating-property-bar'), { deltaY: -120, ctrlKey: true });
+    expect(zoomBtn.textContent).toBe('112%');
 
     unmount();
     invokeSpy.mockRestore();

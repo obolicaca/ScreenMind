@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   ANNOTATION_HISTORY_LIMIT,
+  computeCanvasZoomScale,
   constrainShapeBox,
   hitTestAnnotation,
   nextStepNumber,
   pushAnnotationHistory,
+  scaleSelectedAnnotationBySteps,
+  ScrollWheelRouter,
   snapLineEndpoint,
   WheelStepperFilter,
   type VectorAnnotation,
@@ -81,5 +84,114 @@ describe('AnnotationEngine core geometry & state logic (F2)', () => {
     expect(filter.feed(20)).toBe(0);
     expect(filter.feed(-20)).toBe(0);
     expect(filter.feed(-120)).toBe(1);
+  });
+
+  it('routes scroll wheel events with strict 4-level priority (ScrollWheelRouter)', () => {
+    // Priority 1: Passthrough always wins
+    expect(
+      ScrollWheelRouter.route({
+        isOverPassthroughRegion: true,
+        ctrlPressed: true,
+        hasActiveAnnotationTool: true,
+        hasSelectedAnnotation: true,
+        supportsCanvasZoom: true,
+      }),
+    ).toBe('passThrough');
+
+    // Priority 2: Ctrl + Wheel forces zoomCanvas even when a tool or annotation is active
+    expect(
+      ScrollWheelRouter.route({
+        isOverPassthroughRegion: false,
+        ctrlPressed: true,
+        hasActiveAnnotationTool: true,
+        hasSelectedAnnotation: true,
+        supportsCanvasZoom: true,
+      }),
+    ).toBe('zoomCanvas');
+
+    // Priority 2 falls through when supportsCanvasZoom is false (e.g., Selection overlay / Pin inline edit)
+    expect(
+      ScrollWheelRouter.route({
+        isOverPassthroughRegion: false,
+        ctrlPressed: true,
+        hasActiveAnnotationTool: true,
+        hasSelectedAnnotation: false,
+        supportsCanvasZoom: false,
+      }),
+    ).toBe('adjustAnnotation');
+
+    // Priority 3: Active tool OR selected annotation -> adjustAnnotation (never zooms canvas)
+    expect(
+      ScrollWheelRouter.route({
+        isOverPassthroughRegion: false,
+        ctrlPressed: false,
+        hasActiveAnnotationTool: true,
+        hasSelectedAnnotation: false,
+        supportsCanvasZoom: true,
+      }),
+    ).toBe('adjustAnnotation');
+    expect(
+      ScrollWheelRouter.route({
+        isOverPassthroughRegion: false,
+        ctrlPressed: false,
+        hasActiveAnnotationTool: false,
+        hasSelectedAnnotation: true,
+        supportsCanvasZoom: true,
+      }),
+    ).toBe('adjustAnnotation');
+
+    // Priority 4: Browse mode fallback -> zoomCanvas when supported, else passThrough
+    expect(
+      ScrollWheelRouter.route({
+        isOverPassthroughRegion: false,
+        ctrlPressed: false,
+        hasActiveAnnotationTool: false,
+        hasSelectedAnnotation: false,
+        supportsCanvasZoom: true,
+      }),
+    ).toBe('zoomCanvas');
+    expect(
+      ScrollWheelRouter.route({
+        isOverPassthroughRegion: false,
+        ctrlPressed: false,
+        hasActiveAnnotationTool: false,
+        hasSelectedAnnotation: false,
+        supportsCanvasZoom: false,
+      }),
+    ).toBe('passThrough');
+  });
+
+  it('debounces precise trackpad (8px), ignores momentum, computes zoom [20%-400%], and scales selected annotations', () => {
+    const f = new WheelStepperFilter(); // default preciseThreshold = 8.0
+    expect(f.feed(-5, { isPrecise: true })).toBe(0);
+    expect(f.feed(-5, { isPrecise: true })).toBe(1); // 10 >= 8 -> +1, remainder 2
+    // Momentum clears accumulator and returns 0
+    expect(f.feed(-20, { isPrecise: true, isMomentum: true })).toBe(0);
+    expect(f.feed(-5, { isPrecise: true })).toBe(0); // accumulator was cleared!
+    // Discrete 120-notch mouse wheel
+    expect(f.feed(-120, { isPrecise: false })).toBe(1);
+    expect(f.feed(120, { isPrecise: false })).toBe(-1);
+
+    // Zoom math: discrete x1.12 / /1.12, clamped [0.20, 4.0]
+    expect(computeCanvasZoomScale(1.0, -120, false)).toBeCloseTo(1.12, 3);
+    expect(computeCanvasZoomScale(1.0, 120, false)).toBeCloseTo(1 / 1.12, 3);
+    expect(computeCanvasZoomScale(3.9, -120, false)).toBe(4.0);
+    expect(computeCanvasZoomScale(0.21, 120, false)).toBe(0.2);
+
+    // Selected shape proportional scaling 1.06^steps around center
+    const rectAnn: VectorAnnotation = {
+      id: 'r1',
+      tool: 'shape',
+      x: 100,
+      y: 100,
+      w: 100,
+      h: 50,
+      color: '#E30000',
+      strokeWidth: 4,
+      opacity: 100,
+    };
+    const scaled = scaleSelectedAnnotationBySteps(rectAnn, 2);
+    expect(scaled?.w).toBeCloseTo(100 * Math.pow(1.06, 2), 2);
+    expect(scaled?.h).toBeCloseTo(50 * Math.pow(1.06, 2), 2);
   });
 });

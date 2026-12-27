@@ -93,40 +93,179 @@ export interface ImageTransformSpec {
 
 export const ANNOTATION_HISTORY_LIMIT = 60;
 
-/** Trackpad-friendly wheel stepper matching macOS `WheelStepperFilter` (5290b62). */
-export class WheelStepperFilter {
-  private accum = 0;
-  private lastSign = 0;
-  private readonly threshold: number;
+export type ScrollWheelAction = 'passThrough' | 'adjustAnnotation' | 'zoomCanvas';
 
-  constructor(threshold = 42) {
-    this.threshold = threshold;
+export interface ScrollWheelRouteInput {
+  isOverPassthroughRegion: boolean;
+  ctrlPressed: boolean;
+  hasActiveAnnotationTool: boolean;
+  hasSelectedAnnotation: boolean;
+  supportsCanvasZoom: boolean;
+}
+
+/**
+ * Stateless 4-level priority scroll-wheel router (1:1 parity with macOS `ScrollWheelRouter`):
+ * 1. Passthrough region (popovers, menus, titlebar, sidebar, bottom bar, floating capsules) -> `passThrough`
+ * 2. `Ctrl + Wheel` (Windows equivalent of `Cmd + Wheel`) when `supportsCanvasZoom` -> `zoomCanvas`
+ * 3. Active annotation tool OR selected annotation -> `adjustAnnotation`
+ * 4. Browse fallback -> `zoomCanvas` if supported, else `passThrough`.
+ */
+export const ScrollWheelRouter = {
+  route(input: ScrollWheelRouteInput): ScrollWheelAction {
+    if (input.isOverPassthroughRegion) return 'passThrough';
+    if (input.ctrlPressed && input.supportsCanvasZoom) return 'zoomCanvas';
+    if (input.hasActiveAnnotationTool || input.hasSelectedAnnotation) return 'adjustAnnotation';
+    return input.supportsCanvasZoom ? 'zoomCanvas' : 'passThrough';
+  },
+};
+
+/**
+ * Determines whether a wheel event originated over a UI passthrough zone (open popover/menu,
+ * titlebar, sidebar, bottom toolbar, floating property/transform capsules) so window-level
+ * zoom/annotation handlers never collide with native scrolling or inline wheel controls.
+ */
+export function isEventOverWheelPassthrough(target: EventTarget | null): boolean {
+  const el = target instanceof Element ? target : null;
+  if (el?.closest('[data-sm-wheel-adjust]')) return false;
+  if (
+    el?.closest(
+      '[data-sm-wheel-passthrough], [data-sm-toolbar], [data-pin-toolbar], [data-sm-popover], [data-sm-select-menu], [role="menu"], [role="listbox"], [data-testid="edit-floating-property-bar"], [data-testid="edit-floating-transform-bar"], [data-testid="edit-bottom-toolbar"], [data-testid="long-image-titlebar"]',
+    )
+  ) {
+    return true;
+  }
+  if (typeof document !== 'undefined') {
+    if (document.querySelector('[data-sm-popover], [data-sm-select-menu]')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Heuristic distinguishing Windows precision touchpad pixel deltas from discrete 120-notch mouse wheels. */
+export function isPreciseWheelEvent(deltaY: number, deltaMode = 0): boolean {
+  if (deltaMode !== 0) return false;
+  const abs = Math.abs(deltaY);
+  if (abs === 0) return false;
+  if (abs >= 80 && (abs % 100 === 0 || abs % 120 === 0 || abs >= 100)) return false;
+  return abs < 80;
+}
+
+/**
+ * Trackpad & discrete mouse wheel debounce stepper (1:1 parity with macOS `WheelStepperFilter`):
+ * - Ignores trackpad momentum phase (clears accumulator & returns `0`);
+ * - Discrete mouse wheel (`±120` notches): clears accumulator & returns integer notch steps;
+ * - Precision touchpad: accumulates continuous pixel deltas with `preciseThreshold = 8.0`,
+ *   immediately clears accumulator on direction reversal, and subtracts consumed threshold.
+ */
+export class WheelStepperFilter {
+  private accumulator = 0;
+  private readonly preciseThreshold: number;
+
+  constructor(preciseThreshold = 8.0) {
+    this.preciseThreshold = preciseThreshold;
   }
 
-  feed(deltaY: number): -1 | 0 | 1 {
-    if (deltaY === 0) return 0;
-    const sign = deltaY < 0 ? 1 : -1;
-    if (this.lastSign !== 0 && sign !== this.lastSign) {
-      this.accum = 0;
+  feed(
+    deltaY: number,
+    options?: { isPrecise?: boolean; isMomentum?: boolean; deltaMode?: number },
+  ): number {
+    if (options?.isMomentum) {
+      this.accumulator = 0;
+      return 0;
     }
-    this.lastSign = sign;
-    // Discrete mouse wheel usually sends +/-100 or +/-120 per notch
-    if (Math.abs(deltaY) >= 80) {
-      this.accum = 0;
-      return sign;
+    if (deltaY === 0 || !Number.isFinite(deltaY)) return 0;
+
+    // Positive step = wheel UP (deltaY < 0 -> increase thickness/zoom in)
+    const signedDelta = -deltaY;
+    const precise =
+      options?.isPrecise !== undefined
+        ? options.isPrecise
+        : isPreciseWheelEvent(deltaY, options?.deltaMode ?? 0);
+
+    if (!precise) {
+      this.accumulator = 0;
+      const sign = signedDelta > 0 ? 1 : -1;
+      const notches = Math.max(1, Math.round(Math.abs(deltaY) / 120));
+      return sign * notches;
     }
-    this.accum += Math.abs(deltaY);
-    if (this.accum >= this.threshold) {
-      this.accum = 0;
-      return sign;
+
+    // Reverse direction resets accumulator immediately for crisp back-and-forth micro-adjustments
+    if (this.accumulator !== 0 && Math.sign(this.accumulator) !== Math.sign(signedDelta)) {
+      this.accumulator = 0;
     }
-    return 0;
+
+    this.accumulator += signedDelta;
+    if (Math.abs(this.accumulator) < this.preciseThreshold) {
+      return 0;
+    }
+
+    const steps = Math.trunc(this.accumulator / this.preciseThreshold);
+    this.accumulator -= steps * this.preciseThreshold;
+    return steps;
   }
 
   reset() {
-    this.accum = 0;
-    this.lastSign = 0;
+    this.accumulator = 0;
   }
+}
+
+/**
+ * Computes next canvas zoom scale clamped strictly to `[0.20, 4.0]` (20%–400%):
+ * - Discrete mouse wheel: `× 1.12` (up) / `÷ 1.12` (down)
+ * - Precision trackpad: `× (1.0 + clamp((-deltaY) * 0.01, -0.25, 0.25))`
+ */
+export function computeCanvasZoomScale(
+  currentZoom: number,
+  deltaY: number,
+  isPrecise = false,
+): number {
+  if (deltaY === 0 || !Number.isFinite(deltaY)) return Math.max(0.2, Math.min(4.0, currentZoom));
+  let next: number;
+  if (!isPrecise) {
+    next = deltaY < 0 ? currentZoom * 1.12 : currentZoom / 1.12;
+  } else {
+    const factor = 1.0 + Math.max(-0.25, Math.min(0.25, (-deltaY) * 0.01));
+    next = currentZoom * factor;
+  }
+  return Math.max(0.2, Math.min(4.0, Number(next.toFixed(4))));
+}
+
+/**
+ * Scales a selected annotation when NO annotation tool is active (`steps` from `WheelStepperFilter`):
+ * - Shape / Blur: proportional `1.06 ^ steps` resize around center
+ * - Text: `fontSize + steps` clamped `[10, 72]`
+ * - Step counter: `fontSize + steps` clamped `[11, 48]`
+ */
+export function scaleSelectedAnnotationBySteps(
+  ann: VectorAnnotation,
+  steps: number,
+): Partial<VectorAnnotation> | null {
+  if (steps === 0) return null;
+  if (ann.tool === 'shape' || ann.tool === 'gaussianBlur') {
+    const scale = Math.pow(1.06, steps);
+    const nextW = Math.max(12, ann.w * scale);
+    const nextH = Math.max(12, ann.h * scale);
+    const cx = ann.x + ann.w / 2;
+    const cy = ann.y + ann.h / 2;
+    return {
+      x: cx - nextW / 2,
+      y: cy - nextH / 2,
+      w: nextW,
+      h: nextH,
+    };
+  }
+  if (ann.tool === 'text') {
+    const next = Math.max(10, Math.min(72, Math.round((ann.fontSize ?? 16) + steps)));
+    return { fontSize: next };
+  }
+  if (ann.tool === 'stepCounter') {
+    const cur = ann.fontSize ?? (ann.stepSize === 'S' ? 14 : ann.stepSize === 'L' ? 23 : 18);
+    const next = Math.max(11, Math.min(48, Math.round(cur + steps)));
+    const nextTag: 'S' | 'M' | 'L' = next <= 16 ? 'S' : next >= 21 ? 'L' : 'M';
+    return { fontSize: next, stepSize: nextTag };
+  }
+  return null;
 }
 
 export function pushAnnotationHistory(

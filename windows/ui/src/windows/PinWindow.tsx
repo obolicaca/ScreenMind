@@ -3,12 +3,17 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   compositeImageWithAnnotationsToDataUrl,
+  computeCanvasZoomScale,
   constrainShapeBox,
   hitTestAnnotation,
+  isEventOverWheelPassthrough,
+  isPreciseWheelEvent,
   nextStepNumber,
   pushAnnotationHistory,
   renderAnnotationsOntoCanvas,
   resolveAnnotationFontFamily,
+  scaleSelectedAnnotationBySteps,
+  ScrollWheelRouter,
   snapLineEndpoint,
   WheelStepperFilter,
   type AnnotationToolId,
@@ -1416,38 +1421,53 @@ export const PinWindow: React.FC<{
   };
 
   const handlePinWheel = (e: React.WheelEvent) => {
-    const el = e.target as HTMLElement | null;
-    const isWheelAdjust = Boolean(el?.closest('[data-sm-wheel-adjust]'));
-    if (!isWheelAdjust && el?.closest('[data-sm-popover], [data-sm-select-menu]')) return;
-    if (inlineEdit && !isWheelAdjust && el?.closest('[data-pin-toolbar]')) return;
-    const step = wheelFilterRef.current.feed(e.deltaY);
-    if (step === 0) return;
-    if (inlineEdit) {
-      if (!activeTool) return;
+    const action = ScrollWheelRouter.route({
+      isOverPassthroughRegion: isEventOverWheelPassthrough(e.target),
+      ctrlPressed: e.ctrlKey,
+      hasActiveAnnotationTool: inlineEdit && Boolean(activeTool),
+      hasSelectedAnnotation: inlineEdit && Boolean(selectedAnnId || editingTextId),
+      supportsCanvasZoom: !inlineEdit,
+    });
+    if (action === 'passThrough') return;
+    if (action === 'adjustAnnotation') {
+      const steps = wheelFilterRef.current.feed(e.deltaY, { deltaMode: e.deltaMode });
+      if (steps === 0) return;
       e.preventDefault();
+      if (!activeTool) {
+        const targetId = editingTextId ?? selectedAnnId;
+        if (!targetId) return;
+        setAnnotations((prev) =>
+          prev.map((a) => {
+            if (a.id !== targetId) return a;
+            const patch = scaleSelectedAnnotationBySteps(a, steps);
+            return patch ? { ...a, ...patch } : a;
+          }),
+        );
+        return;
+      }
       if (activeTool === 'text') {
-        const n = Math.max(12, Math.min(64, liveStyleRef.current.fontSize + step * 2));
+        const n = Math.max(10, Math.min(72, Math.round(liveStyleRef.current.fontSize + steps)));
         liveStyleRef.current.fontSize = n;
         setFontSize(n);
         applyStyleToActiveAnnotation({ fontSize: n }, ['text']);
       } else if (activeTool === 'gaussianBlur') {
-        const n = Math.max(4, Math.min(48, liveStyleRef.current.blurRadius + step * 2));
+        const n = Math.max(4, Math.min(42, Math.round(liveStyleRef.current.blurRadius + steps * 2)));
         liveStyleRef.current.blurRadius = n;
         setBlurRadius(n);
         applyStyleToActiveAnnotation({ blurRadius: n }, ['gaussianBlur']);
       } else if (activeTool === 'eraser') {
-        const n = Math.max(6, Math.min(64, liveStyleRef.current.eraserSize + step * 2));
+        const n = Math.max(3, Math.min(48, Math.round(liveStyleRef.current.eraserSize + steps * 2)));
         liveStyleRef.current.eraserSize = n;
         setEraserSize(n);
       } else if (activeTool === 'stepCounter') {
         const order: ('S' | 'M' | 'L')[] = ['S', 'M', 'L'];
         const idx = order.indexOf(liveStyleRef.current.stepSize);
-        const n = order[Math.max(0, Math.min(2, idx + (step > 0 ? 1 : -1)))];
+        const n = order[Math.max(0, Math.min(2, idx + (steps > 0 ? 1 : -1)))];
         liveStyleRef.current.stepSize = n;
         setStepSize(n);
         applyStyleToActiveAnnotation({ stepSize: n }, ['stepCounter']);
       } else {
-        const n = Math.max(1, Math.min(24, liveStyleRef.current.annStroke + step));
+        const n = Math.max(1, Math.min(18, Math.round(liveStyleRef.current.annStroke + steps)));
         liveStyleRef.current.annStroke = n;
         setAnnStroke(n);
         applyStyleToActiveAnnotation({ strokeWidth: n }, ['shape', 'lineArrow', 'pen', 'highlighter']);
@@ -1455,13 +1475,16 @@ export const PinWindow: React.FC<{
       return;
     }
     if (e.altKey || e.shiftKey) {
+      const steps = wheelFilterRef.current.feed(e.deltaY, { deltaMode: e.deltaMode });
+      if (steps === 0) return;
       setOpacity((o) => {
-        const next = Math.max(0.25, Math.min(1, Number((o + step * 0.05).toFixed(2))));
+        const next = Math.max(0.25, Math.min(1, Number((o + steps * 0.05).toFixed(2))));
         flashHud(`${t(lang, '透明', 'Opacity')} ${Math.round(next * 100)}%`);
         return next;
       });
     } else {
-      applyZoom(zoom + step * 0.08);
+      const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
+      applyZoom(computeCanvasZoomScale(zoom, e.deltaY, precise));
     }
   };
 

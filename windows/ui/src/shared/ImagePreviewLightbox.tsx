@@ -1,4 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import {
+  computeCanvasZoomScale,
+  isEventOverWheelPassthrough,
+  isPreciseWheelEvent,
+  ScrollWheelRouter,
+} from './AnnotationEngine';
 import { WindowBrandBadge } from './BrandLogo';
 import { CustomIcon, SfIcon } from './Icons';
 import { t } from './i18n';
@@ -231,8 +237,18 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
         {/* Interactive Canvas Area */}
         <div
           onWheel={(e) => {
+            const action = ScrollWheelRouter.route({
+              isOverPassthroughRegion: isEventOverWheelPassthrough(e.target),
+              ctrlPressed: e.ctrlKey,
+              hasActiveAnnotationTool: false,
+              hasSelectedAnnotation: false,
+              supportsCanvasZoom: true,
+            });
+            if (action !== 'zoomCanvas') return;
             e.preventDefault();
-            adjustZoom(e.deltaY < 0 ? 0.15 : -0.15);
+            setFitMode('actual');
+            const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
+            setZoom((z) => computeCanvasZoomScale(z, e.deltaY, precise));
           }}
           onMouseDown={(e) => {
             if (e.button !== 0) return;

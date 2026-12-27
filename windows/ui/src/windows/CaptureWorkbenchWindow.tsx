@@ -3,12 +3,17 @@ import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   compositeImageWithAnnotationsToDataUrl,
+  computeCanvasZoomScale,
   constrainShapeBox,
   hitTestAnnotation,
+  isEventOverWheelPassthrough,
+  isPreciseWheelEvent,
   nextStepNumber,
   pushAnnotationHistory,
   renderAnnotationsOntoCanvas,
   resolveAnnotationFontFamily,
+  scaleSelectedAnnotationBySteps,
+  ScrollWheelRouter,
   snapLineEndpoint,
   WheelStepperFilter,
   type AnnotationToolId,
@@ -132,6 +137,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [customHex, setCustomHex] = useState('#E30000');
   const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
+  const [splitZoom, setSplitZoom] = useState<number>(1.0);
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
@@ -155,8 +161,8 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
 
-  const liveStyleRef = useRef({ strokeWidth, textFontSize, blurRadius, eraserSize });
-  liveStyleRef.current = { strokeWidth, textFontSize, blurRadius, eraserSize };
+  const liveStyleRef = useRef({ strokeWidth, textFontSize, blurRadius, eraserSize, stepSize });
+  liveStyleRef.current = { strokeWidth, textFontSize, blurRadius, eraserSize, stepSize };
 
   const applyStyleToActiveAnnotation = (
     patch: Partial<VectorAnnotation>,
@@ -220,8 +226,8 @@ export const CaptureWorkbenchWindow: React.FC<{
   const editDisplayW = Math.max(140, Math.round(effW * editFitScale * numericZoom));
   const editDisplayH = Math.max(120, Math.round(effH * editFitScale * numericZoom));
   const splitFitScale = Math.min(340 / Math.max(1, totalW), 360 / Math.max(1, totalH));
-  const splitDisplayW = Math.max(140, Math.round(totalW * splitFitScale));
-  const splitDisplayH = Math.max(160, Math.round(totalH * splitFitScale));
+  const splitDisplayW = Math.max(140, Math.round(totalW * splitFitScale * splitZoom));
+  const splitDisplayH = Math.max(160, Math.round(totalH * splitFitScale * splitZoom));
 
   const loadContext = async (ctx: LongImageContext) => {
     setSourceContext(ctx);
@@ -1166,33 +1172,57 @@ export const CaptureWorkbenchWindow: React.FC<{
           <div
             className="sm-checker"
             onWheel={(e) => {
-              const step = wheelFilterRef.current.feed(e.deltaY);
-              if (step === 0) return;
-              if (e.ctrlKey || tool === null) {
-                setZoom((z) => {
-                  const cur = z === 'fit' ? 1.0 : z;
-                  return Math.max(0.25, Math.min(3, Number((cur + step * 0.1).toFixed(2))));
-                });
-              } else if (tool === 'text') {
+              const action = ScrollWheelRouter.route({
+                isOverPassthroughRegion: isEventOverWheelPassthrough(e.target),
+                ctrlPressed: e.ctrlKey,
+                hasActiveAnnotationTool: tool !== null,
+                hasSelectedAnnotation: Boolean(selectedAnnId || editingTextId),
+                supportsCanvasZoom: true,
+              });
+              if (action === 'passThrough') return;
+              if (action === 'zoomCanvas') {
                 e.preventDefault();
-                const next = Math.max(12, Math.min(64, liveStyleRef.current.textFontSize + step * 2));
+                const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
+                setZoom((z) => computeCanvasZoomScale(z === 'fit' ? 1.0 : z, e.deltaY, precise));
+                return;
+              }
+              const steps = wheelFilterRef.current.feed(e.deltaY, { deltaMode: e.deltaMode });
+              if (steps === 0) return;
+              e.preventDefault();
+              if (tool === null) {
+                const targetId = editingTextId ?? selectedAnnId;
+                if (!targetId) return;
+                setAnnotations((prev) =>
+                  prev.map((a) => {
+                    if (a.id !== targetId) return a;
+                    const patch = scaleSelectedAnnotationBySteps(a, steps);
+                    return patch ? { ...a, ...patch } : a;
+                  }),
+                );
+                return;
+              }
+              if (tool === 'text') {
+                const next = Math.max(10, Math.min(72, Math.round(liveStyleRef.current.textFontSize + steps)));
                 liveStyleRef.current.textFontSize = next;
                 setTextFontSize(next);
                 applyStyleToActiveAnnotation({ fontSize: next }, ['text']);
+              } else if (tool === 'stepCounter') {
+                const next = Math.max(11, Math.min(48, Math.round(liveStyleRef.current.stepSize + steps)));
+                liveStyleRef.current.stepSize = next;
+                setStepSize(next);
+                const sizeTag: 'S' | 'M' | 'L' = next <= 16 ? 'S' : next >= 21 ? 'L' : 'M';
+                applyStyleToActiveAnnotation({ fontSize: next, stepSize: sizeTag }, ['stepCounter']);
               } else if (tool === 'gaussianBlur') {
-                e.preventDefault();
-                const next = Math.max(6, Math.min(36, liveStyleRef.current.blurRadius + step * 2));
+                const next = Math.max(4, Math.min(42, Math.round(liveStyleRef.current.blurRadius + steps * 2)));
                 liveStyleRef.current.blurRadius = next;
                 setBlurRadius(next);
                 applyStyleToActiveAnnotation({ blurRadius: next }, ['gaussianBlur']);
               } else if (tool === 'eraser') {
-                e.preventDefault();
-                const next = Math.max(8, Math.min(48, liveStyleRef.current.eraserSize + step * 3));
+                const next = Math.max(3, Math.min(48, Math.round(liveStyleRef.current.eraserSize + steps * 2)));
                 liveStyleRef.current.eraserSize = next;
                 setEraserSize(next);
               } else {
-                e.preventDefault();
-                const next = Math.max(1, Math.min(24, liveStyleRef.current.strokeWidth + step));
+                const next = Math.max(1, Math.min(18, Math.round(liveStyleRef.current.strokeWidth + steps)));
                 liveStyleRef.current.strokeWidth = next;
                 setStrokeWidth(next);
                 applyStyleToActiveAnnotation({ strokeWidth: next }, ['shape', 'lineArrow', 'pen', 'highlighter']);
@@ -1990,16 +2020,16 @@ export const CaptureWorkbenchWindow: React.FC<{
                 </button>
                 <button
                   type="button"
-                  data-sm-tip={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
+                  data-sm-tip={t(lang, '切换适配 / 1:1（Ctrl+滚轮随时缩放）', 'Toggle Fit / 1:1 (Ctrl+Scroll to zoom anytime)')}
                   data-sm-tip-pos="top"
-                  aria-label={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
+                  aria-label={t(lang, '切换适配 / 1:1', 'Toggle Fit / 1:1')}
                   onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}
                   className="tabular"
                   style={{ minWidth: 44, height: 26, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
                 >
                   {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
                 </button>
-                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '放大', 'Zoom In')} data-sm-tip-pos="top" aria-label="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
+                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '放大', 'Zoom In')} data-sm-tip-pos="top" aria-label="Zoom In" onClick={() => setZoom(Math.min(4, Number((numericZoom * 1.12).toFixed(2))))}>
                   <SfIcon name="plus.magnifyingglass" pt={12} />
                 </button>
               </div>
@@ -2121,7 +2151,20 @@ export const CaptureWorkbenchWindow: React.FC<{
                     ))}
                   </div>
                   <div
-                    style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflowY: 'auto' }}
+                    onWheel={(e) => {
+                      const action = ScrollWheelRouter.route({
+                        isOverPassthroughRegion: isEventOverWheelPassthrough(e.target),
+                        ctrlPressed: e.ctrlKey,
+                        hasActiveAnnotationTool: false,
+                        hasSelectedAnnotation: false,
+                        supportsCanvasZoom: true,
+                      });
+                      if (action !== 'zoomCanvas') return;
+                      e.preventDefault();
+                      const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
+                      setSplitZoom((z) => computeCanvasZoomScale(z, e.deltaY, precise));
+                    }}
+                    style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflow: 'auto' }}
                   >
                     <div
                       ref={splitBoxRef}
@@ -2257,7 +2300,7 @@ export const CaptureWorkbenchWindow: React.FC<{
               </div>
 
               {/* 280px Split Inspector */}
-              <div style={{ width: 'clamp(240px, 26%, 300px)', borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
+              <div data-sm-wheel-passthrough="true" style={{ width: 'clamp(240px, 26%, 300px)', borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
                 <div>
                   <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割方向', 'Split Direction')}</div>
                   <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
