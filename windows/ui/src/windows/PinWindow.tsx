@@ -1721,7 +1721,7 @@ export const PinWindow: React.FC<{
               );
             })}
 
-        {/* Transient Zoom / Opacity % HUD Pill */}
+        {/* Transient Zoom / Opacity % HUD Pill (unified UI sans font + tabular numerals) */}
         {hudBadge && (
           <div
             className="tabular"
@@ -1733,9 +1733,10 @@ export const PinWindow: React.FC<{
               padding: '4px 10px',
               borderRadius: 'var(--sm-radius-pill)',
               background: 'var(--sm-tooltip-bg)',
+              border: '0.8px solid rgba(255, 255, 255, 0.14)',
               color: 'var(--sm-tooltip-fg)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11.5,
+              fontFamily: 'var(--font-sans)',
+              fontSize: 12,
               fontWeight: 600,
               pointerEvents: 'none',
               zIndex: 28,

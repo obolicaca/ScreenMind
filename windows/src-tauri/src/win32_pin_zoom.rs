@@ -65,9 +65,11 @@ mod imp {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
-        SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        BLENDFUNCTION, DIB_RGB_COLORS,
+        CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, GetDC,
+        GetTextExtentPoint32W, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TextOutW,
+        AC_SRC_ALPHA, AC_SRC_OVER, ANTIALIASED_QUALITY, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        BLENDFUNCTION, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
+        FF_SWISS, FW_SEMIBOLD, OUT_TT_PRECIS, TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -341,22 +343,94 @@ mod imp {
         Some((out_w, out_h, out))
     }
 
-    /// Tiny crisp 5×7 bitmap glyph masks for digits `0-9` and `%` so the centered zoom HUD pill
-    /// renders with exact premultiplied alpha directly into the layered DIB (zero GDI alpha bugs).
-    fn glyph_5x7(ch: char) -> [u8; 7] {
-        match ch {
-            '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-            '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-            '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-            '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-            '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-            '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-            '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
-            '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-            '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-            '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
-            '%' => [0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011],
-            _ => [0; 7],
+    /// Rasterizes crisp anti-aliased Windows UI text (`Segoe UI Variable Text`, matching the
+    /// Settings UI font stack) into an 8-bit alpha coverage mask so the zoom `%` HUD pill blends
+    /// cleanly onto the premultiplied layered DIB with zero pixel-font blockiness and zero GDI alpha artifacts.
+    pub(super) fn rasterize_hud_text_mask(text: &str, scale_factor: f32) -> Option<(i32, i32, Vec<u8>)> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        if wide.is_empty() {
+            return None;
+        }
+        unsafe {
+            let hdc_screen = GetDC(None);
+            let hdc = CreateCompatibleDC(hdc_screen);
+            let font_px = -(12.5 * scale_factor.clamp(1.0, 4.0)).round() as i32;
+            let hfont = CreateFontW(
+                font_px,
+                0,
+                0,
+                0,
+                FW_SEMIBOLD.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET.0 as u32,
+                OUT_TT_PRECIS.0 as u32,
+                CLIP_DEFAULT_PRECIS.0 as u32,
+                ANTIALIASED_QUALITY.0 as u32,
+                (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
+                w!("Segoe UI Variable Text"),
+            );
+            let old_font = SelectObject(hdc, hfont);
+            let mut extent = SIZE::default();
+            let measured = GetTextExtentPoint32W(hdc, &wide, &mut extent).as_bool();
+            if !measured || extent.cx <= 0 || extent.cy <= 0 {
+                let _ = SelectObject(hdc, old_font);
+                let _ = DeleteObject(hfont);
+                let _ = DeleteDC(hdc);
+                let _ = ReleaseDC(None, hdc_screen);
+                return None;
+            }
+            let tw = extent.cx + 2;
+            let th = extent.cy + 2;
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: tw,
+                    biHeight: -th,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+            let Ok(hbmp) = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
+                let _ = SelectObject(hdc, old_font);
+                let _ = DeleteObject(hfont);
+                let _ = DeleteDC(hdc);
+                let _ = ReleaseDC(None, hdc_screen);
+                return None;
+            };
+            if bits_ptr.is_null() {
+                let _ = DeleteObject(hbmp);
+                let _ = SelectObject(hdc, old_font);
+                let _ = DeleteObject(hfont);
+                let _ = DeleteDC(hdc);
+                let _ = ReleaseDC(None, hdc_screen);
+                return None;
+            }
+            let old_bmp = SelectObject(hdc, hbmp);
+            let raw = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (tw * th * 4) as usize);
+            raw.fill(0);
+            let _ = SetBkMode(hdc, TRANSPARENT);
+            let _ = SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+            let _ = TextOutW(hdc, 1, 1, &wide);
+
+            let mut mask = vec![0u8; (tw * th) as usize];
+            for i in 0..(tw * th) as usize {
+                // Grayscale anti-aliased white-on-black text: RGB channels equal exact glyph coverage.
+                mask[i] = raw[i * 4 + 1];
+            }
+
+            let _ = SelectObject(hdc, old_bmp);
+            let _ = DeleteObject(hbmp);
+            let _ = SelectObject(hdc, old_font);
+            let _ = DeleteObject(hfont);
+            let _ = DeleteDC(hdc);
+            let _ = ReleaseDC(None, hdc_screen);
+            Some((tw, th, mask))
         }
     }
 
@@ -578,66 +652,66 @@ mod imp {
             }
         }
 
-        // 3. Crisp centered dark `%` HUD pill (`124%`) directly inside the layered bitmap
+        // 3. Crisp centered dark `%` HUD pill (`124%`) using unified anti-aliased Windows UI font
         let pct_text = format!("{}%", (sess.zoom * 100.0).round() as i32);
-        let glyph_scale = (sf * 1.45).round().max(1.0) as i32;
-        let char_adv = 6 * glyph_scale;
-        let text_w = (pct_text.len() as i32) * char_adv - glyph_scale;
-        let text_h = 7 * glyph_scale;
-        let pill_pad_x = (10.0 * sf).round() as i32;
-        let pill_pad_y = (5.0 * sf).round() as i32;
-        let pill_w = text_w + pill_pad_x * 2;
-        let pill_h = text_h + pill_pad_y * 2;
-        if pill_w + 8 < img_pw && pill_h + 8 < img_ph {
-            let pill_l = (win_pw - pill_w) as f32 * 0.5;
-            let pill_t = (win_ph - pill_h) as f32 * 0.5;
-            let pill_r = pill_h as f32 * 0.5;
-            let y0 = (pill_t.floor() as i32 - 1).max(0);
-            let y1 = ((pill_t + pill_h as f32).ceil() as i32 + 1).min(win_ph);
-            let x0 = (pill_l.floor() as i32 - 1).max(0);
-            let x1 = ((pill_l + pill_w as f32).ceil() as i32 + 1).min(win_pw);
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    let d = rounded_rect_sdf(
-                        x as f32 + 0.5,
-                        y as f32 + 0.5,
-                        pill_l,
-                        pill_t,
-                        pill_w as f32,
-                        pill_h as f32,
-                        pill_r,
-                    );
-                    if d < 0.5 {
-                        let cov = (0.5 - d).clamp(0.0, 1.0);
-                        let di = ((y * win_pw + x) * 4) as usize;
-                        blend_over_premul_bgra(&mut buf[di..di + 4], 24.0, 24.0, 27.0, 0.86 * cov);
+        if let Some((text_w, text_h, mask)) = rasterize_hud_text_mask(&pct_text, sf) {
+            let pill_pad_x = (10.0 * sf).round() as i32;
+            let pill_pad_y = (4.0 * sf).round() as i32;
+            let pill_w = text_w + pill_pad_x * 2;
+            let pill_h = text_h + pill_pad_y * 2;
+            if pill_w + 8 < img_pw && pill_h + 8 < img_ph {
+                let pill_l = (win_pw - pill_w) as f32 * 0.5;
+                let pill_t = (win_ph - pill_h) as f32 * 0.5;
+                let pill_r = pill_h as f32 * 0.5;
+                let rim_w = (0.8 * sf).max(0.8);
+                let y0 = (pill_t.floor() as i32 - 1).max(0);
+                let y1 = ((pill_t + pill_h as f32).ceil() as i32 + 1).min(win_ph);
+                let x0 = (pill_l.floor() as i32 - 1).max(0);
+                let x1 = ((pill_l + pill_w as f32).ceil() as i32 + 1).min(win_pw);
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let d = rounded_rect_sdf(
+                            x as f32 + 0.5,
+                            y as f32 + 0.5,
+                            pill_l,
+                            pill_t,
+                            pill_w as f32,
+                            pill_h as f32,
+                            pill_r,
+                        );
+                        if d < 0.5 {
+                            let cov = (0.5 - d).clamp(0.0, 1.0);
+                            let di = ((y * win_pw + x) * 4) as usize;
+                            blend_over_premul_bgra(&mut buf[di..di + 4], 24.0, 24.0, 27.0, 0.90 * cov);
+                            if d > -rim_w {
+                                blend_over_premul_bgra(&mut buf[di..di + 4], 255.0, 255.0, 255.0, 0.14 * cov);
+                            }
+                        }
                     }
                 }
-            }
-            let tx0 = pill_l.round() as i32 + pill_pad_x;
-            let ty0 = pill_t.round() as i32 + pill_pad_y;
-            for (ci, ch) in pct_text.chars().enumerate() {
-                let rows = glyph_5x7(ch);
-                let gx_base = tx0 + (ci as i32) * char_adv;
-                for (ry, bits) in rows.iter().enumerate() {
-                    for rx in 0..5 {
-                        if (bits >> (4 - rx)) & 1 != 0 {
-                            for sy in 0..glyph_scale {
-                                for sx in 0..glyph_scale {
-                                    let px = gx_base + rx * glyph_scale + sx;
-                                    let py = ty0 + (ry as i32) * glyph_scale + sy;
-                                    if px >= 0 && px < win_pw && py >= 0 && py < win_ph {
-                                        let di = ((py * win_pw + px) * 4) as usize;
-                                        blend_over_premul_bgra(
-                                            &mut buf[di..di + 4],
-                                            255.0,
-                                            255.0,
-                                            255.0,
-                                            0.96,
-                                        );
-                                    }
-                                }
-                            }
+                let tx0 = pill_l.round() as i32 + pill_pad_x;
+                let ty0 = pill_t.round() as i32 + pill_pad_y;
+                for my in 0..text_h {
+                    let py = ty0 + my;
+                    if py < 0 || py >= win_ph {
+                        continue;
+                    }
+                    let mrow = (my * text_w) as usize;
+                    for mx in 0..text_w {
+                        let cov_u8 = mask[mrow + mx as usize];
+                        if cov_u8 == 0 {
+                            continue;
+                        }
+                        let px = tx0 + mx;
+                        if px >= 0 && px < win_pw {
+                            let di = ((py * win_pw + px) * 4) as usize;
+                            blend_over_premul_bgra(
+                                &mut buf[di..di + 4],
+                                255.0,
+                                255.0,
+                                255.0,
+                                (cov_u8 as f32 / 255.0) * 0.96,
+                            );
                         }
                     }
                 }
@@ -1007,5 +1081,20 @@ mod tests {
                 "aspect ratio distorted at zoom {z}: {ratio}"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hud_text_uses_smooth_antialiased_ui_font_not_pixel_bitmap() {
+        let (w, h, mask) = super::imp::rasterize_hud_text_mask("125%", 1.5)
+            .expect("Windows GDI should rasterize Segoe UI Variable Text cleanly");
+        assert!(w > 20 && h > 10);
+        let has_lit = mask.iter().any(|&v| v > 180);
+        let has_antialiased_edge = mask.iter().any(|&v| v > 10 && v < 240);
+        assert!(has_lit, "expected lit text pixels");
+        assert!(
+            has_antialiased_edge,
+            "expected smooth grayscale anti-aliased edge pixels (not 1-bit pixel font)"
+        );
     }
 }
