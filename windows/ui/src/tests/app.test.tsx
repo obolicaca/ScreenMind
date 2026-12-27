@@ -1126,4 +1126,52 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     minSizeSpy.mockRestore();
     invokeSpy.mockRestore();
   });
+
+  it('Stage 19 (Long-Image Edit Floating Side-by-Side Capsules): zero bottom-bar height jump, Left Property Bar + Right Transform Capsule unified 36px/10px spec, upward tooltips & crop auto-hides tool', async () => {
+    const fsName = 'node:fs';
+    const pathName = 'node:path';
+    const fs = (await import(/* @vite-ignore */ fsName)) as { readFileSync: (p: string, enc: string) => string };
+    const path = (await import(/* @vite-ignore */ pathName)) as { resolve: (...p: string[]) => string };
+
+    const css = fs.readFileSync(path.resolve('src/styles/themes.css'), 'utf8');
+    expect(css).toContain('.sm-edit-floating-capsule');
+    expect(css).toContain('rgba(38, 41, 46, 0.90)');
+    expect(css).toContain('rgba(255, 255, 255, 0.92)');
+
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+    const { unmount } = render(<CaptureWorkbenchWindow lang="zh-Hans" />);
+
+    // 1. Default unselected state: left property bar hidden, right transform capsule centered in absolute floating row
+    const overlayRow = screen.getByTestId('edit-floating-overlay-row');
+    expect(overlayRow.style.position).toBe('absolute');
+    expect(overlayRow.style.bottom).toBe('12px');
+    expect(overlayRow.style.gap).toBe('8px');
+    expect(screen.queryByTestId('edit-floating-property-bar')).toBeNull();
+    const transformBar = screen.getByTestId('edit-floating-transform-bar');
+    expect(transformBar.className).toContain('sm-edit-floating-capsule');
+
+    // 2. Selecting Shape mounts left property bar BEFORE transform bar with unified capsule class & upward tooltips
+    fireEvent.click(screen.getByLabelText('形状'));
+    const propBar = screen.getByTestId('edit-floating-property-bar');
+    expect(propBar.className).toContain('sm-edit-floating-capsule');
+    expect(propBar.getAttribute('data-floating-capsule')).toBe('true');
+    // Strict Left -> Right DOM order
+    expect(overlayRow.children[0]).toBe(propBar);
+    expect(overlayRow.children[1]).toBe(transformBar);
+    // Upward tooltips inside floating property bar
+    const rectBtn = screen.getByLabelText('矩形');
+    expect(rectBtn.getAttribute('data-sm-tip-pos')).toBe('top');
+
+    // 3. Clicking Crop automatically deactivates active tool and hides left property bar
+    fireEvent.click(screen.getByLabelText('Crop'));
+    expect(screen.queryByTestId('edit-floating-property-bar')).toBeNull();
+
+    // 4. Selecting Text exits crop and shows font/size/B/I/U controls with upward tooltips
+    fireEvent.click(screen.getByLabelText('文字'));
+    expect(screen.getByTestId('edit-floating-property-bar')).toBeTruthy();
+    expect(screen.getByLabelText('Bold').getAttribute('data-sm-tip-pos')).toBe('top');
+
+    unmount();
+    invokeSpy.mockRestore();
+  });
 });

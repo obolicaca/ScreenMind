@@ -252,72 +252,88 @@ struct LongImageStudioView: View {
                     )
                 }
 
-                // Floating zoom + image transform capsule above the shared double-layer toolbar
-                HStack(spacing: 4) {
-                    miniZoomButton("crop", active: viewModel.isCropping, tooltip: L10n.text("裁剪", "Crop", language: lang)) {
-                        viewModel.isCropping.toggle()
-                        if viewModel.isCropping { viewModel.editorState.deactivateTool() }
-                    }
-                    miniZoomButton("rotate.left", tooltip: L10n.text("向左旋转 90°", "Rotate Left", language: lang)) {
-                        viewModel.rotate(clockwise: false)
-                    }
-                    miniZoomButton("rotate.right", tooltip: L10n.text("向右旋转 90°", "Rotate Right", language: lang)) {
-                        viewModel.rotate(clockwise: true)
-                    }
-                    miniZoomButton("arrow.left.and.right.righttriangle.left.righttriangle.right", tooltip: L10n.text("水平翻转", "Flip Horizontal", language: lang)) {
-                        viewModel.flip(horizontal: true)
-                    }
-
-                    Rectangle().fill(palette.subtleBorderColor).frame(width: 1, height: 14).padding(.horizontal, 2)
-
-                    miniZoomButton("minus.magnifyingglass", tooltip: L10n.text("缩小", "Zoom Out", language: lang)) {
-                        viewModel.isFitMode = false
-                        viewModel.zoomScale = max(0.2, viewModel.zoomScale * 0.8)
-                    }
-                    Button {
-                        viewModel.isFitMode.toggle()
-                        if viewModel.isFitMode {
-                            viewModel.editPanOffset = .zero
-                        } else {
-                            viewModel.zoomScale = 1.0
-                        }
-                    } label: {
-                        Text(viewModel.isFitMode ? L10n.text("适配", "Fit", language: lang) : "\(Int(viewModel.zoomScale * 100))%")
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(palette.textPrimaryColor)
-                            .frame(minWidth: 42)
-                    }
-                    .buttonStyle(.plain)
-                    .darkTooltip(
-                        L10n.text("切换适配 / 1:1（⌘+滚轮随时缩放）", "Toggle Fit / 1:1 (⌘+Scroll to zoom anytime)", language: lang),
-                        edge: .top
-                    )
-                    miniZoomButton("plus.magnifyingglass", tooltip: L10n.text("放大", "Zoom In", language: lang)) {
-                        viewModel.isFitMode = false
-                        viewModel.zoomScale = min(4.0, viewModel.zoomScale * 1.25)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(
-                    ZStack {
-                        if palette.isDarkSurface {
-                            Color(hex: 0x26292E, opacity: 0.90)
-                        } else {
-                            Color.white.opacity(0.92)
-                        }
-                    }
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            palette.isDarkSurface ? Color.white.opacity(0.24) : Color.black.opacity(0.14),
-                            lineWidth: 1
+                // Floating side-by-side overlay: LEFT = Tool Property Bar (floatingCapsuleMode), RIGHT = Transform/Zoom Capsule
+                HStack(spacing: 8) {
+                    if viewModel.editorState.activeTool != nil,
+                       viewModel.editorState.isPropertyBarExpanded,
+                       !viewModel.isCropping
+                    {
+                        AnnotationPropertyBarView(
+                            editorState: viewModel.editorState,
+                            floatingCapsuleMode: true
                         )
-                )
-                .shadow(color: Color.black.opacity(palette.isDarkSurface ? 0.35 : 0.14), radius: 8, x: 0, y: 2)
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                    }
+
+                    HStack(spacing: 4) {
+                        miniZoomButton("crop", active: viewModel.isCropping, tooltip: L10n.text("裁剪", "Crop", language: lang)) {
+                            viewModel.isCropping.toggle()
+                            if viewModel.isCropping { viewModel.editorState.deactivateTool() }
+                        }
+                        miniZoomButton("rotate.left", tooltip: L10n.text("向左旋转 90°", "Rotate Left", language: lang)) {
+                            viewModel.rotate(clockwise: false)
+                        }
+                        miniZoomButton("rotate.right", tooltip: L10n.text("向右旋转 90°", "Rotate Right", language: lang)) {
+                            viewModel.rotate(clockwise: true)
+                        }
+                        miniZoomButton("arrow.left.and.right.righttriangle.left.righttriangle.right", tooltip: L10n.text("水平翻转", "Flip Horizontal", language: lang)) {
+                            viewModel.flip(horizontal: true)
+                        }
+
+                        Rectangle().fill(palette.subtleBorderColor).frame(width: 1, height: 14).padding(.horizontal, 2)
+
+                        miniZoomButton("minus.magnifyingglass", tooltip: L10n.text("缩小", "Zoom Out", language: lang)) {
+                            viewModel.isFitMode = false
+                            viewModel.zoomScale = max(0.2, viewModel.zoomScale * 0.8)
+                        }
+                        Button {
+                            viewModel.isFitMode.toggle()
+                            if viewModel.isFitMode {
+                                viewModel.editPanOffset = .zero
+                            } else {
+                                viewModel.zoomScale = 1.0
+                            }
+                        } label: {
+                            Text(viewModel.isFitMode ? L10n.text("适配", "Fit", language: lang) : "\(Int(viewModel.zoomScale * 100))%")
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(palette.textPrimaryColor)
+                                .frame(minWidth: 42, height: 26)
+                        }
+                        .buttonStyle(.plain)
+                        .darkTooltip(
+                            L10n.text("切换适配 / 1:1（⌘+滚轮随时缩放）", "Toggle Fit / 1:1 (⌘+Scroll to zoom anytime)", language: lang),
+                            edge: .top
+                        )
+                        miniZoomButton("plus.magnifyingglass", tooltip: L10n.text("放大", "Zoom In", language: lang)) {
+                            viewModel.isFitMode = false
+                            viewModel.zoomScale = min(4.0, viewModel.zoomScale * 1.25)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 36)
+                    .background(
+                        ZStack {
+                            if palette.isDarkSurface {
+                                Color(hex: 0x26292E, opacity: 0.90)
+                            } else {
+                                Color.white.opacity(0.92)
+                            }
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                palette.isDarkSurface ? Color.white.opacity(0.24) : Color.black.opacity(0.14),
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: Color.black.opacity(palette.isDarkSurface ? 0.35 : 0.14), radius: 8, x: 0, y: 2)
+                }
+                .padding(.horizontal, 14)
                 .padding(.bottom, 12)
+                .animation(.easeOut(duration: 0.15), value: viewModel.editorState.activeTool)
+                .animation(.easeOut(duration: 0.15), value: viewModel.isCropping)
             }
 
             // Crop Confirm Bar when cropping
@@ -367,6 +383,7 @@ struct LongImageStudioView: View {
                     defaultSaveMode: viewModel.settingsStore.settings.exportSaveMode,
                     completeActionPinAndCopy: viewModel.settingsStore.settings.completeActionPinAndCopy,
                     showCaptureHandoffButtons: false,
+                    showInlinePropertyBar: false,
                     onPin: {
                         viewModel.onRequestPin?(viewModel.makeExportAsset())
                     },

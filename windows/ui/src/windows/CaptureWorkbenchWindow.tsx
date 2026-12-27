@@ -19,18 +19,20 @@ import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
+  CompactPopover,
   emitExportToast,
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
   ThemedNumberInput,
+  ThemedSelect,
   UnifiedExportPopover,
   WindowCaptionControls,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
-import { SWATCHES_5 } from './SelectionOverlayWindow';
+import { ANNOTATION_TEXT_FONTS_10, CURATED_PALETTE_18, SWATCHES_5 } from './SelectionOverlayWindow';
 
 type StudioStage = 'capturing' | 'studio_edit' | 'studio_split';
 
@@ -108,12 +110,26 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [defaultDir, setDefaultDir] = useState('%USERPROFILE%\\Pictures\\ScreenMind');
 
   // Edit studio state (shared AnnotationEngine; nullable tool enables left-drag pan when no tool is selected)
-  const [tool, setTool] = useState<AnnotationToolId | null>('shape');
+  const [tool, setTool] = useState<AnnotationToolId | null>(null);
   const [color, setColor] = useState('#E30000');
   const [strokeWidth, setStrokeWidth] = useState(4);
+  const [opacity, setOpacity] = useState(1.0);
+  const [shapeKind, setShapeKind] = useState<'rect' | 'oval'>('rect');
+  const [shapeFilled, setShapeFilled] = useState(false);
+  const [shapeDashed, setShapeDashed] = useState(false);
+  const [lineKind, setLineKind] = useState<'arrow' | 'dashedArrow' | 'line' | 'dashedLine' | 'biArrow'>('arrow');
+  const [blurMode, setBlurMode] = useState<'frosted_gaussian' | 'pixel_mosaic'>(maskStyle);
+  const [textFont, setTextFont] = useState<string>(ANNOTATION_TEXT_FONTS_10[0] || '系统默认');
+  const [textBold, setTextBold] = useState(false);
+  const [textItalic, setTextItalic] = useState(false);
+  const [textUnderline, setTextUnderline] = useState(false);
   const [textFontSize, setTextFontSize] = useState(16);
   const [blurRadius, setBlurRadius] = useState(16);
+  const [stepSize, setStepSize] = useState<number>(22);
+  const [eraserMode, setEraserMode] = useState<'partial' | 'whole'>('partial');
   const [eraserSize, setEraserSize] = useState(18);
+  const [colorPopoverOpen, setColorPopoverOpen] = useState(false);
+  const [customHex, setCustomHex] = useState('#E30000');
   const [eraserCursorPos, setEraserCursorPos] = useState<{ x: number; y: number } | null>(null);
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [rotation, setRotation] = useState(0);
@@ -734,7 +750,23 @@ export const CaptureWorkbenchWindow: React.FC<{
       const id = `lann-${Date.now()}`;
       pushHistory([
         ...baseList,
-        { id, tool: 'text', x: lx, y: ly, w: 140, h: 28, color, strokeWidth, opacity: 100, text: '', fontSize: textFontSize, bold: true },
+        {
+          id,
+          tool: 'text',
+          x: lx,
+          y: ly,
+          w: 140,
+          h: 28,
+          color,
+          strokeWidth,
+          opacity: Math.round(opacity * 100),
+          text: '',
+          fontSize: textFontSize,
+          fontFamily: textFont,
+          bold: textBold,
+          italic: textItalic,
+          underline: textUnderline,
+        },
       ]);
       setEditingTextId(id);
       setSelectedAnnId(id);
@@ -744,9 +776,10 @@ export const CaptureWorkbenchWindow: React.FC<{
     setSelectedAnnId(null);
     if (tool === 'stepCounter') {
       const id = `lann-${Date.now()}`;
+      const sizeTag = stepSize <= 18 ? 'S' : stepSize >= 28 ? 'L' : 'M';
       pushHistory([
         ...annotations,
-        { id, tool: 'stepCounter', x: lx, y: ly, w: 26, h: 26, color, strokeWidth, opacity: 100, stepNum: nextStepNumber(annotations), stepSize: 'M' },
+        { id, tool: 'stepCounter', x: lx, y: ly, w: 26, h: 26, color, strokeWidth, opacity: Math.round(opacity * 100), stepNum: nextStepNumber(annotations), stepSize: sizeTag },
       ]);
       setSelectedAnnId(id);
       return;
@@ -754,13 +787,14 @@ export const CaptureWorkbenchWindow: React.FC<{
     const id = `lann-${Date.now()}`;
     setDragOrigin({ x: lx, y: ly });
     if (tool === 'pen' || tool === 'highlighter') {
-      setDraftAnn({ id, tool, x: lx, y: ly, w: 0, h: 0, points: [{ x: lx, y: ly }], color, strokeWidth, opacity: tool === 'highlighter' ? 40 : 100 });
+      setDraftAnn({ id, tool, x: lx, y: ly, w: 0, h: 0, points: [{ x: lx, y: ly }], color, strokeWidth, opacity: Math.round((tool === 'highlighter' ? Math.min(opacity, 0.5) : opacity) * 100) });
     } else if (tool === 'lineArrow') {
-      setDraftAnn({ id, tool: 'lineArrow', x: lx, y: ly, x2: lx, y2: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, lineKind: 'arrow' });
+      setDraftAnn({ id, tool: 'lineArrow', x: lx, y: ly, x2: lx, y2: ly, w: 0, h: 0, color, strokeWidth, opacity: Math.round(opacity * 100), lineKind });
     } else if (tool === 'gaussianBlur') {
-      setDraftAnn({ id, tool: 'gaussianBlur', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, blurRadius, blurShape: 'rect', maskStyle });
+      setDraftAnn({ id, tool: 'gaussianBlur', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, blurRadius, blurShape: 'rect', maskStyle: blurMode });
     } else {
-      setDraftAnn({ id, tool: 'shape', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: 100, shapeKind: 'rect', shapeFill: 'outline' });
+      const fillMode = shapeFilled ? 'solid' : shapeDashed ? 'dashed' : 'outline';
+      setDraftAnn({ id, tool: 'shape', x: lx, y: ly, w: 0, h: 0, color, strokeWidth, opacity: Math.round(opacity * 100), shapeKind, shapeFill: fillMode });
     }
   };
 
@@ -1164,7 +1198,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                 applyStyleToActiveAnnotation({ strokeWidth: next }, ['shape', 'lineArrow', 'pen', 'highlighter']);
               }
             }}
-            style={{ flex: 1, minHeight: 0, padding: '16px 14px 12px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+            style={{ flex: 1, minHeight: 0, position: 'relative', padding: '16px 14px 58px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
           >
             <div
               ref={editScrollRef}
@@ -1440,63 +1474,534 @@ export const CaptureWorkbenchWindow: React.FC<{
               </div>
             </div>
 
-            {/* BOTTOM Floating 36px Transform & Zoom Capsule */}
-            <div className="sm-floating-bar" style={{ height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
-              <button type="button" className={`sm-btn-26 ${cropMode ? 'is-active' : ''}`} data-sm-tip="Crop" aria-label="Crop" onClick={() => setCropMode((v) => !v)}>
-                <SfIcon name="crop" pt={12} />
-              </button>
-              <button type="button" className="sm-btn-26" data-sm-tip="Rotate Left" aria-label="Rotate Left" onClick={() => setRotation((r) => (r - 90 + 360) % 360)}>
-                <SfIcon name="rotate.left" pt={12} />
-              </button>
-              <button type="button" className="sm-btn-26" data-sm-tip="Rotate Right" aria-label="Rotate Right" onClick={() => setRotation((r) => (r + 90) % 360)}>
-                <SfIcon name="rotate.right" pt={12} />
-              </button>
-              <button type="button" className={`sm-btn-26 ${flipH ? 'is-active' : ''}`} data-sm-tip="Flip Horizontal" aria-label="Flip Horizontal" onClick={() => setFlipH((f) => !f)}>
-                <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
-              </button>
-              <button type="button" className={`sm-btn-26 ${flipV ? 'is-active' : ''}`} data-sm-tip="Flip Vertical" aria-label="Flip Vertical" onClick={() => setFlipV((f) => !f)}>
-                <span style={{ display: 'inline-flex', transform: 'rotate(90deg)' }}>
-                  <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
-                </span>
-              </button>
-              <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
-              <button type="button" className="sm-btn-26" data-sm-tip="Zoom Out" aria-label="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
-                <SfIcon name="minus.magnifyingglass" pt={12} />
-              </button>
-              <button
-                type="button"
-                data-sm-tip={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')} aria-label={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
-                onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}
-                className="tabular"
-                style={{ minWidth: 44, height: 24, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+            {/* BOTTOM Floating Side-by-Side Overlay (Left: Tool Property Bar | Right: Transform & Zoom Capsule)
+                Zero document-flow height so toggling any tool causes 0px canvas jump! */}
+            <div
+              data-testid="edit-floating-overlay-row"
+              style={{
+                position: 'absolute',
+                bottom: 12,
+                left: 14,
+                right: 14,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+                pointerEvents: 'none',
+                zIndex: 20,
+              }}
+            >
+              {/* LEFT: Floating Tool Property Bar (`floatingCapsuleMode = true`, tooltips & popovers open UPWARD) */}
+              {tool !== null && !cropMode && (
+                <div
+                  key={tool}
+                  data-testid="edit-floating-property-bar"
+                  data-floating-capsule="true"
+                  className="sm-edit-floating-capsule sm-edit-capsule-fade"
+                >
+                  {/* Shape Properties */}
+                  {tool === 'shape' && (
+                    <>
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${shapeKind === 'rect' ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '矩形', 'Rectangle')}
+                        data-sm-tip-pos="top"
+                        aria-label={t(lang, '矩形', 'Rectangle')}
+                        onClick={() => { setShapeKind('rect'); applyStyleToActiveAnnotation({ shapeKind: 'rect' }, ['shape']); }}
+                      >
+                        <SfIcon name="square" pt={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${shapeKind === 'oval' ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '椭圆', 'Ellipse')}
+                        data-sm-tip-pos="top"
+                        aria-label={t(lang, '椭圆', 'Ellipse')}
+                        onClick={() => { setShapeKind('oval'); applyStyleToActiveAnnotation({ shapeKind: 'oval' }, ['shape']); }}
+                      >
+                        <SfIcon name="circle" pt={12} />
+                      </button>
+                      <span className="sm-capsule-divider" />
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${!shapeFilled && !shapeDashed ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '实线描边', 'Solid Stroke')}
+                        data-sm-tip-pos="top"
+                        aria-label={t(lang, '实线描边', 'Solid Stroke')}
+                        onClick={() => { setShapeFilled(false); setShapeDashed(false); applyStyleToActiveAnnotation({ shapeFill: 'outline' }, ['shape']); }}
+                      >
+                        <SfIcon name="square" pt={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${!shapeFilled && shapeDashed ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '虚线描边', 'Dashed Stroke')}
+                        data-sm-tip-pos="top"
+                        aria-label={t(lang, '虚线描边', 'Dashed Stroke')}
+                        onClick={() => { setShapeFilled(false); setShapeDashed(true); applyStyleToActiveAnnotation({ shapeFill: 'dashed' }, ['shape']); }}
+                      >
+                        <SfIcon name="square.dashed" pt={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${shapeFilled ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '实心填充', 'Solid Fill')}
+                        data-sm-tip-pos="top"
+                        aria-label={t(lang, '实心填充', 'Solid Fill')}
+                        onClick={() => { setShapeFilled(true); setShapeDashed(false); applyStyleToActiveAnnotation({ shapeFill: 'solid' }, ['shape']); }}
+                      >
+                        <SfIcon name="square.fill" pt={12} />
+                      </button>
+                      <span className="sm-capsule-divider" />
+                      <input
+                        type="range"
+                        aria-label={t(lang, '线宽', 'Stroke Width')}
+                        data-sm-tip={t(lang, `线宽 ${strokeWidth}px`, `Stroke ${strokeWidth}px`)}
+                        data-sm-tip-pos="top"
+                        min={1}
+                        max={18}
+                        value={strokeWidth}
+                        onChange={(e) => { const v = Number(e.target.value); setStrokeWidth(v); applyStyleToActiveAnnotation({ strokeWidth: v }, ['shape']); }}
+                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
+                      />
+                    </>
+                  )}
+
+                  {/* Line / Arrow Properties */}
+                  {tool === 'lineArrow' && (
+                    <>
+                      {([
+                        { id: 'arrow', icon: 'arrow.up.right', zh: '实线箭头', en: 'Arrow' },
+                        { id: 'line', icon: 'line.diagonal', zh: '实线直线', en: 'Line' },
+                        { id: 'biArrow', icon: 'arrow.up.left.and.arrow.down.right', zh: '双向箭头', en: 'Double Arrow' },
+                      ] as const).map((lk) => (
+                        <button
+                          key={lk.id}
+                          type="button"
+                          className={`sm-btn-26 ${lineKind === lk.id ? 'is-active' : ''}`}
+                          data-sm-tip={t(lang, lk.zh, lk.en)}
+                          data-sm-tip-pos="top"
+                          aria-label={t(lang, lk.zh, lk.en)}
+                          onClick={() => { setLineKind(lk.id); applyStyleToActiveAnnotation({ lineKind: lk.id }, ['lineArrow']); }}
+                        >
+                          <SfIcon name={lk.icon} pt={12} />
+                        </button>
+                      ))}
+                      <span className="sm-capsule-divider" />
+                      <input
+                        type="range"
+                        aria-label={t(lang, '线宽', 'Stroke Width')}
+                        data-sm-tip={t(lang, `线宽 ${strokeWidth}px`, `Stroke ${strokeWidth}px`)}
+                        data-sm-tip-pos="top"
+                        min={1}
+                        max={18}
+                        value={strokeWidth}
+                        onChange={(e) => { const v = Number(e.target.value); setStrokeWidth(v); applyStyleToActiveAnnotation({ strokeWidth: v }, ['lineArrow']); }}
+                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
+                      />
+                    </>
+                  )}
+
+                  {/* Pen & Highlighter Properties */}
+                  {(tool === 'pen' || tool === 'highlighter') && (
+                    <>
+                      <input
+                        type="range"
+                        aria-label={t(lang, '笔触粗细', 'Brush Size')}
+                        data-sm-tip={t(lang, `笔触 ${strokeWidth}px`, `Brush ${strokeWidth}px`)}
+                        data-sm-tip-pos="top"
+                        min={1}
+                        max={24}
+                        value={strokeWidth}
+                        onChange={(e) => { const v = Number(e.target.value); setStrokeWidth(v); applyStyleToActiveAnnotation({ strokeWidth: v }, ['pen', 'highlighter']); }}
+                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
+                      />
+                      <span className="sm-capsule-divider" />
+                      <input
+                        type="range"
+                        aria-label={t(lang, '不透明度', 'Opacity')}
+                        data-sm-tip={t(lang, `不透明度 ${Math.round(opacity * 100)}%`, `Opacity ${Math.round(opacity * 100)}%`)}
+                        data-sm-tip-pos="top"
+                        min={20}
+                        max={100}
+                        value={Math.round(opacity * 100)}
+                        onChange={(e) => { const v = Number(e.target.value) / 100; setOpacity(v); applyStyleToActiveAnnotation({ opacity: Math.round(v * 100) }, ['pen', 'highlighter']); }}
+                        style={{ width: 48, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
+                      />
+                    </>
+                  )}
+
+                  {/* Blur / Mosaic Properties */}
+                  {tool === 'gaussianBlur' && (
+                    <>
+                      <button
+                        type="button"
+                        className={`sm-capsule-seg-btn ${blurMode === 'frosted_gaussian' ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '高斯毛玻璃模糊', 'Frosted Gaussian Blur')}
+                        data-sm-tip-pos="top"
+                        onClick={() => setBlurMode('frosted_gaussian')}
+                      >
+                        {t(lang, '模糊', 'Blur')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`sm-capsule-seg-btn ${blurMode === 'pixel_mosaic' ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '像素马赛克', 'Pixel Mosaic')}
+                        data-sm-tip-pos="top"
+                        onClick={() => setBlurMode('pixel_mosaic')}
+                      >
+                        {t(lang, '马赛克', 'Mosaic')}
+                      </button>
+                      <span className="sm-capsule-divider" />
+                      {([
+                        { v: 10, zh: '轻', en: 'Low' },
+                        { v: 18, zh: '中', en: 'Med' },
+                        { v: 28, zh: '强', en: 'High' },
+                      ] as const).map((lvl) => (
+                        <button
+                          key={lvl.v}
+                          type="button"
+                          className={`sm-capsule-seg-btn ${Math.abs(blurRadius - lvl.v) <= 4 ? 'is-active' : ''}`}
+                          data-sm-tip={t(lang, `强度 ${lvl.v}px`, `Radius ${lvl.v}px`)}
+                          data-sm-tip-pos="top"
+                          onClick={() => { setBlurRadius(lvl.v); applyStyleToActiveAnnotation({ blurRadius: lvl.v }, ['gaussianBlur']); }}
+                        >
+                          {t(lang, lvl.zh, lvl.en)}
+                        </button>
+                      ))}
+                    </>
+                  )}
+
+                  {/* Step Counter Properties */}
+                  {tool === 'stepCounter' && (
+                    <>
+                      {([
+                        { v: 18, zh: '小', en: 'S' },
+                        { v: 22, zh: '中', en: 'M' },
+                        { v: 28, zh: '大', en: 'L' },
+                      ] as const).map((sz) => (
+                        <button
+                          key={sz.v}
+                          type="button"
+                          className={`sm-capsule-seg-btn ${stepSize === sz.v ? 'is-active' : ''}`}
+                          data-sm-tip={t(lang, `序号尺寸 ${sz.zh}`, `Step Size ${sz.en}`)}
+                          data-sm-tip-pos="top"
+                          onClick={() => { setStepSize(sz.v); applyStyleToActiveAnnotation({ fontSize: sz.v }, ['stepCounter']); }}
+                        >
+                          {t(lang, sz.zh, sz.en)}
+                        </button>
+                      ))}
+                      <span className="sm-capsule-divider" />
+                      <button
+                        type="button"
+                        className="sm-capsule-seg-btn"
+                        data-sm-tip={t(lang, '清除已有序号并重置为 1', 'Reset Step Number')}
+                        data-sm-tip-pos="top"
+                        onClick={() => {
+                          pushHistory(annotations.filter((a) => a.tool !== 'stepCounter'));
+                          emitToast(t(lang, '序号已重置为 1', 'Step counter reset to 1'));
+                        }}
+                      >
+                        {t(lang, '重置 #1', 'Reset #1')}
+                      </button>
+                    </>
+                  )}
+
+                  {/* Text Properties */}
+                  {tool === 'text' && (
+                    <>
+                      <ThemedSelect
+                        value={textFont}
+                        onChange={(v) => { setTextFont(v); applyStyleToActiveAnnotation({ fontFamily: v }, ['text']); }}
+                        options={ANNOTATION_TEXT_FONTS_10.map((f) => ({ value: f, label: f }))}
+                        ariaLabel={t(lang, '字体', 'Font Family')}
+                        triggerStyle={{ height: 26, minWidth: 82, fontSize: 11 }}
+                      />
+                      <span className="sm-capsule-divider" />
+                      <button
+                        type="button"
+                        className="sm-btn-26"
+                        data-sm-tip={t(lang, '减小字号', 'Decrease Size')}
+                        data-sm-tip-pos="top"
+                        aria-label={t(lang, '减小字号', 'Decrease Size')}
+                        onClick={() => { const n = Math.max(12, textFontSize - 2); setTextFontSize(n); applyStyleToActiveAnnotation({ fontSize: n }, ['text']); }}
+                      >
+                        <SfIcon name="minus" pt={10} />
+                      </button>
+                      <span className="tabular" style={{ minWidth: 28, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600 }}>
+                        {textFontSize}
+                      </span>
+                      <button
+                        type="button"
+                        className="sm-btn-26"
+                        data-sm-tip={t(lang, '增大字号', 'Increase Size')}
+                        data-sm-tip-pos="top"
+                        aria-label={t(lang, '增大字号', 'Increase Size')}
+                        onClick={() => { const n = Math.min(64, textFontSize + 2); setTextFontSize(n); applyStyleToActiveAnnotation({ fontSize: n }, ['text']); }}
+                      >
+                        <SfIcon name="plus" pt={10} />
+                      </button>
+                      <span className="sm-capsule-divider" />
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${textBold ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '加粗', 'Bold')}
+                        data-sm-tip-pos="top"
+                        aria-label="Bold"
+                        onClick={() => { const n = !textBold; setTextBold(n); applyStyleToActiveAnnotation({ bold: n }, ['text']); }}
+                        style={{ fontWeight: 700, fontSize: 11.5 }}
+                      >
+                        B
+                      </button>
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${textItalic ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '斜体', 'Italic')}
+                        data-sm-tip-pos="top"
+                        aria-label="Italic"
+                        onClick={() => { const n = !textItalic; setTextItalic(n); applyStyleToActiveAnnotation({ italic: n }, ['text']); }}
+                        style={{ fontStyle: 'italic', fontFamily: 'Georgia, serif', fontSize: 12 }}
+                      >
+                        I
+                      </button>
+                      <button
+                        type="button"
+                        className={`sm-btn-26 ${textUnderline ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '下划线', 'Underline')}
+                        data-sm-tip-pos="top"
+                        aria-label="Underline"
+                        onClick={() => { const n = !textUnderline; setTextUnderline(n); applyStyleToActiveAnnotation({ underline: n }, ['text']); }}
+                        style={{ textDecoration: 'underline', fontSize: 11.5 }}
+                      >
+                        U
+                      </button>
+                    </>
+                  )}
+
+                  {/* Eraser Properties */}
+                  {tool === 'eraser' && (
+                    <>
+                      <button
+                        type="button"
+                        className={`sm-capsule-seg-btn ${eraserMode === 'partial' ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '局部擦除', 'Partial Erase')}
+                        data-sm-tip-pos="top"
+                        onClick={() => setEraserMode('partial')}
+                      >
+                        {t(lang, '局部擦除', 'Partial')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`sm-capsule-seg-btn ${eraserMode === 'whole' ? 'is-active' : ''}`}
+                        data-sm-tip={t(lang, '整条擦除', 'Whole Object Erase')}
+                        data-sm-tip-pos="top"
+                        onClick={() => setEraserMode('whole')}
+                      >
+                        {t(lang, '整条擦除', 'Whole')}
+                      </button>
+                      <span className="sm-capsule-divider" />
+                      <input
+                        type="range"
+                        aria-label={t(lang, '橡皮直径', 'Eraser Size')}
+                        data-sm-tip={t(lang, `橡皮 ${eraserSize}px`, `Eraser ${eraserSize}px`)}
+                        data-sm-tip-pos="top"
+                        min={8}
+                        max={48}
+                        value={eraserSize}
+                        onChange={(e) => setEraserSize(Number(e.target.value))}
+                        style={{ width: 52, accentColor: 'var(--sm-accent)', cursor: 'pointer' }}
+                      />
+                    </>
+                  )}
+
+                  {/* Shared 5 Quick Swatches + Upward Custom Color Popover (for color-supporting tools) */}
+                  {tool !== 'gaussianBlur' && tool !== 'eraser' && (
+                    <>
+                      <span className="sm-capsule-divider" />
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        {SWATCHES_5.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-label={`Edit color ${c}`}
+                            data-sm-tip={c}
+                            data-sm-tip-pos="top"
+                            onClick={() => {
+                              setColor(c);
+                              setCustomHex(c);
+                              applyStyleToActiveAnnotation({ color: c });
+                            }}
+                            style={{
+                              width: 15,
+                              height: 15,
+                              borderRadius: '50%',
+                              background: c,
+                              border: color === c ? '2px solid var(--sm-accent)' : '1px solid rgba(255,255,255,0.45)',
+                              padding: 0,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          />
+                        ))}
+                        <span style={{ position: 'relative', display: 'inline-flex' }}>
+                          <button
+                            type="button"
+                            aria-label={t(lang, '更多颜色', 'More Colors')}
+                            data-sm-tip={t(lang, '更多颜色与 HEX 取色', 'More Colors & HEX')}
+                            data-sm-tip-pos="top"
+                            onClick={() => setColorPopoverOpen((o) => !o)}
+                            style={{
+                              width: 16,
+                              height: 16,
+                              borderRadius: '50%',
+                              background: 'conic-gradient(red, orange, yellow, green, blue, purple, red)',
+                              border: '1px solid rgba(255,255,255,0.55)',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              padding: 0,
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff' }} />
+                          </button>
+                          <CompactPopover
+                            open={colorPopoverOpen}
+                            onClose={() => setColorPopoverOpen(false)}
+                            placement="top"
+                            align="right"
+                            width={196}
+                          >
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6, marginBottom: 8 }}>
+                              {CURATED_PALETTE_18.map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  aria-label={`Palette ${hex}`}
+                                  onClick={() => {
+                                    setColor(hex);
+                                    setCustomHex(hex);
+                                    applyStyleToActiveAnnotation({ color: hex });
+                                    setColorPopoverOpen(false);
+                                  }}
+                                  style={{
+                                    width: 22,
+                                    height: 22,
+                                    borderRadius: '50%',
+                                    background: hex,
+                                    border: color === hex ? '2px solid var(--sm-accent)' : '1px solid var(--sm-border-strong)',
+                                    cursor: 'pointer',
+                                  }}
+                                />
+                              ))}
+                            </div>
+                            <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                              <input
+                                value={customHex}
+                                autoComplete="off"
+                                spellCheck={false}
+                                onChange={(e) => setCustomHex(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && /^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
+                                    setColor(customHex.trim());
+                                    applyStyleToActiveAnnotation({ color: customHex.trim() });
+                                    setColorPopoverOpen(false);
+                                  }
+                                }}
+                                style={{
+                                  flex: 1,
+                                  height: 24,
+                                  padding: '0 6px',
+                                  borderRadius: 6,
+                                  border: '1px solid var(--sm-border-strong)',
+                                  background: 'var(--sm-control-fill)',
+                                  color: 'var(--sm-text-primary)',
+                                  fontFamily: 'var(--font-mono)',
+                                  fontSize: 11,
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="sm-primary-btn"
+                                style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                                onClick={() => {
+                                  if (/^#[0-9a-fA-F]{6}$/.test(customHex.trim())) {
+                                    setColor(customHex.trim());
+                                    applyStyleToActiveAnnotation({ color: customHex.trim() });
+                                    setColorPopoverOpen(false);
+                                  }
+                                }}
+                              >
+                                OK
+                              </button>
+                            </div>
+                          </CompactPopover>
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* RIGHT: Unified 36px Transform & Zoom Capsule (exact same container & 26×26px controls) */}
+              <div
+                data-testid="edit-floating-transform-bar"
+                className="sm-edit-floating-capsule"
               >
-                {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
-              </button>
-              <button type="button" className="sm-btn-26" data-sm-tip="Zoom In" aria-label="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
-                <SfIcon name="plus.magnifyingglass" pt={12} />
-              </button>
-              <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0 4px' }}>
-                {SWATCHES_5.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    aria-label={`Edit color ${c}`}
-                    onClick={() => {
-                      setColor(c);
-                      applyStyleToActiveAnnotation({ color: c });
-                    }}
-                    style={{
-                      width: 13,
-                      height: 13,
-                      borderRadius: '50%',
-                      background: c,
-                      border: color === c ? '2px solid var(--sm-accent)' : '1px solid rgba(255,255,255,0.4)',
-                      padding: 0,
-                      cursor: 'pointer',
-                    }}
-                  />
-                ))}
+                <button
+                  type="button"
+                  className={`sm-btn-26 ${cropMode ? 'is-active' : ''}`}
+                  data-sm-tip={t(lang, '裁剪', 'Crop')}
+                  data-sm-tip-pos="top"
+                  aria-label="Crop"
+                  onClick={() => {
+                    setCropMode((v) => {
+                      const next = !v;
+                      if (next) {
+                        setTool(null);
+                        setEditingTextId(null);
+                        setSelectedAnnId(null);
+                      }
+                      return next;
+                    });
+                  }}
+                >
+                  <SfIcon name="crop" pt={12} />
+                </button>
+                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '向左旋转 90°', 'Rotate Left')} data-sm-tip-pos="top" aria-label="Rotate Left" onClick={() => setRotation((r) => (r - 90 + 360) % 360)}>
+                  <SfIcon name="rotate.left" pt={12} />
+                </button>
+                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '向右旋转 90°', 'Rotate Right')} data-sm-tip-pos="top" aria-label="Rotate Right" onClick={() => setRotation((r) => (r + 90) % 360)}>
+                  <SfIcon name="rotate.right" pt={12} />
+                </button>
+                <button type="button" className={`sm-btn-26 ${flipH ? 'is-active' : ''}`} data-sm-tip={t(lang, '水平翻转', 'Flip Horizontal')} data-sm-tip-pos="top" aria-label="Flip Horizontal" onClick={() => setFlipH((f) => !f)}>
+                  <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
+                </button>
+                <button type="button" className={`sm-btn-26 ${flipV ? 'is-active' : ''}`} data-sm-tip={t(lang, '垂直翻转', 'Flip Vertical')} data-sm-tip-pos="top" aria-label="Flip Vertical" onClick={() => setFlipV((f) => !f)}>
+                  <span style={{ display: 'inline-flex', transform: 'rotate(90deg)' }}>
+                    <SfIcon name="arrow.left.and.right.righttriangle.left.righttriangle.right" pt={12} />
+                  </span>
+                </button>
+                <span className="sm-capsule-divider" />
+                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '缩小', 'Zoom Out')} data-sm-tip-pos="top" aria-label="Zoom Out" onClick={() => setZoom(Math.max(0.25, Number((numericZoom - 0.1).toFixed(2))))}>
+                  <SfIcon name="minus.magnifyingglass" pt={12} />
+                </button>
+                <button
+                  type="button"
+                  data-sm-tip={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
+                  data-sm-tip-pos="top"
+                  aria-label={t(lang, '切换适配 / 100%', 'Toggle Fit / 100%')}
+                  onClick={() => setZoom(zoom === 'fit' ? 1.0 : 'fit')}
+                  className="tabular"
+                  style={{ minWidth: 44, height: 26, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+                >
+                  {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
+                </button>
+                <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '放大', 'Zoom In')} data-sm-tip-pos="top" aria-label="Zoom In" onClick={() => setZoom(Math.min(3, Number((numericZoom + 0.1).toFixed(2))))}>
+                  <SfIcon name="plus.magnifyingglass" pt={12} />
+                </button>
               </div>
             </div>
           </div>
@@ -1513,8 +2018,8 @@ export const CaptureWorkbenchWindow: React.FC<{
             </div>
           )}
 
-          {/* Bottom Chrome Bar: FULL 18-Button AnnotationToolbarView */}
-          <div style={{ padding: '10px 14px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', justifyContent: 'center' }}>
+          {/* Bottom Chrome Bar: ALWAYS Single-Row 18-Button AnnotationToolbarView (`showInlinePropertyBar = false`) */}
+          <div data-testid="edit-bottom-toolbar" style={{ padding: '10px 14px', borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-chrome-tint)', display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
             <div className="sm-floating-bar">
               {tools.map((item) => (
                 <button
@@ -1523,8 +2028,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                   aria-label={t(lang, item.zh, item.en)}
                   className={`sm-tile-28 ${tool === item.id ? 'is-active' : ''}`}
                   onClick={() => {
+                    setCropMode(false);
                     setEditingTextId(null);
                     setSelectedAnnId(null);
+                    setColorPopoverOpen(false);
                     setTool((cur) => (cur === item.id ? null : item.id));
                   }}
                   data-sm-tip={t(lang, item.zh, item.en)}

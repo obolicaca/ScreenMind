@@ -8,15 +8,28 @@ import SwiftUI
 /// 5 high-frequency color presets + curated color palette popover, and obsidian-ink eraser controls.
 struct AnnotationPropertyBarView: View {
     @ObservedObject var editorState: AnnotationEditorState
+    var floatingCapsuleMode: Bool = false
     @State private var didRecordOpacityUndo: Bool = false
 
     private var palette: ThemePalette { editorState.palette }
     private var lang: AppLanguage { editorState.language }
     private func t(_ zh: String, _ en: String) -> String { L10n.text(zh, en, language: lang) }
 
+    private var tooltipEdge: Edge { floatingCapsuleMode ? .top : .bottom }
+    private var popoverEdge: Edge { floatingCapsuleMode ? .top : .bottom }
+    private var groupSpacing: CGFloat { floatingCapsuleMode ? 6 : 8 }
+    private var itemSpacing: CGFloat { floatingCapsuleMode ? 4 : 3 }
+    private var horizontalPadding: CGFloat { floatingCapsuleMode ? 8 : 10 }
+    private var iconTileWidth: CGFloat { floatingCapsuleMode ? 26 : 24 }
+    private var iconTileHeight: CGFloat { floatingCapsuleMode ? 26 : 22 }
+    private var iconFontSize: CGFloat { floatingCapsuleMode ? 12 : 11.5 }
+    private var controlRowHeight: CGFloat { floatingCapsuleMode ? 26 : 22 }
+    private var fontControlHeight: CGFloat { floatingCapsuleMode ? 26 : 24 }
+    private var dividerHeight: CGFloat { floatingCapsuleMode ? 14 : 16 }
+
     var body: some View {
         if let tool = editorState.activeTool, editorState.isPropertyBarExpanded {
-            HStack(spacing: 8) {
+            HStack(spacing: groupSpacing) {
                 switch tool {
                 case .shape:
                     singleDotIndicator(
@@ -107,11 +120,17 @@ struct AnnotationPropertyBarView: View {
                     )
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, horizontalPadding)
             .frame(height: 36)
             .background(
                 Group {
-                    if palette.isGlass {
+                    if floatingCapsuleMode {
+                        if palette.isDarkSurface {
+                            Color(hex: 0x26292E, opacity: 0.90)
+                        } else {
+                            Color.white.opacity(0.92)
+                        }
+                    } else if palette.isGlass {
                         ZStack {
                             VisualEffectBackdropView(
                                 material: palette.isDarkSurface ? .hudWindow : .popover,
@@ -129,9 +148,17 @@ struct AnnotationPropertyBarView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14),
-                        lineWidth: palette.hasLuminousRim ? 1.25 : 1
+                        floatingCapsuleMode
+                            ? (palette.isDarkSurface ? Color.white.opacity(0.24) : Color.black.opacity(0.14))
+                            : (palette.isGlass ? palette.outerBorderColor : Color.black.opacity(0.14)),
+                        lineWidth: floatingCapsuleMode ? 1 : (palette.hasLuminousRim ? 1.25 : 1)
                     )
+            )
+            .shadow(
+                color: floatingCapsuleMode ? Color.black.opacity(palette.isDarkSurface ? 0.35 : 0.14) : .clear,
+                radius: floatingCapsuleMode ? 8 : 0,
+                x: 0,
+                y: floatingCapsuleMode ? 2 : 0
             )
             .fixedSize()
             .environment(\.locale, lang.locale)
@@ -179,7 +206,7 @@ struct AnnotationPropertyBarView: View {
             }
         }
         .frame(width: 26, height: 26)
-        .darkTooltip(tooltip, edge: .bottom)
+        .darkTooltip(tooltip, edge: tooltipEdge)
     }
 
     // MARK: - Shape Sub-Controls
@@ -238,8 +265,8 @@ struct AnnotationPropertyBarView: View {
     ) -> some View {
         let active = editorState.style.lineArrowStyle == style
         return ToolbarHoverIconTile(
-            width: 24,
-            height: 24,
+            width: iconTileWidth,
+            height: floatingCapsuleMode ? 26 : 24,
             cornerRadius: 6,
             isActive: active,
             isDisabled: false,
@@ -249,7 +276,7 @@ struct AnnotationPropertyBarView: View {
         ) { _ in
             icon(active)
         }
-        .darkTooltip(help, edge: .bottom)
+        .darkTooltip(help, edge: tooltipEdge)
     }
 
     // MARK: - Blur Controls
@@ -284,7 +311,7 @@ struct AnnotationPropertyBarView: View {
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? palette.accentForegroundColor : palette.textPrimaryColor)
                         .padding(.horizontal, 7)
-                        .frame(height: 22)
+                        .frame(height: controlRowHeight)
                         .background(isSelected ? palette.accentPrimaryColor : palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
@@ -318,7 +345,7 @@ struct AnnotationPropertyBarView: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(palette.textPrimaryColor)
             .padding(.horizontal, 7)
-            .frame(height: 22)
+            .frame(height: controlRowHeight)
             .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .buttonStyle(.plain)
@@ -336,7 +363,7 @@ struct AnnotationPropertyBarView: View {
                     Text(item.label)
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(isSelected ? palette.accentForegroundColor : palette.textPrimaryColor)
-                        .frame(width: 24, height: 22)
+                        .frame(width: floatingCapsuleMode ? 26 : 24, height: controlRowHeight)
                         .background(isSelected ? palette.accentPrimaryColor : palette.controlFillColor)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
@@ -362,7 +389,7 @@ struct AnnotationPropertyBarView: View {
                     .foregroundStyle(palette.textSecondaryColor)
             }
             .padding(.horizontal, 7)
-            .frame(width: lang == .en ? 104 : 92, height: 24)
+            .frame(width: lang == .en ? 104 : 92, height: fontControlHeight)
             .background(palette.controlFillColor)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
@@ -371,7 +398,7 @@ struct AnnotationPropertyBarView: View {
             )
         }
         .buttonStyle(.plain)
-        .darkTooltip(t("切换字体：\(currentFontTitle)", "Font: \(currentFontTitle)"), edge: .bottom)
+        .darkTooltip(t("切换字体：\(currentFontTitle)", "Font: \(currentFontTitle)"), edge: tooltipEdge)
     }
 
     private func presentFontFamilyMenu() {
@@ -410,7 +437,7 @@ struct AnnotationPropertyBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(currentPt <= 10)
-            .darkTooltip(t("减小字号", "Decrease Font Size"), edge: .bottom)
+            .darkTooltip(t("减小字号", "Decrease Font Size"), edge: tooltipEdge)
 
             Rectangle()
                 .fill(palette.subtleBorderColor)
@@ -434,7 +461,7 @@ struct AnnotationPropertyBarView: View {
                     presentFontSizeMenu()
                 }
             )
-            .darkTooltip(t("字号：\(currentPt)pt（点击选择或滚轮微调）", "Font Size: \(currentPt)pt (Click or Scroll)"), edge: .bottom)
+            .darkTooltip(t("字号：\(currentPt)pt（点击选择或滚轮微调）", "Font Size: \(currentPt)pt (Click or Scroll)"), edge: tooltipEdge)
 
             Rectangle()
                 .fill(palette.subtleBorderColor)
@@ -451,7 +478,7 @@ struct AnnotationPropertyBarView: View {
             }
             .buttonStyle(.plain)
             .disabled(currentPt >= 72)
-            .darkTooltip(t("增大字号", "Increase Font Size"), edge: .bottom)
+            .darkTooltip(t("增大字号", "Increase Font Size"), edge: tooltipEdge)
         }
         .background(palette.controlFillColor)
         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -613,7 +640,7 @@ struct AnnotationPropertyBarView: View {
             }
             .frame(width: 58, height: 22)
         }
-        .darkTooltip(t("不透明度：\(Int((editorState.style.opacity * 100).rounded()))%", "Opacity: \(Int((editorState.style.opacity * 100).rounded()))%"), edge: .bottom)
+        .darkTooltip(t("不透明度：\(Int((editorState.style.opacity * 100).rounded()))%", "Opacity: \(Int((editorState.style.opacity * 100).rounded()))%"), edge: tooltipEdge)
     }
 
     // MARK: - 5 High-Frequency Colors + Curated Palette Trigger
@@ -637,7 +664,7 @@ struct AnnotationPropertyBarView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .darkTooltip(t("颜色 \(color.hexString)", "Color \(color.hexString)"), edge: .bottom)
+                .darkTooltip(t("颜色 \(color.hexString)", "Color \(color.hexString)"), edge: tooltipEdge)
             }
 
             Button {
@@ -661,8 +688,8 @@ struct AnnotationPropertyBarView: View {
                 )
             }
             .buttonStyle(.plain)
-            .darkTooltip(t("更多颜色、系统取色器与 HEX 输入", "More Colors, System Picker & HEX"), edge: .bottom)
-            .compactPopover(isPresented: $editorState.colorPopoverVisible, palette: palette, edge: .bottom, allowsKeyboardFocus: true) {
+            .darkTooltip(t("更多颜色、系统取色器与 HEX 输入", "More Colors, System Picker & HEX"), edge: tooltipEdge)
+            .compactPopover(isPresented: $editorState.colorPopoverVisible, palette: palette, edge: popoverEdge, allowsKeyboardFocus: true) {
                 ColorPalettePopoverView(
                     selectedColor: editorState.style.color,
                     palette: palette,
@@ -683,7 +710,7 @@ struct AnnotationPropertyBarView: View {
     private var barDivider: some View {
         Rectangle()
             .fill(palette.subtleBorderColor)
-            .frame(width: 1, height: 16)
+            .frame(width: 1, height: dividerHeight)
     }
 
     private func iconChoiceButton(
@@ -693,8 +720,8 @@ struct AnnotationPropertyBarView: View {
         action: @escaping () -> Void
     ) -> some View {
         ToolbarHoverIconTile(
-            width: 24,
-            height: 22,
+            width: iconTileWidth,
+            height: iconTileHeight,
             cornerRadius: 6,
             isActive: active,
             isDisabled: false,
@@ -703,10 +730,10 @@ struct AnnotationPropertyBarView: View {
             action: action
         ) { _ in
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: iconFontSize, weight: active ? .semibold : .regular))
                 .foregroundStyle(active ? palette.accentForegroundColor : palette.textPrimaryColor)
         }
-        .darkTooltip(help, edge: .bottom)
+        .darkTooltip(help, edge: tooltipEdge)
     }
 }
 

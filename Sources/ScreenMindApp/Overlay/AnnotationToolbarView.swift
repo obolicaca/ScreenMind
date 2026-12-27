@@ -12,6 +12,7 @@ struct AnnotationToolbarView: View {
     let defaultSaveMode: ExportSaveMode
     let completeActionPinAndCopy: Bool
     var showCaptureHandoffButtons: Bool = true
+    var showInlinePropertyBar: Bool = true
 
     let onPin: () -> Void
     let onScrollCapture: () -> Void
@@ -33,7 +34,9 @@ struct AnnotationToolbarView: View {
         VStack(alignment: .trailing, spacing: 6) {
             primaryToolbarRow
 
-            AnnotationPropertyBarView(editorState: editorState)
+            if showInlinePropertyBar {
+                AnnotationPropertyBarView(editorState: editorState)
+            }
         }
         .padding(1)
         .fixedSize()
