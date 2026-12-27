@@ -22,25 +22,22 @@ import {
   type ShapeKind,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
+import { ANNOTATION_TEXT_FONTS_10, AnnotationPropertyBar } from '../shared/AnnotationPropertyBar';
 import { AnnotationSelectionOverlay, EraserRingCursor } from '../shared/AnnotationSelectionOverlay';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
-  ColorPalettePopover,
   ContextMenu,
   DarkTooltip,
   emitExportToast,
   emitToast,
-  ThemedSelect,
   UnifiedExportPopover,
   type ContextMenuEntry,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 import type { AppLanguageId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
-import { ANNOTATION_TEXT_FONTS_10, SWATCHES_5 } from './SelectionOverlayWindow';
 
-const FONT_SIZES_12 = [12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48, 64];
 const PIN_SHADOW_PAD = 12;
 
 /**
@@ -1182,327 +1179,100 @@ export const PinWindow: React.FC<{
     { id: 'eraser', sf: 'eraser', label: t(lang, '橡皮', 'Eraser') },
   ];
 
-  // Exact 1:1 visual parity with SelectionOverlayWindow secondary property bar (Screenshot 3)
-  const renderInlineDotIndicator = (val: number, maxVal: number, neutral = false) => {
-    const dia = Math.max(4, Math.min(16, Math.round(4 + (val / maxVal) * 12)));
+  const renderInlinePropertyBar = () => {
+    if (!activeTool) return null;
     return (
-      <span
-        data-sm-wheel-adjust="true"
-        data-sm-tip={t(lang, `滚轮调节粗细 (${val}px)`, `Scroll to adjust (${val}px)`)}
-        style={{
-          width: 26,
-          height: 26,
-          borderRadius: 6,
-          background: 'var(--sm-control-fill)',
-          border: '1px solid var(--sm-border-card)',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-        }}
-      >
-        <span
-          style={{
-            width: dia,
-            height: dia,
-            borderRadius: '50%',
-            background: neutral ? 'var(--sm-text-primary)' : annColor,
-          }}
-        />
-      </span>
-    );
-  };
-
-  const renderInlineOpacitySlider = (pct: number, onChangePct: (next: number) => void) => {
-    const clamped = Math.max(20, Math.min(100, pct));
-    const ratio = (clamped - 20) / 80;
-    const thumbX = Math.round(ratio * 48);
-    return (
-      <span
-        data-sm-tip={`${t(lang, '不透明度', 'Opacity')} ${clamped}%`}
-        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-      >
-        <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }}>
-          <SfIcon name="circle.lefthalf.filled" pt={10.5} />
-        </span>
-        <span style={{ width: 58, height: 22, display: 'inline-flex', alignItems: 'center', position: 'relative' }}>
-          <span style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-control-fill)', overflow: 'hidden', display: 'block' }}>
-            <i style={{ display: 'block', width: `${Math.round(ratio * 100)}%`, height: '100%', background: 'var(--sm-accent)' }} />
-          </span>
-          <i
-            style={{
-              position: 'absolute',
-              left: thumbX,
-              width: 10,
-              height: 10,
-              borderRadius: '50%',
-              background: '#fff',
-              border: '1.5px solid var(--sm-accent)',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.28)',
-              pointerEvents: 'none',
-            }}
-          />
-          <input
-            type="range"
-            min={20}
-            max={100}
-            value={clamped}
-            aria-label={t(lang, '标注透明度', 'Annotation Opacity')}
-            onChange={(e) => onChangePct(Number(e.target.value))}
-            style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
-          />
-        </span>
-      </span>
-    );
-  };
-
-  const renderInlineSwatches = () => (
-    <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-      {SWATCHES_5.map((c) => (
-        <button
-          key={c}
-          type="button"
-          aria-label={`Pin color ${c}`}
-          onClick={() => {
-            setAnnColor(c);
-            applyStyleToActiveAnnotation({ color: c });
-          }}
-          style={{
-            width: 16,
-            height: 16,
-            borderRadius: '50%',
-            background: c,
-            border: annColor === c ? '2px solid var(--sm-accent)' : '1px solid rgba(255,255,255,0.4)',
-            padding: 0,
-            cursor: 'pointer',
-            flexShrink: 0,
-          }}
-        />
-      ))}
-      <button
-        type="button"
-        aria-label={t(lang, '调色板', 'Palette')}
-        onClick={() => setPaletteOpen((o) => !o)}
-        style={{
-          width: 16,
-          height: 16,
-          borderRadius: '50%',
-          background: 'conic-gradient(red,yellow,lime,aqua,blue,magenta,red)',
-          border: '1px solid var(--sm-border-subtle)',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: 'pointer',
-          padding: 0,
-          flexShrink: 0,
-        }}
-      >
-        <i style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', display: 'block' }} />
-      </button>
-      <ColorPalettePopover
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        value={annColor}
+      <AnnotationPropertyBar
+        tool={activeTool}
         lang={lang}
-        placement="bottom"
-        align="right"
-        onSelect={(c) => {
+        strokeWidth={annStroke}
+        maxStrokeWidth={24}
+        color={annColor}
+        onChangeColor={(c) => {
           setAnnColor(c);
           applyStyleToActiveAnnotation({ color: c });
         }}
-      />
-    </div>
-  );
-
-  const renderInlinePropertyBar = () => {
-    if (!activeTool) return null;
-    if (activeTool === 'shape') {
-      return (
-        <>
-          {renderInlineDotIndicator(annStroke, 24)}
-          <span className="sm-vdiv-16" />
-          <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'rect' ? 'is-active' : ''}`} onClick={() => { setShapeKind('rect'); applyStyleToActiveAnnotation({ shapeKind: 'rect' }, ['shape']); }} aria-label="Rectangle"><SfIcon name="square" pt={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${shapeKind === 'oval' ? 'is-active' : ''}`} onClick={() => { setShapeKind('oval'); applyStyleToActiveAnnotation({ shapeKind: 'oval' }, ['shape']); }} aria-label="Ellipse"><SfIcon name="circle" pt={11.5} /></button>
-          </div>
-          <span className="sm-vdiv-16" />
-          <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'outline' ? 'is-active' : ''}`} onClick={() => { setShapeFill('outline'); applyStyleToActiveAnnotation({ shapeFill: 'outline' }, ['shape']); }} aria-label="Outline"><SfIcon name="square" pt={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'dashed' ? 'is-active' : ''}`} onClick={() => { setShapeFill('dashed'); applyStyleToActiveAnnotation({ shapeFill: 'dashed' }, ['shape']); }} aria-label="Dashed"><SfIcon name="square.dashed" pt={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${shapeFill === 'solid' ? 'is-active' : ''}`} onClick={() => { setShapeFill('solid'); applyStyleToActiveAnnotation({ shapeFill: 'solid' }, ['shape']); }} aria-label="Filled"><SfIcon name="square.fill" pt={11.5} /></button>
-          </div>
-          <span className="sm-vdiv-16" />
-          {renderInlineOpacitySlider(annOpacity, (pct) => { setAnnOpacity(pct); applyStyleToActiveAnnotation({ opacity: pct }, ['shape']); })}
-          <span className="sm-vdiv-16" />
-          {renderInlineSwatches()}
-        </>
-      );
-    }
-    if (activeTool === 'lineArrow') {
-      return (
-        <>
-          {renderInlineDotIndicator(annStroke, 24)}
-          <span className="sm-vdiv-16" />
-          <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'arrow' ? 'is-active' : ''}`} onClick={() => { setLineKind('arrow'); applyStyleToActiveAnnotation({ lineKind: 'arrow' }, ['lineArrow']); }} aria-label="Arrow"><SfIcon name="arrow.up.right" pt={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedArrow' ? 'is-active' : ''}`} onClick={() => { setLineKind('dashedArrow'); applyStyleToActiveAnnotation({ lineKind: 'dashedArrow' }, ['lineArrow']); }} aria-label="Dashed Arrow"><CustomIcon name="dashed_arrow" size={12} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'line' ? 'is-active' : ''}`} onClick={() => { setLineKind('line'); applyStyleToActiveAnnotation({ lineKind: 'line' }, ['lineArrow']); }} aria-label="Line"><SfIcon name="line.diagonal" pt={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'dashedLine' ? 'is-active' : ''}`} onClick={() => { setLineKind('dashedLine'); applyStyleToActiveAnnotation({ lineKind: 'dashedLine' }, ['lineArrow']); }} aria-label="Dashed Line"><CustomIcon name="dashed_line" size={12} /></button>
-            <button type="button" className={`sm-prop-choice ${lineKind === 'biArrow' ? 'is-active' : ''}`} onClick={() => { setLineKind('biArrow'); applyStyleToActiveAnnotation({ lineKind: 'biArrow' }, ['lineArrow']); }} aria-label="Double Arrow"><SfIcon name="arrow.up.left.and.arrow.down.right" pt={11} /></button>
-          </div>
-          <span className="sm-vdiv-16" />
-          {renderInlineOpacitySlider(annOpacity, (pct) => { setAnnOpacity(pct); applyStyleToActiveAnnotation({ opacity: pct }, ['lineArrow']); })}
-          <span className="sm-vdiv-16" />
-          {renderInlineSwatches()}
-        </>
-      );
-    }
-    if (activeTool === 'gaussianBlur') {
-      return (
-        <>
-          <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-pill ${maskStyle === 'frosted_gaussian' ? 'is-active' : ''}`} onClick={() => { setMaskStyle('frosted_gaussian'); applyStyleToActiveAnnotation({ maskStyle: 'frosted_gaussian' }, ['gaussianBlur']); }}>{t(lang, '高斯', 'Blur')}</button>
-            <button type="button" className={`sm-prop-pill ${maskStyle === 'pixel_mosaic' ? 'is-active' : ''}`} onClick={() => { setMaskStyle('pixel_mosaic'); applyStyleToActiveAnnotation({ maskStyle: 'pixel_mosaic' }, ['gaussianBlur']); }}>{t(lang, '马赛克', 'Mosaic')}</button>
-          </div>
-          <span className="sm-vdiv-16" />
-          <div style={{ display: 'inline-flex', gap: 3 }}>
-            <button type="button" className={`sm-prop-choice ${blurShape === 'rect' ? 'is-active' : ''}`} onClick={() => { setBlurShape('rect'); applyStyleToActiveAnnotation({ blurShape: 'rect' }, ['gaussianBlur']); }} aria-label="Rect Blur"><SfIcon name="square" pt={11.5} /></button>
-            <button type="button" className={`sm-prop-choice ${blurShape === 'oval' ? 'is-active' : ''}`} onClick={() => { setBlurShape('oval'); applyStyleToActiveAnnotation({ blurShape: 'oval' }, ['gaussianBlur']); }} aria-label="Circle Blur"><SfIcon name="circle" pt={11.5} /></button>
-          </div>
-          <span className="sm-vdiv-16" />
-          <div style={{ display: 'inline-flex', gap: 4 }}>
-            {[
-              { r: 8, zh: '轻度', en: 'Light' },
-              { r: 16, zh: '标准', en: 'Standard' },
-              { r: 28, zh: '强模糊', en: 'Strong' },
-            ].map((p) => (
-              <button key={p.r} type="button" className={`sm-prop-pill ${blurRadius === p.r ? 'is-active' : ''}`} onClick={() => { liveStyleRef.current.blurRadius = p.r; setBlurRadius(p.r); applyStyleToActiveAnnotation({ blurRadius: p.r }, ['gaussianBlur']); }}>
-                {t(lang, p.zh, p.en)}
-              </button>
-            ))}
-          </div>
-          <span className="sm-vdiv-16" />
-          {renderInlineDotIndicator(blurRadius, 48, true)}
-        </>
-      );
-    }
-    if (activeTool === 'stepCounter') {
-      return (
-        <>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: 11, color: 'var(--sm-text-secondary)' }}>{t(lang, '下一序号', 'Next')}</span>
-            <span className="tabular" style={{ width: 20, height: 20, borderRadius: '50%', background: annColor, color: '#fff', border: '0.75px solid var(--sm-border-subtle)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700 }}>
-              {stepNext}
-            </span>
-            <button type="button" className="sm-prop-pill" onClick={() => setStepNext(1)}>{t(lang, '重置为 1', 'Reset 1')}</button>
-          </div>
-          <span className="sm-vdiv-16" />
-          <div style={{ display: 'inline-flex', gap: 3 }}>
-            {(['S', 'M', 'L'] as const).map((sz) => (
-              <button key={sz} type="button" className={`sm-prop-choice ${stepSize === sz ? 'is-active' : ''}`} style={{ fontSize: 11, fontWeight: 600 }} onClick={() => { liveStyleRef.current.stepSize = sz; setStepSize(sz); applyStyleToActiveAnnotation({ stepSize: sz }, ['stepCounter']); }}>
-                {sz === 'S' ? t(lang, '小', 'S') : sz === 'M' ? t(lang, '中', 'M') : t(lang, '大', 'L')}
-              </button>
-            ))}
-          </div>
-          <span className="sm-vdiv-16" />
-          {renderInlineSwatches()}
-        </>
-      );
-    }
-    if (activeTool === 'text') {
-      const nearest = FONT_SIZES_12.reduce((a, b) => (Math.abs(b - fontSize) < Math.abs(a - fontSize) ? b : a));
-      return (
-        <>
-          <ThemedSelect
-            ariaLabel={t(lang, '贴图文字字体', 'Pin Text Font')}
-            value={fontFamily}
-            onChange={(f) => { setFontFamily(f); applyStyleToActiveAnnotation({ fontFamily: f }, ['text']); }}
-            width={lang === 'zh-Hans' ? 102 : 112}
-            height={24}
-            menuWidth={184}
-            placement="top"
-            options={ANNOTATION_TEXT_FONTS_10.map((f) => ({ value: f, label: f, fontFamily: f === '系统默认' ? undefined : f }))}
-          />
-          <span className="sm-vdiv-16" />
-          <span style={{ display: 'inline-flex', alignItems: 'center', height: 24, borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)' }}>
-            <button
-              type="button"
-              onClick={() => {
-                const n = Math.max(12, liveStyleRef.current.fontSize - 2);
-                liveStyleRef.current.fontSize = n;
-                setFontSize(n);
-                applyStyleToActiveAnnotation({ fontSize: n }, ['text']);
-              }}
-              style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-            >
-              <SfIcon name="minus" pt={9.5} />
-            </button>
-            <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-            <ThemedSelect
-              ariaLabel={t(lang, '贴图文字字号', 'Pin Text Size')}
-              value={String(nearest)}
-              onChange={(v) => { const n = Number(v); liveStyleRef.current.fontSize = n; setFontSize(n); applyStyleToActiveAnnotation({ fontSize: n }, ['text']); }}
-              width={48}
-              height={22}
-              menuWidth={96}
-              placement="top"
-              triggerStyle={{ border: 0, background: 'transparent', padding: '0 4px', fontSize: 11 }}
-              options={FONT_SIZES_12.map((sz) => ({ value: String(sz), label: `${sz}pt`, mono: true }))}
-            />
-            <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-            <button
-              type="button"
-              onClick={() => {
-                const n = Math.min(64, liveStyleRef.current.fontSize + 2);
-                liveStyleRef.current.fontSize = n;
-                setFontSize(n);
-                applyStyleToActiveAnnotation({ fontSize: n }, ['text']);
-              }}
-              style={{ width: 20, height: 24, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-            >
-              <SfIcon name="plus" pt={9.5} />
-            </button>
-          </span>
-          <span className="sm-vdiv-16" />
-          <div style={{ display: 'inline-flex', gap: 3, fontFamily: 'Georgia, serif', fontSize: 12.5 }}>
-            <button type="button" className={`sm-btn-24 ${textBold ? 'is-active' : ''}`} onClick={() => { const next = !textBold; setTextBold(next); applyStyleToActiveAnnotation({ bold: next }, ['text']); }}><strong>B</strong></button>
-            <button type="button" className={`sm-btn-24 ${textItalic ? 'is-active' : ''}`} onClick={() => { const next = !textItalic; setTextItalic(next); applyStyleToActiveAnnotation({ italic: next }, ['text']); }}><em>I</em></button>
-            <button type="button" className={`sm-btn-24 ${textUnderline ? 'is-active' : ''}`} onClick={() => { const next = !textUnderline; setTextUnderline(next); applyStyleToActiveAnnotation({ underline: next }, ['text']); }}><u>U</u></button>
-          </div>
-          <span className="sm-vdiv-16" />
-          {renderInlineOpacitySlider(annOpacity, (pct) => { setAnnOpacity(pct); applyStyleToActiveAnnotation({ opacity: pct }, ['text']); })}
-          <span className="sm-vdiv-16" />
-          {renderInlineSwatches()}
-        </>
-      );
-    }
-    if (activeTool === 'eraser') {
-      return (
-        <>
-          <div style={{ display: 'inline-flex', gap: 4 }}>
-            <button type="button" className={`sm-prop-pill ${eraserMode === 'partial' ? 'is-eraser-active' : ''}`} style={{ padding: '0 8px' }} onClick={() => setEraserMode('partial')}>
-              <SfIcon name="circle" pt={10} /> {t(lang, '局部擦除', 'Partial')}
-            </button>
-            <button type="button" className={`sm-prop-pill ${eraserMode === 'whole' ? 'is-eraser-active' : ''}`} style={{ padding: '0 8px' }} onClick={() => setEraserMode('whole')}>
-              <SfIcon name="circle.dashed" pt={10} /> {t(lang, '整条擦除', 'Whole')}
-            </button>
-          </div>
-          <span className="sm-vdiv-16" />
-          {renderInlineDotIndicator(eraserSize, 64, true)}
-        </>
-      );
-    }
-    return (
-      <>
-        {renderInlineDotIndicator(annStroke, 24)}
-        <span className="sm-vdiv-16" />
-        {renderInlineOpacitySlider(activeTool === 'highlighter' ? Math.min(annOpacity, 45) : annOpacity, (pct) => {
+        paletteOpen={paletteOpen}
+        onSetPaletteOpen={setPaletteOpen}
+        opacityPct={annOpacity}
+        onChangeOpacityPct={(pct) => {
           setAnnOpacity(pct);
-          applyStyleToActiveAnnotation({ opacity: activeTool === 'highlighter' ? Math.min(pct, 42) : pct }, ['pen', 'highlighter']);
-        })}
-        <span className="sm-vdiv-16" />
-        {renderInlineSwatches()}
-      </>
+          const applied = activeTool === 'highlighter' ? Math.min(pct, 42) : pct;
+          applyStyleToActiveAnnotation({ opacity: applied }, [activeTool]);
+        }}
+        shapeKind={shapeKind}
+        onChangeShapeKind={(k) => {
+          setShapeKind(k);
+          applyStyleToActiveAnnotation({ shapeKind: k }, ['shape']);
+        }}
+        shapeFill={shapeFill}
+        onChangeShapeFill={(f) => {
+          setShapeFill(f);
+          applyStyleToActiveAnnotation({ shapeFill: f }, ['shape']);
+        }}
+        lineKind={lineKind}
+        onChangeLineKind={(k) => {
+          setLineKind(k);
+          applyStyleToActiveAnnotation({ lineKind: k }, ['lineArrow']);
+        }}
+        maskStyle={maskStyle}
+        onChangeMaskStyle={(m) => {
+          setMaskStyle(m);
+          applyStyleToActiveAnnotation({ maskStyle: m }, ['gaussianBlur']);
+        }}
+        blurShape={blurShape}
+        onChangeBlurShape={(s) => {
+          setBlurShape(s);
+          applyStyleToActiveAnnotation({ blurShape: s }, ['gaussianBlur']);
+        }}
+        blurRadius={blurRadius}
+        onChangeBlurRadius={(r) => {
+          liveStyleRef.current.blurRadius = r;
+          setBlurRadius(r);
+          applyStyleToActiveAnnotation({ blurRadius: r }, ['gaussianBlur']);
+        }}
+        stepNext={stepNext}
+        onResetStepNext={() => setStepNext(1)}
+        stepSize={stepSize}
+        onChangeStepSize={(sz) => {
+          liveStyleRef.current.stepSize = sz;
+          setStepSize(sz);
+          applyStyleToActiveAnnotation({ stepSize: sz }, ['stepCounter']);
+        }}
+        fontFamily={fontFamily}
+        onChangeFontFamily={(f) => {
+          setFontFamily(f);
+          applyStyleToActiveAnnotation({ fontFamily: f }, ['text']);
+        }}
+        fontSize={fontSize}
+        onChangeFontSize={(n) => {
+          liveStyleRef.current.fontSize = n;
+          setFontSize(n);
+          applyStyleToActiveAnnotation({ fontSize: n }, ['text']);
+        }}
+        textBold={textBold}
+        onToggleTextBold={() => {
+          const next = !textBold;
+          setTextBold(next);
+          applyStyleToActiveAnnotation({ bold: next }, ['text']);
+        }}
+        textItalic={textItalic}
+        onToggleTextItalic={() => {
+          const next = !textItalic;
+          setTextItalic(next);
+          applyStyleToActiveAnnotation({ italic: next }, ['text']);
+        }}
+        textUnderline={textUnderline}
+        onToggleTextUnderline={() => {
+          const next = !textUnderline;
+          setTextUnderline(next);
+          applyStyleToActiveAnnotation({ underline: next }, ['text']);
+        }}
+        eraserMode={eraserMode}
+        onChangeEraserMode={setEraserMode}
+        eraserSize={eraserSize}
+        maxEraserSize={64}
+      />
     );
   };
 
@@ -1876,7 +1646,7 @@ export const PinWindow: React.FC<{
                     padding: isEd ? '3px 6px' : '0',
                     border: isEd ? '1px dashed rgba(56,189,248,0.85)' : '0',
                     outline: 'none',
-                    borderRadius: 4,
+                    borderRadius: 'var(--sm-radius-xs)',
                     opacity: ann.opacity / 100,
                     zIndex: 25,
                     cursor: 'move',
@@ -1957,7 +1727,7 @@ export const PinWindow: React.FC<{
               left: '50%',
               transform: 'translate(-50%, -50%)',
               padding: '4px 10px',
-              borderRadius: 999,
+              borderRadius: 'var(--sm-radius-pill)',
               background: 'var(--sm-tooltip-bg)',
               color: 'var(--sm-tooltip-fg)',
               fontFamily: 'var(--font-mono)',

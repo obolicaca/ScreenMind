@@ -20,25 +20,21 @@ import {
   type AnnotationToolId,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
+import { ANNOTATION_TEXT_FONTS_10, AnnotationPropertyBar } from '../shared/AnnotationPropertyBar';
 import { AnnotationSelectionOverlay, EraserRingCursor } from '../shared/AnnotationSelectionOverlay';
-import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
-  ColorPalettePopover,
   emitExportToast,
   emitToast,
-  handleTitlebarDoubleClick,
-  handleTitlebarMouseDown,
+  SegmentedControl,
   ThemedNumberInput,
-  ThemedSelect,
   UnifiedExportPopover,
-  WindowCaptionControls,
+  WindowTitlebar,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
-import { ANNOTATION_TEXT_FONTS_10, SWATCHES_5 } from './SelectionOverlayWindow';
 
 type StudioStage = 'capturing' | 'studio_edit' | 'studio_split';
 
@@ -1043,85 +1039,6 @@ export const CaptureWorkbenchWindow: React.FC<{
 
   const splitCuts = splitDir === 'horizontal' ? xCuts : yCuts;
 
-  // Exact 1:1 reused 26×26 Single-Dot Scroll Indicator from SelectionOverlayWindow (Image 2)
-  const renderDotIndicator = (val: number, maxVal: number, neutral = false) => {
-    const dia = Math.max(4, Math.min(16, Math.round(4 + (val / maxVal) * 12)));
-    return (
-      <span
-        data-sm-wheel-adjust="true"
-        data-testid="edit-dot-indicator"
-        data-sm-tip={t(lang, `滚轮调节粗细 (${val}px)`, `Scroll to adjust (${val}px)`)}
-        data-sm-tip-pos="top"
-        style={{
-          width: 26,
-          height: 26,
-          borderRadius: 6,
-          background: 'var(--sm-control-fill)',
-          border: '1px solid var(--sm-border-card)',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-        }}
-      >
-        <span
-          style={{
-            width: dia,
-            height: dia,
-            borderRadius: '50%',
-            background: neutral ? 'var(--sm-text-primary)' : color,
-          }}
-        />
-      </span>
-    );
-  };
-
-  // Exact 1:1 reused 58×22 Slender 3px Opacity Slider from SelectionOverlayWindow (Image 2)
-  const renderOpacitySlider = (pct: number, onChangePct: (next: number) => void) => {
-    const clamped = Math.max(20, Math.min(100, Math.round(pct)));
-    const ratio = (clamped - 20) / 80;
-    const thumbX = Math.round(ratio * 48);
-    return (
-      <span
-        data-testid="edit-slender-opacity-slider"
-        data-sm-tip={`${t(lang, '不透明度', 'Opacity')} ${clamped}%`}
-        data-sm-tip-pos="top"
-        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-      >
-        <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }}>
-          <SfIcon name="circle.lefthalf.filled" pt={10.5} />
-        </span>
-        <span style={{ width: 58, height: 22, display: 'inline-flex', alignItems: 'center', position: 'relative' }}>
-          <span style={{ width: '100%', height: 3, borderRadius: 99, background: 'var(--sm-control-fill)', overflow: 'hidden', display: 'block' }}>
-            <i style={{ display: 'block', width: `${Math.round(ratio * 100)}%`, height: '100%', background: 'var(--sm-accent)' }} />
-          </span>
-          <i
-            style={{
-              position: 'absolute',
-              left: thumbX,
-              width: 10,
-              height: 10,
-              borderRadius: '50%',
-              background: '#fff',
-              border: '1.5px solid var(--sm-accent)',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.28)',
-              pointerEvents: 'none',
-            }}
-          />
-          <input
-            type="range"
-            min={20}
-            max={100}
-            value={clamped}
-            aria-label="Opacity"
-            onChange={(e) => onChangePct(Number(e.target.value))}
-            style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
-          />
-        </span>
-      </span>
-    );
-  };
-
   // L1: Enforce OS min_inner_size 820×540
   useEffect(() => {
     void syncWindowMinSize(820, 540, false);
@@ -1139,133 +1056,80 @@ export const CaptureWorkbenchWindow: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* 44px Unified Single-Row 3-Column Safe Grid Titlebar (Zero Overlap) */}
-      <div
-        data-tauri-drag-region
-        data-testid="long-image-titlebar"
-        onMouseDown={handleTitlebarMouseDown}
-        onDoubleClick={handleTitlebarDoubleClick}
-        style={{
-          height: 44,
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
-          alignItems: 'center',
-          gap: 10,
-          padding: '0 10px 0 14px',
-          borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-titlebar-bg)',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
-          <WindowBrandBadge theme={theme} logo={logo} size={18} />
-          <strong style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {stage === 'studio_split'
-              ? t(lang, '图像分割', 'Image Split')
-              : stage === 'capturing'
-                ? t(lang, '滚动长截图', 'Scrolling Capture')
-                : t(lang, '图像编辑', 'Image Edit')}
-          </strong>
-        </div>
-
-        <div
-          style={{
-            justifySelf: 'center',
-            display: 'inline-flex',
-            gap: 3,
-            padding: 2,
-            borderRadius: 'var(--sm-radius-control-lg)',
-            background: 'var(--sm-control-fill)',
-            border: '1px solid var(--sm-border-card)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setStage('studio_edit')}
-            style={{
-              height: 26,
-              padding: '0 12px',
-              borderRadius: 'var(--sm-radius-menu-item)',
-              border: 0,
-              fontSize: 11.8,
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              background: stage === 'studio_edit' ? 'var(--sm-accent)' : 'transparent',
-              color: stage === 'studio_edit' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
-              cursor: 'pointer',
+      {/* 44px Unified Single-Row 3-Column Safe Grid Titlebar */}
+      <WindowTitlebar
+        theme={theme}
+        logo={logo}
+        lang={lang}
+        testId="long-image-titlebar"
+        showCaptionDivider
+        title={
+          stage === 'studio_split'
+            ? t(lang, '图像分割', 'Image Split')
+            : stage === 'capturing'
+              ? t(lang, '滚动长截图', 'Scrolling Capture')
+              : t(lang, '图像编辑', 'Image Edit')
+        }
+        center={
+          <SegmentedControl
+            variant="accent"
+            height={30}
+            value={stage === 'studio_split' ? 'studio_split' : 'studio_edit'}
+            onChange={(next) => {
+              if (next === 'studio_split') void switchToSplitTab();
+              else setStage('studio_edit');
             }}
-          >
-            <SfIcon name="slider.horizontal.below.rectangle" pt={11.5} /> {t(lang, '图像编辑', 'Edit')}
-          </button>
-          <button
-            type="button"
-            onClick={() => void switchToSplitTab()}
-            style={{
-              height: 26,
-              padding: '0 12px',
-              borderRadius: 'var(--sm-radius-menu-item)',
-              border: 0,
-              fontSize: 11.8,
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              background: stage === 'studio_split' ? 'var(--sm-accent)' : 'transparent',
-              color: stage === 'studio_split' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
-              cursor: 'pointer',
-            }}
-          >
-            <SfIcon name="rectangle.split.2x1" pt={11.5} /> {t(lang, '图像分割', 'Split')}
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, justifySelf: 'end', flexShrink: 0 }}>
-          <span
-            className="tabular"
-            style={{
-              padding: '3px 7px',
-              borderRadius: 6,
-              background: 'var(--sm-control-fill)',
-              fontFamily: 'var(--font-mono)',
-              fontSize: 10.8,
-              color: 'var(--sm-text-secondary)',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            {totalW} × {totalH} px
-          </span>
-          <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)' }} />
-          {sourceContext?.sourceKind !== 'ocr' && sourceContext?.sourceKind !== 'clipboard' && (
-            <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} aria-label={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} onClick={handleCaptureScreen}>
-              <SfIcon name="arrow.up.and.down.text.horizontal" pt={12.5} />
+            options={[
+              { value: 'studio_edit', label: t(lang, '图像编辑', 'Edit'), sfIcon: 'slider.horizontal.below.rectangle' },
+              { value: 'studio_split', label: t(lang, '图像分割', 'Split'), sfIcon: 'rectangle.split.2x1' },
+            ]}
+          />
+        }
+        trailing={
+          <>
+            <span
+              className="tabular"
+              style={{
+                padding: '3px 7px',
+                borderRadius: 'var(--sm-radius-sm)',
+                background: 'var(--sm-control-fill)',
+                fontFamily: 'var(--font-mono)',
+                fontSize: 10.8,
+                color: 'var(--sm-text-secondary)',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+              }}
+            >
+              {totalW} × {totalH} px
+            </span>
+            <span className="sm-vdiv" />
+            {sourceContext?.sourceKind !== 'ocr' && sourceContext?.sourceKind !== 'clipboard' && (
+              <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} aria-label={t(lang, '重新选框滚动截图', 'Re-Scroll Capture')} onClick={handleCaptureScreen}>
+                <SfIcon name="arrow.up.and.down.text.horizontal" pt={12.5} />
+              </button>
+            )}
+            <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '偏好设置', 'Settings')} aria-label={t(lang, '偏好设置', 'Settings')} onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
+              <SfIcon name="gearshape" pt={12.5} />
             </button>
-          )}
-          <button type="button" className="sm-tile-28-r7" data-sm-tip={t(lang, '偏好设置', 'Settings')} aria-label={t(lang, '偏好设置', 'Settings')} onClick={() => safeInvoke('open_settings_window', { tab: 'capture' })}>
-            <SfIcon name="gearshape" pt={12.5} />
-          </button>
-          <button
-            type="button"
-            className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
-            data-sm-tip={t(lang, '置顶', 'Pin')} aria-label={t(lang, '置顶', 'Pin')}
-            onClick={() => {
-              const next = !windowPinned;
-              setWindowPinned(next);
-              if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
-            }}
-          >
-            <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
-          </button>
-          <span className="sm-vdiv" />
-          <WindowCaptionControls lang={lang} />
-        </div>
-      </div>
+            <button
+              type="button"
+              className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
+              data-sm-tip={t(lang, '置顶', 'Pin')} aria-label={t(lang, '置顶', 'Pin')}
+              onClick={() => {
+                const next = !windowPinned;
+                setWindowPinned(next);
+                if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+              }}
+            >
+              <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
+            </button>
+          </>
+        }
+      />
 
       {/* Stage 1: Real Scroll Capturing + Completed HUD + Shadowless 178px Side Live Preview */}
       {stage === 'capturing' && (
-        <div style={{ flex: 1, padding: 20, display: 'flex', gap: 16, alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto', background: 'rgba(0,0,0,0.28)' }}>
+        <div style={{ flex: 1, padding: 20, display: 'flex', gap: 16, alignItems: 'flex-start', justifyContent: 'center', overflow: 'auto', background: 'var(--sm-stage-surface)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
             <div
               style={{
@@ -1273,8 +1137,8 @@ export const CaptureWorkbenchWindow: React.FC<{
                 width: 460,
                 height: 212,
                 border: '2.5px solid var(--sm-selection)',
-                borderRadius: 3,
-                background: 'rgba(255,255,255,0.04)',
+                borderRadius: 'var(--sm-radius-xs)',
+                background: 'var(--sm-card-surface)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -1286,10 +1150,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                 textAlign: 'center',
               }}
             >
-              <span style={{ position: 'absolute', top: -2.5, left: -2.5, width: 12, height: 12, borderTop: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderTopLeftRadius: 3 }} />
-              <span style={{ position: 'absolute', top: -2.5, right: -2.5, width: 12, height: 12, borderTop: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderTopRightRadius: 3 }} />
-              <span style={{ position: 'absolute', bottom: -2.5, left: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderBottomLeftRadius: 3 }} />
-              <span style={{ position: 'absolute', bottom: -2.5, right: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderBottomRightRadius: 3 }} />
+              <span style={{ position: 'absolute', top: -2.5, left: -2.5, width: 12, height: 12, borderTop: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderTopLeftRadius: 'var(--sm-radius-xs)' }} />
+              <span style={{ position: 'absolute', top: -2.5, right: -2.5, width: 12, height: 12, borderTop: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderTopRightRadius: 'var(--sm-radius-xs)' }} />
+              <span style={{ position: 'absolute', bottom: -2.5, left: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderBottomLeftRadius: 'var(--sm-radius-xs)' }} />
+              <span style={{ position: 'absolute', bottom: -2.5, right: -2.5, width: 12, height: 12, borderBottom: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderBottomRightRadius: 'var(--sm-radius-xs)' }} />
               <div>
                 {scrollRunning
                   ? t(lang, `正在拼接滚动帧（已合成 ${scrollFrames} 帧 · ${totalW}×${totalH}）`, `Stitching frames (${scrollFrames} frames · ${totalW}×${totalH})`)
@@ -1304,9 +1168,6 @@ export const CaptureWorkbenchWindow: React.FC<{
 
             {!scrollCompleted ? (
               <div className="sm-floating-bar">
-                <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75, cursor: 'grab' }}>
-                  <SfIcon name="line.3.horizontal" pt={9.5} />
-                </span>
                 <button
                   type="button"
                   className={`sm-tile-28 ${autoScrolling ? 'is-soft-active' : ''}`}
@@ -1391,19 +1252,16 @@ export const CaptureWorkbenchWindow: React.FC<{
               </div>
             ) : (
               <div className="sm-floating-bar">
-                <span style={{ width: 14, height: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-tertiary)', opacity: 0.75 }}>
-                  <SfIcon name="line.3.horizontal" pt={9.5} />
-                </span>
                 <button
                   type="button"
                   onClick={() => setStage('studio_edit')}
                   className="tabular"
-                  style={{ height: 28, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px 2px 3px', borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'inherit', cursor: 'pointer' }}
+                  style={{ height: 28, display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px 2px 3px', borderRadius: 'var(--sm-radius-menu-item)', background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'inherit', cursor: 'pointer' }}
                 >
                   {imgUrl ? (
-                    <img src={imgUrl} alt="thumb" style={{ width: 22, height: 22, borderRadius: 4, objectFit: 'cover' }} />
+                    <img src={imgUrl} alt="thumb" style={{ width: 22, height: 22, borderRadius: 'var(--sm-radius-xs)', objectFit: 'cover' }} />
                   ) : (
-                    <span style={{ width: 22, height: 22, borderRadius: 4, background: 'linear-gradient(180deg,#38bdf8,#1e293b)', display: 'inline-block' }} />
+                    <span style={{ width: 22, height: 22, borderRadius: 'var(--sm-radius-xs)', background: 'linear-gradient(180deg,#38bdf8,#1e293b)', display: 'inline-block' }} />
                   )}
                   {totalW} × {totalH}
                   <SfIcon name="arrow.up.left.and.arrow.down.right" pt={9.5} />
@@ -1459,11 +1317,11 @@ export const CaptureWorkbenchWindow: React.FC<{
               </div>
               <div style={{ padding: 8 }}>
                 {imgUrl ? (
-                  <div style={{ maxHeight: 220, overflowY: 'auto', borderRadius: 4, border: '1px solid var(--sm-border-subtle)' }}>
+                  <div style={{ maxHeight: 220, overflowY: 'auto', borderRadius: 'var(--sm-radius-xs)', border: '1px solid var(--sm-border-subtle)' }}>
                     <img src={imgUrl} alt="live-scroll" style={{ width: '100%', display: 'block' }} />
                   </div>
                 ) : (
-                  <div style={{ height: 178, borderRadius: 4, background: 'linear-gradient(180deg,rgba(56,189,248,0.22) 0%,rgba(255,255,255,0.08) 45%,rgba(56,189,248,0.16) 100%)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--sm-text-secondary)', textAlign: 'center', padding: 8 }}>
+                  <div style={{ height: 178, borderRadius: 'var(--sm-radius-xs)', background: 'linear-gradient(180deg,rgba(56,189,248,0.22) 0%,rgba(255,255,255,0.08) 45%,rgba(56,189,248,0.16) 100%)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, color: 'var(--sm-text-secondary)', textAlign: 'center', padding: 8 }}>
                     {t(lang, '连续实时拼接长图流', 'Continuous Live Stitched Strip')}
                   </div>
                 )}
@@ -1699,7 +1557,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                   height: editDisplayH,
                   flexShrink: 0,
                   transform: `translate(${panOffset.x}px, ${panOffset.y}px)`,
-                  borderRadius: 6,
+                  borderRadius: 'var(--sm-radius-sm)',
                   border: '1px solid var(--sm-border-strong)',
                   background: 'var(--sm-bg-window)',
                   overflow: 'hidden',
@@ -1808,7 +1666,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                         top: ann.y * effectiveEditScale - 4,
                         padding: '3px 6px',
                         border: '1px dashed var(--sm-accent)',
-                        borderRadius: 4,
+                        borderRadius: 'var(--sm-radius-xs)',
                         zIndex: 25,
                       }}
                     >
@@ -1917,7 +1775,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                 zIndex: 20,
               }}
             >
-              {/* LEFT: Floating Tool Property Bar (`floatingCapsuleMode = true`, tooltips & popovers open UPWARD) */}
+              {/* LEFT: Floating Tool Property Bar (Shared AnnotationPropertyBar in floatingCapsuleMode) */}
               {tool !== null && !cropMode && (
                 <div
                   key={tool}
@@ -1925,357 +1783,93 @@ export const CaptureWorkbenchWindow: React.FC<{
                   data-floating-capsule="true"
                   className="sm-edit-floating-capsule sm-edit-capsule-fade"
                 >
-                  {/* Shape Properties — 1:1 reused from SelectionOverlayWindow (Image 2) */}
-                  {tool === 'shape' && (
-                    <>
-                      {renderDotIndicator(strokeWidth, 18)}
-                      <span className="sm-capsule-divider" />
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${shapeKind === 'rect' ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '矩形', 'Rectangle')}
-                        data-sm-tip-pos="top"
-                        aria-label={t(lang, '矩形', 'Rectangle')}
-                        onClick={() => { setShapeKind('rect'); applyStyleToActiveAnnotation({ shapeKind: 'rect' }, ['shape']); }}
-                      >
-                        <SfIcon name="square" pt={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${shapeKind === 'oval' ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '椭圆', 'Ellipse')}
-                        data-sm-tip-pos="top"
-                        aria-label={t(lang, '椭圆', 'Ellipse')}
-                        onClick={() => { setShapeKind('oval'); applyStyleToActiveAnnotation({ shapeKind: 'oval' }, ['shape']); }}
-                      >
-                        <SfIcon name="circle" pt={12} />
-                      </button>
-                      <span className="sm-capsule-divider" />
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${!shapeFilled && !shapeDashed ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '实线描边', 'Solid Stroke')}
-                        data-sm-tip-pos="top"
-                        aria-label={t(lang, '实线描边', 'Solid Stroke')}
-                        onClick={() => { setShapeFilled(false); setShapeDashed(false); applyStyleToActiveAnnotation({ shapeFill: 'outline' }, ['shape']); }}
-                      >
-                        <SfIcon name="square" pt={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${!shapeFilled && shapeDashed ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '虚线描边', 'Dashed Stroke')}
-                        data-sm-tip-pos="top"
-                        aria-label={t(lang, '虚线描边', 'Dashed Stroke')}
-                        onClick={() => { setShapeFilled(false); setShapeDashed(true); applyStyleToActiveAnnotation({ shapeFill: 'dashed' }, ['shape']); }}
-                      >
-                        <SfIcon name="square.dashed" pt={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${shapeFilled ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '实心填充', 'Solid Fill')}
-                        data-sm-tip-pos="top"
-                        aria-label={t(lang, '实心填充', 'Solid Fill')}
-                        onClick={() => { setShapeFilled(true); setShapeDashed(false); applyStyleToActiveAnnotation({ shapeFill: 'solid' }, ['shape']); }}
-                      >
-                        <SfIcon name="square.fill" pt={12} />
-                      </button>
-                      <span className="sm-capsule-divider" />
-                      {renderOpacitySlider(opacity * 100, (pct) => {
-                        setOpacity(pct / 100);
-                        applyStyleToActiveAnnotation({ opacity: pct }, ['shape']);
-                      })}
-                    </>
-                  )}
-
-                  {/* Line / Arrow Properties — 1:1 reused 5-style bar from SelectionOverlayWindow */}
-                  {tool === 'lineArrow' && (
-                    <>
-                      {renderDotIndicator(strokeWidth, 18)}
-                      <span className="sm-capsule-divider" />
-                      <button type="button" className={`sm-btn-26 ${lineKind === 'arrow' ? 'is-active' : ''}`} data-sm-tip={t(lang, '实线箭头', 'Solid Arrow')} data-sm-tip-pos="top" aria-label={t(lang, '实线箭头', 'Solid Arrow')} onClick={() => { setLineKind('arrow'); applyStyleToActiveAnnotation({ lineKind: 'arrow' }, ['lineArrow']); }}>
-                        <SfIcon name="arrow.up.right" pt={12} />
-                      </button>
-                      <button type="button" className={`sm-btn-26 ${lineKind === 'dashedArrow' ? 'is-active' : ''}`} data-sm-tip={t(lang, '虚线箭头', 'Dashed Arrow')} data-sm-tip-pos="top" aria-label={t(lang, '虚线箭头', 'Dashed Arrow')} onClick={() => { setLineKind('dashedArrow'); applyStyleToActiveAnnotation({ lineKind: 'dashedArrow' }, ['lineArrow']); }}>
-                        <CustomIcon name="dashed_arrow" size={14} />
-                      </button>
-                      <button type="button" className={`sm-btn-26 ${lineKind === 'line' ? 'is-active' : ''}`} data-sm-tip={t(lang, '纯实线', 'Solid Line')} data-sm-tip-pos="top" aria-label={t(lang, '纯实线', 'Solid Line')} onClick={() => { setLineKind('line'); applyStyleToActiveAnnotation({ lineKind: 'line' }, ['lineArrow']); }}>
-                        <SfIcon name="line.diagonal" pt={12} />
-                      </button>
-                      <button type="button" className={`sm-btn-26 ${lineKind === 'dashedLine' ? 'is-active' : ''}`} data-sm-tip={t(lang, '纯虚线', 'Dashed Line')} data-sm-tip-pos="top" aria-label={t(lang, '纯虚线', 'Dashed Line')} onClick={() => { setLineKind('dashedLine'); applyStyleToActiveAnnotation({ lineKind: 'dashedLine' }, ['lineArrow']); }}>
-                        <CustomIcon name="dashed_line" size={14} />
-                      </button>
-                      <button type="button" className={`sm-btn-26 ${lineKind === 'biArrow' ? 'is-active' : ''}`} data-sm-tip={t(lang, '双向箭头', 'Double Arrow')} data-sm-tip-pos="top" aria-label={t(lang, '双向箭头', 'Double Arrow')} onClick={() => { setLineKind('biArrow'); applyStyleToActiveAnnotation({ lineKind: 'biArrow' }, ['lineArrow']); }}>
-                        <SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} />
-                      </button>
-                      <span className="sm-capsule-divider" />
-                      {renderOpacitySlider(opacity * 100, (pct) => {
-                        setOpacity(pct / 100);
-                        applyStyleToActiveAnnotation({ opacity: pct }, ['lineArrow']);
-                      })}
-                    </>
-                  )}
-
-                  {/* Pen & Highlighter Properties — 1:1 reused from SelectionOverlayWindow */}
-                  {(tool === 'pen' || tool === 'highlighter') && (
-                    <>
-                      {renderDotIndicator(strokeWidth, 18)}
-                      <span className="sm-capsule-divider" />
-                      {renderOpacitySlider(tool === 'highlighter' ? Math.min(opacity * 100, 45) : opacity * 100, (pct) => {
-                        setOpacity(pct / 100);
-                        applyStyleToActiveAnnotation({ opacity: tool === 'highlighter' ? Math.min(pct, 42) : pct }, ['pen', 'highlighter']);
-                      })}
-                    </>
-                  )}
-
-                  {/* Blur / Mosaic Properties — 1:1 reused from SelectionOverlayWindow */}
-                  {tool === 'gaussianBlur' && (
-                    <>
-                      <button
-                        type="button"
-                        className={`sm-capsule-seg-btn ${blurMode === 'frosted_gaussian' ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '高斯毛玻璃模糊', 'Frosted Gaussian Blur')}
-                        data-sm-tip-pos="top"
-                        onClick={() => setBlurMode('frosted_gaussian')}
-                      >
-                        {t(lang, '模糊', 'Blur')}
-                      </button>
-                      <button
-                        type="button"
-                        className={`sm-capsule-seg-btn ${blurMode === 'pixel_mosaic' ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '像素马赛克', 'Pixel Mosaic')}
-                        data-sm-tip-pos="top"
-                        onClick={() => setBlurMode('pixel_mosaic')}
-                      >
-                        {t(lang, '马赛克', 'Mosaic')}
-                      </button>
-                      <span className="sm-capsule-divider" />
-                      {([
-                        { v: 10, zh: '轻度', en: 'Light' },
-                        { v: 18, zh: '标准', en: 'Standard' },
-                        { v: 28, zh: '强模糊', en: 'Strong' },
-                      ] as const).map((lvl) => (
-                        <button
-                          key={lvl.v}
-                          type="button"
-                          className={`sm-capsule-seg-btn ${Math.abs(blurRadius - lvl.v) <= 4 ? 'is-active' : ''}`}
-                          data-sm-tip={t(lang, `强度 ${lvl.v}px`, `Radius ${lvl.v}px`)}
-                          data-sm-tip-pos="top"
-                          onClick={() => { setBlurRadius(lvl.v); applyStyleToActiveAnnotation({ blurRadius: lvl.v }, ['gaussianBlur']); }}
-                        >
-                          {t(lang, lvl.zh, lvl.en)}
-                        </button>
-                      ))}
-                      <span className="sm-capsule-divider" />
-                      {renderDotIndicator(blurRadius, 42, true)}
-                    </>
-                  )}
-
-                  {/* Step Counter Properties */}
-                  {tool === 'stepCounter' && (
-                    <>
-                      {([
-                        { v: 18, zh: '小', en: 'S' },
-                        { v: 22, zh: '中', en: 'M' },
-                        { v: 28, zh: '大', en: 'L' },
-                      ] as const).map((sz) => (
-                        <button
-                          key={sz.v}
-                          type="button"
-                          className={`sm-capsule-seg-btn ${stepSize === sz.v ? 'is-active' : ''}`}
-                          data-sm-tip={t(lang, `序号尺寸 ${sz.zh}`, `Step Size ${sz.en}`)}
-                          data-sm-tip-pos="top"
-                          onClick={() => { setStepSize(sz.v); applyStyleToActiveAnnotation({ fontSize: sz.v }, ['stepCounter']); }}
-                        >
-                          {t(lang, sz.zh, sz.en)}
-                        </button>
-                      ))}
-                      <span className="sm-capsule-divider" />
-                      <button
-                        type="button"
-                        className="sm-capsule-seg-btn"
-                        data-sm-tip={t(lang, '清除已有序号并重置为 1', 'Reset Step Number')}
-                        data-sm-tip-pos="top"
-                        onClick={() => {
-                          pushHistory(annotations.filter((a) => a.tool !== 'stepCounter'));
-                          emitToast(t(lang, '序号已重置为 1', 'Step counter reset to 1'));
-                        }}
-                      >
-                        {t(lang, '重置 #1', 'Reset #1')}
-                      </button>
-                    </>
-                  )}
-
-                  {/* Text Properties */}
-                  {tool === 'text' && (
-                    <>
-                      <ThemedSelect
-                        value={textFont}
-                        onChange={(v) => { setTextFont(v); applyStyleToActiveAnnotation({ fontFamily: v }, ['text']); }}
-                        options={ANNOTATION_TEXT_FONTS_10.map((f) => ({ value: f, label: f }))}
-                        ariaLabel={t(lang, '字体', 'Font Family')}
-                        triggerStyle={{ height: 26, minWidth: 82, fontSize: 11 }}
-                      />
-                      <span className="sm-capsule-divider" />
-                      <button
-                        type="button"
-                        className="sm-btn-26"
-                        data-sm-tip={t(lang, '减小字号', 'Decrease Size')}
-                        data-sm-tip-pos="top"
-                        aria-label={t(lang, '减小字号', 'Decrease Size')}
-                        onClick={() => { const n = Math.max(12, textFontSize - 2); setTextFontSize(n); applyStyleToActiveAnnotation({ fontSize: n }, ['text']); }}
-                      >
-                        <SfIcon name="minus" pt={10} />
-                      </button>
-                      <span className="tabular" style={{ minWidth: 28, height: 26, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600 }}>
-                        {textFontSize}
-                      </span>
-                      <button
-                        type="button"
-                        className="sm-btn-26"
-                        data-sm-tip={t(lang, '增大字号', 'Increase Size')}
-                        data-sm-tip-pos="top"
-                        aria-label={t(lang, '增大字号', 'Increase Size')}
-                        onClick={() => { const n = Math.min(64, textFontSize + 2); setTextFontSize(n); applyStyleToActiveAnnotation({ fontSize: n }, ['text']); }}
-                      >
-                        <SfIcon name="plus" pt={10} />
-                      </button>
-                      <span className="sm-capsule-divider" />
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${textBold ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '加粗', 'Bold')}
-                        data-sm-tip-pos="top"
-                        aria-label="Bold"
-                        onClick={() => { const n = !textBold; setTextBold(n); applyStyleToActiveAnnotation({ bold: n }, ['text']); }}
-                        style={{ fontWeight: 700, fontSize: 11.5 }}
-                      >
-                        B
-                      </button>
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${textItalic ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '斜体', 'Italic')}
-                        data-sm-tip-pos="top"
-                        aria-label="Italic"
-                        onClick={() => { const n = !textItalic; setTextItalic(n); applyStyleToActiveAnnotation({ italic: n }, ['text']); }}
-                        style={{ fontStyle: 'italic', fontFamily: 'Georgia, serif', fontSize: 12 }}
-                      >
-                        I
-                      </button>
-                      <button
-                        type="button"
-                        className={`sm-btn-26 ${textUnderline ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '下划线', 'Underline')}
-                        data-sm-tip-pos="top"
-                        aria-label="Underline"
-                        onClick={() => { const n = !textUnderline; setTextUnderline(n); applyStyleToActiveAnnotation({ underline: n }, ['text']); }}
-                        style={{ textDecoration: 'underline', fontSize: 11.5 }}
-                      >
-                        U
-                      </button>
-                      <span className="sm-capsule-divider" />
-                      {renderOpacitySlider(opacity * 100, (pct) => {
-                        setOpacity(pct / 100);
-                        applyStyleToActiveAnnotation({ opacity: pct }, ['text']);
-                      })}
-                    </>
-                  )}
-
-                  {/* Eraser Properties — 1:1 reused from SelectionOverlayWindow */}
-                  {tool === 'eraser' && (
-                    <>
-                      <button
-                        type="button"
-                        className={`sm-capsule-seg-btn ${eraserMode === 'partial' ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '局部擦除', 'Partial Erase')}
-                        data-sm-tip-pos="top"
-                        onClick={() => setEraserMode('partial')}
-                      >
-                        {t(lang, '局部擦除', 'Partial')}
-                      </button>
-                      <button
-                        type="button"
-                        className={`sm-capsule-seg-btn ${eraserMode === 'whole' ? 'is-active' : ''}`}
-                        data-sm-tip={t(lang, '整条擦除', 'Whole Object Erase')}
-                        data-sm-tip-pos="top"
-                        onClick={() => setEraserMode('whole')}
-                      >
-                        {t(lang, '整条擦除', 'Whole')}
-                      </button>
-                      <span className="sm-capsule-divider" />
-                      {renderDotIndicator(eraserSize, 48, true)}
-                    </>
-                  )}
-
-                  {/* Shared 5 Quick Swatches + Upward Custom Color Popover (for color-supporting tools) */}
-                  {tool !== 'gaussianBlur' && tool !== 'eraser' && (
-                    <>
-                      <span className="sm-capsule-divider" />
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        {SWATCHES_5.map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            aria-label={`Edit color ${c}`}
-                            data-sm-tip={c}
-                            data-sm-tip-pos="top"
-                            onClick={() => {
-                              setColor(c);
-                              applyStyleToActiveAnnotation({ color: c });
-                            }}
-                            style={{
-                              width: 15,
-                              height: 15,
-                              borderRadius: '50%',
-                              background: c,
-                              border: color === c ? '2px solid var(--sm-accent)' : '1px solid rgba(255,255,255,0.45)',
-                              padding: 0,
-                              cursor: 'pointer',
-                              flexShrink: 0,
-                            }}
-                          />
-                        ))}
-                        <span style={{ position: 'relative', display: 'inline-flex' }}>
-                          <button
-                            type="button"
-                            aria-label={t(lang, '更多颜色', 'More Colors')}
-                            data-sm-tip={t(lang, '更多颜色与 HEX 取色', 'More Colors & HEX')}
-                            data-sm-tip-pos="top"
-                            onClick={() => setColorPopoverOpen((o) => !o)}
-                            style={{
-                              width: 16,
-                              height: 16,
-                              borderRadius: '50%',
-                              background: 'conic-gradient(red, orange, yellow, green, blue, purple, red)',
-                              border: '1px solid rgba(255,255,255,0.55)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              padding: 0,
-                              cursor: 'pointer',
-                              flexShrink: 0,
-                            }}
-                          >
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff' }} />
-                          </button>
-                          <ColorPalettePopover
-                            open={colorPopoverOpen}
-                            onClose={() => setColorPopoverOpen(false)}
-                            value={color}
-                            lang={lang}
-                            placement="top"
-                            align="right"
-                            onSelect={(hex) => {
-                              setColor(hex);
-                              applyStyleToActiveAnnotation({ color: hex });
-                            }}
-                          />
-                        </span>
-                      </div>
-                    </>
-                  )}
+                  <AnnotationPropertyBar
+                    tool={tool}
+                    lang={lang}
+                    floatingCapsuleMode
+                    strokeWidth={strokeWidth}
+                    maxStrokeWidth={18}
+                    color={color}
+                    onChangeColor={(c) => {
+                      setColor(c);
+                      applyStyleToActiveAnnotation({ color: c });
+                    }}
+                    paletteOpen={colorPopoverOpen}
+                    onSetPaletteOpen={setColorPopoverOpen}
+                    opacityPct={opacity * 100}
+                    onChangeOpacityPct={(pct) => {
+                      setOpacity(pct / 100);
+                      const applied = tool === 'highlighter' ? Math.min(pct, 42) : pct;
+                      applyStyleToActiveAnnotation({ opacity: applied }, [tool]);
+                    }}
+                    shapeKind={shapeKind}
+                    onChangeShapeKind={(k) => {
+                      setShapeKind(k);
+                      applyStyleToActiveAnnotation({ shapeKind: k }, ['shape']);
+                    }}
+                    shapeFill={shapeFilled ? 'solid' : shapeDashed ? 'dashed' : 'outline'}
+                    onChangeShapeFill={(f) => {
+                      setShapeFilled(f === 'solid');
+                      setShapeDashed(f === 'dashed');
+                      applyStyleToActiveAnnotation({ shapeFill: f }, ['shape']);
+                    }}
+                    lineKind={lineKind}
+                    onChangeLineKind={(k) => {
+                      setLineKind(k);
+                      applyStyleToActiveAnnotation({ lineKind: k }, ['lineArrow']);
+                    }}
+                    maskStyle={blurMode}
+                    onChangeMaskStyle={setBlurMode}
+                    blurRadius={blurRadius}
+                    onChangeBlurRadius={(r) => {
+                      setBlurRadius(r);
+                      applyStyleToActiveAnnotation({ blurRadius: r }, ['gaussianBlur']);
+                    }}
+                    onResetStepNext={() => {
+                      pushHistory(annotations.filter((a) => a.tool !== 'stepCounter'));
+                      emitToast(t(lang, '序号已重置为 1', 'Step counter reset to 1'));
+                    }}
+                    stepSize={stepSize <= 18 ? 'S' : stepSize >= 28 ? 'L' : 'M'}
+                    onChangeStepSize={(sz) => {
+                      const px = sz === 'S' ? 18 : sz === 'L' ? 28 : 22;
+                      setStepSize(px);
+                      applyStyleToActiveAnnotation({ fontSize: px }, ['stepCounter']);
+                    }}
+                    fontFamily={textFont}
+                    onChangeFontFamily={(v) => {
+                      setTextFont(v);
+                      applyStyleToActiveAnnotation({ fontFamily: v }, ['text']);
+                    }}
+                    fontSize={textFontSize}
+                    onChangeFontSize={(n) => {
+                      setTextFontSize(n);
+                      applyStyleToActiveAnnotation({ fontSize: n }, ['text']);
+                    }}
+                    textBold={textBold}
+                    onToggleTextBold={() => {
+                      const n = !textBold;
+                      setTextBold(n);
+                      applyStyleToActiveAnnotation({ bold: n }, ['text']);
+                    }}
+                    textItalic={textItalic}
+                    onToggleTextItalic={() => {
+                      const n = !textItalic;
+                      setTextItalic(n);
+                      applyStyleToActiveAnnotation({ italic: n }, ['text']);
+                    }}
+                    textUnderline={textUnderline}
+                    onToggleTextUnderline={() => {
+                      const n = !textUnderline;
+                      setTextUnderline(n);
+                      applyStyleToActiveAnnotation({ underline: n }, ['text']);
+                    }}
+                    eraserMode={eraserMode}
+                    onChangeEraserMode={setEraserMode}
+                    eraserSize={eraserSize}
+                    maxEraserSize={48}
+                    dotTestId="edit-dot-indicator"
+                    opacityTestId="edit-slender-opacity-slider"
+                  />
                 </div>
               )}
 
@@ -2337,7 +1931,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                     }
                   }}
                   className="tabular"
-                  style={{ minWidth: 44, height: 26, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+                  style={{ minWidth: 44, height: 26, borderRadius: 'var(--sm-radius-sm)', border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
                 >
                   {zoom === 'fit' ? t(lang, '适配', 'Fit') : `${Math.round(zoom * 100)}%`}
                 </button>
@@ -2570,7 +2164,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                         height: splitDisplayH,
                         flexShrink: 0,
                         transform: `translate(${splitPanOffset.x}px, ${splitPanOffset.y}px)`,
-                        borderRadius: 6,
+                        borderRadius: 'var(--sm-radius-sm)',
                         background: 'var(--sm-card-surface)',
                         border: '1px solid var(--sm-border-card)',
                         overflow: 'hidden',
@@ -2610,9 +2204,9 @@ export const CaptureWorkbenchWindow: React.FC<{
                                   margin: 6,
                                   width: 22,
                                   height: 22,
-                                  borderRadius: 5,
-                                  background: 'rgba(0,0,0,0.62)',
-                                  color: '#fff',
+                                  borderRadius: 'var(--sm-radius-sm)',
+                                  background: 'var(--sm-tooltip-bg)',
+                                  color: 'var(--sm-tooltip-fg)',
                                   fontFamily: 'var(--font-mono)',
                                   fontSize: 11.5,
                                   fontWeight: 600,
@@ -2832,7 +2426,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                       style={{
                         minWidth: 44,
                         height: 26,
-                        borderRadius: 6,
+                        borderRadius: 'var(--sm-radius-sm)',
                         border: 0,
                         background: 'var(--sm-control-fill)',
                         color: 'var(--sm-text-primary)',
@@ -2868,17 +2462,18 @@ export const CaptureWorkbenchWindow: React.FC<{
               <div data-sm-wheel-passthrough="true" style={{ width: 'clamp(240px, 26%, 300px)', borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
                 <div>
                   <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割方向', 'Split Direction')}</div>
-                  <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                    <button type="button" className={`sm-seg-clean-btn ${splitDir === 'vertical' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('vertical')}>
-                      {t(lang, '垂直', 'Vertical')}
-                    </button>
-                    <button type="button" className={`sm-seg-clean-btn ${splitDir === 'horizontal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('horizontal')}>
-                      {t(lang, '水平', 'Horizontal')}
-                    </button>
-                    <button type="button" className={`sm-seg-clean-btn ${splitDir === 'grid' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitDir('grid')}>
-                      {t(lang, '网格', 'Grid')}
-                    </button>
-                  </div>
+                  <SegmentedControl
+                    variant="clean"
+                    fullWidth
+                    height={32}
+                    value={splitDir}
+                    onChange={setSplitDir}
+                    options={[
+                      { value: 'vertical', label: t(lang, '垂直', 'Vertical') },
+                      { value: 'horizontal', label: t(lang, '水平', 'Horizontal') },
+                      { value: 'grid', label: t(lang, '网格', 'Grid') },
+                    ]}
+                  />
                 </div>
 
                 {splitDir === 'grid' ? (
@@ -2896,44 +2491,35 @@ export const CaptureWorkbenchWindow: React.FC<{
                   <>
                     <div>
                       <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割模式', 'Split Mode')}</div>
-                      <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                        <button type="button" className={`sm-seg-clean-btn ${splitMode === 'smart' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('smart')}>
-                          {t(lang, '智能分割', 'Smart')}
-                        </button>
-                        <button type="button" className={`sm-seg-clean-btn ${splitMode === 'equal' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('equal')}>
-                          {t(lang, '均等分割', 'Equal')}
-                        </button>
-                        <button type="button" className={`sm-seg-clean-btn ${splitMode === 'exact' ? 'is-active' : ''}`} style={{ flex: 1, height: 28, borderRadius: 6, padding: '0 4px' }} onClick={() => setSplitMode('exact')}>
-                          {t(lang, '精确分割', 'Exact')}
-                        </button>
-                      </div>
+                      <SegmentedControl
+                        variant="clean"
+                        fullWidth
+                        height={32}
+                        value={splitMode}
+                        onChange={setSplitMode}
+                        options={[
+                          { value: 'smart', label: t(lang, '智能分割', 'Smart') },
+                          { value: 'equal', label: t(lang, '均等分割', 'Equal') },
+                          { value: 'exact', label: t(lang, '精确分割', 'Exact') },
+                        ]}
+                      />
                     </div>
                     {splitMode === 'exact' && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
-                          <button
-                            type="button"
-                            className={`sm-seg-clean-btn ${exactUnit === 'px' ? 'is-active' : ''}`}
-                            style={{ flex: 1, height: 26, borderRadius: 6 }}
-                            onClick={() => {
-                              setExactUnit('px');
-                              setExactStep((v) => (v <= 100 ? 1080 : v));
-                            }}
-                          >
-                            {t(lang, '像素 (px)', 'Pixels (px)')}
-                          </button>
-                          <button
-                            type="button"
-                            className={`sm-seg-clean-btn ${exactUnit === 'percent' ? 'is-active' : ''}`}
-                            style={{ flex: 1, height: 26, borderRadius: 6 }}
-                            onClick={() => {
-                              setExactUnit('percent');
-                              setExactStep((v) => (v > 100 ? 33 : v));
-                            }}
-                          >
-                            {t(lang, '百分比 (%)', 'Percent (%)')}
-                          </button>
-                        </div>
+                        <SegmentedControl
+                          variant="clean"
+                          fullWidth
+                          height={30}
+                          value={exactUnit}
+                          onChange={(unit) => {
+                            setExactUnit(unit);
+                            setExactStep((v) => (unit === 'px' ? (v <= 100 ? 1080 : v) : (v > 100 ? 33 : v)));
+                          }}
+                          options={[
+                            { value: 'px', label: t(lang, '像素 (px)', 'Pixels (px)') },
+                            { value: 'percent', label: t(lang, '百分比 (%)', 'Percent (%)') },
+                          ]}
+                        />
                         <ThemedNumberInput
                           min={exactUnit === 'px' ? 100 : 5}
                           max={exactUnit === 'px' ? 10000 : 100}

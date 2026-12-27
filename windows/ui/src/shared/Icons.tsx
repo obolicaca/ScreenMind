@@ -222,3 +222,53 @@ export const SmIcon: React.FC<{
   const sfName = SM_TO_SF[name as Exclude<SmIconName, 'copy' | 'save' | 'edit' | 'more'>];
   return <SfIcon name={sfName} pt={size} className={className} style={style} />;
 };
+
+/**
+ * Crisp theme-matched vector recording frame overlay with contrast halo
+ * (solid when recording, dashed [6,4] when paused).
+ * Kept in Icons.tsx so business windows contain zero raw inline `<svg>` tags.
+ */
+export const RecordingFrameOverlay: React.FC<{
+  paused: boolean;
+  frameTop: number;
+}> = ({ paused, frameTop }) => (
+  <svg
+    width="100%"
+    height={`calc(100% - ${frameTop}px)`}
+    aria-hidden="true"
+    style={{
+      position: 'fixed',
+      left: 0,
+      top: frameTop,
+      right: 0,
+      bottom: 0,
+      width: '100%',
+      height: `calc(100% - ${frameTop}px)`,
+      display: 'block',
+      overflow: 'visible',
+    }}
+  >
+    <rect
+      x="1.5"
+      y="1.5"
+      width="calc(100% - 3px)"
+      height="calc(100% - 3px)"
+      rx="2"
+      fill="none"
+      stroke="var(--sm-selection-halo)"
+      strokeWidth="4"
+      strokeDasharray={paused ? '6 4' : undefined}
+    />
+    <rect
+      x="1.5"
+      y="1.5"
+      width="calc(100% - 3px)"
+      height="calc(100% - 3px)"
+      rx="2"
+      fill="none"
+      stroke={paused ? 'var(--sm-status-warning)' : 'var(--sm-selection)'}
+      strokeWidth="2.4"
+      strokeDasharray={paused ? '6 4' : undefined}
+    />
+  </svg>
+);

@@ -12,7 +12,7 @@
   --font-ui: var(--font-sans);
   --font-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", "SF Mono", Consolas,
     "HarmonyOS Sans SC", "MiSans", "Segoe UI Variable Text", "Microsoft YaHei UI", "PingFang SC", ui-monospace, monospace;
-  /* Apple Concentric Radius Hierarchy (L0..L5 + Pin + Pill) */
+  /* Apple Concentric Radius Hierarchy (L0..L5 + XS + Pin + Pill) */
   --sm-radius-window: 16px;
   --sm-radius-card: 12px;
   --sm-radius-popover: 12px;
@@ -21,9 +21,22 @@
   --sm-radius-control: 8px;
   --sm-radius-menu-item: 7px;
   --sm-radius-sm: 6px;
+  --sm-radius-xs: 4px;
   --sm-radius-tooltip: 7px;
   --sm-radius-pin: 6px;
   --sm-radius-pill: 999px;
+  /* Semantic Typography Scale */
+  --sm-font-heading: 14.5px;
+  --sm-font-title: 13px;
+  --sm-font-body: 12.6px;
+  --sm-font-control: 11.8px;
+  --sm-font-caption: 11px;
+  --sm-font-micro: 10px;
+  /* Theme-Adaptive Scrim & Stage Elevation (overridden by dark glass themes) */
+  --sm-backdrop-scrim: rgba(15, 23, 42, 0.36);
+  --sm-stage-surface: var(--sm-bg-pane-alt);
+  --sm-shadow-floating: 0 4px 14px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --sm-shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.20);
   /* Legacy aliases pointing to canonical concentric tokens */
   --radius-window: var(--sm-radius-window);
   --radius-toolbar: var(--sm-radius-card);
@@ -295,6 +308,10 @@
   --sm-popover-bg: rgba(44, 58, 62, 0.92);
   --sm-popover-border: rgba(136, 172, 166, 0.24);
   --sm-tooltip-bg: rgba(17, 25, 24, 0.94);
+  --sm-backdrop-scrim: rgba(8, 12, 14, 0.58);
+  --sm-stage-surface: rgba(16, 22, 21, 0.42);
+  --sm-shadow-floating: 0 6px 20px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.22);
+  --sm-shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.42);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
   --sm-border-outer: rgba(130, 162, 156, 0.22);
   --sm-border-outer-w: 1px;
@@ -473,6 +490,10 @@
   --sm-popover-bg: rgba(26, 35, 50, 0.93);
   --sm-popover-border: rgba(116, 140, 174, 0.24);
   --sm-tooltip-bg: rgba(10, 14, 20, 0.94);
+  --sm-backdrop-scrim: rgba(6, 9, 14, 0.62);
+  --sm-stage-surface: rgba(12, 16, 24, 0.48);
+  --sm-shadow-floating: 0 6px 20px rgba(0, 0, 0, 0.38), 0 1px 3px rgba(0, 0, 0, 0.24);
+  --sm-shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.46);
   --sm-tooltip-fg: rgba(241, 245, 249, 0.96);
   --sm-border-outer: rgba(100, 122, 152, 0.22);
   --sm-border-outer-w: 1px;
@@ -1221,6 +1242,8 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   padding: 2px;
   border-radius: var(--sm-radius-control-lg);
   background: var(--sm-control-fill);
+  border: 1px solid var(--sm-border-card);
+  box-sizing: border-box;
 }
 .sm-seg-clean-btn {
   height: 24px;
@@ -1233,7 +1256,15 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   color: var(--sm-text-secondary);
   cursor: pointer;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   transition: background 140ms ease-in-out, color 140ms ease-in-out;
+}
+.sm-seg-clean-btn:hover:not(.is-active) {
+  background: var(--sm-card-hover);
+  color: var(--sm-text-primary);
 }
 .sm-seg-clean-btn.is-active {
   background: var(--sm-accent);
@@ -1925,4 +1956,99 @@ button:focus-visible,
 .sm-img-preview-box:hover .sm-img-zoom-pill {
   opacity: 1;
   transform: translateY(0) scale(1);
+}
+
+/* ==========================================================================
+   Unified Shared Surface Components (Titlebar, Search, Slider, Empty State)
+   ========================================================================== */
+
+.sm-titlebar {
+  height: 44px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--sm-border-subtle);
+  background: var(--sm-titlebar-bg);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.sm-titlebar-flex {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sm-titlebar-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+
+.sm-search-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: var(--sm-radius-control);
+  background: var(--sm-control-fill);
+  border: 1px solid var(--sm-border-card);
+  color: var(--sm-text-primary);
+  box-sizing: border-box;
+  transition: border-color 110ms ease-out;
+}
+.sm-search-field:focus-within {
+  border-color: var(--sm-accent);
+}
+.sm-search-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  color: var(--sm-text-primary);
+  font-size: var(--sm-font-body);
+}
+
+.sm-empty-card {
+  border-radius: var(--sm-radius-control-lg);
+  border: 1px dashed var(--sm-border-strong);
+  background: color-mix(in srgb, var(--sm-card-surface) 55%, transparent);
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  color: var(--sm-text-secondary);
+}
+
+.sm-slider-slender {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  height: 22px;
+  flex-shrink: 0;
+}
+.sm-slider-slender-track {
+  width: 100%;
+  height: 3px;
+  border-radius: var(--sm-radius-pill);
+  background: var(--sm-scrubber-track, var(--sm-control-fill));
+  overflow: hidden;
+  display: block;
+}
+.sm-slider-slender-fill {
+  display: block;
+  height: 100%;
+  background: var(--sm-accent);
+}
+.sm-slider-slender-thumb {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  border: 1.5px solid var(--sm-accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
 }

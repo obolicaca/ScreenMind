@@ -169,10 +169,10 @@ export const TrayPopover: React.FC<{
       {/* 1. Brand header + 22px status pill */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <div style={{ width: 20, height: 20, borderRadius: 5, overflow: 'hidden', lineHeight: 0 }}>
+          <div style={{ width: 20, height: 20, borderRadius: 'var(--sm-radius-sm)', overflow: 'hidden', lineHeight: 0 }}>
             <BrandLogo theme={iconTheme} style={logo} size={20} />
           </div>
-          <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--sm-text-primary)' }}>
+          <span style={{ fontSize: 'var(--sm-font-title)', fontWeight: 700, color: 'var(--sm-text-primary)' }}>
             ScreenMind
           </span>
         </div>
@@ -185,7 +185,7 @@ export const TrayPopover: React.FC<{
             gap: 5,
             padding: '0 8px',
             height: 22,
-            borderRadius: 999,
+            borderRadius: 'var(--sm-radius-pill)',
             background: 'var(--sm-card-surface)',
             border: '1px solid var(--sm-border-card)',
             fontSize: 10.5,
@@ -223,7 +223,7 @@ export const TrayPopover: React.FC<{
             alignItems: 'center',
             gap: 8,
             padding: '7px 10px',
-            borderRadius: 9,
+            borderRadius: 'var(--sm-radius-control-lg)',
             background: 'var(--sm-card-surface)',
             border: '1px solid color-mix(in srgb, var(--sm-accent) 48%, transparent)',
             flexShrink: 0,
@@ -249,7 +249,7 @@ export const TrayPopover: React.FC<{
           <button
             type="button"
             className="sm-btn-24"
-            style={{ borderRadius: 6, background: 'var(--sm-control-fill)' }}
+            style={{ borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-control-fill)' }}
             aria-label={isRecordingPaused ? 'Resume' : 'Pause'}
             onClick={() => onTogglePauseRecording?.()}
           >
@@ -261,7 +261,7 @@ export const TrayPopover: React.FC<{
             style={{
               height: 24,
               padding: '0 9px',
-              borderRadius: 6,
+              borderRadius: 'var(--sm-radius-sm)',
               border: 0,
               background: 'var(--sm-accent)',
               color: 'var(--sm-accent-fg)',
@@ -285,7 +285,7 @@ export const TrayPopover: React.FC<{
             onClick={() => onOpenWindow(tile.id)}
             style={{
               padding: 9,
-              borderRadius: 10,
+              borderRadius: 'var(--sm-radius-control-lg)',
               textAlign: 'left',
               display: 'flex',
               flexDirection: 'column',
@@ -300,7 +300,7 @@ export const TrayPopover: React.FC<{
                 style={{
                   width: 24,
                   height: 24,
-                  borderRadius: 6.5,
+                  borderRadius: 'var(--sm-radius-menu-item)',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -351,7 +351,7 @@ export const TrayPopover: React.FC<{
         onClick={() => onOpenWindow('active-ai')}
         style={{
           padding: '8px 10px',
-          borderRadius: 10,
+          borderRadius: 'var(--sm-radius-control-lg)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -365,7 +365,7 @@ export const TrayPopover: React.FC<{
             style={{
               width: 26,
               height: 26,
-              borderRadius: 7,
+              borderRadius: 'var(--sm-radius-menu-item)',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',

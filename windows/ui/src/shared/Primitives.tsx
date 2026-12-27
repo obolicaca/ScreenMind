@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { WindowBrandBadge } from './BrandLogo';
 import { SfIcon, SmIcon, type SmIconName } from './Icons';
 import { t } from './i18n';
 import {
@@ -10,7 +11,7 @@ import {
   subscribeWindowMaximized,
   toggleCurrentWindowMaximize,
 } from './tauriBridge';
-import type { AppLanguageId } from './types';
+import type { AppLanguageId, AppLogoStyleId, AppThemeId } from './types';
 
 /* ==========================================================================
    Global ToastHUD Bus (bottom +72px floating capsule)
@@ -667,7 +668,7 @@ export const ColorPalettePopover: React.FC<{
               width: 0,
               height: 25,
               padding: '0 7px',
-              borderRadius: 6,
+              borderRadius: 'var(--sm-radius-sm)',
               border: '1px solid var(--sm-border-card)',
               background: 'var(--sm-control-fill)',
               color: 'var(--sm-text-primary)',
@@ -683,7 +684,7 @@ export const ColorPalettePopover: React.FC<{
             style={{
               height: 25,
               padding: '0 10px',
-              borderRadius: 6,
+              borderRadius: 'var(--sm-radius-sm)',
               fontSize: 11,
               fontWeight: 600,
               flexShrink: 0,
@@ -1355,63 +1356,18 @@ export const UnifiedExportPopover: React.FC<{
 
   return (
     <CompactPopover open={open} onClose={onClose} width={218} align={align} placement={placement}>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: 3,
-          padding: 2,
-          borderRadius: 7,
-          background: 'var(--sm-control-fill)',
-          marginBottom: 6,
-        }}
-        role="tablist"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'quick'}
-          data-selected={mode === 'quick' ? 'true' : 'false'}
-          style={{
-            height: 22,
-            border: 0,
-            borderRadius: 5.5,
-            background: mode === 'quick' ? 'var(--sm-accent)' : 'transparent',
-            color: mode === 'quick' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
-            fontSize: 11.2,
-            fontWeight: mode === 'quick' ? 600 : 500,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-          onClick={() => setMode('quick')}
-        >
-          {t(lang, '一键保存', 'Quick Save')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'save_as'}
-          data-selected={mode === 'save_as' ? 'true' : 'false'}
-          style={{
-            height: 22,
-            border: 0,
-            borderRadius: 5.5,
-            background: mode === 'save_as' ? 'var(--sm-accent)' : 'transparent',
-            color: mode === 'save_as' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
-            fontSize: 11.2,
-            fontWeight: mode === 'save_as' ? 600 : 500,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-          onClick={() => setMode('save_as')}
-        >
-          {t(lang, '另存为…', 'Save As…')}
-        </button>
-      </div>
+      <SegmentedControl
+        variant="clean"
+        fullWidth
+        height={26}
+        value={mode}
+        onChange={setMode}
+        style={{ marginBottom: 6 }}
+        options={[
+          { value: 'quick', label: t(lang, '一键保存', 'Quick Save') },
+          { value: 'save_as', label: t(lang, '另存为…', 'Save As…') },
+        ]}
+      />
 
       <div className="sm-hdiv" style={{ margin: '6px 0' }} />
 
@@ -2079,3 +2035,516 @@ export const ResponsiveToolbar: React.FC<{
     </div>
   );
 };
+
+/* ==========================================================================
+   WindowTitlebar — Unified Single-Row Theme-Adapted Titlebar
+   Supports 3-column safe grid (when `center` is provided) or flex layout,
+   with 18×18 theme-synced BrandLogo, drag region, double-click maximize,
+   and 6-theme WindowCaptionControls (`— □/❐ ×`).
+   ========================================================================== */
+
+export const WindowTitlebar: React.FC<{
+  theme: AppThemeId;
+  logo: AppLogoStyleId;
+  lang: AppLanguageId;
+  title?: React.ReactNode;
+  leading?: React.ReactNode;
+  center?: React.ReactNode;
+  trailing?: React.ReactNode;
+  height?: number;
+  showBrandLogo?: boolean;
+  showCaptionControls?: boolean;
+  showCaptionDivider?: boolean;
+  testId?: string;
+  style?: React.CSSProperties;
+}> = ({
+  theme,
+  logo,
+  lang,
+  title,
+  leading,
+  center,
+  trailing,
+  height = 44,
+  showBrandLogo = true,
+  showCaptionControls = true,
+  showCaptionDivider = false,
+  testId,
+  style,
+}) => {
+  const hasCenter = center !== undefined && center !== null;
+  return (
+    <div
+      data-tauri-drag-region
+      data-testid={testId}
+      className={hasCenter ? 'sm-titlebar sm-titlebar-grid' : 'sm-titlebar sm-titlebar-flex'}
+      onMouseDown={handleTitlebarMouseDown}
+      onDoubleClick={handleTitlebarDoubleClick}
+      style={{
+        height,
+        ...(hasCenter
+          ? {
+              display: 'grid',
+              gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+              alignItems: 'center',
+              gap: 10,
+            }
+          : {
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }),
+        ...style,
+      }}
+    >
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
+        {showBrandLogo && <WindowBrandBadge theme={theme} logo={logo} size={18} />}
+        {leading}
+        {title !== undefined && title !== null &&
+          (typeof title === 'string' ? (
+            <strong
+              style={{
+                fontSize: 'var(--sm-font-title)',
+                fontWeight: 600,
+                color: 'var(--sm-text-primary)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {title}
+            </strong>
+          ) : (
+            title
+          ))}
+      </div>
+
+      {hasCenter && <div style={{ justifySelf: 'center', display: 'inline-flex', alignItems: 'center' }}>{center}</div>}
+
+      <div
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 5,
+          justifySelf: hasCenter ? 'end' : undefined,
+          flexShrink: 0,
+        }}
+      >
+        {trailing}
+        {showCaptionControls && showCaptionDivider && trailing && <span className="sm-vdiv" />}
+        {showCaptionControls && <WindowCaptionControls lang={lang} />}
+      </div>
+    </div>
+  );
+};
+
+/* ==========================================================================
+   SegmentedControl — Unified Segmented Switcher ('accent' | 'clean')
+   Consolidates .sm-segmented, .sm-seg-clean, and custom segmented pills.
+   ========================================================================== */
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: React.ReactNode;
+  sfIcon?: string;
+  iconPt?: number;
+  disabled?: boolean;
+  ariaLabel?: string;
+  tip?: string;
+}
+
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  variant = 'accent',
+  fullWidth = false,
+  height,
+  width,
+  testId,
+  style,
+}: {
+  options: SegmentedOption<T>[];
+  value: T;
+  onChange: (next: T) => void;
+  variant?: 'accent' | 'clean';
+  fullWidth?: boolean;
+  height?: number;
+  width?: number | string;
+  testId?: string;
+  style?: React.CSSProperties;
+}) {
+  const isClean = variant === 'clean';
+  const btnHeight = height ? Math.max(20, height - 6) : 24;
+  return (
+    <div
+      role="tablist"
+      data-testid={testId}
+      className={isClean ? 'sm-seg-clean' : 'sm-segmented'}
+      style={{
+        width: fullWidth ? '100%' : width,
+        height,
+        ...style,
+      }}
+    >
+      {options.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-label={opt.ariaLabel}
+            data-sm-tip={opt.tip}
+            data-selected={active ? 'true' : 'false'}
+            disabled={opt.disabled}
+            className={isClean ? `sm-seg-clean-btn ${active ? 'is-active' : ''}` : 'sm-segmented-btn'}
+            style={{
+              flex: fullWidth || width ? 1 : undefined,
+              height: btnHeight,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              padding: fullWidth ? '0 6px' : undefined,
+              opacity: opt.disabled ? 0.45 : 1,
+            }}
+            onClick={() => onChange(opt.value)}
+          >
+            {opt.sfIcon && <SfIcon name={opt.sfIcon} pt={opt.iconPt ?? 11.5} />}
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ==========================================================================
+   ConfirmPopover — Unified Destructive / Secondary Confirmation Popover
+   Reused across Clipboard clear history & Recorder discard confirmation.
+   ========================================================================== */
+
+export interface ConfirmPopoverAction {
+  id: string;
+  label: string;
+  subtitle?: string;
+  variant?: 'default' | 'danger' | 'primary';
+  onClick: () => void | Promise<void>;
+}
+
+export const ConfirmPopover: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description: string;
+  iconSf?: string;
+  tone?: 'danger' | 'warning' | 'default';
+  width?: number;
+  align?: 'left' | 'right';
+  placement?: 'bottom' | 'top';
+  actions: ConfirmPopoverAction[];
+  cancelLabel?: string;
+  testId?: string;
+}> = ({
+  open,
+  onClose,
+  title,
+  description,
+  iconSf = 'exclamationmark.triangle',
+  tone = 'danger',
+  width = 268,
+  align = 'right',
+  placement = 'bottom',
+  actions,
+  cancelLabel,
+  testId,
+}) => {
+  const iconColor =
+    tone === 'danger'
+      ? 'var(--sm-status-danger)'
+      : tone === 'warning'
+        ? 'var(--sm-status-warning)'
+        : 'var(--sm-accent-ink)';
+  return (
+    <CompactPopover open={open} onClose={onClose} width={width} align={align} placement={placement} style={{ padding: 12 }}>
+      <div data-testid={testId} style={{ display: 'flex', flexDirection: 'column' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          {iconSf && (
+            <span style={{ color: iconColor, display: 'inline-flex', flexShrink: 0 }}>
+              <SfIcon name={iconSf} pt={13} />
+            </span>
+          )}
+          <strong style={{ fontSize: 'var(--sm-font-body)', fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+            {title}
+          </strong>
+        </div>
+        <p style={{ margin: '5px 0 9px', fontSize: 'var(--sm-font-caption)', color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
+          {description}
+        </p>
+        <div className="sm-hdiv" style={{ marginBottom: 8 }} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {actions.map((act) => {
+            const cls =
+              act.variant === 'primary'
+                ? 'sm-primary-btn'
+                : act.variant === 'danger'
+                  ? 'sm-secondary-btn is-danger'
+                  : 'sm-secondary-btn';
+            return (
+              <button
+                key={act.id}
+                type="button"
+                className={cls}
+                style={
+                  act.subtitle
+                    ? {
+                        height: 'auto',
+                        padding: '6px 10px',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        gap: 1,
+                        textAlign: 'left',
+                      }
+                    : { justifyContent: 'center' }
+                }
+                onClick={() => void act.onClick()}
+              >
+                <span style={{ fontSize: 11.6, fontWeight: 600 }}>{act.label}</span>
+                {act.subtitle && (
+                  <span style={{ fontSize: 'var(--sm-font-micro)', opacity: act.variant === 'danger' ? 0.85 : 0.78, fontWeight: 400 }}>
+                    {act.subtitle}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {cancelLabel && (
+            <button type="button" className="sm-secondary-btn" style={{ justifyContent: 'center' }} onClick={onClose}>
+              {cancelLabel}
+            </button>
+          )}
+        </div>
+      </div>
+    </CompactPopover>
+  );
+};
+
+/* ==========================================================================
+   ThemedSearchInput — Unified Search Input with Leading Icon, Count & Clear
+   ========================================================================== */
+
+export const ThemedSearchInput: React.FC<{
+  value: string;
+  onChange: (next: string) => void;
+  placeholder?: string;
+  ariaLabel?: string;
+  height?: number;
+  countBadge?: number | string;
+  showClear?: boolean;
+  onClear?: () => void;
+  autoFocus?: boolean;
+  inputRef?: React.Ref<HTMLInputElement>;
+  onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
+  trailing?: React.ReactNode;
+  testId?: string;
+  style?: React.CSSProperties;
+}> = ({
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+  height = 30,
+  countBadge,
+  showClear = true,
+  onClear,
+  autoFocus,
+  inputRef,
+  onKeyDown,
+  trailing,
+  testId,
+  style,
+}) => (
+  <div className="sm-search-field" data-testid={testId} style={{ height, ...style }}>
+    <span style={{ color: 'var(--sm-text-tertiary)', display: 'inline-flex', flexShrink: 0 }}>
+      <SfIcon name="magnifyingglass" pt={12} />
+    </span>
+    <input
+      ref={inputRef}
+      type="text"
+      autoComplete="off"
+      autoFocus={autoFocus}
+      value={value}
+      aria-label={ariaLabel || placeholder}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={onKeyDown}
+    />
+    {showClear && value.length > 0 && (
+      <button
+        type="button"
+        aria-label="Clear search"
+        onClick={() => {
+          onChange('');
+          onClear?.();
+        }}
+        style={{
+          width: 18,
+          height: 18,
+          borderRadius: 'var(--sm-radius-pill)',
+          border: 0,
+          background: 'transparent',
+          color: 'var(--sm-text-tertiary)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          cursor: 'pointer',
+          padding: 0,
+          flexShrink: 0,
+        }}
+      >
+        <SfIcon name="xmark" pt={9.5} />
+      </button>
+    )}
+    {countBadge !== undefined && (
+      <span className="sm-badge sm-badge-muted tabular" style={{ fontSize: 9.5, padding: '1px 5px', flexShrink: 0 }}>
+        {countBadge}
+      </span>
+    )}
+    {trailing}
+  </div>
+);
+
+/* ==========================================================================
+   ThemedSlider — Unified 6-Theme Range Slider ('slender' | 'standard')
+   Replaces all raw <input type="range"> elements across business windows.
+   ========================================================================== */
+
+export const ThemedSlider: React.FC<{
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (next: number) => void;
+  ariaLabel: string;
+  variant?: 'slender' | 'standard';
+  width?: number | string;
+  leadingIconSf?: string;
+  tip?: string;
+  tipPos?: 'top' | 'bottom';
+  testId?: string;
+  style?: React.CSSProperties;
+}> = ({
+  value,
+  min,
+  max,
+  step = 1,
+  onChange,
+  ariaLabel,
+  variant = 'standard',
+  width = variant === 'slender' ? 58 : 112,
+  leadingIconSf,
+  tip,
+  tipPos,
+  testId,
+  style,
+}) => {
+  const clamped = Math.max(min, Math.min(max, value));
+  const span = Math.max(0.0001, max - min);
+  const ratio = (clamped - min) / span;
+  const numWidth = typeof width === 'number' ? width : 58;
+  const thumbX = Math.round(ratio * Math.max(8, numWidth - 10));
+
+  if (variant === 'slender') {
+    return (
+      <span
+        data-testid={testId}
+        data-sm-tip={tip}
+        data-sm-tip-pos={tipPos}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 5, ...style }}
+      >
+        {leadingIconSf && (
+          <span style={{ color: 'var(--sm-text-secondary)', display: 'inline-flex' }}>
+            <SfIcon name={leadingIconSf} pt={10.5} />
+          </span>
+        )}
+        <span className="sm-slider-slender" style={{ width }}>
+          <span className="sm-slider-slender-track">
+            <i className="sm-slider-slender-fill" style={{ width: `${Math.round(ratio * 100)}%` }} />
+          </span>
+          <i className="sm-slider-slender-thumb" style={{ left: thumbX }} />
+          <input
+            type="range"
+            min={min}
+            max={max}
+            step={step}
+            value={clamped}
+            aria-label={ariaLabel}
+            onChange={(e) => onChange(Number(e.target.value))}
+            style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer', margin: 0 }}
+          />
+        </span>
+      </span>
+    );
+  }
+
+  return (
+    <input
+      type="range"
+      data-testid={testId}
+      className="sm-range"
+      min={min}
+      max={max}
+      step={step}
+      value={clamped}
+      aria-label={ariaLabel}
+      data-sm-tip={tip}
+      data-sm-tip-pos={tipPos}
+      onChange={(e) => onChange(Number(e.target.value))}
+      style={{ width, ...style }}
+    />
+  );
+};
+
+/* ==========================================================================
+   EmptyStateCard — Unified Empty State Surface
+   ========================================================================== */
+
+export const EmptyStateCard: React.FC<{
+  iconSf?: string;
+  title?: string;
+  subtitle: string;
+  action?: React.ReactNode;
+  testId?: string;
+  style?: React.CSSProperties;
+}> = ({ iconSf, title, subtitle, action, testId, style }) => (
+  <div className="sm-empty-card" data-testid={testId} style={style}>
+    {iconSf && (
+      <span
+        style={{
+          width: 32,
+          height: 32,
+          borderRadius: 'var(--sm-radius-control)',
+          background: 'var(--sm-control-fill)',
+          color: 'var(--sm-text-secondary)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <SfIcon name={iconSf} pt={15} />
+      </span>
+    )}
+    {title && (
+      <strong style={{ fontSize: 'var(--sm-font-title)', fontWeight: 600, color: 'var(--sm-text-primary)' }}>
+        {title}
+      </strong>
+    )}
+    <div style={{ fontSize: 'var(--sm-font-body)', color: 'var(--sm-text-tertiary)', lineHeight: 1.48, maxWidth: 340 }}>
+      {subtitle}
+    </div>
+    {action && <div style={{ marginTop: 4 }}>{action}</div>}
+  </div>
+);

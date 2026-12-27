@@ -23,7 +23,7 @@ interface ScrollProgressPayload {
  */
 export const ScrollBorderOverlayWindow: React.FC = () => (
   <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', boxSizing: 'border-box' }}>
-    <div style={{ position: 'fixed', inset: 1, border: '2px solid var(--sm-selection)', borderRadius: 3 }} />
+    <div style={{ position: 'fixed', inset: 1, border: '2px solid var(--sm-selection)', borderRadius: 'var(--sm-radius-xs)' }} />
     {[
       { top: 0, left: 0, borderTop: '3.5px solid var(--sm-selection)', borderLeft: '3.5px solid var(--sm-selection)', borderTopLeftRadius: 3 },
       { top: 0, right: 0, borderTop: '3.5px solid var(--sm-selection)', borderRight: '3.5px solid var(--sm-selection)', borderTopRightRadius: 3 },

@@ -92,10 +92,12 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
           height: 44,
           padding: '0 10px',
           gap: 8,
-          borderRadius: 12,
+          borderRadius: 'var(--sm-radius-card)',
           background: 'var(--sm-popover-surface)',
+          backdropFilter: 'var(--sm-backdrop)',
+          WebkitBackdropFilter: 'var(--sm-backdrop)',
           border: '1px solid var(--sm-popover-border)',
-          boxShadow: '0 4px 14px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08)',
+          boxShadow: 'var(--sm-shadow-floating)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -109,7 +111,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         <strong className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 12.5, fontWeight: 600 }}>
           {mm}:{ss}
         </strong>
-        <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)', minWidth: 52 }}>
+        <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--sm-font-caption)', color: 'var(--sm-text-secondary)', minWidth: 52 }}>
           {sizeLabel}
         </span>
         {/* Exact 5-step ascending staircase green audio meter */}
@@ -120,7 +122,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
               style={{
                 width: 2.5,
                 height: h,
-                borderRadius: 1,
+                borderRadius: 'var(--sm-radius-pill)',
                 background: i < litBars ? 'var(--sm-status-success)' : 'var(--sm-meter-off)',
                 transition: 'background 90ms ease',
               }}
@@ -129,23 +131,21 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         </span>
       </div>
 
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
         <span className="sm-vdiv-18" />
         <button
           type="button"
+          className="sm-tile-28"
           aria-label={paused ? t(lang, '继续', 'Resume') : t(lang, '暂停', 'Pause')}
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 6,
-            border: 0,
-            background: paused ? 'color-mix(in srgb, var(--sm-status-warning) 18%, transparent)' : 'var(--sm-control-fill)',
-            color: paused ? 'var(--sm-status-warning)' : 'var(--sm-text-primary)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-          }}
+          data-sm-tip={paused ? t(lang, '继续录制', 'Resume Recording') : t(lang, '暂停录制', 'Pause Recording')}
+          style={
+            paused
+              ? {
+                  background: 'color-mix(in srgb, var(--sm-status-warning) 18%, transparent)',
+                  color: 'var(--sm-status-warning)',
+                }
+              : { background: 'var(--sm-control-fill)' }
+          }
           onClick={async () => {
             if (paused) {
               await safeInvoke('resume_screen_recording');
@@ -160,20 +160,10 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         </button>
         <button
           type="button"
+          className={`sm-tile-28 ${drawing ? 'is-active' : ''}`}
           aria-label={t(lang, '录制中实时圈注', 'Live Brush')}
           data-sm-tip={t(lang, '录制中实时圈注', 'Live Brush')}
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 6,
-            border: 0,
-            background: drawing ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
-            color: drawing ? 'var(--sm-accent-fg)' : 'var(--sm-text-primary)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-          }}
+          style={!drawing ? { background: 'var(--sm-control-fill)' } : undefined}
           onClick={async () => {
             const next = !drawing;
             setDrawing(next);
@@ -184,9 +174,10 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         </button>
         <button
           type="button"
+          className="sm-tile-28"
           aria-label={t(lang, '清除实时圈注', 'Clear Live Strokes')}
           data-sm-tip={t(lang, '清除实时圈注', 'Clear Live Strokes')}
-          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+          style={{ background: 'var(--sm-control-fill)' }}
           onClick={async () => {
             setDrawing(false);
             await safeInvoke('clear_recorder_live_strokes');
@@ -197,9 +188,10 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
         </button>
         <button
           type="button"
+          className="sm-tile-28"
           data-sm-tip={t(lang, '重录', 'Restart')}
           aria-label={t(lang, '重录', 'Restart')}
-          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'var(--sm-control-fill)', color: 'var(--sm-text-primary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+          style={{ background: 'var(--sm-control-fill)' }}
           onClick={async () => {
             setSecs(0);
             setEstBytes(0);
@@ -215,7 +207,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
           type="button"
           className="sm-primary-btn"
           disabled={stopping}
-          style={{ height: 28, padding: '0 11px', borderRadius: 6, fontSize: 11.8, gap: 5, whiteSpace: 'nowrap', opacity: stopping ? 0.65 : 1 }}
+          style={{ height: 28, padding: '0 11px', borderRadius: 'var(--sm-radius-sm)', fontSize: 'var(--sm-font-control)', gap: 5, whiteSpace: 'nowrap', opacity: stopping ? 0.65 : 1 }}
           onClick={async () => {
             setStopping(true);
             try {
@@ -226,7 +218,7 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
             }
           }}
         >
-          <span style={{ width: 8, height: 8, borderRadius: 2, background: 'var(--sm-accent-fg)', display: 'inline-block' }} />
+          <span style={{ width: 8, height: 8, borderRadius: '2px', background: 'var(--sm-accent-fg)', display: 'inline-block' }} />
           {t(lang, '停止并导出', 'Stop & Edit')}
         </button>
       </div>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { SegmentedControl } from './Primitives';
 
 export const SettingsPaneHeader: React.FC<{
   icon: React.ReactNode;
@@ -12,7 +13,7 @@ export const SettingsPaneHeader: React.FC<{
         style={{
           width: 32,
           height: 32,
-          borderRadius: 9,
+          borderRadius: 'var(--sm-radius-control)',
           background: 'var(--sm-card-surface)',
           border: '1px solid var(--sm-border-card)',
           color: 'var(--sm-text-primary)',
@@ -67,23 +68,7 @@ export function SettingsSegmentedControl<T extends string>({
   value: T;
   onChange: (next: T) => void;
 }) {
-  return (
-    <div className="sm-segmented" role="tablist">
-      {options.map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          role="tab"
-          aria-selected={value === opt.value}
-          data-selected={value === opt.value ? 'true' : 'false'}
-          className="sm-segmented-btn"
-          onClick={() => onChange(opt.value)}
-        >
-          {opt.label}
-        </button>
-      ))}
-    </div>
-  );
+  return <SegmentedControl options={options} value={value} onChange={onChange} variant="accent" />;
 }
 
 export const ThemedSwitch: React.FC<{

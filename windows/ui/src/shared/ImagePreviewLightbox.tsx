@@ -8,7 +8,7 @@ import {
 import { WindowBrandBadge } from './BrandLogo';
 import { CustomIcon, SfIcon } from './Icons';
 import { t } from './i18n';
-import { emitToast } from './Primitives';
+import { emitToast, EmptyStateCard } from './Primitives';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from './types';
 
 export interface ImagePreviewLightboxProps {
@@ -93,7 +93,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
         position: 'fixed',
         inset: 0,
         zIndex: 9990,
-        background: 'rgba(10, 12, 16, 0.54)',
+        background: 'var(--sm-backdrop-scrim)',
         backdropFilter: 'blur(8px)',
         display: 'flex',
         alignItems: 'center',
@@ -112,7 +112,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.45)',
+          boxShadow: 'var(--sm-shadow-popover)',
         }}
       >
         {/* 48px Lightbox Toolbar */}
@@ -131,11 +131,11 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
         >
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <WindowBrandBadge theme={syncIconWithTheme ? theme : 'apple_monochrome'} logo={logo} size={18} />
-            <strong style={{ fontSize: 13, fontWeight: 600, color: 'var(--sm-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <strong style={{ fontSize: 'var(--sm-font-title)', fontWeight: 600, color: 'var(--sm-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {title || t(lang, '原图预览', 'Image Preview')}
             </strong>
             {dimensions && (
-              <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--sm-text-secondary)', padding: '2px 6px', borderRadius: 5, background: 'var(--sm-control-fill)' }}>
+              <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--sm-text-secondary)', padding: '2px 6px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-control-fill)' }}>
                 {dimensions}
               </span>
             )}
@@ -147,7 +147,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
               style={{
                 height: 28,
                 padding: '0 4px',
-                borderRadius: 7,
+                borderRadius: 'var(--sm-radius-menu-item)',
                 background: 'var(--sm-control-fill)',
                 border: '1px solid var(--sm-border-subtle)',
                 display: 'inline-flex',
@@ -155,18 +155,19 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
                 gap: 2,
               }}
             >
-              <button type="button" className="sm-btn-24" aria-label={t(lang, '缩小', 'Zoom Out')} onClick={() => adjustZoom(-0.25)}>
+              <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '缩小 (-)', 'Zoom Out (-)')} aria-label={t(lang, '缩小', 'Zoom Out')} onClick={() => adjustZoom(-0.25)}>
                 <SfIcon name="minus.magnifyingglass" pt={12} />
               </button>
-              <span className="tabular" style={{ minWidth: 42, textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600 }}>
+              <span className="tabular" style={{ minWidth: 42, textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 'var(--sm-font-caption)', fontWeight: 600 }}>
                 {pct}%
               </span>
-              <button type="button" className="sm-btn-24" aria-label={t(lang, '放大', 'Zoom In')} onClick={() => adjustZoom(0.25)}>
+              <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '放大 (+)', 'Zoom In (+)')} aria-label={t(lang, '放大', 'Zoom In')} onClick={() => adjustZoom(0.25)}>
                 <SfIcon name="plus.magnifyingglass" pt={12} />
               </button>
               <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 3px' }} />
               <button
                 type="button"
+                data-sm-tip={t(lang, '适配窗口 (0)', 'Fit to Window (0)')}
                 onClick={() => {
                   setFitMode('fit');
                   setZoom(1.0);
@@ -175,7 +176,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
                 style={{
                   height: 22,
                   padding: '0 7px',
-                  borderRadius: 5,
+                  borderRadius: 'var(--sm-radius-sm)',
                   border: 0,
                   background: fitMode === 'fit' ? 'var(--sm-accent)' : 'transparent',
                   color: fitMode === 'fit' ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
@@ -188,6 +189,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
               </button>
               <button
                 type="button"
+                data-sm-tip={t(lang, '实际尺寸 1:1', 'Actual Size 1:1')}
                 onClick={() => {
                   setFitMode('actual');
                   setZoom(1.0);
@@ -196,7 +198,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
                 style={{
                   height: 22,
                   padding: '0 7px',
-                  borderRadius: 5,
+                  borderRadius: 'var(--sm-radius-sm)',
                   border: 0,
                   background: fitMode === 'actual' && pct === 100 ? 'var(--sm-accent)' : 'transparent',
                   color: fitMode === 'actual' && pct === 100 ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
@@ -292,15 +294,13 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
                 maxHeight: fitMode === 'fit' ? '88%' : 'none',
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                 transformOrigin: 'center center',
-                borderRadius: 6,
-                boxShadow: '0 10px 30px rgba(0, 0, 0, 0.25)',
+                borderRadius: 'var(--sm-radius-sm)',
+                boxShadow: 'var(--sm-shadow-floating)',
                 transition: dragging ? 'none' : 'transform 65ms ease-out',
               }}
             />
           ) : (
-            <div style={{ color: 'var(--sm-text-secondary)', fontSize: 12.5 }}>
-              {t(lang, '暂无可预览图像', 'No image available to preview')}
-            </div>
+            <EmptyStateCard iconSf="photo" subtitle={t(lang, '暂无可预览图像', 'No image available to preview')} />
           )}
 
           {/* Bottom Floating Hint Pill */}
@@ -311,7 +311,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
               left: '50%',
               transform: 'translateX(-50%)',
               padding: '4px 12px',
-              borderRadius: 999,
+              borderRadius: 'var(--sm-radius-pill)',
               background: 'var(--sm-tooltip-bg)',
               color: 'var(--sm-tooltip-fg)',
               fontSize: 10.6,

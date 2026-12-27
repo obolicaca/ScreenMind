@@ -609,7 +609,7 @@ export const App: React.FC = () => {
           style={{
             position: 'fixed',
             inset: 2,
-            borderRadius: 999,
+            borderRadius: 'var(--sm-radius-pill)',
             border: '1px solid rgba(255,255,255,0.28)',
             background: 'var(--sm-accent)',
             color: 'var(--sm-accent-fg)',
@@ -620,7 +620,7 @@ export const App: React.FC = () => {
             alignItems: 'center',
             justifyContent: 'center',
             gap: 4,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.32)',
+            boxShadow: 'var(--sm-shadow-floating)',
           }}
         >
           {lang === 'zh-Hans' ? '退出穿透' : 'Exit Click-Through'}

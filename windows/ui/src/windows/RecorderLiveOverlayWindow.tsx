@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { RecordingFrameOverlay } from '../shared/Icons';
 import { safeInvoke, subscribeEvent } from '../shared/tauriBridge';
 
 interface Stroke {
@@ -197,14 +198,14 @@ export const RecorderLiveOverlayWindow: React.FC = () => {
               key={k.id}
               style={{
                 padding: '6px 12px',
-                borderRadius: 8,
-                background: 'rgba(20, 22, 26, 0.88)',
+                borderRadius: 'var(--sm-radius-control)',
+                background: 'var(--sm-tooltip-bg)',
                 border: '1px solid rgba(255, 255, 255, 0.22)',
                 color: '#FFFFFF',
                 fontFamily: 'var(--font-mono)',
                 fontSize: 13.5,
                 fontWeight: 600,
-                boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
+                boxShadow: 'var(--sm-shadow-floating)',
               }}
             >
               {k.label}
@@ -262,8 +263,8 @@ export const RecorderBorderWindow: React.FC = () => {
           left: badgeOutside ? 6 : 8,
           height: 22,
           padding: '0 8px',
-          borderRadius: 6,
-          background: 'rgba(28, 28, 30, 0.90)',
+          borderRadius: 'var(--sm-radius-sm)',
+          background: 'var(--sm-tooltip-bg)',
           border: '1px solid rgba(255, 255, 255, 0.14)',
           color: '#FFFFFF',
           fontFamily: 'var(--font-mono)',
@@ -280,7 +281,7 @@ export const RecorderBorderWindow: React.FC = () => {
             width: 7,
             height: 7,
             borderRadius: '50%',
-            background: paused ? 'var(--sm-status-warning)' : '#EF4444',
+            background: paused ? 'var(--sm-status-warning)' : 'var(--sm-status-danger)',
             display: 'inline-block',
             flexShrink: 0,
           }}
@@ -294,44 +295,7 @@ export const RecorderBorderWindow: React.FC = () => {
       </div>
 
       {/* Crisp theme-matched SVG recording frame with contrast halo (solid when REC, dashed [6,4] when PAUSED) */}
-      <svg
-        width="100%"
-        height={`calc(100% - ${frameTop}px)`}
-        style={{
-          position: 'fixed',
-          left: 0,
-          top: frameTop,
-          right: 0,
-          bottom: 0,
-          width: '100%',
-          height: `calc(100% - ${frameTop}px)`,
-          display: 'block',
-          overflow: 'visible',
-        }}
-      >
-        <rect
-          x="1.5"
-          y="1.5"
-          width="calc(100% - 3px)"
-          height="calc(100% - 3px)"
-          rx="2"
-          fill="none"
-          stroke="var(--sm-selection-halo)"
-          strokeWidth="4"
-          strokeDasharray={paused ? '6 4' : undefined}
-        />
-        <rect
-          x="1.5"
-          y="1.5"
-          width="calc(100% - 3px)"
-          height="calc(100% - 3px)"
-          rx="2"
-          fill="none"
-          stroke={paused ? 'var(--sm-status-warning)' : 'var(--sm-selection)'}
-          strokeWidth="2.4"
-          strokeDasharray={paused ? '6 4' : undefined}
-        />
-      </svg>
+      <RecordingFrameOverlay paused={paused} frameTop={frameTop} />
     </div>
   );
 };

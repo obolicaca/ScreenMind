@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { AICitationList, AIMcpApprovalCard, AIReasoningFold } from '../shared/AIChatComponents';
+import { ANNOTATION_TEXT_FONTS_10, AnnotationPropertyBar } from '../shared/AnnotationPropertyBar';
 import { BrandLogo, ICON_SPECS, MenuBarGlyph } from '../shared/BrandLogo';
 import {
   CUSTOM_SVGS,
@@ -11,16 +13,22 @@ import {
 } from '../shared/Icons';
 import {
   ColorPalettePopover,
+  ConfirmPopover,
   ContextMenu,
   CURATED_PALETTE_18,
   DarkTooltip,
+  EmptyStateCard,
   normalizeHexColor,
+  SegmentedControl,
   ThemedCheckbox,
   ThemedCombobox,
   ThemedNumberInput,
+  ThemedSearchInput,
   ThemedSelect,
+  ThemedSlider,
   ToastHUD,
   UnifiedExportPopover,
+  WindowTitlebar,
 } from '../shared/Primitives';
 import { isImeComposingEvent } from '../shared/useImeGuard';
 import { TrayPopover } from '../windows/TrayPopover';
@@ -308,5 +316,208 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
     expect(sub.style.minWidth).toBe('84px');
     expect(parseFloat(sub.style.left)).toBeGreaterThan(parseFloat(menu.style.left) + 200);
     unmount();
+  });
+
+  it('renders unified WindowTitlebar (flex + 3-column grid), SegmentedControl (accent & clean), ConfirmPopover, ThemedSearchInput, ThemedSlider & EmptyStateCard', () => {
+    const onSeg = vi.fn();
+    const onConfirm = vi.fn();
+    const onCloseConfirm = vi.fn();
+    const onSearch = vi.fn();
+    const onSlide = vi.fn();
+
+    const { unmount } = render(
+      <div>
+        <WindowTitlebar
+          theme="sakura_mist"
+          logo="s_flow_flame"
+          lang="zh-Hans"
+          title="测试窗口"
+          testId="test-grid-titlebar"
+          center={
+            <SegmentedControl
+              variant="accent"
+              value="a"
+              onChange={onSeg}
+              testId="test-seg-accent"
+              options={[
+                { value: 'a', label: '模式 A', sfIcon: 'sparkles' },
+                { value: 'b', label: '模式 B', sfIcon: 'character.book.closed' },
+              ]}
+            />
+          }
+        />
+        <SegmentedControl
+          variant="clean"
+          fullWidth
+          value="x"
+          onChange={onSeg}
+          testId="test-seg-clean"
+          options={[
+            { value: 'x', label: '选项 X' },
+            { value: 'y', label: '选项 Y' },
+          ]}
+        />
+        <ConfirmPopover
+          open={true}
+          onClose={onCloseConfirm}
+          title="确认删除？"
+          description="该操作不可撤销。"
+          cancelLabel="取消"
+          testId="test-confirm-popover"
+          actions={[{ id: 'del', label: '立即删除', variant: 'danger', onClick: onConfirm }]}
+        />
+        <ThemedSearchInput
+          value="hello"
+          onChange={onSearch}
+          countBadge={3}
+          placeholder="搜索内容"
+          testId="test-search-input"
+        />
+        <ThemedSlider
+          variant="slender"
+          min={20}
+          max={100}
+          value={80}
+          onChange={onSlide}
+          ariaLabel="Opacity"
+          leadingIconSf="circle.lefthalf.filled"
+          testId="test-slender-slider"
+        />
+        <ThemedSlider
+          variant="standard"
+          min={0}
+          max={48}
+          value={24}
+          onChange={onSlide}
+          ariaLabel="Frame Padding"
+          testId="test-standard-slider"
+        />
+        <EmptyStateCard iconSf="clipboard" title="暂无内容" subtitle="复制后自动入库" testId="test-empty-card" />
+      </div>,
+    );
+
+    expect(screen.getByTestId('test-grid-titlebar').style.display).toBe('grid');
+    expect(screen.getByTestId('window-brand-logo').getAttribute('data-theme-logo')).toBe('sakura_mist');
+    expect(screen.getByTestId('window-caption-controls').querySelectorAll('button').length).toBe(3);
+
+    fireEvent.click(screen.getByText('模式 B'));
+    expect(onSeg).toHaveBeenCalledWith('b');
+    fireEvent.click(screen.getByText('选项 Y'));
+    expect(onSeg).toHaveBeenCalledWith('y');
+
+    expect(screen.getByTestId('test-confirm-popover')).toBeTruthy();
+    fireEvent.click(screen.getByText('立即删除'));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('取消'));
+    expect(onCloseConfirm).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByLabelText('Clear search'));
+    expect(onSearch).toHaveBeenCalledWith('');
+
+    fireEvent.change(screen.getByLabelText('Opacity'), { target: { value: '60' } });
+    expect(onSlide).toHaveBeenCalledWith(60);
+    fireEvent.change(screen.getByLabelText('Frame Padding'), { target: { value: '32' } });
+    expect(onSlide).toHaveBeenCalledWith(32);
+
+    expect(screen.getByTestId('test-empty-card').textContent).toContain('暂无内容');
+    unmount();
+  });
+
+  it('renders shared AnnotationPropertyBar (standard + floatingCapsuleMode) and AIChatComponents cleanly', () => {
+    const onShapeKind = vi.fn();
+    const onColor = vi.fn();
+    const onDecision = vi.fn();
+    const onToggleReason = vi.fn();
+
+    const { unmount } = render(
+      <div>
+        <AnnotationPropertyBar
+          tool="shape"
+          lang="zh-Hans"
+          floatingCapsuleMode
+          strokeWidth={4}
+          color="#E30000"
+          onChangeColor={onColor}
+          paletteOpen={false}
+          onSetPaletteOpen={() => {}}
+          opacityPct={100}
+          onChangeOpacityPct={() => {}}
+          shapeKind="rect"
+          onChangeShapeKind={onShapeKind}
+          shapeFill="outline"
+          onChangeShapeFill={() => {}}
+          lineKind="arrow"
+          onChangeLineKind={() => {}}
+          maskStyle="frosted_gaussian"
+          onChangeMaskStyle={() => {}}
+          blurRadius={16}
+          onChangeBlurRadius={() => {}}
+          stepNext={1}
+          onResetStepNext={() => {}}
+          stepSize="M"
+          onChangeStepSize={() => {}}
+          fontFamily={ANNOTATION_TEXT_FONTS_10[0]}
+          onChangeFontFamily={() => {}}
+          fontSize={16}
+          onChangeFontSize={() => {}}
+          textBold={false}
+          onToggleTextBold={() => {}}
+          textItalic={false}
+          onToggleTextItalic={() => {}}
+          textUnderline={false}
+          onToggleTextUnderline={() => {}}
+          eraserMode="partial"
+          onChangeEraserMode={() => {}}
+          eraserSize={16}
+          dotTestId="shared-dot"
+          opacityTestId="shared-opacity"
+        />
+        <AIReasoningFold lang="zh-Hans" reasoning="步骤一：分析文本" reasoningSecs={1.2} expanded={true} onToggle={onToggleReason} />
+        <AIMcpApprovalCard
+          lang="zh-Hans"
+          approval={{ id: 'ap-1', server: 'fs', tool: 'write_file', argsJson: '{"path":"a.txt"}' }}
+          onDecision={onDecision}
+          testId="shared-mcp-card"
+        />
+        <AICitationList citations={[{ idx: 1, title: 'ScreenMind Docs', url: 'https://example.com' }]} />
+      </div>,
+    );
+
+    expect(screen.getByTestId('shared-dot')).toBeTruthy();
+    expect(screen.getByTestId('shared-opacity')).toBeTruthy();
+    const ellipseBtn = screen.getByLabelText('椭圆');
+    expect(ellipseBtn.getAttribute('data-sm-tip-pos')).toBe('top');
+    fireEvent.click(ellipseBtn);
+    expect(onShapeKind).toHaveBeenCalledWith('oval');
+
+    expect(screen.getByText('步骤一：分析文本')).toBeTruthy();
+    fireEvent.click(screen.getByText('允许一次'));
+    expect(onDecision).toHaveBeenCalledWith('allow_once');
+    expect(screen.getByText('[1] ScreenMind Docs ↗')).toBeTruthy();
+    unmount();
+  });
+
+  it('enforces UI consistency invariants across all Windows surfaces (zero native controls, zero orphan <svg>, zero raw range/switch, zero numeric radii)', () => {
+    const auditedSources = import.meta.glob(
+      ['../windows/*.tsx', '../shared/ImagePreviewLightbox.tsx', '../shared/Primitives.tsx'],
+      { query: '?raw', import: 'default', eager: true },
+    ) as Record<string, string>;
+    expect(Object.keys(auditedSources).length).toBeGreaterThanOrEqual(12);
+
+    for (const [file, raw] of Object.entries(auditedSources)) {
+      const noComments = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+      expect(noComments, `${file} must not contain native <select> or <datalist>`).not.toMatch(/<select\b|<datalist\b/);
+      expect(noComments, `${file} must not contain native checkbox inputs`).not.toMatch(/type=["']checkbox["']/);
+      expect(noComments, `${file} must use semantic CSS radius tokens instead of numeric borderRadius literals`).not.toMatch(
+        /borderRadius:\s*[1-9][0-9.]*\b/,
+      );
+
+      if (!file.endsWith('Primitives.tsx')) {
+        expect(noComments, `${file} must not contain orphan inline <svg> (move icons to Icons.tsx)`).not.toMatch(/<svg\b/);
+        expect(noComments, `${file} must use ThemedSlider instead of raw <input type="range">`).not.toMatch(/type=["']range["']/);
+        expect(noComments, `${file} must use ThemedSwitch instead of raw .sm-switch buttons`).not.toMatch(/className="[^"]*sm-switch/);
+      }
+    }
   });
 });

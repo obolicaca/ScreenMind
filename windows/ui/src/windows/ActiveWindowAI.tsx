@@ -1,15 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-import { WindowBrandBadge } from '../shared/BrandLogo';
+import {
+  AICitationList,
+  AIMcpApprovalCard,
+  AIMessageBubble,
+  AIReasoningFold,
+} from '../shared/AIChatComponents';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
 import {
   emitToast,
-  handleTitlebarDoubleClick,
-  handleTitlebarMouseDown,
+  EmptyStateCard,
   useWindowMaximized,
-  WindowCaptionControls,
+  WindowTitlebar,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
@@ -448,63 +452,48 @@ export const ActiveWindowAI: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* 40px Draggable Titlebar */}
-      <div
-        data-tauri-drag-region
-        onMouseDown={handleTitlebarMouseDown}
-        onDoubleClick={handleTitlebarDoubleClick}
-        style={{
-          height: 40,
-          padding: '0 8px 0 12px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          background: 'var(--sm-titlebar-bg)',
-          borderBottom: '1px solid var(--sm-border-subtle)',
-          flexShrink: 0,
-          cursor: 'move',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-          <WindowBrandBadge theme={theme} logo={logo} size={18} />
-          <strong style={{ fontSize: 12.4, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {windowTitle}
-          </strong>
-        </div>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-          <button
-            type="button"
-            className="sm-btn-24"
-            data-sm-tip={t(lang, '重新捕获窗口', 'Recapture Window')}
-            aria-label={t(lang, '重新捕获窗口', 'Recapture Window')}
-            onClick={() => void handleRecapture()}
-          >
-            <SfIcon name="arrow.clockwise" pt={11} />
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleExpand()}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 3,
-              padding: '4px 8px',
-              borderRadius: 7,
-              background: 'var(--sm-control-fill)',
-              border: '1px solid var(--sm-border-card)',
-              fontSize: 11.2,
-              fontWeight: 500,
-              color: 'var(--sm-text-primary)',
-              whiteSpace: 'nowrap',
-              cursor: 'pointer',
-            }}
-          >
-            {t(lang, '展开至双栏问答', 'Expand to Split')} <SfIcon name="arrow.up.right" pt={9.5} />
-          </button>
-          <WindowCaptionControls lang={lang} />
-        </div>
-      </div>
+      {/* 40px Unified Draggable Titlebar */}
+      <WindowTitlebar
+        theme={theme}
+        logo={logo}
+        lang={lang}
+        height={40}
+        title={windowTitle}
+        style={{ padding: '0 8px 0 12px', cursor: 'move' }}
+        trailing={
+          <>
+            <button
+              type="button"
+              className="sm-btn-24"
+              data-sm-tip={t(lang, '重新捕获窗口', 'Recapture Window')}
+              aria-label={t(lang, '重新捕获窗口', 'Recapture Window')}
+              onClick={() => void handleRecapture()}
+            >
+              <SfIcon name="arrow.clockwise" pt={11} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleExpand()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+                padding: '4px 8px',
+                borderRadius: 'var(--sm-radius-menu-item)',
+                background: 'var(--sm-control-fill)',
+                border: '1px solid var(--sm-border-card)',
+                fontSize: 11.2,
+                fontWeight: 500,
+                color: 'var(--sm-text-primary)',
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+              }}
+            >
+              {t(lang, '展开至双栏问答', 'Expand to Split')} <SfIcon name="arrow.up.right" pt={9.5} />
+            </button>
+          </>
+        }
+      />
 
       {/* Captured Context Header */}
       <div style={{ padding: '9px 12px', borderBottom: '1px solid var(--sm-border-subtle)', background: 'var(--sm-pane-bg)', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -514,7 +503,7 @@ export const ActiveWindowAI: React.FC<{
             style={{
               width: 72,
               height: 44,
-              borderRadius: 6,
+              borderRadius: 'var(--sm-radius-sm)',
               background: 'var(--sm-control-fill)',
               border: '1px solid var(--sm-border-card)',
               display: 'flex',
@@ -559,7 +548,7 @@ export const ActiveWindowAI: React.FC<{
                 alignItems: 'center',
                 gap: 4,
                 padding: '5px 8px',
-                borderRadius: 7,
+                borderRadius: 'var(--sm-radius-menu-item)',
                 background: 'var(--sm-card-surface)',
                 border: '1px solid var(--sm-border-card)',
                 fontSize: 11.2,
@@ -594,62 +583,39 @@ export const ActiveWindowAI: React.FC<{
           }}
         >
         {messages.length === 0 && !streamingText && !pendingApproval ? (
-          <div style={{ color: 'var(--sm-text-secondary)', paddingTop: 8 }}>
-            {t(
+          <EmptyStateCard
+            iconSf="sparkles"
+            subtitle={t(
               lang,
               `点击上方快捷指令或在下方直接提问关于「${windowTitle}」的任何问题。`,
               `Click a quick prompt above or ask anything about "${windowTitle}" below.`,
             )}
-          </div>
+          />
         ) : (
           <>
             {messages.map((m, idx) => (
-              <div
+              <AIMessageBubble
                 key={idx}
+                role={m.role === 'user' ? 'user' : 'assistant'}
                 style={{
                   alignSelf: m.role === 'user' ? 'flex-end' : 'stretch',
-                  maxWidth: m.role === 'user' ? '85%' : '100%',
-                  padding: '8px 10px',
-                  borderRadius: 9,
-                  background: m.role === 'user' ? 'var(--sm-bubble-user)' : 'var(--sm-bubble-ai)',
-                  color: m.role === 'user' ? 'var(--sm-bubble-user-text)' : 'var(--sm-read-text)',
-                  border: '1px solid var(--sm-border-subtle)',
+                  padding: '8.5px 11px',
+                  fontSize: 'var(--sm-font-body)',
                   whiteSpace: 'pre-wrap',
                 }}
               >
                 {m.reasoning && (
-                  <div style={{ marginBottom: 6 }}>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedReasoningIdx(expandedReasoningIdx === idx ? null : idx)}
-                      style={{
-                        border: 0,
-                        background: 'var(--sm-code-bg)',
-                        borderRadius: 6,
-                        padding: '3px 7px',
-                        fontSize: 10.5,
-                        color: 'var(--sm-text-secondary)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <SfIcon name={expandedReasoningIdx === idx ? 'chevron.down' : 'chevron.right'} pt={8.5} />
-                      <SfIcon name="brain" pt={10} />
-                      <span>
-                        {m.reasoningSecs
-                          ? t(lang, `已思考 ${m.reasoningSecs.toFixed(1)}s`, `Thought ${m.reasoningSecs.toFixed(1)}s`)
-                          : t(lang, '查看思考过程', 'View Reasoning')}
-                      </span>
-                    </button>
-                    {expandedReasoningIdx === idx && (
-                      <div style={{ marginTop: 4, fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>{m.reasoning}</div>
-                    )}
-                  </div>
+                  <AIReasoningFold
+                    lang={lang}
+                    reasoning={m.reasoning}
+                    reasoningSecs={m.reasoningSecs}
+                    expanded={expandedReasoningIdx === idx}
+                    onToggle={() => setExpandedReasoningIdx(expandedReasoningIdx === idx ? null : idx)}
+                    fullWidth={false}
+                  />
                 )}
                 {m.toolTraces && m.toolTraces.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                     {m.toolTraces.map((tr, ti) => (
                       <span key={ti} className="sm-badge sm-badge-ok tabular" style={{ fontSize: 10 }}>
                         ✓ {tr.name} ({tr.latencyMs}ms)
@@ -657,123 +623,40 @@ export const ActiveWindowAI: React.FC<{
                     ))}
                   </div>
                 )}
-                {m.text}
-                {m.citations && m.citations.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6, paddingTop: 5, borderTop: '1px solid var(--sm-border-subtle)' }}>
-                    {m.citations.map((c) => (
-                      <a
-                        key={c.idx}
-                        href={c.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(e) => {
-                          if (isTauriRuntime()) {
-                            e.preventDefault();
-                            void safeInvoke('open_external_url', { url: c.url });
-                          }
-                        }}
-                        className="sm-badge sm-badge-muted"
-                        style={{ fontSize: 10, textDecoration: 'none' }}
-                      >
-                        [{c.idx}] {c.title} ↗
-                      </a>
-                    ))}
-                  </div>
-                )}
-              </div>
+                <div>{m.text}</div>
+                {m.citations && m.citations.length > 0 && <AICitationList citations={m.citations} />}
+              </AIMessageBubble>
             ))}
             {(isStreaming || streamingText || streamingReasoning) && (
-              <div
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: 9,
-                  background: 'var(--sm-bubble-ai)',
-                  color: 'var(--sm-read-text)',
-                  border: '1px solid var(--sm-border-subtle)',
-                  whiteSpace: 'pre-wrap',
-                }}
-              >
+              <AIMessageBubble role="assistant" style={{ padding: '8.5px 11px', fontSize: 'var(--sm-font-body)', whiteSpace: 'pre-wrap' }}>
                 {streamingReasoning && (
-                  <div style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)', marginBottom: 6, padding: '4px 6px', borderRadius: 6, background: 'var(--sm-code-bg)' }}>
+                  <div style={{ fontSize: 10.6, color: 'var(--sm-text-secondary)', padding: '5px 7px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-code-bg)' }}>
                     {streamingReasoning}
                   </div>
                 )}
                 {liveTraces.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                     {liveTraces.map((tr, ti) => (
-                      <span key={ti} className="sm-badge sm-badge-ok" style={{ fontSize: 10 }}>
+                      <span key={ti} className="sm-badge sm-badge-ok tabular" style={{ fontSize: 10 }}>
                         ✓ {tr.name} ({tr.latencyMs}ms)
                       </span>
                     ))}
                   </div>
                 )}
-                {streamingText || t(lang, '正在结合窗口画面推理…', 'Analyzing active window…')}
-              </div>
+                <div>{streamingText || t(lang, '正在结合窗口画面推理…', 'Analyzing active window…')}</div>
+              </AIMessageBubble>
             )}
             {pendingApproval && (
-              <div
-                data-testid="active-ai-mcp-approval-card"
-                style={{
-                  padding: '9px 10px',
-                  borderRadius: 9,
-                  background: 'var(--sm-card-surface)',
-                  border: '1.1px solid color-mix(in srgb,var(--sm-status-warning) 48%,transparent)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
+              <AIMcpApprovalCard
+                lang={lang}
+                approval={pendingApproval}
+                testId="active-ai-mcp-approval-card"
+                onDecision={async (decision) => {
+                  const id = pendingApproval.id;
+                  setPendingApproval(null);
+                  await safeInvoke('respond_mcp_approval', { approvalId: id, decision });
                 }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 600 }}>
-                  <span style={{ color: 'var(--sm-status-warning)', display: 'inline-flex' }}>
-                    <SfIcon name="exclamationmark.shield.fill" pt={12.5} />
-                  </span>
-                  <span>{t(lang, '确认执行写入工具', 'Approve Mutating Tool')}</span>
-                  <code style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, padding: '1px 5px', borderRadius: 4, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)' }}>
-                    {pendingApproval.server}/{pendingApproval.tool}
-                  </code>
-                </div>
-                <pre style={{ margin: 0, padding: 6, borderRadius: 5, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10, overflowX: 'auto' }}>
-                  {pendingApproval.argsJson}
-                </pre>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const id = pendingApproval.id;
-                      setPendingApproval(null);
-                      await safeInvoke('respond_mcp_approval', { approvalId: id, decision: 'reject' });
-                    }}
-                    style={{ height: 24, padding: '0 8px', borderRadius: 6, border: 0, background: 'color-mix(in srgb,var(--sm-status-danger) 12%,transparent)', color: 'var(--sm-status-danger)', fontSize: 10.8, fontWeight: 600, cursor: 'pointer' }}
-                  >
-                    {t(lang, '拒绝', 'Deny')}
-                  </button>
-                  <div style={{ flex: 1 }} />
-                  <button
-                    type="button"
-                    className="sm-secondary-btn"
-                    style={{ height: 24, fontSize: 10.8 }}
-                    onClick={async () => {
-                      const id = pendingApproval.id;
-                      setPendingApproval(null);
-                      await safeInvoke('respond_mcp_approval', { approvalId: id, decision: 'allow_session' });
-                    }}
-                  >
-                    {t(lang, '本会话允许', 'Allow Session')}
-                  </button>
-                  <button
-                    type="button"
-                    className="sm-primary-btn"
-                    style={{ height: 24, fontSize: 10.8 }}
-                    onClick={async () => {
-                      const id = pendingApproval.id;
-                      setPendingApproval(null);
-                      await safeInvoke('respond_mcp_approval', { approvalId: id, decision: 'allow_once' });
-                    }}
-                  >
-                    {t(lang, '允许一次', 'Allow Once')}
-                  </button>
-                </div>
-              </div>
+              />
             )}
           </>
         )}

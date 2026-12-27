@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { BrandLogo, MenuBarGlyph, WindowBrandBadge } from '../shared/BrandLogo';
+import { BrandLogo, MenuBarGlyph } from '../shared/BrandLogo';
 import {
   PrimaryButton,
   SecondaryButton,
@@ -17,11 +17,9 @@ import { HOTKEY_SPECS, SETTINGS_TABS, UNIFIED_WEB_ENGINES, t, type UnifiedWebEng
 import {
   CompactPopover,
   emitToast,
-  handleTitlebarDoubleClick,
-  handleTitlebarMouseDown,
   ThemedCombobox,
   ThemedSelect,
-  WindowCaptionControls,
+  WindowTitlebar,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize, type WindowsCapabilities } from '../shared/tauriBridge';
 import {
@@ -152,7 +150,7 @@ const ThemeMiniCard: React.FC<{
       <div
         style={{
           height: 52,
-          borderRadius: 7.5,
+          borderRadius: 'var(--sm-radius-menu-item)',
           padding: 6,
           background: 'linear-gradient(135deg,#B7C6BC 0%,#7C9389 55%,#5C736B 100%)',
           border: '1.2px solid rgba(255,255,255,0.84)',
@@ -168,7 +166,7 @@ const ThemeMiniCard: React.FC<{
               fontSize: 8.5,
               fontWeight: 600,
               padding: '1.5px 5px',
-              borderRadius: 999,
+              borderRadius: 'var(--sm-radius-pill)',
               background: 'rgba(255,255,255,0.22)',
               color: '#fff',
               border: '0.6px solid rgba(255,255,255,0.45)',
@@ -178,8 +176,8 @@ const ThemeMiniCard: React.FC<{
           </span>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-          <div style={{ height: 18, borderRadius: 4.5, background: 'rgba(255,255,255,0.16)', border: '0.9px solid rgba(76,194,255,0.88)' }} />
-          <div style={{ height: 18, borderRadius: 4.5, background: 'rgba(20,34,30,0.34)', border: '0.8px solid rgba(255,255,255,0.34)' }} />
+          <div style={{ height: 18, borderRadius: 'var(--sm-radius-xs)', background: 'rgba(255,255,255,0.16)', border: '0.9px solid rgba(76,194,255,0.88)' }} />
+          <div style={{ height: 18, borderRadius: 'var(--sm-radius-xs)', background: 'rgba(20,34,30,0.34)', border: '0.8px solid rgba(255,255,255,0.34)' }} />
         </div>
       </div>
     ) : (() => {
@@ -196,7 +194,7 @@ const ThemeMiniCard: React.FC<{
         <div
           style={{
             height: 52,
-            borderRadius: 7.5,
+            borderRadius: 'var(--sm-radius-menu-item)',
             padding: 6,
             background: cfg.bg,
             border: cfg.b,
@@ -207,13 +205,13 @@ const ThemeMiniCard: React.FC<{
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             {dots}
-            <span style={{ fontSize: 8.5, fontWeight: 600, padding: '1.5px 5px', borderRadius: 999, background: cfg.pb, color: cfg.pt }}>
+            <span style={{ fontSize: 8.5, fontWeight: 600, padding: '1.5px 5px', borderRadius: 'var(--sm-radius-pill)', background: cfg.pb, color: cfg.pt }}>
               {t(lang, meta.tagZh, meta.tagEn)}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-            <div style={{ flex: 1, height: 18, borderRadius: 4.5, background: barBg, border: `1px solid ${barBorder}` }} />
-            <div style={{ width: 18, height: 18, borderRadius: 4.5, background: meta.accentHex, flexShrink: 0 }} />
+            <div style={{ flex: 1, height: 18, borderRadius: 'var(--sm-radius-xs)', background: barBg, border: `1px solid ${barBorder}` }} />
+            <div style={{ width: 18, height: 18, borderRadius: 'var(--sm-radius-xs)', background: meta.accentHex, flexShrink: 0 }} />
           </div>
         </div>
       );
@@ -225,7 +223,7 @@ const ThemeMiniCard: React.FC<{
       onClick={onSelect}
       style={{
         padding: 8,
-        borderRadius: 11.5,
+        borderRadius: 'var(--sm-radius-card)',
         background: 'var(--sm-card-surface)',
         border: isSelected ? '1.8px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
         boxShadow: isSelected ? '0 0 0 3px var(--sm-accent-soft)' : 'none',
@@ -605,7 +603,7 @@ export const SettingsWindow: React.FC<{
   const inputStyle: React.CSSProperties = {
     height: 28,
     padding: '0 9px',
-    borderRadius: 7,
+    borderRadius: 'var(--sm-radius-menu-item)',
     background: 'var(--sm-control-fill)',
     color: 'var(--sm-text-primary)',
     border: '1px solid var(--sm-border-card)',
@@ -685,7 +683,7 @@ export const SettingsWindow: React.FC<{
                     onClick={() => onChange({ logo: l.id })}
                     style={{
                       padding: '10px 11px',
-                      borderRadius: 11,
+                      borderRadius: 'var(--sm-radius-prop-bar)',
                       background: 'var(--sm-card-surface)',
                       border: selected ? '1.8px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
                       boxShadow: selected ? '0 0 0 3px var(--sm-accent-soft)' : 'none',
@@ -696,7 +694,7 @@ export const SettingsWindow: React.FC<{
                       cursor: 'pointer',
                     }}
                   >
-                    <div style={{ width: 38, height: 38, borderRadius: 9, overflow: 'hidden', flexShrink: 0, lineHeight: 0 }}>
+                    <div style={{ width: 38, height: 38, borderRadius: 'var(--sm-radius-control-lg)', overflow: 'hidden', flexShrink: 0, lineHeight: 0 }}>
                       <BrandLogo theme={previewTheme} style={l.id} size={38} />
                     </div>
                     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -708,7 +706,7 @@ export const SettingsWindow: React.FC<{
                           <span
                             style={{
                               padding: '3px 6px',
-                              borderRadius: 5.5,
+                              borderRadius: 'var(--sm-radius-sm)',
                               background: 'var(--sm-control-fill)',
                               border: '0.7px solid var(--sm-border-card)',
                               display: 'inline-flex',
@@ -1047,7 +1045,7 @@ export const SettingsWindow: React.FC<{
             style={{
               height: 25,
               padding: '0 10px',
-              borderRadius: 7.5,
+              borderRadius: 'var(--sm-radius-menu-item)',
               fontSize: 11.6,
               fontWeight: active ? 600 : 500,
               background: active ? 'var(--sm-accent-soft)' : 'var(--sm-control-fill)',
@@ -1072,7 +1070,7 @@ export const SettingsWindow: React.FC<{
                     alignItems: 'center',
                     gap: 8,
                     padding: '6px 10px',
-                    borderRadius: 8.5,
+                    borderRadius: 'var(--sm-radius-control)',
                     background: 'var(--sm-card-surface)',
                     border: '1px solid var(--sm-border-card)',
                   }}
@@ -1089,7 +1087,7 @@ export const SettingsWindow: React.FC<{
                 onClick={() => setMcpSubMode(addActive ? 'list' : 'add')}
                 style={{
                   height: 30,
-                  borderRadius: 8,
+                  borderRadius: 'var(--sm-radius-control)',
                   background: addActive ? 'var(--sm-accent-soft)' : 'var(--sm-btn-sec-bg)',
                   border: addActive ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-strong)',
                   color: addActive ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
@@ -1109,7 +1107,7 @@ export const SettingsWindow: React.FC<{
                 onClick={() => setMcpSubMode(impActive ? 'list' : 'import_step1')}
                 style={{
                   height: 30,
-                  borderRadius: 8,
+                  borderRadius: 'var(--sm-radius-control)',
                   background: impActive ? 'var(--sm-accent-soft)' : 'var(--sm-btn-sec-bg)',
                   border: impActive ? '1px solid color-mix(in srgb,var(--sm-accent) 65%,transparent)' : '1px solid var(--sm-border-strong)',
                   color: impActive ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
@@ -1181,13 +1179,13 @@ export const SettingsWindow: React.FC<{
                             placeholder="Bearer ••••••••••••••"
                             style={{ ...inputStyle, flex: 1, fontFamily: 'var(--font-mono)' }}
                           />
-                          <span style={{ padding: '3px 7px', borderRadius: 5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span style={{ padding: '3px 7px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                             <SfIcon name="lock.fill" pt={8.5} /> {t(lang, '凭据库托管', 'Vault')}
                           </span>
                         </div>
                       )}
                       {mcpAuth === 'oauth' && (
-                        <div style={{ padding: '7px 9px', borderRadius: 7, background: 'var(--sm-control-fill)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+                        <div style={{ padding: '7px 9px', borderRadius: 'var(--sm-radius-menu-item)', background: 'var(--sm-control-fill)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
                           {t(lang, '保存后遇到 401 将自动通过 127.0.0.1 本地回环与默认浏览器完成 OAuth 2.1 + PKCE 授权。', 'Auto-discovers OAuth 2.1 + PKCE and opens default browser via 127.0.0.1 callback.')}
                         </div>
                       )}
@@ -1417,14 +1415,14 @@ export const SettingsWindow: React.FC<{
                             alignItems: 'center',
                             justifyContent: 'space-between',
                             padding: '7px 9px',
-                            borderRadius: 7,
+                            borderRadius: 'var(--sm-radius-menu-item)',
                             background: 'var(--sm-control-fill)',
                           }}
                         >
                           <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                               <strong>{p.name}</strong>
-                              <span style={{ padding: '1px 5px', borderRadius: 5, background: 'var(--sm-card-surface)', fontFamily: 'var(--font-mono)', fontSize: 9.2 }}>
+                              <span style={{ padding: '1px 5px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-card-surface)', fontFamily: 'var(--font-mono)', fontSize: 9.2 }}>
                                 {p.transport}
                               </span>
                               <span className="sm-badge sm-badge-ok" style={{ fontSize: 9.5 }}>{t(lang, '新增', 'New')}</span>
@@ -1432,7 +1430,7 @@ export const SettingsWindow: React.FC<{
                             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>{p.endpoint}</div>
                           </div>
                           {p.secrets > 0 && (
-                            <span style={{ padding: '2px 6px', borderRadius: 5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600 }}>
+                            <span style={{ padding: '2px 6px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600 }}>
                               {t(lang, `${p.secrets} 项密钥 → 凭据库`, `${p.secrets} secret(s) → Vault`)}
                             </span>
                           )}
@@ -1515,7 +1513,7 @@ export const SettingsWindow: React.FC<{
                           <span style={{ fontSize: 12.5, fontWeight: 600 }}>{srv.name}</span>
                         </button>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                          <span style={{ padding: '2px 5px', borderRadius: 5, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 9.2, color: 'var(--sm-text-secondary)' }}>
+                          <span style={{ padding: '2px 5px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 9.2, color: 'var(--sm-text-secondary)' }}>
                             {srv.transport.toUpperCase()}
                           </span>
                           {srv.status === 'connected' && (
@@ -1543,7 +1541,7 @@ export const SettingsWindow: React.FC<{
                               style={{
                                 height: 25,
                                 padding: '0 8px',
-                                borderRadius: 6.5,
+                                borderRadius: 'var(--sm-radius-menu-item)',
                                 background: 'var(--sm-accent-soft)',
                                 color: 'var(--sm-accent-ink)',
                                 border: '1px solid color-mix(in srgb,var(--sm-accent) 55%,transparent)',
@@ -1643,7 +1641,7 @@ export const SettingsWindow: React.FC<{
                             }}
                             style={{
                               padding: '6px 8px',
-                              borderRadius: 6.5,
+                              borderRadius: 'var(--sm-radius-menu-item)',
                               border: 0,
                               background: 'var(--sm-control-fill)',
                               display: 'flex',
@@ -1666,7 +1664,7 @@ export const SettingsWindow: React.FC<{
                             <span
                               style={{
                                 padding: '2px 5.5px',
-                                borderRadius: 4.5,
+                                borderRadius: 'var(--sm-radius-xs)',
                                 background: tl.mutating
                                   ? 'color-mix(in srgb,var(--sm-status-warning) 16%,transparent)'
                                   : 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
@@ -1840,7 +1838,7 @@ export const SettingsWindow: React.FC<{
                 style={{
                   margin: '4px 0 8px 36px',
                   padding: 10,
-                  borderRadius: 8,
+                  borderRadius: 'var(--sm-radius-control)',
                   background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
                   border: '1px solid var(--sm-border-subtle)',
                   display: 'flex',
@@ -1922,7 +1920,7 @@ export const SettingsWindow: React.FC<{
                 style={{
                   margin: '4px 0 8px 36px',
                   padding: 10,
-                  borderRadius: 8,
+                  borderRadius: 'var(--sm-radius-control)',
                   background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
                   border: '1px solid var(--sm-border-subtle)',
                   display: 'flex',
@@ -1976,7 +1974,7 @@ export const SettingsWindow: React.FC<{
                 style={{
                   margin: '4px 0 8px 36px',
                   padding: 10,
-                  borderRadius: 8,
+                  borderRadius: 'var(--sm-radius-control)',
                   background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
                   border: '1px solid var(--sm-border-subtle)',
                   display: 'flex',
@@ -2007,7 +2005,7 @@ export const SettingsWindow: React.FC<{
               style={{
                 margin: '4px 0 8px 36px',
                 padding: 10,
-                borderRadius: 8,
+                borderRadius: 'var(--sm-radius-control)',
                 background: 'color-mix(in srgb, var(--sm-control-fill) 65%, transparent)',
                 border: '1px solid var(--sm-border-subtle)',
                 display: 'flex',
@@ -2055,7 +2053,7 @@ export const SettingsWindow: React.FC<{
                     width: '100%',
                     height: 64,
                     padding: '7px 8px',
-                    borderRadius: 6,
+                    borderRadius: 'var(--sm-radius-sm)',
                     background: 'var(--sm-card-surface)',
                     border: '1px solid var(--sm-border-card)',
                     fontFamily: 'var(--font-mono)',
@@ -2169,11 +2167,11 @@ export const SettingsWindow: React.FC<{
                           <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                             <span style={{ fontSize: 12.8, fontWeight: 600 }}>{t(lang, eng.nameZh, eng.nameEn)}</span>
                             {isPref && (
-                              <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.6, fontWeight: 600 }}>
+                              <span style={{ padding: '1.5px 5px', borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.6, fontWeight: 600 }}>
                                 {t(lang, '首选', 'Preferred')}
                               </span>
                             )}
-                            <span style={{ padding: '1.5px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', border: '0.8px solid var(--sm-border-subtle)', color: 'var(--sm-text-secondary)', fontSize: 9.6, fontWeight: 500 }}>
+                            <span style={{ padding: '1.5px 5px', borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-control-fill)', border: '0.8px solid var(--sm-border-subtle)', color: 'var(--sm-text-secondary)', fontSize: 9.6, fontWeight: 500 }}>
                               {t(lang, eng.badgeZh, eng.badgeEn)}
                             </span>
                           </div>
@@ -2369,7 +2367,7 @@ export const SettingsWindow: React.FC<{
                 style={{
                   width: '100%',
                   height: 36,
-                  borderRadius: 10,
+                  borderRadius: 'var(--sm-radius-control-lg)',
                   background: 'var(--sm-card-surface)',
                   border: '1px solid var(--sm-border-card)',
                   color: 'var(--sm-text-primary)',
@@ -2408,7 +2406,7 @@ export const SettingsWindow: React.FC<{
                 style={{
                   textAlign: 'left',
                   padding: 12,
-                  borderRadius: 11,
+                  borderRadius: 'var(--sm-radius-prop-bar)',
                   background: 'var(--sm-card-surface)',
                   border: !isWhisper ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
                   display: 'flex',
@@ -2428,7 +2426,7 @@ export const SettingsWindow: React.FC<{
                   )}
                 </div>
                 <div>
-                  <span style={{ padding: '1.5px 6px', borderRadius: 999, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600 }}>
+                  <span style={{ padding: '1.5px 6px', borderRadius: 'var(--sm-radius-pill)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10, fontWeight: 600 }}>
                     {t(lang, '推荐 · 实时上屏', 'Recommended · Live')}
                   </span>
                 </div>
@@ -2442,7 +2440,7 @@ export const SettingsWindow: React.FC<{
                 style={{
                   textAlign: 'left',
                   padding: 12,
-                  borderRadius: 11,
+                  borderRadius: 'var(--sm-radius-prop-bar)',
                   background: 'var(--sm-card-surface)',
                   border: isWhisper ? '1.6px solid var(--sm-accent)' : '1px solid var(--sm-border-card)',
                   display: 'flex',
@@ -2462,7 +2460,7 @@ export const SettingsWindow: React.FC<{
                   )}
                 </div>
                 <div>
-                  <span style={{ padding: '1.5px 6px', borderRadius: 999, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 10 }}>
+                  <span style={{ padding: '1.5px 6px', borderRadius: 'var(--sm-radius-pill)', background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 10 }}>
                     /audio/transcriptions
                   </span>
                 </div>
@@ -2599,7 +2597,7 @@ export const SettingsWindow: React.FC<{
                       : i >= 14
                         ? 'var(--sm-status-danger)'
                         : 'var(--sm-accent)';
-                    return <span key={i} style={{ flex: 1, height: 10, borderRadius: 2, background: bg }} />;
+                    return <span key={i} style={{ flex: 1, height: 10, borderRadius: 'var(--sm-radius-xs)', background: bg }} />;
                   })}
                 </div>
               </div>
@@ -2705,7 +2703,7 @@ export const SettingsWindow: React.FC<{
                           onClick={() => onChange({ voiceWhisperModel: m })}
                           style={{
                             padding: '2px 7px',
-                            borderRadius: 999,
+                            borderRadius: 'var(--sm-radius-pill)',
                             background: active ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
                             color: active ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',
                             fontFamily: 'var(--font-mono)',
@@ -2994,7 +2992,7 @@ export const SettingsWindow: React.FC<{
                       key={appName}
                       style={{
                         padding: '6px 9px',
-                        borderRadius: 7,
+                        borderRadius: 'var(--sm-radius-menu-item)',
                         background: 'var(--sm-control-fill)',
                         border: '1px solid var(--sm-border-subtle)',
                         display: 'flex',
@@ -3081,7 +3079,7 @@ export const SettingsWindow: React.FC<{
                     subtitle={conflict ? t(lang, `冲突：${conflict}`, `Conflict: ${conflict}`) : undefined}
                     right={
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <span className="tabular" style={{ minWidth: 56, padding: '3px 8px', borderRadius: 6, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 11.5, textAlign: 'center', color: 'var(--sm-text-secondary)' }}>
+                        <span className="tabular" style={{ minWidth: 56, padding: '3px 8px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-card)', fontFamily: 'var(--font-mono)', fontSize: 11.5, textAlign: 'center', color: 'var(--sm-text-secondary)' }}>
                           {spec.macCombo}
                         </span>
                         <span style={{ fontSize: 10, color: 'var(--sm-text-tertiary)' }}>→</span>
@@ -3095,7 +3093,7 @@ export const SettingsWindow: React.FC<{
                             minWidth: 118,
                             height: 24,
                             padding: '0 8px',
-                            borderRadius: 6,
+                            borderRadius: 'var(--sm-radius-sm)',
                             fontFamily: 'var(--font-mono)',
                             fontSize: 10.8,
                             fontWeight: 600,
@@ -3158,8 +3156,8 @@ export const SettingsWindow: React.FC<{
               <div
                 style={{
                   padding: '9px 12px',
-                  borderRadius: 9,
-                  background: 'rgba(220, 38, 38, 0.12)',
+                  borderRadius: 'var(--sm-radius-control-lg)',
+                  background: 'color-mix(in srgb, var(--sm-status-danger) 12%, transparent)',
                   border: '1px solid var(--sm-status-danger)',
                   fontSize: 12,
                   color: 'var(--sm-status-danger)',
@@ -3184,14 +3182,14 @@ export const SettingsWindow: React.FC<{
         ];
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="sm-card" style={{ padding: 16, borderRadius: 12, display: 'flex', alignItems: 'center', gap: 15 }}>
+            <div className="sm-card" style={{ padding: 16, borderRadius: 'var(--sm-radius-card)', display: 'flex', alignItems: 'center', gap: 15 }}>
               <span style={{ width: 58, height: 58, flexShrink: 0, lineHeight: 0 }}>
                 <BrandLogo theme={state.theme} style={state.logo} size={58} />
               </span>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                   <strong style={{ fontSize: 16, fontWeight: 700 }}>ScreenMind</strong>
-                  <span className="tabular" style={{ padding: '2px 7px', borderRadius: 999, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 500 }}>
+                  <span className="tabular" style={{ padding: '2px 7px', borderRadius: 'var(--sm-radius-pill)', background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 10.5, fontWeight: 500 }}>
                     v0.1.0
                   </span>
                 </div>
@@ -3323,7 +3321,7 @@ export const SettingsWindow: React.FC<{
                 <div style={{ fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
                   {t(lang, 'Windows 截屏与全局热键免弹窗即开即用；若遇管理员窗口无法直贴，剪贴板会自动回退为安全复制模式。', 'Screen capture and hotkeys work out-of-the-box on Windows; elevated target apps gracefully fall back to copy-only mode.')}
                 </div>
-                <div style={{ padding: '5px 8px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <div style={{ padding: '5px 8px', borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--sm-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {appDataDir || '%LOCALAPPDATA%\\ScreenMind'}
                 </div>
                 <div style={{ display: 'flex', gap: 8, paddingTop: 2 }}>
@@ -3364,36 +3362,22 @@ export const SettingsWindow: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* Unified Single-Row Theme-Adapted Titlebar (Standalone 34px vs Inline Embedded 44px) */}
+      {/* Unified Single-Row Theme-Adapted Titlebar (Standalone 40px vs Inline Embedded 44px) */}
       {embedded ? (
-        <div
-          data-tauri-drag-region
-          onMouseDown={handleTitlebarMouseDown}
-          onDoubleClick={handleTitlebarDoubleClick}
-          style={{
-            height: 44,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '0 10px 0 12px',
-            borderBottom: '1px solid var(--sm-border-subtle)',
-            background: 'var(--sm-titlebar-bg)',
-            position: 'relative',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            <WindowBrandBadge
-              theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
-              logo={state.logo}
-              size={18}
-            />
+        <WindowTitlebar
+          theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
+          logo={state.logo}
+          lang={lang}
+          height={44}
+          showCaptionDivider
+          style={{ padding: '0 10px 0 12px' }}
+          leading={
             <button
               type="button"
               onClick={onBack}
               style={{
                 padding: '4px 9px',
-                borderRadius: 7,
+                borderRadius: 'var(--sm-radius-menu-item)',
                 background: 'var(--sm-control-fill)',
                 border: '1px solid var(--sm-border-subtle)',
                 color: 'var(--sm-text-primary)',
@@ -3408,53 +3392,32 @@ export const SettingsWindow: React.FC<{
             >
               <SfIcon name="chevron.left" pt={11} /> {t(lang, '返回识别结果', 'Back to OCR')}
             </button>
-            <strong style={{ fontSize: 13, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
-              {t(lang, '偏好设置', 'Settings')}
-            </strong>
-          </div>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            {onTogglePin && (
+          }
+          title={t(lang, '偏好设置', 'Settings')}
+          trailing={
+            onTogglePin ? (
               <button
                 type="button"
                 className={`sm-tile-28-r7 ${pinned ? 'is-soft-active' : ''}`}
                 onClick={onTogglePin}
-                data-sm-tip={t(lang, '窗口置顶', 'Always on Top')} aria-label={t(lang, '窗口置顶', 'Always on Top')}
+                data-sm-tip={t(lang, '窗口置顶', 'Always on Top')}
+                aria-label={t(lang, '窗口置顶', 'Always on Top')}
               >
                 <SfIcon name={pinned ? 'pin.fill' : 'pin'} pt={12.5} />
               </button>
-            )}
-            <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
-            <WindowCaptionControls lang={lang} />
-          </div>
-        </div>
+            ) : undefined
+          }
+        />
       ) : (
-        <div
-          data-tauri-drag-region
-          onMouseDown={handleTitlebarMouseDown}
-          onDoubleClick={handleTitlebarDoubleClick}
-          style={{
-            height: 40,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '0 10px 0 12px',
-            borderBottom: '1px solid var(--sm-border-subtle)',
-            background: 'var(--sm-titlebar-bg)',
-            position: 'relative',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <WindowBrandBadge
-              theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
-              logo={state.logo}
-              size={18}
-            />
-            <span style={{ fontSize: 12.6, fontWeight: 600, color: 'var(--sm-text-primary)' }}>
-              {t(lang, 'ScreenMind 偏好设置', 'ScreenMind Preferences')}
-            </span>
-          </div>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+        <WindowTitlebar
+          theme={state.syncIconWithTheme ? state.theme : 'apple_monochrome'}
+          logo={state.logo}
+          lang={lang}
+          height={40}
+          showCaptionDivider
+          style={{ padding: '0 10px 0 12px' }}
+          title={t(lang, 'ScreenMind 偏好设置', 'ScreenMind Preferences')}
+          trailing={
             <button
               type="button"
               className={`sm-tile-28-r7 ${standalonePinned ? 'is-soft-active' : ''}`}
@@ -3469,10 +3432,8 @@ export const SettingsWindow: React.FC<{
             >
               <SfIcon name={standalonePinned ? 'pin.fill' : 'pin'} pt={12.5} />
             </button>
-            <span style={{ width: 1, height: 14, background: 'var(--sm-border-subtle)', margin: '0 2px' }} />
-            <WindowCaptionControls lang={lang} />
-          </div>
-        </div>
+          }
+        />
       )}
 
       <div className="sm-settings-shell" style={{ flex: 1, display: 'flex', minHeight: 0, containerType: 'inline-size' }}>

@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-import { WindowBrandBadge } from '../shared/BrandLogo';
+import {
+  AICitationList,
+  AIMcpApprovalCard,
+  AIMessageBubble,
+  AIReasoningFold,
+} from '../shared/AIChatComponents';
+import { ThemedSwitch } from '../shared/components';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { formatMarkdownTableToTsv, SLASH_COMMANDS, t } from '../shared/i18n';
 import { ImagePreviewLightbox } from '../shared/ImagePreviewLightbox';
@@ -11,12 +17,12 @@ import {
   DarkTooltip,
   emitExportToast,
   emitToast,
-  handleTitlebarDoubleClick,
-  handleTitlebarMouseDown,
+  SegmentedControl,
+  ThemedSearchInput,
   ThemedSelect,
   UnifiedExportPopover,
   useWindowMaximized,
-  WindowCaptionControls,
+  WindowTitlebar,
   type ContextMenuEntry,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
@@ -134,7 +140,7 @@ function renderSimpleMarkdown(md: string, lang: AppLanguageId): React.ReactNode 
           key={bIdx}
           style={{
             margin: '6px 0',
-            borderRadius: 9,
+            borderRadius: 'var(--sm-radius-control-lg)',
             border: '1px solid var(--sm-border-subtle)',
             background: 'var(--sm-code-bg)',
             overflow: 'hidden',
@@ -184,7 +190,7 @@ function renderSimpleMarkdown(md: string, lang: AppLanguageId): React.ReactNode 
       return (
         <div key={bIdx} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {before && <div style={{ whiteSpace: 'pre-wrap' }}>{before}</div>}
-          <div style={{ borderRadius: 8, border: '1px solid var(--sm-border-subtle)', overflow: 'hidden', background: 'var(--sm-card-surface)' }}>
+          <div style={{ borderRadius: 'var(--sm-radius-control)', border: '1px solid var(--sm-border-subtle)', overflow: 'hidden', background: 'var(--sm-card-surface)' }}>
             <div style={{ height: 26, padding: '0 9px', background: 'var(--sm-code-bg)', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10.5, color: 'var(--sm-text-secondary)' }}>
               <span className="tabular">{t(lang, `表格 · ${rows.length} 行`, `Table · ${rows.length} rows`)}</span>
               <span style={{ display: 'inline-flex', gap: 8 }}>
@@ -1352,100 +1358,69 @@ export const OCRAISplitWindow: React.FC<{
       }}
     >
       {/* 44px Unified Single-Row 3-Column Safe Grid Titlebar (Zero Overlap) */}
-      <div
-        data-tauri-drag-region
-        data-testid="ocr-split-titlebar"
-        onMouseDown={handleTitlebarMouseDown}
-        onDoubleClick={handleTitlebarDoubleClick}
-        style={{
-          height: 44,
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
-          alignItems: 'center',
-          gap: 10,
-          padding: '0 10px 0 14px',
-          borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-titlebar-bg)',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
-          <WindowBrandBadge theme={theme} logo={logo} size={18} />
-          <strong style={{ fontSize: 13.2, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {t(lang, '识别结果', 'OCR Result')}
-          </strong>
-        </div>
-
-        {rightOpen ? (
-          <div
-            className="sm-segmented"
-            style={{
-              justifySelf: 'center',
-              width: 196,
-              height: 30,
-              padding: 2,
-            }}
-          >
+      <WindowTitlebar
+        theme={theme}
+        logo={logo}
+        lang={lang}
+        testId="ocr-split-titlebar"
+        showCaptionDivider
+        title={t(lang, '识别结果', 'OCR Result')}
+        center={
+          rightOpen ? (
+            <SegmentedControl
+              variant="accent"
+              width={196}
+              height={30}
+              value={rightMode}
+              onChange={setRightMode}
+              options={[
+                { value: 'chat', label: t(lang, 'AI 问答', 'AI Chat'), sfIcon: 'sparkles' },
+                { value: 'translate', label: t(lang, '翻译对照', 'Translate'), sfIcon: 'character.book.closed' },
+              ]}
+            />
+          ) : (
+            <div />
+          )
+        }
+        trailing={
+          <>
             <button
               type="button"
-              data-selected={rightMode === 'chat' ? 'true' : 'false'}
-              className="sm-segmented-btn"
-              style={{ flex: 1, height: 24, borderRadius: 6, fontSize: 12.2, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '0 8px' }}
-              onClick={() => setRightMode('chat')}
+              className="sm-tile-28-r7"
+              data-sm-tip={t(lang, '偏好设置', 'Settings')}
+              aria-label={t(lang, '偏好设置', 'Settings')}
+              onClick={() => openInlineOrStandaloneSettings('models')}
             >
-              <SfIcon name="sparkles" pt={11.5} /> {t(lang, 'AI 问答', 'AI Chat')}
+              <SfIcon name="gearshape" pt={13} />
             </button>
+            <span className="sm-vdiv" />
+            <DarkTooltip text={t(lang, '收起 / 展开右栏 (Ctrl+I)', 'Toggle Right Pane (Ctrl+I)')} align="right">
+              <button
+                type="button"
+                aria-label="Toggle Right Pane"
+                className={`sm-tile-28-r7 ${rightOpen ? 'is-soft-active' : ''}`}
+                onClick={toggleRightPane}
+              >
+                <SfIcon name="sidebar.right" pt={13} />
+              </button>
+            </DarkTooltip>
             <button
               type="button"
-              data-selected={rightMode === 'translate' ? 'true' : 'false'}
-              className="sm-segmented-btn"
-              style={{ flex: 1, height: 24, borderRadius: 6, fontSize: 12.2, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '0 8px' }}
-              onClick={() => setRightMode('translate')}
+              className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
+              data-sm-tip={windowPinned ? t(lang, '取消置顶窗口', 'Unpin Window') : t(lang, '置顶窗口', 'Pin Window')}
+              aria-label={t(lang, '置顶', 'Pin')}
+              onClick={() => {
+                const next = !windowPinned;
+                setWindowPinned(next);
+                if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+                emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
+              }}
             >
-              <SfIcon name="character.book.closed" pt={11.5} /> {t(lang, '翻译对照', 'Translate')}
+              <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
             </button>
-          </div>
-        ) : (
-          <div />
-        )}
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, justifySelf: 'end', flexShrink: 0 }}>
-          <button
-            type="button"
-            className="sm-tile-28-r7"
-            aria-label={t(lang, '偏好设置', 'Settings')}
-            onClick={() => openInlineOrStandaloneSettings('models')}
-          >
-            <SfIcon name="gearshape" pt={13} />
-          </button>
-          <span className="sm-vdiv" />
-          <DarkTooltip text={t(lang, '收起 / 展开右栏 (Ctrl+I)', 'Toggle Right Pane (Ctrl+I)')} align="right">
-            <button
-              type="button"
-              aria-label="Toggle Right Pane"
-              className={`sm-tile-28-r7 ${rightOpen ? 'is-soft-active' : ''}`}
-              onClick={toggleRightPane}
-            >
-              <SfIcon name="sidebar.right" pt={13} />
-            </button>
-          </DarkTooltip>
-          <button
-            type="button"
-            className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
-            aria-label={t(lang, '置顶', 'Pin')}
-            onClick={() => {
-              const next = !windowPinned;
-              setWindowPinned(next);
-              if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
-              emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
-            }}
-          >
-            <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
-          </button>
-          <span className="sm-vdiv" />
-          <WindowCaptionControls lang={lang} />
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {/* 1:1 Split Panes with real draggable 32%-68% Split Divider */}
       <div
@@ -1734,7 +1709,7 @@ export const OCRAISplitWindow: React.FC<{
                 style={{
                   width: 28,
                   height: 26,
-                  borderRadius: 7.5,
+                  borderRadius: 'var(--sm-radius-menu-item)',
                   border: 0,
                   background: 'var(--sm-accent)',
                   color: 'var(--sm-accent-fg)',
@@ -1753,37 +1728,38 @@ export const OCRAISplitWindow: React.FC<{
 
           {/* Find Drawer (Ctrl+F) with real match jump */}
           {showFind && (
-            <div className="sm-card" style={{ padding: '6px 10px', borderRadius: 9, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <SfIcon name="magnifyingglass" pt={12} />
-              <input
-                ref={findInputRef}
-                autoComplete="off"
-                autoFocus
-                {...ime.compositionProps}
-                value={findQuery}
-                onChange={(e) => { setFindQuery(e.target.value); setFindMatchIdx(0); }}
-                onKeyDown={(e) => {
-                  if (ime.isComposing(e)) return;
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    jumpFindMatch(e.shiftKey ? -1 : 1);
-                  } else if (e.key === 'Escape') {
-                    setShowFind(false);
-                  }
-                }}
-                placeholder={t(lang, '查找 OCR 文本…', 'Find in OCR text…')}
-                style={{ flex: 1, border: 0, background: 'transparent', outline: 'none', color: 'var(--sm-text-primary)', fontSize: 12 }}
-              />
-              <span className="sm-kbd tabular">{findCount > 0 ? `${Math.min(findMatchIdx + 1, findCount)}/${findCount}` : '0'}</span>
-              <button type="button" className="sm-btn-24" style={{ width: 22, height: 22 }} aria-label="Prev match" onClick={() => jumpFindMatch(-1)}><SfIcon name="chevron.up" pt={10.5} /></button>
-              <button type="button" className="sm-btn-24" style={{ width: 22, height: 22 }} aria-label="Next match" onClick={() => jumpFindMatch(1)}><SfIcon name="chevron.down" pt={10.5} /></button>
-              <button type="button" className="sm-btn-24" style={{ width: 22, height: 22 }} onClick={() => setShowFind(false)}><SfIcon name="xmark" pt={10.5} /></button>
-            </div>
+            <ThemedSearchInput
+              inputRef={findInputRef}
+              autoFocus
+              height={32}
+              value={findQuery}
+              showClear={false}
+              onChange={(v) => { setFindQuery(v); setFindMatchIdx(0); }}
+              onKeyDown={(e) => {
+                if (ime.isComposing(e)) return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  jumpFindMatch(e.shiftKey ? -1 : 1);
+                } else if (e.key === 'Escape') {
+                  setShowFind(false);
+                }
+              }}
+              placeholder={t(lang, '查找 OCR 文本…', 'Find in OCR text…')}
+              style={{ background: 'var(--sm-card-surface)', borderRadius: 'var(--sm-radius-control-lg)' }}
+              trailing={
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  <span className="sm-kbd tabular">{findCount > 0 ? `${Math.min(findMatchIdx + 1, findCount)}/${findCount}` : '0'}</span>
+                  <button type="button" className="sm-btn-24" style={{ width: 22, height: 22 }} data-sm-tip={t(lang, '上一处', 'Previous Match')} aria-label="Prev match" onClick={() => jumpFindMatch(-1)}><SfIcon name="chevron.up" pt={10.5} /></button>
+                  <button type="button" className="sm-btn-24" style={{ width: 22, height: 22 }} data-sm-tip={t(lang, '下一处', 'Next Match')} aria-label="Next match" onClick={() => jumpFindMatch(1)}><SfIcon name="chevron.down" pt={10.5} /></button>
+                  <button type="button" className="sm-btn-24" style={{ width: 22, height: 22 }} data-sm-tip={t(lang, '关闭查找 (Esc)', 'Close Find (Esc)')} aria-label="Close find" onClick={() => setShowFind(false)}><SfIcon name="xmark" pt={10.5} /></button>
+                </span>
+              }
+            />
           )}
 
           {/* Collapsible Original Capture Drawer */}
           {showOriginalImage && (
-            <div className="sm-card" style={{ padding: 9, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div className="sm-card" style={{ padding: 9, borderRadius: 'var(--sm-radius-control-lg)', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11, fontWeight: 500, color: 'var(--sm-text-secondary)' }}>
                 <span className="tabular" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   <SfIcon name="photo" pt={11.5} /> {t(lang, '原始截图对照', 'Original Capture')}
@@ -1825,7 +1801,7 @@ export const OCRAISplitWindow: React.FC<{
                     setLightboxOpen(true);
                   }
                 }}
-                style={{ height: 'clamp(132px, 24vh, 300px)', borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative', cursor: imgUrl ? 'zoom-in' : 'default' }}
+                style={{ height: 'clamp(132px, 24vh, 300px)', borderRadius: 'var(--sm-radius-menu-item)', background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative', cursor: imgUrl ? 'zoom-in' : 'default' }}
               >
                 {imgUrl ? (
                   <>
@@ -1975,6 +1951,8 @@ export const OCRAISplitWindow: React.FC<{
                   <button
                     type="button"
                     className="sm-btn-24"
+                    data-sm-tip={t(lang, '交换源语言与目标语言', 'Swap Languages')}
+                    aria-label={t(lang, '交换语言', 'Swap Languages')}
                     onClick={() => {
                       if (sourceLang !== '自动检测') {
                         const prev = sourceLang;
@@ -2042,7 +2020,7 @@ export const OCRAISplitWindow: React.FC<{
                     style={{
                       width: 26,
                       height: 26,
-                      borderRadius: 7,
+                      borderRadius: 'var(--sm-radius-menu-item)',
                       border: 0,
                       background: 'var(--sm-accent)',
                       color: 'var(--sm-accent-fg)',
@@ -2050,6 +2028,7 @@ export const OCRAISplitWindow: React.FC<{
                       alignItems: 'center',
                       justifyContent: 'center',
                       cursor: 'pointer',
+                      flexShrink: 0,
                     }}
                   >
                     <SfIcon name={translating ? 'stop.fill' : 'arrow.clockwise'} pt={translating ? 10 : 11.8} />
@@ -2057,7 +2036,18 @@ export const OCRAISplitWindow: React.FC<{
                 </div>
 
                 <div className="sm-read-sheet" style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', overflow: 'hidden' }}>
-                  <div style={{ flex: 1, padding: 14, fontSize: 13.5, lineHeight: 1.6, overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
+                  <div
+                    style={{
+                      flex: 1,
+                      padding: '12px 14px',
+                      fontSize: ocrFontSize,
+                      lineHeight: 1.56,
+                      color: translatedText ? 'var(--sm-read-text)' : 'var(--sm-read-text2)',
+                      overflowY: 'auto',
+                      whiteSpace: 'pre-wrap',
+                      userSelect: 'text',
+                    }}
+                  >
                     {translatedText ||
                       (translating
                         ? t(lang, '正在流式翻译…', 'Translating…')
@@ -2065,30 +2055,37 @@ export const OCRAISplitWindow: React.FC<{
                   </div>
                   <div
                     className="tabular"
+                    data-testid="translate-pane-footer"
                     style={{
-                      height: 30,
-                      padding: '0 12px',
+                      height: 23,
+                      padding: '0 11px',
                       borderTop: '1px solid var(--sm-border-subtle)',
                       background: 'var(--sm-read-footer-bg)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       fontFamily: 'var(--font-mono)',
-                      fontSize: 11,
+                      fontSize: 10.6,
                       color: 'var(--sm-read-text2)',
                     }}
                   >
-                    <span>{t(lang, '大模型精译', 'AI Translate')} · {selectedModel} · {targetLang}</span>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {translateEngine === 'offline' ? t(lang, '离线快译', 'Fast Offline') : `${t(lang, '大模型精译', 'AI Translate')} · ${selectedModel}`} · {targetLang}
+                    </span>
                     <button
                       type="button"
+                      disabled={!translatedText}
+                      data-sm-tip={t(lang, '复制译文', 'Copy Translation')}
+                      aria-label={t(lang, '复制译文', 'Copy Translation')}
                       onClick={() => {
+                        if (!translatedText) return;
                         void safeInvoke('write_text_to_clipboard', { text: translatedText });
                         navigator.clipboard?.writeText(translatedText).catch(() => {});
                         emitToast(t(lang, '已复制译文', 'Copied translation'));
                       }}
-                      style={{ border: 0, background: 'none', color: 'inherit', display: 'inline-flex', cursor: 'pointer', padding: 0 }}
+                      style={{ border: 0, background: 'none', color: 'inherit', opacity: translatedText ? 1 : 0.38, display: 'inline-flex', cursor: translatedText ? 'pointer' : 'default', padding: 0, flexShrink: 0 }}
                     >
-                      <CustomIcon name="copy_squares" size={13} />
+                      <CustomIcon name="copy_squares" size={12} />
                     </button>
                   </div>
                 </div>
@@ -2106,7 +2103,7 @@ export const OCRAISplitWindow: React.FC<{
                         height: 26,
                         maxWidth: 162,
                         padding: '0 9px',
-                        borderRadius: 7,
+                        borderRadius: 'var(--sm-radius-menu-item)',
                         background: 'var(--sm-control-fill)',
                         border: '1px solid var(--sm-border-card)',
                         display: 'inline-flex',
@@ -2160,36 +2157,33 @@ export const OCRAISplitWindow: React.FC<{
                         return (
                           <>
                             <div style={{ padding: '8px 10px 6px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                              <div className="sm-input" style={{ height: 34, display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                                <SfIcon name="magnifyingglass" pt={12} />
-                                <input autoComplete="off"
-                                  autoFocus
-                                  value={modelSearch}
-                                  onChange={(e) => {
-                                    setModelSearch(e.target.value);
-                                    setModelHighlightIdx(0);
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (ime.isComposing(e)) return;
-                                    if (e.key === 'ArrowDown' && filtered.length > 0) {
-                                      e.preventDefault();
-                                      setModelHighlightIdx((i) => (i + 1) % filtered.length);
-                                    } else if (e.key === 'ArrowUp' && filtered.length > 0) {
-                                      e.preventDefault();
-                                      setModelHighlightIdx((i) => (i - 1 + filtered.length) % filtered.length);
-                                    } else if (e.key === 'Enter' && filtered.length > 0) {
-                                      e.preventDefault();
-                                      selectModelItem(filtered[safeHighlight]);
-                                    } else if (e.key === 'Escape') {
-                                      e.preventDefault();
-                                      setActivePopover('none');
-                                    }
-                                  }}
-                                  placeholder={t(lang, '搜索模型（如 qwen、gpt、claude）…', 'Search models (e.g. qwen, gpt, claude)…')}
-                                  style={{ flex: 1, border: 0, background: 'transparent', outline: 'none', fontSize: 12 }}
-                                />
-                                <span className="sm-badge sm-badge-muted tabular" style={{ fontSize: 9.5, padding: '1px 5px' }}>{filtered.length}</span>
-                              </div>
+                              <ThemedSearchInput
+                                autoFocus
+                                height={32}
+                                value={modelSearch}
+                                countBadge={filtered.length}
+                                onChange={(v) => {
+                                  setModelSearch(v);
+                                  setModelHighlightIdx(0);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (ime.isComposing(e)) return;
+                                  if (e.key === 'ArrowDown' && filtered.length > 0) {
+                                    e.preventDefault();
+                                    setModelHighlightIdx((i) => (i + 1) % filtered.length);
+                                  } else if (e.key === 'ArrowUp' && filtered.length > 0) {
+                                    e.preventDefault();
+                                    setModelHighlightIdx((i) => (i - 1 + filtered.length) % filtered.length);
+                                  } else if (e.key === 'Enter' && filtered.length > 0) {
+                                    e.preventDefault();
+                                    selectModelItem(filtered[safeHighlight]);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setActivePopover('none');
+                                  }
+                                }}
+                                placeholder={t(lang, '搜索模型（如 qwen、gpt、claude）…', 'Search models (e.g. qwen, gpt, claude)…')}
+                              />
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                                 <ThemedSelect
                                   ariaLabel={t(lang, '筛选服务商', 'Filter Provider')}
@@ -2332,9 +2326,11 @@ export const OCRAISplitWindow: React.FC<{
                           <div style={{ fontSize: 12, fontWeight: 600 }}>{t(lang, '启用 AI 联网融合检索', 'Enable AI Web Search')}</div>
                           <div style={{ fontSize: 10.4, color: 'var(--sm-text-secondary)' }}>{t(lang, '自动检索实时资料并附带 [1][2] 引用角标', 'Ground answers with live sources & [1][2] citations')}</div>
                         </div>
-                        <button type="button" className="sm-switch" data-checked={webSearchOn ? 'true' : 'false'} onClick={() => setWebSearchOn((v) => !v)}>
-                          <span className="sm-switch-thumb" />
-                        </button>
+                        <ThemedSwitch
+                          checked={webSearchOn}
+                          onChange={setWebSearchOn}
+                          label={t(lang, '启用 AI 联网融合检索', 'Enable AI Web Search')}
+                        />
                       </div>
                       <div className="sm-hdiv" style={{ margin: '7px 0' }} />
                       <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 4px 4px', fontSize: 10.4, color: 'var(--sm-text-tertiary)' }}>
@@ -2382,7 +2378,7 @@ export const OCRAISplitWindow: React.FC<{
                               <span>{e.label}</span>
                               {e.pref && <span className="sm-badge sm-badge-soft" style={{ fontSize: 9, padding: '1px 5px' }}>{t(lang, '首选', 'Preferred')}</span>}
                             </span>
-                            <span style={{ padding: '1.5px 5px', borderRadius: 3.5, background: 'var(--sm-control-fill)', fontSize: 9.5, color: 'var(--sm-text-secondary)' }}>{e.tag}</span>
+                            <span style={{ padding: '1.5px 5px', borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-control-fill)', fontSize: 9.5, color: 'var(--sm-text-secondary)' }}>{e.tag}</span>
                           </button>
                         );
                       })}
@@ -2400,7 +2396,7 @@ export const OCRAISplitWindow: React.FC<{
                     >
                       <SfIcon name="point.3.connected.trianglepath.dotted" pt={12.5} />
                       {activeMcpCount > 0 && (
-                        <span className="tabular" style={{ position: 'absolute', top: -2, right: -3, fontSize: 8.5, fontWeight: 700, padding: '0 3.5px', borderRadius: 99, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', lineHeight: '13px' }}>
+                        <span className="tabular" style={{ position: 'absolute', top: -2, right: -3, fontSize: 8.5, fontWeight: 700, padding: '0 3.5px', borderRadius: 'var(--sm-radius-pill)', background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', lineHeight: '13px' }}>
                           {activeMcpCount}
                         </span>
                       )}
@@ -2434,12 +2430,12 @@ export const OCRAISplitWindow: React.FC<{
                             <button
                               type="button"
                               onClick={() => safeInvoke('start_mcp_oauth_flow', { serverName: s.name, serverUrl: s.url || 'https://api.example.com/mcp' })}
-                              style={{ padding: '3px 7px', borderRadius: 5, border: 0, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10.5, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}
+                              style={{ padding: '3px 7px', borderRadius: 'var(--sm-radius-sm)', border: 0, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10.5, fontWeight: 600, cursor: 'pointer', flexShrink: 0 }}
                             >
                               {t(lang, '身份验证', 'Sign In')}
                             </button>
                           ) : (
-                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, padding: '2px 5px', borderRadius: 4, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9, padding: '2px 5px', borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
                               {s.transport}
                             </span>
                           )}
@@ -2680,16 +2676,13 @@ export const OCRAISplitWindow: React.FC<{
                         <strong style={{ fontSize: 12 }}>{t(lang, '历史对话记录', 'Conversation History')}</strong>
                         <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>{historySessions.length}</span>
                       </div>
-                      <div className="sm-input" style={{ display: 'flex', alignItems: 'center', gap: 5, height: 26, fontSize: 11 }}>
-                        <SfIcon name="magnifyingglass" pt={11} />
-                        <input autoComplete="off"
-                          autoFocus
-                          value={historySearch}
-                          onChange={(e) => setHistorySearch(e.target.value)}
-                          placeholder={t(lang, '搜索历史标题或模型…', 'Search title or model…')}
-                          style={{ flex: 1, border: 0, background: 'transparent', outline: 'none', fontSize: 11 }}
-                        />
-                      </div>
+                      <ThemedSearchInput
+                        autoFocus
+                        height={28}
+                        value={historySearch}
+                        onChange={setHistorySearch}
+                        placeholder={t(lang, '搜索历史标题或模型…', 'Search title or model…')}
+                      />
                       <div className="sm-hdiv" style={{ margin: '6px 0' }} />
                       {historySessions
                         .filter(
@@ -2861,7 +2854,7 @@ export const OCRAISplitWindow: React.FC<{
                   {messages.length === 0 ? (
                     <div className="sm-ai-stream-inner" style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 10 }}>
                       <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-                        <span style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <span style={{ width: 34, height: 34, borderRadius: 'var(--sm-radius-control-lg)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                           <SfIcon name="sparkles" pt={16} />
                         </span>
                         <strong style={{ fontSize: 14 }}>{t(lang, '所捕获即所问答', 'Ask What You Capture')}</strong>
@@ -2877,7 +2870,7 @@ export const OCRAISplitWindow: React.FC<{
                             onClick={() => { setComposer(c.body); focusComposer(); }}
                             style={{
                               padding: 10,
-                              borderRadius: 10,
+                              borderRadius: 'var(--sm-radius-control-lg)',
                               border: '1px solid var(--sm-border-card)',
                               background: 'var(--sm-control-fill)',
                               color: 'var(--sm-text-primary)',
@@ -2899,21 +2892,9 @@ export const OCRAISplitWindow: React.FC<{
                     messages.map((m) =>
                       m.role === 'user' ? (
                         <div key={m.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                          <div
-                            style={{
-                              maxWidth: '86%',
-                              padding: '8.5px 12px',
-                              borderRadius: 10,
-                              background: 'var(--sm-bubble-user)',
-                              color: 'var(--sm-bubble-user-text)',
-                              border: '1px solid var(--sm-bubble-user-border)',
-                              fontSize: 13,
-                              lineHeight: 1.48,
-                              whiteSpace: 'pre-wrap',
-                            }}
-                          >
+                          <AIMessageBubble role="user">
                             {m.text}
-                          </div>
+                          </AIMessageBubble>
                           {/* OUTSIDE 4-icon User Action Bar (25×25) + Frosted More Popover */}
                           <div style={{ display: 'flex', gap: 2 }}>
                             <button type="button" className="sm-btn-25" data-sm-tip={t(lang, '复制', 'Copy')} aria-label={t(lang, '复制', 'Copy')} onClick={() => { void safeInvoke('write_text_to_clipboard', { text: m.text }); navigator.clipboard?.writeText(m.text).catch(() => {}); emitToast(t(lang, '已复制', 'Copied')); }}><CustomIcon name="copy_squares" size={13.5} /></button>
@@ -2958,57 +2939,22 @@ export const OCRAISplitWindow: React.FC<{
                         </div>
                       ) : (
                         <div key={m.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <div
-                            style={{
-                              padding: 11,
-                              borderRadius: 10,
-                              background: 'var(--sm-bubble-ai)',
-                              color: 'var(--sm-bubble-ai-text)',
-                              border: '1px solid var(--sm-read-border)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 8,
-                            }}
-                          >
+                          <AIMessageBubble role="assistant">
                             {m.reasoning && (
-                              <div>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedReasoningId(expandedReasoningId === m.id ? null : m.id)}
-                                  style={{
-                                    width: '100%',
-                                    padding: '6px 9px',
-                                    borderRadius: 8,
-                                    border: 0,
-                                    background: 'var(--sm-code-bg)',
-                                    fontSize: 11.2,
-                                    fontWeight: 500,
-                                    color: 'var(--sm-text-secondary)',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 5,
-                                    cursor: 'pointer',
-                                  }}
-                                >
-                                  <SfIcon name={expandedReasoningId === m.id ? 'chevron.down' : 'chevron.right'} pt={9.5} />
-                                  <SfIcon name="brain" pt={11} />
-                                  <span className="tabular">
-                                    {m.reasoningSecs
-                                      ? t(lang, `已思考 ${m.reasoningSecs.toFixed(1)}s（${m.reasoning.length} 字）`, `Thought for ${m.reasoningSecs.toFixed(1)}s`)
-                                      : t(lang, `思考过程（${m.reasoning.length} 字）`, `Reasoning (${m.reasoning.length} chars)`)}
-                                  </span>
-                                </button>
-                                {expandedReasoningId === m.id && (
-                                  <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', padding: '6px 9px 2px' }}>{m.reasoning}</div>
-                                )}
-                              </div>
+                              <AIReasoningFold
+                                lang={lang}
+                                reasoning={m.reasoning}
+                                reasoningSecs={m.reasoningSecs}
+                                expanded={expandedReasoningId === m.id}
+                                onToggle={() => setExpandedReasoningId(expandedReasoningId === m.id ? null : m.id)}
+                              />
                             )}
                             {m.toolTraces && m.toolTraces.length > 0 && (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                                 {m.toolTraces.map((tr, trIdx) => {
                                   const trKey = `${m.id}-${trIdx}`;
                                   return (
-                                    <div key={trKey} style={{ borderRadius: 7.5, background: 'var(--sm-code-bg)', border: '1px solid var(--sm-border-subtle)', overflow: 'hidden' }}>
+                                    <div key={trKey} style={{ borderRadius: 'var(--sm-radius-menu-item)', background: 'var(--sm-code-bg)', border: '1px solid var(--sm-border-subtle)', overflow: 'hidden' }}>
                                       <button
                                         type="button"
                                         onClick={() => setExpandedToolId(expandedToolId === trKey ? null : trKey)}
@@ -3050,7 +2996,7 @@ export const OCRAISplitWindow: React.FC<{
                               </div>
                             )}
                             {m.isError ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '8px 10px', borderRadius: 8, background: 'color-mix(in srgb,var(--sm-status-danger) 10%,transparent)', border: '1px solid color-mix(in srgb,var(--sm-status-danger) 30%,transparent)' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 7, padding: '8px 10px', borderRadius: 'var(--sm-radius-control)', background: 'color-mix(in srgb,var(--sm-status-danger) 10%,transparent)', border: '1px solid color-mix(in srgb,var(--sm-status-danger) 30%,transparent)' }}>
                                 <div style={{ fontSize: 12.2, color: 'var(--sm-status-danger)', whiteSpace: 'pre-wrap' }}>{m.text}</div>
                                 <div style={{ display: 'flex', gap: 8 }}>
                                   <button type="button" className="sm-secondary-btn" style={{ height: 24, fontSize: 11 }} onClick={() => openInlineOrStandaloneSettings('models')}>
@@ -3063,29 +3009,8 @@ export const OCRAISplitWindow: React.FC<{
                                 {renderSimpleMarkdown(m.text, lang)}
                               </div>
                             )}
-                            {m.citations && m.citations.length > 0 && (
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, paddingTop: 4, borderTop: '1px solid var(--sm-border-subtle)' }}>
-                                {m.citations.map((c) => (
-                                  <a
-                                    key={c.idx}
-                                    href={c.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => {
-                                      if (isTauriRuntime()) {
-                                        e.preventDefault();
-                                        void safeInvoke('open_external_url', { url: c.url });
-                                      }
-                                    }}
-                                    className="sm-badge sm-badge-muted"
-                                    style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 3 }}
-                                  >
-                                    [{c.idx}] {c.title} ↗
-                                  </a>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                            {m.citations && m.citations.length > 0 && <AICitationList citations={m.citations} />}
+                          </AIMessageBubble>
 
                           {/* OUTSIDE 7-icon Assistant Action Bar (25×25, Portal Usage HUD & More Popover) */}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 2 }} data-testid="assistant-outside-bar">
@@ -3238,74 +3163,25 @@ export const OCRAISplitWindow: React.FC<{
                     )
                   )}
 
-                  {/* OUTSIDE Sibling: Inline Mutating MCP Approval Card (Red Deny Left / Allow Session + Allow Once Right) */}
+                  {/* OUTSIDE Sibling: Shared Inline Mutating MCP Approval Card */}
                   {pendingApproval && (
-                    <div
-                      data-testid="outside-mcp-approval-card"
-                      style={{
-                        padding: '10px 11px',
-                        borderRadius: 9.5,
-                        background: 'var(--sm-card-surface)',
-                        border: '1.1px solid color-mix(in srgb,var(--sm-status-warning) 45%,transparent)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
+                    <AIMcpApprovalCard
+                      lang={lang}
+                      approval={pendingApproval}
+                      testId="outside-mcp-approval-card"
+                      onDecision={async (decision) => {
+                        const id = pendingApproval.id;
+                        setPendingApproval(null);
+                        await safeInvoke('respond_mcp_approval', { approvalId: id, decision });
+                        emitToast(
+                          decision === 'reject'
+                            ? t(lang, '已拒绝本次写入调用', 'Denied tool execution')
+                            : decision === 'allow_session'
+                              ? t(lang, '已本会话放行该工具', 'Allowed tool for session')
+                              : t(lang, '已允许执行一次', 'Allowed once'),
+                        );
                       }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ color: 'var(--sm-status-warning)', display: 'inline-flex' }}>
-                          <SfIcon name="exclamationmark.shield.fill" pt={13.5} />
-                        </span>
-                        <span style={{ fontSize: 12.2, fontWeight: 600 }}>{t(lang, '确认执行写入工具', 'Approve Mutating Tool')}</span>
-                        <span style={{ padding: '2px 6px', borderRadius: 4.5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 500 }}>
-                          {pendingApproval.server} / {pendingApproval.tool}
-                        </span>
-                      </div>
-                      <pre style={{ margin: 0, padding: 7, borderRadius: 6.5, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-subtle)', fontFamily: 'var(--font-mono)', fontSize: 10.8, overflowX: 'auto' }}>
-                        {pendingApproval.argsJson}
-                      </pre>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const id = pendingApproval.id;
-                            setPendingApproval(null);
-                            await safeInvoke('respond_mcp_approval', { approvalId: id, decision: 'reject' });
-                            emitToast(t(lang, '已拒绝本次写入调用', 'Denied tool execution'));
-                          }}
-                          style={{ height: 25, padding: '0 10px', borderRadius: 6, border: 0, background: 'color-mix(in srgb,var(--sm-status-danger) 10%,transparent)', color: 'var(--sm-status-danger)', fontSize: 11.2, fontWeight: 600, cursor: 'pointer' }}
-                        >
-                          {t(lang, '拒绝', 'Deny')}
-                        </button>
-                        <div style={{ flex: 1 }} />
-                        <button
-                          type="button"
-                          className="sm-secondary-btn"
-                          style={{ height: 25, borderRadius: 6, fontSize: 11.2 }}
-                          onClick={async () => {
-                            const id = pendingApproval.id;
-                            setPendingApproval(null);
-                            await safeInvoke('respond_mcp_approval', { approvalId: id, decision: 'allow_session' });
-                            emitToast(t(lang, '已本会话放行该工具', 'Allowed tool for session'));
-                          }}
-                        >
-                          {t(lang, '本会话允许该工具', 'Allow in Session')}
-                        </button>
-                        <button
-                          type="button"
-                          className="sm-primary-btn"
-                          style={{ height: 25, borderRadius: 6, fontSize: 11.2 }}
-                          onClick={async () => {
-                            const id = pendingApproval.id;
-                            setPendingApproval(null);
-                            await safeInvoke('respond_mcp_approval', { approvalId: id, decision: 'allow_once' });
-                            emitToast(t(lang, '已允许执行一次', 'Allowed once'));
-                          }}
-                        >
-                          {t(lang, '允许一次', 'Allow Once')}
-                        </button>
-                      </div>
-                    </div>
+                    />
                   )}
                 </div>
                 {showScrollToBottom && (
@@ -3320,7 +3196,7 @@ export const OCRAISplitWindow: React.FC<{
                       right: 12,
                       bottom: 10,
                       padding: '4px 10px',
-                      borderRadius: 999,
+                      borderRadius: 'var(--sm-radius-pill)',
                       border: '1px solid var(--sm-border-card)',
                       background: 'var(--sm-popover-bg)',
                       color: 'var(--sm-text-primary)',
@@ -3417,7 +3293,7 @@ export const OCRAISplitWindow: React.FC<{
                             setIsStreaming(false);
                             void handleSend(next);
                           }}
-                          style={{ height: 21, padding: '0 7px', borderRadius: 5, border: 0, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
+                          style={{ height: 21, padding: '0 7px', borderRadius: 'var(--sm-radius-sm)', border: 0, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 10.5, fontWeight: 600, cursor: 'pointer' }}
                         >
                           {t(lang, '引导', 'Steer')}
                         </button>
@@ -3496,7 +3372,7 @@ export const OCRAISplitWindow: React.FC<{
                               alignItems: 'center',
                               gap: 4,
                               padding: '2.5px 7px',
-                              borderRadius: 6,
+                              borderRadius: 'var(--sm-radius-sm)',
                               background: chip.kind === 'image' ? 'rgba(52, 211, 153, 0.20)' : 'var(--sm-control-fill)',
                               color: 'var(--sm-text-primary)',
                               fontSize: 10.8,
@@ -3610,7 +3486,7 @@ export const OCRAISplitWindow: React.FC<{
                       <span style={{ position: 'relative', display: 'inline-flex' }}>
                         <button
                           type="button"
-                          style={{ width: 28, height: 28, borderRadius: 6, border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-secondary)', cursor: 'pointer' }}
+                          style={{ width: 28, height: 28, borderRadius: 'var(--sm-radius-sm)', border: 0, background: 'transparent', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-text-secondary)', cursor: 'pointer' }}
                           data-sm-tip={t(lang, '引用剪贴板上下文', 'Attach Clipboard Item')} aria-label={t(lang, '引用剪贴板上下文', 'Attach Clipboard Item')}
                           onClick={() => setActivePopover(activePopover === 'clipref' ? 'none' : 'clipref')}
                         >
@@ -3638,7 +3514,7 @@ export const OCRAISplitWindow: React.FC<{
                                   onClick={() => setClipRefFilter(id)}
                                   style={{
                                     padding: '2px 7px',
-                                    borderRadius: 5,
+                                    borderRadius: 'var(--sm-radius-sm)',
                                     border: 0,
                                     fontSize: 10.2,
                                     fontWeight: act ? 600 : 500,
@@ -3680,13 +3556,13 @@ export const OCRAISplitWindow: React.FC<{
                                       setActivePopover('none');
                                     }}
                                   >
-                                    <div style={{ width: 44, height: 30, borderRadius: 5, background: 'var(--sm-code-bg)', border: '0.7px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-mono)', fontSize: 8.5, flexShrink: 0, overflow: 'hidden' }}>
+                                    <div style={{ width: 44, height: 30, borderRadius: 'var(--sm-radius-sm)', background: 'var(--sm-code-bg)', border: '0.7px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'var(--font-mono)', fontSize: 8.5, flexShrink: 0, overflow: 'hidden' }}>
                                       {thUrl ? <img src={thUrl} alt="clip" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : ci.contentType.toUpperCase()}
                                     </div>
                                     <div style={{ minWidth: 0, flex: 1 }}>
                                       <div style={{ fontSize: 10.4, color: 'var(--sm-text-secondary)', display: 'flex', alignItems: 'center', gap: 4 }}>
                                         <span>{ci.sourceAppName}</span>
-                                        {ci.ocrText && <span style={{ padding: '1px 4px', borderRadius: 3.5, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9, fontWeight: 600 }}>OCR</span>}
+                                        {ci.ocrText && <span style={{ padding: '1px 4px', borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9, fontWeight: 600 }}>OCR</span>}
                                         <span className="tabular">{ci.metaSummary}</span>
                                       </div>
                                       <div style={{ fontSize: 11.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -3714,7 +3590,7 @@ export const OCRAISplitWindow: React.FC<{
                         style={{
                           width: 28,
                           height: 28,
-                          borderRadius: 6,
+                          borderRadius: 'var(--sm-radius-sm)',
                           border: 0,
                           background: recordingVoice ? 'var(--sm-accent)' : 'transparent',
                           display: 'inline-flex',
@@ -3729,9 +3605,9 @@ export const OCRAISplitWindow: React.FC<{
                       >
                         {recordingVoice ? (
                           <span data-testid="voice-waveform-bars" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, height: 14 }}>
-                            <i style={{ width: 2.2, height: Math.max(4, Math.min(13, Math.round(5 + voiceRms * 16))), borderRadius: 2, background: 'currentColor', transition: 'height 80ms linear' }} />
-                            <i style={{ width: 2.2, height: Math.max(6, Math.min(14, Math.round(7 + voiceRms * 22))), borderRadius: 2, background: 'currentColor', transition: 'height 80ms linear' }} />
-                            <i style={{ width: 2.2, height: Math.max(4, Math.min(13, Math.round(5 + voiceRms * 18))), borderRadius: 2, background: 'currentColor', transition: 'height 80ms linear' }} />
+                            <i style={{ width: 2.2, height: Math.max(4, Math.min(13, Math.round(5 + voiceRms * 16))), borderRadius: 'var(--sm-radius-xs)', background: 'currentColor', transition: 'height 80ms linear' }} />
+                            <i style={{ width: 2.2, height: Math.max(6, Math.min(14, Math.round(7 + voiceRms * 22))), borderRadius: 'var(--sm-radius-xs)', background: 'currentColor', transition: 'height 80ms linear' }} />
+                            <i style={{ width: 2.2, height: Math.max(4, Math.min(13, Math.round(5 + voiceRms * 18))), borderRadius: 'var(--sm-radius-xs)', background: 'currentColor', transition: 'height 80ms linear' }} />
                           </span>
                         ) : (
                           <SfIcon name="mic" pt={13} />
@@ -3744,7 +3620,7 @@ export const OCRAISplitWindow: React.FC<{
                           style={{
                             width: 28,
                             height: 28,
-                            borderRadius: 6,
+                            borderRadius: 'var(--sm-radius-sm)',
                             border: 0,
                             background: 'var(--sm-accent)',
                             color: 'var(--sm-accent-fg)',
@@ -3768,7 +3644,7 @@ export const OCRAISplitWindow: React.FC<{
                           style={{
                             width: 28,
                             height: 28,
-                            borderRadius: 6,
+                            borderRadius: 'var(--sm-radius-sm)',
                             border: 0,
                             background: composer.trim() ? 'var(--sm-accent)' : 'var(--sm-control-fill)',
                             color: composer.trim() ? 'var(--sm-accent-fg)' : 'var(--sm-text-secondary)',

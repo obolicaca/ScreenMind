@@ -1,21 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
-import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import { ImagePreviewLightbox } from '../shared/ImagePreviewLightbox';
 import {
   CompactPopover,
+  ConfirmPopover,
   ContextMenu,
   DarkTooltip,
   emitExportToast,
   emitToast,
-  handleTitlebarDoubleClick,
-  handleTitlebarMouseDown,
+  EmptyStateCard,
+  SegmentedControl,
+  ThemedSearchInput,
   UnifiedExportPopover,
   useWindowMaximized,
-  WindowCaptionControls,
+  WindowTitlebar,
   type ContextMenuEntry,
 } from '../shared/Primitives';
 import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
@@ -549,101 +550,96 @@ export const SuperClipboardWindow: React.FC<{
       }}
     >
       {/* 44px Unified Single-Row Titlebar + Privacy Guard + Consistent Window Controls */}
-      <div
-        data-tauri-drag-region
-        onMouseDown={handleTitlebarMouseDown}
-        onDoubleClick={handleTitlebarDoubleClick}
-        style={{
-          height: 44,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 10px 0 14px',
-          borderBottom: '1px solid var(--sm-border-subtle)',
-          background: 'var(--sm-titlebar-bg)',
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-          <WindowBrandBadge theme={theme} logo={logo} size={18} />
-          <strong style={{ fontSize: 13.2, fontWeight: 600 }}>{t(lang, '超级剪贴板', 'Super Clipboard')}</strong>
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              padding: '3px 7px',
-              borderRadius: 999,
-              background: 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
-              color: 'var(--sm-status-success)',
-              fontSize: 10.6,
-              fontWeight: 500,
-            }}
-          >
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--sm-status-success)' }} />
-            {t(lang, '隐私保护', 'Privacy Guard')}
-          </span>
-          {windowPinned && expanded && (
+      <WindowTitlebar
+        theme={theme}
+        logo={logo}
+        lang={lang}
+        showCaptionDivider
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <strong style={{ fontSize: 'var(--sm-font-title)', fontWeight: 600, whiteSpace: 'nowrap' }}>{t(lang, '超级剪贴板', 'Super Clipboard')}</strong>
             <span
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 4,
                 padding: '3px 7px',
-                borderRadius: 999,
-                background: 'var(--sm-accent-soft)',
-                color: 'var(--sm-accent-ink)',
-                fontSize: 10.4,
-                fontWeight: 600,
+                borderRadius: 'var(--sm-radius-pill)',
+                background: 'color-mix(in srgb,var(--sm-status-success) 16%,transparent)',
+                color: 'var(--sm-status-success)',
+                fontSize: 10.6,
+                fontWeight: 500,
+                flexShrink: 0,
               }}
             >
-              <SfIcon name="pin.fill" pt={9} />
-              {t(lang, '已置顶', 'Pinned')}
+              <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--sm-status-success)' }} />
+              {t(lang, '隐私保护', 'Privacy Guard')}
             </span>
-          )}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          {checkedIds.length > 0 && (
-            <button type="button" className="sm-primary-btn" onClick={() => handleSendToAi(items.filter((i) => checkedIds.includes(i.id)))}>
-              <SfIcon name="sparkles" pt={11} /> {t(lang, `送入 AI (${checkedIds.length})`, `AI (${checkedIds.length})`)}
-            </button>
-          )}
-          <button
-            type="button"
-            className="sm-tile-28-r7"
-            aria-label={t(lang, '偏好设置', 'Settings')}
-            onClick={() => safeInvoke('open_settings_window', { tab: 'clipboard' })}
-          >
-            <SfIcon name="gearshape" pt={13} />
-          </button>
-          <span className="sm-vdiv" />
-          <DarkTooltip text={t(lang, '收起 / 展开预览栏 (Ctrl+I)', 'Toggle Preview Pane (Ctrl+I)')} align="right">
+            {windowPinned && expanded && (
+              <span
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '3px 7px',
+                  borderRadius: 'var(--sm-radius-pill)',
+                  background: 'var(--sm-accent-soft)',
+                  color: 'var(--sm-accent-ink)',
+                  fontSize: 10.4,
+                  fontWeight: 600,
+                  flexShrink: 0,
+                }}
+              >
+                <SfIcon name="pin.fill" pt={9} />
+                {t(lang, '已置顶', 'Pinned')}
+              </span>
+            )}
+          </span>
+        }
+        trailing={
+          <>
+            {checkedIds.length > 0 && (
+              <button type="button" className="sm-primary-btn" onClick={() => handleSendToAi(items.filter((i) => checkedIds.includes(i.id)))}>
+                <SfIcon name="sparkles" pt={11} /> {t(lang, `送入 AI (${checkedIds.length})`, `AI (${checkedIds.length})`)}
+              </button>
+            )}
             <button
               type="button"
-              aria-label={t(lang, '切换双栏预览', 'Toggle Split Preview')}
-              className={`sm-tile-28-r7 ${expanded ? 'is-soft-active' : ''}`}
-              onClick={toggleExpanded}
+              className="sm-tile-28-r7"
+              data-sm-tip={t(lang, '偏好设置', 'Settings')}
+              aria-label={t(lang, '偏好设置', 'Settings')}
+              onClick={() => safeInvoke('open_settings_window', { tab: 'clipboard' })}
             >
-              <SfIcon name="sidebar.right" pt={13} />
+              <SfIcon name="gearshape" pt={13} />
             </button>
-          </DarkTooltip>
-          <button
-            type="button"
-            className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
-            aria-label={t(lang, '置顶窗口', 'Pin Window')}
-            onClick={() => {
-              const next = !windowPinned;
-              setWindowPinned(next);
-              if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
-              emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
-            }}
-          >
-            <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
-          </button>
-          <span className="sm-vdiv" />
-          <WindowCaptionControls lang={lang} />
-        </div>
-      </div>
+            <span className="sm-vdiv" />
+            <DarkTooltip text={t(lang, '收起 / 展开预览栏 (Ctrl+I)', 'Toggle Preview Pane (Ctrl+I)')} align="right">
+              <button
+                type="button"
+                aria-label={t(lang, '切换双栏预览', 'Toggle Split Preview')}
+                className={`sm-tile-28-r7 ${expanded ? 'is-soft-active' : ''}`}
+                onClick={toggleExpanded}
+              >
+                <SfIcon name="sidebar.right" pt={13} />
+              </button>
+            </DarkTooltip>
+            <button
+              type="button"
+              className={`sm-tile-28-r7 ${windowPinned ? 'is-soft-active' : ''}`}
+              data-sm-tip={windowPinned ? t(lang, '取消置顶窗口', 'Unpin Window') : t(lang, '置顶窗口', 'Pin Window')}
+              aria-label={t(lang, '置顶窗口', 'Pin Window')}
+              onClick={() => {
+                const next = !windowPinned;
+                setWindowPinned(next);
+                if (isTauriRuntime()) getCurrentWindow().setAlwaysOnTop(next).catch(() => {});
+                emitToast(next ? t(lang, '已置顶窗口', 'Window pinned') : t(lang, '已取消置顶', 'Window unpinned'));
+              }}
+            >
+              <SfIcon name={windowPinned ? 'pin.fill' : 'pin'} pt={12.5} />
+            </button>
+          </>
+        }
+      />
 
       {/* Main Split Body */}
       <div style={{ flex: 1, display: 'flex', minHeight: 0, minWidth: 0 }}>
@@ -662,22 +658,20 @@ export const SuperClipboardWindow: React.FC<{
             background: 'var(--sm-pane-bg)',
           }}
         >
-          {/* Search (32px r=8.5) + 5 Solid Filter Tiles + Dual Sort + Select + Clear */}
+          {/* Search (32px) + 5 Solid Filter Tiles + Dual Sort + Select + Clear */}
           <div style={{ padding: '10px 10px 8px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ height: 32, padding: '0 10px', borderRadius: 'var(--sm-radius-control-lg)', background: 'var(--sm-btn-sec-bg)', border: '1px solid var(--sm-border-card)', display: 'flex', alignItems: 'center', gap: 7, color: 'var(--sm-text-secondary)', fontSize: 12.6 }}>
-              <SfIcon name="magnifyingglass" pt={12} />
-              <input
-                ref={searchInputRef}
+            <div
+              onMouseDown={() => {
+                if (isTauriRuntime()) getCurrentWindow().setFocus().catch(() => {});
+              }}
+            >
+              <ThemedSearchInput
+                inputRef={searchInputRef}
                 value={query}
-                autoComplete="off"
-                spellCheck={false}
-                onMouseDown={() => {
-                  if (isTauriRuntime()) getCurrentWindow().setFocus().catch(() => {});
-                }}
-                {...ime.compositionProps}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={setQuery}
+                height={32}
                 placeholder={t(lang, '搜索剪贴板历史或图内 OCR 文字…', 'Search clipboard history or image OCR…')}
-                style={{ flex: 1, border: 0, background: 'transparent', outline: 'none', color: 'var(--sm-text-primary)', fontSize: 12.6 }}
+                style={{ background: 'var(--sm-btn-sec-bg)', borderRadius: 'var(--sm-radius-control-lg)' }}
               />
             </div>
 
@@ -694,7 +688,7 @@ export const SuperClipboardWindow: React.FC<{
                     style={{
                       width: 24,
                       height: 24,
-                      borderRadius: 6.5,
+                      borderRadius: 'var(--sm-radius-menu-item)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -720,7 +714,7 @@ export const SuperClipboardWindow: React.FC<{
                   style={{
                     height: 24,
                     padding: '0 5.5px',
-                    borderRadius: 6.5,
+                    borderRadius: 'var(--sm-radius-menu-item)',
                     background: isRecent ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
                     border: isRecent ? '1px solid color-mix(in srgb,var(--sm-accent) 45%,transparent)' : '1px solid var(--sm-border-card)',
                     color: isRecent ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
@@ -784,7 +778,7 @@ export const SuperClipboardWindow: React.FC<{
                 style={{
                   height: 24,
                   padding: '0 6px',
-                  borderRadius: 6.5,
+                  borderRadius: 'var(--sm-radius-menu-item)',
                   background: checkedIds.length > 0 ? 'var(--sm-accent)' : multiSelectMode ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
                   border: checkedIds.length > 0 ? '0.9px solid transparent' : '0.9px solid var(--sm-border-strong)',
                   color: checkedIds.length > 0 ? 'var(--sm-accent-fg)' : multiSelectMode ? 'var(--sm-accent-ink)' : 'var(--sm-text-primary)',
@@ -807,7 +801,7 @@ export const SuperClipboardWindow: React.FC<{
                 {checkedIds.length > 0 && <span className="sm-clip-tb-count">({checkedIds.length})</span>}
               </button>
 
-              {/* 268px Two-Tier ClearAll Popover */}
+              {/* Shared 268px Two-Tier ConfirmPopover */}
               <span style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
                 <button
                   type="button"
@@ -816,7 +810,7 @@ export const SuperClipboardWindow: React.FC<{
                   style={{
                     height: 24,
                     padding: '0 6px',
-                    borderRadius: 6.5,
+                    borderRadius: 'var(--sm-radius-menu-item)',
                     background: 'var(--sm-card-surface)',
                     border: '0.9px solid color-mix(in srgb,var(--sm-status-danger) 42%,transparent)',
                     color: 'var(--sm-status-danger)',
@@ -832,53 +826,53 @@ export const SuperClipboardWindow: React.FC<{
                 >
                   <SfIcon name="trash" pt={10.5} /> <span className="sm-clip-tb-label">{t(lang, '一键清空', 'Clear')}</span>
                 </button>
-                <CompactPopover open={clearPopoverOpen} onClose={() => setClearPopoverOpen(false)} width={268} align="right" style={{ padding: 12 }}>
-                  <strong style={{ fontSize: 12 }}>{t(lang, '清空剪贴板历史', 'Clear Clipboard History')}</strong>
-                  <p style={{ margin: '5px 0 8px', fontSize: 11, color: 'var(--sm-text-secondary)', lineHeight: 1.45 }}>
-                    {t(lang, '置顶收藏记录默认免受普通清理影响，同步清理磁盘截图缓存。', 'Pinned items are protected by default. Cached screenshot files are pruned too.')}
-                  </p>
-                  <div className="sm-hdiv" style={{ marginBottom: 8 }} />
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="sm-secondary-btn"
-                      style={{ height: 'auto', padding: '6px 10px', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}
-                      onClick={async () => {
+                <ConfirmPopover
+                  open={clearPopoverOpen}
+                  onClose={() => setClearPopoverOpen(false)}
+                  width={268}
+                  align="right"
+                  iconSf="trash"
+                  tone="danger"
+                  title={t(lang, '清空剪贴板历史', 'Clear Clipboard History')}
+                  description={t(lang, '置顶收藏记录默认免受普通清理影响，同步清理磁盘截图缓存。', 'Pinned items are protected by default. Cached screenshot files are pruned too.')}
+                  actions={[
+                    {
+                      id: 'clear-unpinned',
+                      label: t(lang, '清空未置顶记录（保留收藏）', 'Clear Unpinned (Keep Pinned)'),
+                      subtitle: t(lang, '推荐 · 保留你固定置顶的常用片段', 'Recommended · Keeps your pinned favorites'),
+                      onClick: async () => {
                         await safeInvoke('clear_unpinned_clipboard');
                         setClearPopoverOpen(false);
                         refresh();
                         emitToast(t(lang, '已清空未置顶记录', 'Cleared unpinned items'));
-                      }}
-                    >
-                      <span style={{ fontSize: 11.6, fontWeight: 600 }}>{t(lang, '清空未置顶记录（保留收藏）', 'Clear Unpinned (Keep Pinned)')}</span>
-                      <span style={{ fontSize: 10, color: 'var(--sm-text-secondary)' }}>{t(lang, '推荐 · 保留你固定置顶的常用片段', 'Recommended · Keeps your pinned favorites')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="sm-secondary-btn is-danger"
-                      style={{ height: 'auto', padding: '6px 10px', flexDirection: 'column', alignItems: 'flex-start', gap: 1 }}
-                      onClick={async () => {
+                      },
+                    },
+                    {
+                      id: 'clear-all',
+                      label: t(lang, '彻底清空全部（含置顶）', 'Erase All History (Including Pinned)'),
+                      subtitle: t(lang, '不可撤销 · 删除全部历史记录与缓存图', 'Cannot be undone · Removes all items & caches'),
+                      variant: 'danger',
+                      onClick: async () => {
                         await safeInvoke('clear_all_clipboard');
                         setClearPopoverOpen(false);
                         setCheckedIds([]);
                         refresh();
                         emitToast(t(lang, '已彻底清空全部记录（含置顶）', 'Erased all clipboard history'));
-                      }}
-                    >
-                      <span style={{ fontSize: 11.6, fontWeight: 600 }}>{t(lang, '彻底清空全部（含置顶）', 'Erase All History (Including Pinned)')}</span>
-                      <span style={{ fontSize: 10, opacity: 0.85 }}>{t(lang, '不可撤销 · 删除全部历史记录与缓存图', 'Cannot be undone · Removes all items & caches')}</span>
-                    </button>
-                  </div>
-                </CompactPopover>
+                      },
+                    },
+                  ]}
+                />
               </span>
             </div>
           </div>
 
           {/* Items List */}
           {items.length === 0 ? (
-            <div style={{ flex: 1, margin: 12, borderRadius: 10, border: '1px dashed var(--sm-border-strong)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12.2, color: 'var(--sm-text-tertiary)', padding: 16, textAlign: 'center' }}>
-              {t(lang, '监听已就绪 · 复制文本或图片将自动入库（SQLite FTS5 + 后台离线 OCR）', 'Listener ready · Copied items index automatically into SQLite FTS5 + background OCR')}
-            </div>
+            <EmptyStateCard
+              iconSf="clipboard"
+              subtitle={t(lang, '监听已就绪 · 复制文本或图片将自动入库（SQLite FTS5 + 后台离线 OCR）', 'Listener ready · Copied items index automatically into SQLite FTS5 + background OCR')}
+              style={{ flex: 1, margin: 12 }}
+            />
           ) : (
             <div style={{ flex: 1, overflowY: 'auto', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
               {items.map((item, idx) => {
@@ -929,7 +923,7 @@ export const SuperClipboardWindow: React.FC<{
                       boxSizing: 'border-box',
                       flexShrink: 0,
                       padding: '0 9px',
-                      borderRadius: 9,
+                      borderRadius: 'var(--sm-radius-control)',
                       border: isSelected ? '1.2px solid color-mix(in srgb,var(--sm-accent) 60%,transparent)' : '0.85px solid var(--sm-border-subtle)',
                       background: isSelected ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
                       cursor: 'pointer',
@@ -973,7 +967,7 @@ export const SuperClipboardWindow: React.FC<{
                         <SfIcon name={isChecked ? 'checkmark.square.fill' : 'square'} pt={12.5} />
                       </button>
                     </div>
-                    <span style={{ width: 20, height: 20, borderRadius: 4.5, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                    <span style={{ width: 20, height: 20, borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
                       {appIconSrc ? (
                         <img src={appIconSrc} alt={item.sourceAppName} style={{ width: 16, height: 16, objectFit: 'contain' }} />
                       ) : (
@@ -981,7 +975,7 @@ export const SuperClipboardWindow: React.FC<{
                       )}
                     </span>
                     {thumbSrc && (
-                      <img src={thumbSrc} alt="thumb" style={{ width: 44, height: 28, objectFit: 'cover', borderRadius: 5, border: '0.7px solid var(--sm-border-card)', flexShrink: 0 }} />
+                      <img src={thumbSrc} alt="thumb" style={{ width: 44, height: 28, objectFit: 'cover', borderRadius: 'var(--sm-radius-sm)', border: '0.7px solid var(--sm-border-card)', flexShrink: 0 }} />
                     )}
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -989,11 +983,11 @@ export const SuperClipboardWindow: React.FC<{
                           {item.textContent || item.ocrText || item.metaSummary || `[${item.contentType}]`}
                         </span>
                         {ocrHit ? (
-                          <span style={{ padding: '1.5px 5.5px', borderRadius: 999, background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', fontSize: 9.2, fontWeight: 600, flexShrink: 0 }}>
+                          <span style={{ padding: '1.5px 5.5px', borderRadius: 'var(--sm-radius-pill)', background: 'var(--sm-accent)', color: 'var(--sm-accent-fg)', fontSize: 9.2, fontWeight: 600, flexShrink: 0 }}>
                             {t(lang, 'OCR 命中', 'OCR Hit')}
                           </span>
                         ) : hasOcr ? (
-                          <span style={{ padding: '1.5px 5px', borderRadius: 999, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.2, fontWeight: 600, flexShrink: 0 }}>
+                          <span style={{ padding: '1.5px 5px', borderRadius: 'var(--sm-radius-pill)', background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', fontSize: 9.2, fontWeight: 600, flexShrink: 0 }}>
                             OCR
                           </span>
                         ) : null}
@@ -1012,7 +1006,7 @@ export const SuperClipboardWindow: React.FC<{
                       <span
                         style={{
                           padding: '3px 7px',
-                          borderRadius: 999,
+                          borderRadius: 'var(--sm-radius-pill)',
                           background: 'color-mix(in srgb,var(--sm-status-success) 13%,transparent)',
                           color: 'var(--sm-status-success)',
                           fontSize: 10.5,
@@ -1041,7 +1035,7 @@ export const SuperClipboardWindow: React.FC<{
                           <SfIcon name={item.isPinned ? 'pin.fill' : 'pin'} pt={10.5} />
                         </button>
                         {idx < 9 && (
-                          <span className="tabular" style={{ padding: '2px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
+                          <span className="tabular" style={{ padding: '2px 5px', borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
                             Alt+{idx + 1}
                           </span>
                         )}
@@ -1077,7 +1071,7 @@ export const SuperClipboardWindow: React.FC<{
               <button
                 type="button"
                 className="sm-primary-btn"
-                style={{ height: 24, padding: '0 9px', borderRadius: 6, fontSize: 11 }}
+                style={{ height: 24, padding: '0 9px', borderRadius: 'var(--sm-radius-sm)', fontSize: 11 }}
                 onClick={() => handleSendToAi(items.filter((i) => checkedIds.includes(i.id)))}
               >
                 <SfIcon name="sparkles" pt={10.5} /> {t(lang, `多选送入 AI (${checkedIds.length})`, `Send ${checkedIds.length} to AI`)}
@@ -1096,7 +1090,7 @@ export const SuperClipboardWindow: React.FC<{
             {/* 40px Detail Header */}
             <div style={{ height: 40, padding: '0 12px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                <span style={{ width: 18, height: 18, borderRadius: 4, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                <span style={{ width: 18, height: 18, borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
                   {getAppIconUrl(selected) ? (
                     <img src={getAppIconUrl(selected)!} alt={selected?.sourceAppName || ''} style={{ width: 15, height: 15, objectFit: 'contain' }} />
                   ) : (
@@ -1107,48 +1101,22 @@ export const SuperClipboardWindow: React.FC<{
                   {selected?.sourceAppName || 'ScreenMind'}
                 </strong>
                 {selected && (
-                  <span style={{ padding: '2px 6px', borderRadius: 999, background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontSize: 10.2, fontWeight: 500 }}>
+                  <span style={{ padding: '2px 6px', borderRadius: 'var(--sm-radius-pill)', background: 'var(--sm-control-fill)', color: 'var(--sm-text-secondary)', fontSize: 10.2, fontWeight: 500 }}>
                     {selected.contentType}
                   </span>
                 )}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div style={{ display: 'inline-flex', gap: 2, padding: 2, borderRadius: 7, background: 'var(--sm-control-fill)' }}>
-                  <button
-                    type="button"
-                    onClick={() => setDetailTab('image')}
-                    style={{
-                      height: 22,
-                      padding: '0 9px',
-                      borderRadius: 5.5,
-                      border: 0,
-                      fontSize: 10.8,
-                      fontWeight: detailTab === 'image' ? 600 : 500,
-                      background: detailTab === 'image' ? 'var(--sm-control-active)' : 'transparent',
-                      color: detailTab === 'image' ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {t(lang, '原图', 'Image')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDetailTab('ocr')}
-                    style={{
-                      height: 22,
-                      padding: '0 9px',
-                      borderRadius: 5.5,
-                      border: 0,
-                      fontSize: 10.8,
-                      fontWeight: detailTab === 'ocr' ? 600 : 500,
-                      background: detailTab === 'ocr' ? 'var(--sm-control-active)' : 'transparent',
-                      color: detailTab === 'ocr' ? 'var(--sm-text-primary)' : 'var(--sm-text-secondary)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {t(lang, '图内 OCR 文字', 'OCR Text')}
-                  </button>
-                </div>
+                <SegmentedControl
+                  variant="clean"
+                  height={26}
+                  value={detailTab}
+                  onChange={setDetailTab}
+                  options={[
+                    { value: 'image', label: t(lang, '原图', 'Image') },
+                    { value: 'ocr', label: t(lang, '图内 OCR 文字', 'OCR Text') },
+                  ]}
+                />
                 <span style={{ position: 'relative', display: 'inline-flex' }}>
                   <button type="button" className="sm-btn-24" data-sm-tip={t(lang, '导出', 'Export')} aria-label={t(lang, '导出', 'Export')} onClick={() => setExportOpen((o) => !o)}>
                     <SfIcon name="square.and.arrow.down" pt={11.8} />
@@ -1178,10 +1146,23 @@ export const SuperClipboardWindow: React.FC<{
                 </span>
                 {selected && (
                   <>
-                    <button type="button" className={`sm-btn-24 ${selected.isPinned ? 'is-active' : ''}`} onClick={() => handleTogglePin(selected)}>
+                    <button
+                      type="button"
+                      className={`sm-btn-24 ${selected.isPinned ? 'is-active' : ''}`}
+                      data-sm-tip={selected.isPinned ? t(lang, '取消置顶收藏', 'Unpin') : t(lang, '置顶收藏', 'Pin')}
+                      aria-label={selected.isPinned ? t(lang, '取消置顶收藏', 'Unpin') : t(lang, '置顶收藏', 'Pin')}
+                      onClick={() => handleTogglePin(selected)}
+                    >
                       <SfIcon name="pin" pt={11.8} />
                     </button>
-                    <button type="button" className="sm-btn-24" style={{ color: 'var(--sm-status-danger)' }} onClick={() => handleDelete(selected)}>
+                    <button
+                      type="button"
+                      className="sm-btn-24"
+                      data-sm-tip={t(lang, '删除此条目', 'Delete Item')}
+                      aria-label={t(lang, '删除此条目', 'Delete Item')}
+                      style={{ color: 'var(--sm-status-danger)' }}
+                      onClick={() => handleDelete(selected)}
+                    >
                       <SfIcon name="trash" pt={11.8} />
                     </button>
                   </>
@@ -1245,7 +1226,7 @@ export const SuperClipboardWindow: React.FC<{
                         <button
                           type="button"
                           className="sm-primary-btn"
-                          style={{ height: 24, padding: '0 9px', borderRadius: 6, fontSize: 11 }}
+                          style={{ height: 24, padding: '0 9px', borderRadius: 'var(--sm-radius-sm)', fontSize: 11 }}
                           onClick={() => {
                             safeInvoke('write_text_to_clipboard', { text: selected.ocrText || '' });
                             emitToast(t(lang, '已复制 OCR 全文', 'Copied OCR text'));
@@ -1264,7 +1245,7 @@ export const SuperClipboardWindow: React.FC<{
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ color: 'var(--sm-text-secondary)' }}>{t(lang, '应用', 'Application')}</span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                    <span style={{ width: 14, height: 14, borderRadius: 3, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+                    <span style={{ width: 14, height: 14, borderRadius: 'var(--sm-radius-xs)', background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
                       {getAppIconUrl(selected) ? (
                         <img src={getAppIconUrl(selected)!} alt={selected?.sourceAppName || ''} style={{ width: 13, height: 13, objectFit: 'contain' }} />
                       ) : (
