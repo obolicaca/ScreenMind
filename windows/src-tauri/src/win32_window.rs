@@ -431,6 +431,29 @@ pub fn make_frameless_transparent(hwnd_raw: isize) {
 #[cfg(not(windows))]
 pub fn make_frameless_transparent(_hwnd_raw: isize) {}
 
+/// Atomically moves and resizes a Win32 window in a single `SetWindowPos` transaction
+/// (`SWP_NOZORDER | SWP_NOACTIVATE`) so centered Pin zoom never jitters between separate
+/// `set_size` and `set_position` frames.
+#[cfg(windows)]
+pub fn set_window_bounds_atomic(hwnd_raw: isize, x: i32, y: i32, width: i32, height: i32) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(hwnd_raw as *mut _),
+            None,
+            x,
+            y,
+            width.max(1),
+            height.max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_window_bounds_atomic(_hwnd_raw: isize, _x: i32, _y: i32, _width: i32, _height: i32) {}
+
 /// Clears any legacy Win32 GDI clip region so DirectComposition per-pixel alpha transparency
 /// renders GPU anti-aliased `16px` CSS corners (`0px` when maximized) with zero stair-stepping
 /// and zero rectangular DWM corner bleed.

@@ -172,11 +172,11 @@ describe('AnnotationEngine core geometry & state logic (F2)', () => {
     expect(f.feed(-120, { isPrecise: false })).toBe(1);
     expect(f.feed(120, { isPrecise: false })).toBe(-1);
 
-    // Zoom math: discrete x1.12 / /1.12, clamped [0.20, 4.0]
-    expect(computeCanvasZoomScale(1.0, -120, false)).toBeCloseTo(1.12, 3);
-    expect(computeCanvasZoomScale(1.0, 120, false)).toBeCloseTo(1 / 1.12, 3);
+    // Zoom math: smooth discrete x1.06 / /1.06, clamped [0.20, 4.0]
+    expect(computeCanvasZoomScale(1.0, -120, false)).toBeCloseTo(1.06, 3);
+    expect(computeCanvasZoomScale(1.0, 120, false)).toBeCloseTo(1 / 1.06, 3);
     expect(computeCanvasZoomScale(3.9, -120, false)).toBe(4.0);
-    expect(computeCanvasZoomScale(0.21, 120, false)).toBe(0.2);
+    expect(computeCanvasZoomScale(0.205, 120, false)).toBe(0.2);
 
     // Selected shape proportional scaling 1.06^steps around center
     const rectAnn: VectorAnnotation = {

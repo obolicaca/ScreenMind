@@ -182,10 +182,22 @@ export const PinWindow: React.FC<{
 
   const imgUrl = currentPath && isTauriRuntime() ? convertFileSrc(currentPath) : null;
 
-  // Compute physical display dimensions of the pin image itself
+  // Compute physical display dimensions of the pin image with STRICT uniform aspect-ratio scaling
+  // so tall/wide scroll screenshots NEVER stretch horizontally or vertically when zooming!
   const swapped = rotation % 180 !== 0;
-  const displayW = miniMode ? 68 : Math.max(120, Math.min(1800, Math.round(((swapped ? naturalSize.h : naturalSize.w) / dpr) * zoom)));
-  const displayH = miniMode ? 68 : Math.max(80, Math.min(1200, Math.round(((swapped ? naturalSize.w : naturalSize.h) / dpr) * zoom)));
+  const baseLogicalW = Math.max(1, (swapped ? naturalSize.h : naturalSize.w) / dpr);
+  const baseLogicalH = Math.max(1, (swapped ? naturalSize.w : naturalSize.h) / dpr);
+  const maxBoxW = Math.min(1800, Math.max(640, (typeof window !== 'undefined' && window.screen?.availWidth ? window.screen.availWidth - 64 : 1600)));
+  const maxBoxH = Math.min(1200, Math.max(480, (typeof window !== 'undefined' && window.screen?.availHeight ? window.screen.availHeight - 64 : 960)));
+  const rawW = baseLogicalW * zoom;
+  const rawH = baseLogicalH * zoom;
+  const maxFit = Math.min(1, maxBoxW / rawW, maxBoxH / rawH);
+  const fittedW = rawW * maxFit;
+  const fittedH = rawH * maxFit;
+  const minFit = Math.max(1, 80 / Math.max(fittedW, 1), 80 / Math.max(fittedH, 1));
+  const uniformScale = maxFit * minFit;
+  const displayW = miniMode ? 68 : Math.max(1, Math.round(rawW * uniformScale));
+  const displayH = miniMode ? 68 : Math.max(1, Math.round(rawH * uniformScale));
 
   // Transparent HWND stays strictly frameless (`shadow(false)` + DWM border none) and expands
   // invisibly only for floating toolbars/menus while keeping the pinned image pixel-locked on screen.
@@ -220,7 +232,8 @@ export const PinWindow: React.FC<{
     });
   }, [currentPath]);
 
-  // Synchronize real Win32 HWND dimensions with exact anchor mode so pressing Space NEVER shifts the pin!
+  // Synchronize real Win32 HWND dimensions atomically (coalesced per frame to prevent zoom jitter)
+  const resizeRafRef = useRef<number | null>(null);
   useEffect(() => {
     const prev = prevGeomRef.current;
     prevGeomRef.current = { displayW, displayH, inlineEdit, needsMenuRoom };
@@ -231,15 +244,25 @@ export const PinWindow: React.FC<{
       : inlineEdit || prev?.inlineEdit
         ? 'top_right'
         : 'top_left';
-    void safeInvoke('update_pin_window', {
-      label,
-      width: hwndW,
-      height: hwndH,
-      alwaysOnTop: null,
-      shadow: null,
-      groupName: null,
-      anchorMode,
+    if (resizeRafRef.current !== null) cancelAnimationFrame(resizeRafRef.current);
+    resizeRafRef.current = requestAnimationFrame(() => {
+      resizeRafRef.current = null;
+      void safeInvoke('update_pin_window', {
+        label,
+        width: hwndW,
+        height: hwndH,
+        alwaysOnTop: null,
+        shadow: null,
+        groupName: null,
+        anchorMode,
+      });
     });
+    return () => {
+      if (resizeRafRef.current !== null) {
+        cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+    };
   }, [label, hwndW, hwndH, displayW, displayH, inlineEdit, needsMenuRoom]);
 
   // Physically bake rotation / flip / grayscale onto an offscreen canvas so rotated pins fill 100% with zero letterboxing
@@ -286,7 +309,7 @@ export const PinWindow: React.FC<{
   }, [imgUrl, rotation, flipH, flipV, grayscale]);
 
   const applyZoom = (nextZoom: number) => {
-    const clamped = Math.max(0.35, Math.min(2.0, Number(nextZoom.toFixed(2))));
+    const clamped = Math.max(0.35, Math.min(2.0, Number(nextZoom.toFixed(3))));
     if (miniMode) setMiniMode(false);
     setZoom(clamped);
     flashHud(`${Math.round(clamped * 100)}%`);
@@ -1510,7 +1533,12 @@ export const PinWindow: React.FC<{
       });
     } else {
       const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
-      applyZoom(computeCanvasZoomScale(zoom, e.deltaY, precise));
+      if (miniMode) setMiniMode(false);
+      setZoom((prev) => {
+        const next = Math.max(0.35, Math.min(2.0, Number(computeCanvasZoomScale(prev, e.deltaY, precise).toFixed(3))));
+        flashHud(`${Math.round(next * 100)}%`);
+        return next;
+      });
     }
   };
 
@@ -1657,7 +1685,7 @@ export const PinWindow: React.FC<{
             style={{
               width: '100%',
               height: '100%',
-              objectFit: miniMode ? 'cover' : 'fill',
+              objectFit: miniMode ? 'cover' : 'contain',
               display: 'block',
             }}
           />

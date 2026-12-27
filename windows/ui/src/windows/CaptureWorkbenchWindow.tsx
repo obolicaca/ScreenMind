@@ -340,6 +340,14 @@ export const CaptureWorkbenchWindow: React.FC<{
       setRotation(0);
       setFlipH(false);
       setFlipV(false);
+      setZoom('fit');
+      setPanOffset({ x: 0, y: 0 });
+      setSplitZoom('fit');
+      setSplitPanOffset({ x: 0, y: 0 });
+      setTool(null);
+      setCropMode(false);
+      setSelectedAnnId(null);
+      setEditingTextId(null);
       setStage(ctx.initialTab === 'split' ? 'studio_split' : 'studio_edit');
     } else if (ctx.startScroll) {
       setStage('capturing');
@@ -562,6 +570,12 @@ export const CaptureWorkbenchWindow: React.FC<{
     setScrollRunning(false);
     const res = await safeInvoke<CaptureResult | null>('finish_scroll_capture');
     if (res) setCapture(res);
+    setZoom('fit');
+    setPanOffset({ x: 0, y: 0 });
+    setSplitZoom('fit');
+    setSplitPanOffset({ x: 0, y: 0 });
+    setTool(null);
+    setCropMode(false);
     if (targetStage) {
       setStage(targetStage);
     } else {

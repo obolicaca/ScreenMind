@@ -1042,8 +1042,15 @@ pub fn create_pin_window(
     let label = format!("pin-{}", Uuid::new_v4().simple());
     let encoded_path = percent_encode(&image_path);
     let url = surface_url(app, &format!("surface=pin&label={label}&path={encoded_path}"));
-    let w = (width.max(120)).min(1400) as f64;
-    let h = (height.max(80)).min(1000) as f64;
+    let raw_w = width.max(1) as f64;
+    let raw_h = height.max(1) as f64;
+    let max_fit = (1400.0_f64 / raw_w).min(960.0_f64 / raw_h).min(1.0);
+    let min_fit = (80.0_f64 / (raw_w * max_fit).max(1.0))
+        .max(80.0_f64 / (raw_h * max_fit).max(1.0))
+        .max(1.0);
+    let scale_fit = max_fit * min_fit;
+    let w = (raw_w * scale_fit).round().max(1.0);
+    let h = (raw_h * scale_fit).round().max(1.0);
     let win = WebviewWindowBuilder::new(app, &label, url)
         .title("ScreenMind Pin")
         .inner_size(w + PIN_SHADOW_PAD_LOGICAL * 2.0, h + PIN_SHADOW_PAD_LOGICAL * 2.0)
@@ -1105,9 +1112,27 @@ pub fn update_pin_window(
                     (cx - new_pw / 2, cy - new_ph / 2)
                 }
             };
-            let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
-            if next_x != pos.x || next_y != pos.y {
-                let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+            #[cfg(windows)]
+            if let Ok(hwnd) = win.hwnd() {
+                win32_window::set_window_bounds_atomic(
+                    hwnd.0 as isize,
+                    next_x,
+                    next_y,
+                    new_pw,
+                    new_ph,
+                );
+            } else {
+                let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
+                if next_x != pos.x || next_y != pos.y {
+                    let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));
+                if next_x != pos.x || next_y != pos.y {
+                    let _ = win.set_position(PhysicalPosition::new(next_x, next_y));
+                }
             }
         } else {
             let _ = win.set_size(LogicalSize::new(clamped_w, clamped_h));

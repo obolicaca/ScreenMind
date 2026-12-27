@@ -294,7 +294,7 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
                 transformOrigin: 'center center',
                 borderRadius: 6,
                 boxShadow: '0 10px 30px rgba(0, 0, 0, 0.25)',
-                transition: dragging ? 'none' : 'transform 90ms ease-out',
+                transition: dragging ? 'none' : 'transform 65ms ease-out',
               }}
             />
           ) : (
