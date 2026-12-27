@@ -270,6 +270,7 @@ export const RecentClipboardPopover: React.FC<{
   lang: AppLanguageId;
   headerTitle: string;
   items: RecentClipboardSnippetItem[];
+  loading?: boolean;
   filter: string;
   onChangeFilter: (next: string) => void;
   onSelectItem: (item: RecentClipboardSnippetItem) => void | Promise<void>;
@@ -283,6 +284,7 @@ export const RecentClipboardPopover: React.FC<{
   lang,
   headerTitle,
   items,
+  loading = false,
   filter,
   onChangeFilter,
   onSelectItem,
@@ -338,7 +340,9 @@ export const RecentClipboardPopover: React.FC<{
       <div style={{ maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
         {items.length === 0 ? (
           <div style={{ padding: '12px 6px', textAlign: 'center', fontSize: 11, color: 'var(--sm-text-tertiary)' }}>
-            {t(lang, '暂无匹配剪贴板记录', 'No clipboard items yet')}
+            {loading
+              ? t(lang, '正在加载剪贴板记录…', 'Loading clipboard items…')
+              : t(lang, '暂无匹配剪贴板记录', 'No clipboard items yet')}
           </div>
         ) : (
           items.slice(0, 8).map((ci) => {

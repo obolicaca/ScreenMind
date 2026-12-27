@@ -383,6 +383,9 @@ export const OCRAISplitWindow: React.FC<{
   const [recentClipItems, setRecentClipItems] = useState<
     { id: string; contentType: string; textContent?: string | null; ocrText?: string | null; mediaPath?: string | null; thumbPath?: string | null; sourceAppName: string; metaSummary: string }[]
   >([]);
+  const [recentClipLoading, setRecentClipLoading] = useState(false);
+  const clipFetchSeqRef = useRef(0);
+  const clipRefFilterRef = useRef('all');
   const [moreMsgId, setMoreMsgId] = useState<string | null>(null);
   const [composer, setComposer] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
@@ -491,15 +494,22 @@ export const OCRAISplitWindow: React.FC<{
     });
   };
 
-  const refreshRecentClipboard = (filter = clipRefFilter) => {
+  const refreshRecentClipboard = (filter = clipRefFilterRef.current) => {
+    const seq = ++clipFetchSeqRef.current;
+    setRecentClipLoading(true);
     safeInvoke<typeof recentClipItems>('search_clipboard_items', {
       query: '',
       filter,
       sortByAdded: false,
       limit: 12,
-    }).then((items) => {
-      if (items) setRecentClipItems(items);
-    });
+    })
+      .then((items) => {
+        if (seq !== clipFetchSeqRef.current) return;
+        if (items) setRecentClipItems(items);
+      })
+      .finally(() => {
+        if (seq === clipFetchSeqRef.current) setRecentClipLoading(false);
+      });
   };
 
   useEffect(() => {
@@ -532,6 +542,10 @@ export const OCRAISplitWindow: React.FC<{
       }
     });
     refreshSqlConversations();
+    refreshRecentClipboard('all');
+    const unsubClipboard = subscribeEvent<string>('clipboard-updated', () => {
+      refreshRecentClipboard(clipRefFilterRef.current);
+    });
     safeInvoke<{ id: string; name: string; icon: string; promptBody: string }[]>('list_ai_prompts').then((rows) => {
       if (rows && rows.length > 0) {
         setCustomPrompts(
@@ -569,9 +583,13 @@ export const OCRAISplitWindow: React.FC<{
         );
       }
     });
+    return () => {
+      unsubClipboard();
+    };
   }, []);
 
   useEffect(() => {
+    clipRefFilterRef.current = clipRefFilter;
     if (activePopover === 'clipref' || activePopover === 'ocrclip') refreshRecentClipboard(clipRefFilter);
   }, [activePopover, clipRefFilter]);
 
@@ -1675,6 +1693,7 @@ export const OCRAISplitWindow: React.FC<{
                 testId="ocr-toolbar-clipboard-popover"
                 headerTitle={t(lang, '最近剪贴板记录（点击载入）', 'Recent Clipboard (Click to Load)')}
                 items={recentClipItems}
+                loading={recentClipLoading}
                 filter={clipRefFilter}
                 onChangeFilter={setClipRefFilter}
                 onOpenFullClipboard={() => {
@@ -3512,6 +3531,7 @@ export const OCRAISplitWindow: React.FC<{
                           testId="ai-composer-clipboard-popover"
                           headerTitle={t(lang, '最近剪贴板记录（点击插入提问）', 'Recent Clipboard (Click to Attach)')}
                           items={recentClipItems}
+                          loading={recentClipLoading}
                           filter={clipRefFilter}
                           onChangeFilter={setClipRefFilter}
                           onOpenFullClipboard={() => {

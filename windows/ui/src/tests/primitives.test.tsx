@@ -550,6 +550,94 @@ describe('Stage 1 blueprint primitives, 178 SF icons & design system', () => {
     unmount();
   });
 
+  it('anchors upward RecentClipboardPopover by CSS bottom so async first-click data load never clips off the window bottom', () => {
+    const origInnerW = window.innerWidth;
+    const origInnerH = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { value: 1080, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 700, configurable: true });
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-testid') === 'clip-anchor-host') {
+        return {
+          x: 974,
+          y: 646,
+          left: 974,
+          top: 646,
+          right: 1002,
+          bottom: 674,
+          width: 28,
+          height: 28,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return {
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+        width: 0,
+        height: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    });
+
+    const renderPopover = (items: { id: string; contentType: string; textContent: string; sourceAppName: string; metaSummary: string }[], loading: boolean) => (
+      <span data-testid="clip-anchor-host" style={{ position: 'relative', display: 'inline-flex' }}>
+        <button type="button">Clip</button>
+        <RecentClipboardPopover
+          open={true}
+          onClose={() => {}}
+          lang="zh-Hans"
+          placement="top"
+          align="right"
+          headerTitle="最近剪贴板记录（点击插入提问）"
+          items={items}
+          loading={loading}
+          filter="all"
+          onChangeFilter={() => {}}
+          onSelectItem={() => {}}
+          onOpenFullClipboard={() => {}}
+          testId="async-clip-pop"
+        />
+      </span>
+    );
+
+    // 1. Cold first click: empty items while async IPC is in flight
+    const { rerender, unmount } = render(renderPopover([], true));
+    expect(screen.getByText('正在加载剪贴板记录…')).toBeTruthy();
+
+    const portal = document.querySelector('[data-sm-popover="true"]') as HTMLElement;
+    expect(portal).toBeTruthy();
+    expect(portal.getAttribute('data-placement')).toBe('top');
+    // Bottom locked at vh (700) - ar.top (646) + gap (6) = 60px; top stays unset so growth expands UPWARD
+    expect(portal.style.bottom).toBe('60px');
+    expect(portal.style.top).toBe('');
+
+    // 2. Async IPC resolves with 6 items: bottom anchor remains rock-solid at 60px (zero downward overflow)
+    const loadedItems = Array.from({ length: 6 }, (_, i) => ({
+      id: `clip-${i}`,
+      contentType: 'text',
+      textContent: `Clipboard entry #${i + 1}`,
+      sourceAppName: 'ScreenMind',
+      metaSummary: '42 chars',
+    }));
+    rerender(renderPopover(loadedItems, false));
+
+    expect(screen.getByText('Clipboard entry #6')).toBeTruthy();
+    expect(screen.getByText('打开完整超级剪贴板 (Ctrl+Shift+V)')).toBeTruthy();
+    expect(portal.getAttribute('data-placement')).toBe('top');
+    expect(portal.style.bottom).toBe('60px');
+    expect(portal.style.top).toBe('');
+    expect(Number.parseInt(portal.style.maxHeight, 10)).toBeLessThanOrEqual(630);
+
+    unmount();
+    rectSpy.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { value: origInnerW, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: origInnerH, configurable: true });
+  });
+
   it('enforces UI consistency invariants across all Windows surfaces (zero native controls, zero orphan <svg>, zero raw range/switch, zero numeric radii)', () => {
     const auditedSources = import.meta.glob(
       ['../windows/*.tsx', '../shared/ImagePreviewLightbox.tsx', '../shared/Primitives.tsx'],

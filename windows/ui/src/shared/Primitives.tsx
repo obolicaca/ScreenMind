@@ -376,9 +376,19 @@ export const CompactPopover: React.FC<{
 }> = ({ open, onClose, width, align = 'right', placement = 'bottom', darkOverride = false, children, style }) => {
   const anchorRef = useRef<HTMLSpanElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const [coords, setCoords] = useState<{ left: number; top: number; ready: boolean }>({
+  const [coords, setCoords] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+    resolvedPlacement: 'top' | 'bottom';
+    ready: boolean;
+  }>({
     left: 10,
     top: 10,
+    bottom: undefined,
+    maxHeight: 680,
+    resolvedPlacement: placement,
     ready: false,
   });
 
@@ -394,28 +404,86 @@ export const CompactPopover: React.FC<{
       const ar = anchorEl.getBoundingClientRect();
       const vw = window.innerWidth || 1080;
       const vh = window.innerHeight || 700;
-      const pw = popEl?.offsetWidth || width || 240;
-      const ph = popEl?.offsetHeight || 180;
       const margin = 10;
       const gap = 6;
+      const maxViewportH = Math.max(120, vh - margin * 2);
+      const pw = popEl?.offsetWidth || width || 240;
+      const naturalH = popEl ? Math.max(popEl.offsetHeight, popEl.scrollHeight) : 180;
+      const ph = Math.min(naturalH || 180, maxViewportH);
 
       let left = align === 'right' ? ar.right - pw : ar.left;
       left = Math.max(margin, Math.min(vw - pw - margin, left));
 
-      let top = placement === 'top' ? ar.top - ph - gap : ar.bottom + gap;
-      if (placement === 'bottom' && top + ph > vh - margin && ar.top - ph - gap >= margin) {
-        top = ar.top - ph - gap;
-      } else if (placement === 'top' && top < margin && ar.bottom + ph + gap <= vh - margin) {
-        top = ar.bottom + gap;
-      }
-      top = Math.max(margin, Math.min(vh - ph - margin, top));
+      const spaceAbove = Math.max(0, ar.top - gap - margin);
+      const spaceBelow = Math.max(0, vh - ar.bottom - gap - margin);
 
-      setCoords({ left: Math.round(left), top: Math.round(top), ready: true });
+      let resolvedPlacement: 'top' | 'bottom' = placement;
+      if (placement === 'bottom' && ph > spaceBelow && spaceAbove > spaceBelow) {
+        resolvedPlacement = 'top';
+      } else if (placement === 'top' && ph > spaceAbove && spaceBelow > spaceAbove) {
+        resolvedPlacement = 'bottom';
+      }
+
+      let top: number | undefined;
+      let bottom: number | undefined;
+      let maxHeight = maxViewportH;
+
+      if (resolvedPlacement === 'top') {
+        // Anchor by CSS `bottom` so dynamic / async content growth expands UPWARD
+        // instead of shooting downward past the bottom edge of the window.
+        const rawBottom = Math.round(vh - ar.top + gap);
+        bottom = Math.max(margin, Math.min(Math.max(margin, vh - margin - 80), rawBottom));
+        maxHeight = Math.max(120, Math.min(maxViewportH, Math.floor(vh - bottom - margin)));
+      } else {
+        const idealTop = Math.round(ar.bottom + gap);
+        top = Math.max(margin, Math.min(Math.round(vh - ph - margin), idealTop));
+        maxHeight = Math.max(120, Math.min(maxViewportH, Math.floor(vh - top - margin)));
+      }
+
+      const next = {
+        left: Math.round(left),
+        top,
+        bottom,
+        maxHeight,
+        resolvedPlacement,
+        ready: true,
+      };
+      setCoords((prev) =>
+        prev.ready &&
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom &&
+        prev.maxHeight === next.maxHeight &&
+        prev.resolvedPlacement === next.resolvedPlacement
+          ? prev
+          : next,
+      );
     };
+
     compute();
+    const rafId = window.requestAnimationFrame(compute);
+    const anchorEl = anchorRef.current?.parentElement;
+    const popEl = popRef.current;
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => compute());
+      if (popEl) ro.observe(popEl);
+      if (anchorEl) ro.observe(anchorEl);
+    }
+
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && popEl) {
+      mo = new MutationObserver(() => compute());
+      mo.observe(popEl, { childList: true, subtree: true });
+    }
+
     window.addEventListener('resize', compute);
     window.addEventListener('scroll', compute, true);
     return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      mo?.disconnect();
       window.removeEventListener('resize', compute);
       window.removeEventListener('scroll', compute, true);
     };
@@ -455,15 +523,17 @@ export const CompactPopover: React.FC<{
     <div
       ref={popRef}
       data-sm-popover="true"
+      data-placement={coords.resolvedPlacement}
       className={`sm-popover ${darkOverride ? 'is-dark-override' : ''}`}
       style={{
         position: 'fixed',
         zIndex: 9600,
         left: coords.left,
         top: coords.top,
+        bottom: coords.bottom,
         width,
         maxWidth: 'calc(100vw - 20px)',
-        maxHeight: 'calc(100vh - 20px)',
+        maxHeight: coords.maxHeight,
         overflowY: 'auto',
         visibility: coords.ready || typeof window === 'undefined' ? 'visible' : 'hidden',
         ...style,
