@@ -429,20 +429,21 @@ struct OCRAISplitRootView: View {
                 Spacer()
 
                 // Right unified window controls: ⚙️ (⌘,) · divider · [◫] (⌘I) · 📌 (Pin)
+                // Hide redundant gear button while already viewing inline Settings.
                 HStack(spacing: 6) {
-                    ThemedToolbarIconButton(
-                        symbol: "gearshape",
-                        palette: palette,
-                        isActive: viewModel.isShowingInlineSettings,
-                        size: 28,
-                        iconFontSize: 13,
-                        cornerRadius: 7
-                    ) {
-                        viewModel.toggleInlineSettings()
-                    }
-                    .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
-
                     if !viewModel.isShowingInlineSettings {
+                        ThemedToolbarIconButton(
+                            symbol: "gearshape",
+                            palette: palette,
+                            isActive: false,
+                            size: 28,
+                            iconFontSize: 13,
+                            cornerRadius: 7
+                        ) {
+                            viewModel.toggleInlineSettings()
+                        }
+                        .darkTooltip(L10n.text("偏好设置 (⌘,)", "Settings (⌘,)", language: lang), edge: .bottom, alignment: .trailing)
+
                         Rectangle()
                             .fill(palette.subtleBorderColor)
                             .frame(width: 1, height: 15)

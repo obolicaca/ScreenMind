@@ -3408,9 +3408,6 @@ export const SettingsWindow: React.FC<{
             </strong>
           </div>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <button type="button" className="sm-tile-28-r7 is-soft-active" onClick={onBack} data-sm-tip={t(lang, '返回识别结果', 'Back to OCR')} aria-label={t(lang, '返回识别结果', 'Back to OCR')}>
-              <SfIcon name="gearshape" pt={13} />
-            </button>
             {onTogglePin && (
               <button
                 type="button"
@@ -3509,7 +3506,7 @@ export const SettingsWindow: React.FC<{
         <div
           className="sm-settings-content-inner"
           data-testid="settings-content-inner"
-          style={{ width: '100%', maxWidth: 820, margin: '0 auto' }}
+          style={{ width: '100%', maxWidth: 580, margin: '0 auto' }}
         >
           {renderContent()}
         </div>

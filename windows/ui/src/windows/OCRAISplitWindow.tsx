@@ -1276,11 +1276,46 @@ export const OCRAISplitWindow: React.FC<{
 
   const latestAssistantMsg = [...messages].reverse().find((m) => m.role === 'assistant');
 
+  const preSettingsSizeRef = useRef<{ w: number; h: number } | null>(null);
+
   const openInlineOrStandaloneSettings = (tab: string) => {
     if (settingsState && onChangeSettings) {
+      const entering = !embeddedSettingsTab;
       setEmbeddedSettingsTab(tab);
+      if (entering && isTauriRuntime() && !isMaximized) {
+        const win = getCurrentWindow();
+        safeInvoke<boolean>('is_window_maximized_state')
+          .then(async (max) => {
+            if (max) return;
+            const [sz, sf] = await Promise.all([win.innerSize(), win.scaleFactor()]);
+            const logicalW = Math.round(sz.width / (sf || 1));
+            const logicalH = Math.round(sz.height / (sf || 1));
+            preSettingsSizeRef.current = { w: logicalW, h: logicalH };
+            await syncWindowMinSize(740, 520, false);
+            if (logicalW > 800) {
+              await win.setSize(new LogicalSize(780, Math.max(540, logicalH)));
+            }
+          })
+          .catch(() => {});
+      }
     } else {
       safeInvoke('open_settings_window', { tab });
+    }
+  };
+
+  const closeInlineSettings = () => {
+    setEmbeddedSettingsTab(null);
+    const saved = preSettingsSizeRef.current;
+    preSettingsSizeRef.current = null;
+    if (saved && isTauriRuntime() && !isMaximized) {
+      const win = getCurrentWindow();
+      safeInvoke<boolean>('is_window_maximized_state')
+        .then(async (max) => {
+          if (max) return;
+          const targetMinW = rightOpen ? 920 : 480;
+          await win.setSize(new LogicalSize(Math.max(targetMinW, saved.w), Math.max(520, saved.h)));
+        })
+        .catch(() => {});
     }
   };
 
@@ -1292,7 +1327,7 @@ export const OCRAISplitWindow: React.FC<{
         onChange={onChangeSettings}
         hotkeyConflicts={hotkeyConflicts}
         embedded
-        onBack={() => setEmbeddedSettingsTab(null)}
+        onBack={closeInlineSettings}
         pinned={windowPinned}
         onTogglePin={() => {
           const next = !windowPinned;

@@ -95,7 +95,7 @@ struct SettingsWindowView: View {
             .themedSlimScrollbar(palette: palette)
         }
         .clipped()
-        .frame(width: 192)
+        .frame(width: 212)
         .background(palette.isGlass ? palette.paneAltTintColor : Color(hex: palette.bgPaneAltHex))
     }
 
