@@ -786,7 +786,7 @@ export const SelectionOverlayWindow: React.FC<{
       width: rect?.width ?? 0,
       height: rect?.height ?? 0,
       direction: 'vertical',
-      autoScroll: true,
+      autoScroll: false,
     });
     await safeInvoke('open_scroll_overlay_windows', {
       x: rect?.x ?? 120,

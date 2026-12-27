@@ -1208,7 +1208,7 @@ async fn start_scroll_capture(
     let preview_path = save_capture_png(&state.app_data, &first_png)?;
 
     let running = Arc::new(AtomicBool::new(true));
-    let auto_flag = Arc::new(AtomicBool::new(auto_scroll.unwrap_or(true)));
+    let auto_flag = Arc::new(AtomicBool::new(auto_scroll.unwrap_or(false)));
     let paused_flag = Arc::new(AtomicBool::new(false));
     let dir_arc = Arc::new(Mutex::new(dir));
     let stitch_arc = Arc::new(Mutex::new(stitcher));
@@ -1429,6 +1429,7 @@ async fn start_scroll_capture(
 
 #[tauri::command]
 fn set_scroll_capture_options(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     auto_scroll: Option<bool>,
     paused: Option<bool>,
@@ -1437,6 +1438,7 @@ fn set_scroll_capture_options(
     if let Some(ref sess) = *lock_unpoisoned(&state.scroll_session) {
         if let Some(a) = auto_scroll {
             sess.auto_scroll.store(a, Ordering::SeqCst);
+            let _ = app.emit("screenmind://scroll-auto-changed", a);
         }
         if let Some(p) = paused {
             sess.paused.store(p, Ordering::SeqCst);

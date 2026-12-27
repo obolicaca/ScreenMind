@@ -766,6 +766,15 @@ export const CaptureWorkbenchWindow: React.FC<{
         copyImageToSystem: true,
       });
     }
+    // Pin the completed image onto the desktop (exact 1:1 parity with Screenshot ✓ Complete: Pin + Copy!)
+    const pinScale = Math.min(1, 720 / Math.max(1, effW / dpr), 720 / Math.max(1, effH / dpr));
+    await safeInvoke('create_pin_window', {
+      imagePath: out.path,
+      x: null,
+      y: null,
+      width: Math.max(120, Math.round((effW / dpr) * pinScale)),
+      height: Math.max(120, Math.round((effH / dpr) * pinScale)),
+    });
     setCapture((prev) => (prev ? { ...prev, path: out.path } : prev));
     setAnnotations([]);
     setRotation(0);
@@ -773,10 +782,10 @@ export const CaptureWorkbenchWindow: React.FC<{
     setFlipV(false);
     emitToast(
       sourceContext?.sourceKind
-        ? t(lang, '已完成编辑并同步回写来源视图与剪贴板', 'Applied edit and synced back to source')
-        : t(lang, '已完成编辑并复制至剪贴板', 'Completed edit and copied to clipboard'),
+        ? t(lang, '已贴图、复制并回写至来源窗口', 'Pinned, copied & synced to source')
+        : t(lang, '已贴图至桌面并复制到剪贴板', 'Pinned to desktop & copied to clipboard'),
     );
-    if (sourceContext?.sourceKind && isTauriRuntime()) {
+    if (isTauriRuntime()) {
       getCurrentWindow().hide().catch(() => {});
     }
   };
@@ -2310,7 +2319,23 @@ export const CaptureWorkbenchWindow: React.FC<{
                 <SfIcon name="sparkles" pt={12.5} />
               </button>
               <span className="sm-vdiv-18" />
-              <button type="button" className="sm-tile-28" onClick={() => { setAnnotations([]); setRotation(0); setFlipH(false); setFlipV(false); }} data-sm-tip="Cancel" aria-label="Cancel">
+              <button
+                type="button"
+                className="sm-tile-28"
+                onClick={() => {
+                  setAnnotations([]);
+                  setRotation(0);
+                  setFlipH(false);
+                  setFlipV(false);
+                  setCropMode(false);
+                  setTool(null);
+                  if (isTauriRuntime()) {
+                    getCurrentWindow().hide().catch(() => {});
+                  }
+                }}
+                data-sm-tip={t(lang, '取消并关闭', 'Cancel & Close')}
+                aria-label="Cancel"
+              >
                 <SfIcon name="xmark" pt={12.5} />
               </button>
               <span style={{ position: 'relative', display: 'inline-flex' }}>

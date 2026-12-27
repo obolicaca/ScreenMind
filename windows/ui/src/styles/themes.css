@@ -1782,29 +1782,3 @@ button:focus-visible,
   color: var(--sm-accent-fg);
   font-weight: 600;
 }
-
-/* Sleek zero-track, zero-arrow pill scrollbar for compact live previews */
-.sm-slim-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: var(--sm-sb-color) transparent;
-}
-.sm-slim-scroll::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-  background: transparent;
-}
-.sm-slim-scroll::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-.sm-slim-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.sm-slim-scroll::-webkit-scrollbar-thumb {
-  background: var(--sm-sb-color);
-  border-radius: 999px;
-}
-.sm-slim-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--sm-sb-hover);
-}

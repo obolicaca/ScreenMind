@@ -44,7 +44,7 @@ export const ScrollBorderOverlayWindow: React.FC = () => (
  */
 export const ScrollHudOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) => {
   const [direction, setDirection] = useState<'vertical' | 'horizontal'>('vertical');
-  const [autoScroll, setAutoScroll] = useState(true);
+  const [autoScroll, setAutoScroll] = useState(false);
   const [capturing, setCapturing] = useState(true);
   const [draggingHud, setDraggingHud] = useState(false);
 
@@ -256,16 +256,22 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
     w: 0,
     h: 0,
     frames: 1,
-    autoPaused: false,
+    autoPaused: true,
     edge: 'forward',
   });
   const scrollBoxRef = React.useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    return subscribeEvent<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
+    const unsubProgress = subscribeEvent<ScrollProgressPayload>('screenmind://scroll-progress', (p) => {
       if (!p) return;
       const edge = p.edge || 'forward';
-      setMeta({ w: p.width, h: p.height, frames: p.frameCount, autoPaused: Boolean(p.autoPaused), edge });
+      setMeta((prev) => ({
+        w: p.width,
+        h: p.height,
+        frames: p.frameCount,
+        autoPaused: p.autoPaused ? true : prev.autoPaused,
+        edge,
+      }));
       if (p.path && isTauriRuntime()) {
         setPreviewUrl(`${convertFileSrc(p.path)}?v=${p.frameCount}_${Date.now()}`);
       }
@@ -282,6 +288,13 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
         }
       });
     });
+    const unsubAuto = subscribeEvent<boolean>('screenmind://scroll-auto-changed', (enabled) => {
+      setMeta((prev) => ({ ...prev, autoPaused: !enabled }));
+    });
+    return () => {
+      unsubProgress();
+      unsubAuto();
+    };
   }, []);
 
   return (
@@ -314,7 +327,6 @@ export const ScrollPreviewOverlayWindow: React.FC<{ lang: AppLanguageId }> = ({ 
 
       <div
         ref={scrollBoxRef}
-        className="sm-slim-scroll"
         style={{
           flex: 1,
           overflowY: 'auto',
