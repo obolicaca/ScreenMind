@@ -139,7 +139,16 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [zoom, setZoom] = useState<number | 'fit'>('fit');
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 860, h: 460 });
-  const [splitZoom, setSplitZoom] = useState<number>(1.0);
+  const [splitZoom, setSplitZoom] = useState<number | 'fit'>('fit');
+  const [splitPanOffset, setSplitPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [splitViewportSize, setSplitViewportSize] = useState<{ w: number; h: number }>({ w: 580, h: 460 });
+  const [splitPanDrag, setSplitPanDrag] = useState<{
+    ox: number;
+    oy: number;
+    px: number;
+    py: number;
+    moved: boolean;
+  } | null>(null);
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [flipV, setFlipV] = useState(false);
@@ -204,6 +213,7 @@ export const CaptureWorkbenchWindow: React.FC<{
   const [draggingCut, setDraggingCut] = useState<{ axis: 'y' | 'x'; index: number } | null>(null);
 
   const editScrollRef = useRef<HTMLDivElement | null>(null);
+  const splitScrollRef = useRef<HTMLDivElement | null>(null);
   const editImgRef = useRef<HTMLImageElement | null>(null);
   const editBoxRef = useRef<HTMLDivElement | null>(null);
   const editCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -237,27 +247,61 @@ export const CaptureWorkbenchWindow: React.FC<{
   // so tall long-screenshots (e.g. 2154x8213) zoom straight into crisp, readable 1:1 local text!
   const effectiveEditScale = zoom === 'fit' ? editFitScale : zoom;
   const numericZoom = zoom === 'fit' ? editFitScale : zoom;
-  const editDisplayW = Math.max(64, Math.round(effW * effectiveEditScale));
-  const editDisplayH = Math.max(64, Math.round(effH * effectiveEditScale));
-  const splitFitScale = Math.min(340 / Math.max(1, totalW), 360 / Math.max(1, totalH));
-  const splitDisplayW = Math.max(140, Math.round(totalW * splitFitScale * splitZoom));
-  const splitDisplayH = Math.max(160, Math.round(totalH * splitFitScale * splitZoom));
+  const editDisplayW = Math.max(24, Math.round(effW * effectiveEditScale));
+  const editDisplayH = Math.max(24, Math.round(effH * effectiveEditScale));
+  // Strict uniform aspect-ratio scale for Split preview (ZERO horizontal stretching!)
+  const splitFitScale = Math.min(
+    Math.max(160, splitViewportSize.w - 32) / Math.max(1, totalW),
+    Math.max(160, splitViewportSize.h - 32) / Math.max(1, totalH),
+  );
+  const splitEffectiveScale = splitZoom === 'fit' ? splitFitScale : splitZoom;
+  const splitDisplayW = Math.max(24, Math.round(totalW * splitEffectiveScale));
+  const splitDisplayH = Math.max(24, Math.round(totalH * splitEffectiveScale));
 
-  // Track live edit canvas viewport size via ResizeObserver for accurate fit & cursor-anchored zoom
+  // Track live edit & split canvas viewport sizes via ResizeObserver for accurate fit & cursor-anchored zoom
   useEffect(() => {
-    const el = editScrollRef.current;
-    if (!el) return;
-    const sync = () => {
-      if (el.clientWidth > 0 && el.clientHeight > 0) {
+    const syncEdit = () => {
+      const el = editScrollRef.current;
+      if (el && el.clientWidth > 0 && el.clientHeight > 0) {
         setViewportSize({ w: el.clientWidth, h: el.clientHeight });
       }
     };
-    sync();
+    const syncSplit = () => {
+      const el = splitScrollRef.current;
+      if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+        setSplitViewportSize({ w: el.clientWidth, h: el.clientHeight });
+      }
+    };
+    syncEdit();
+    syncSplit();
     if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => sync());
-    ro.observe(el);
+    const ro = new ResizeObserver(() => {
+      syncEdit();
+      syncSplit();
+    });
+    if (editScrollRef.current) ro.observe(editScrollRef.current);
+    if (splitScrollRef.current) ro.observe(splitScrollRef.current);
     return () => ro.disconnect();
   }, [stage]);
+
+  // Cursor-anchored local zoom for Split tab (1:1 parity with Edit tab, zero aspect distortion!)
+  const splitZoomAroundPoint = (nextScaleRaw: number, clientX?: number, clientY?: number) => {
+    const minScale = Math.min(0.2, splitFitScale);
+    const nextScale = Math.max(minScale, Math.min(4.0, Number(nextScaleRaw.toFixed(4))));
+    const prevScale = splitZoom === 'fit' ? splitFitScale : splitZoom;
+    const vp = splitScrollRef.current;
+    if (vp && clientX !== undefined && clientY !== undefined && prevScale > 0) {
+      const rect = vp.getBoundingClientRect();
+      const cx = clientX - (rect.left + rect.width / 2);
+      const cy = clientY - (rect.top + rect.height / 2);
+      const ratio = nextScale / prevScale;
+      setSplitPanOffset((p) => ({
+        x: Math.round(cx - (cx - p.x) * ratio),
+        y: Math.round(cy - (cy - p.y) * ratio),
+      }));
+    }
+    setSplitZoom(nextScale);
+  };
 
   // Cursor-anchored local zoom: keeps the exact image pixel under (clientX, clientY) stationary!
   const zoomAroundPoint = (nextScaleRaw: number, clientX?: number, clientY?: number) => {
@@ -1358,7 +1402,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                 applyStyleToActiveAnnotation({ strokeWidth: next }, ['shape', 'lineArrow', 'pen', 'highlighter']);
               }
             }}
-            style={{ flex: 1, minHeight: 0, position: 'relative', padding: '16px 14px 58px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}
+            style={{ flex: 1, minHeight: 0, position: 'relative', padding: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}
           >
             <div
               ref={editScrollRef}
@@ -2310,6 +2354,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                     ))}
                   </div>
                   <div
+                    ref={splitScrollRef}
                     onWheel={(e) => {
                       const action = ScrollWheelRouter.route({
                         isOverPassthroughRegion: isEventOverWheelPassthrough(e.target),
@@ -2321,9 +2366,73 @@ export const CaptureWorkbenchWindow: React.FC<{
                       if (action !== 'zoomCanvas') return;
                       e.preventDefault();
                       const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
-                      setSplitZoom((z) => computeCanvasZoomScale(z, e.deltaY, precise));
+                      const cur = splitZoom === 'fit' ? splitFitScale : splitZoom;
+                      const next = computeCanvasZoomScale(cur, e.deltaY, precise);
+                      splitZoomAroundPoint(next, e.clientX, e.clientY);
                     }}
-                    style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '14px 16px 52px', overflow: 'auto' }}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0 || draggingCut) return;
+                      if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+                      setSplitPanDrag({
+                        ox: e.clientX,
+                        oy: e.clientY,
+                        px: splitPanOffset.x,
+                        py: splitPanOffset.y,
+                        moved: false,
+                      });
+                    }}
+                    onMouseMove={(e) => {
+                      if (splitPanDrag && !draggingCut) {
+                        const dx = e.clientX - splitPanDrag.ox;
+                        const dy = e.clientY - splitPanDrag.oy;
+                        const moved = splitPanDrag.moved || Math.hypot(dx, dy) >= 4;
+                        if (moved) {
+                          if (!splitPanDrag.moved) setSplitPanDrag({ ...splitPanDrag, moved: true });
+                          setSplitPanOffset({ x: splitPanDrag.px + dx, y: splitPanDrag.py + dy });
+                        }
+                      }
+                    }}
+                    onMouseUp={(e) => {
+                      if (splitPanDrag) {
+                        const wasClick = !splitPanDrag.moved;
+                        setSplitPanDrag(null);
+                        if (wasClick && !draggingCut && splitBoxRef.current?.contains(e.target as Node)) {
+                          const readableScale = Math.max(
+                            splitFitScale * 2.5,
+                            Math.min(1.0, (splitViewportSize.w - 48) / Math.max(1, totalW)),
+                          );
+                          const nextScale = splitZoom === 'fit' ? readableScale : Math.min(4.0, splitZoom * 1.45);
+                          splitZoomAroundPoint(nextScale, e.clientX, e.clientY);
+                        }
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      if (splitPanDrag) setSplitPanDrag(null);
+                    }}
+                    onDoubleClick={(e) => {
+                      if (draggingCut) return;
+                      if ((e.target as HTMLElement).closest('button, input, textarea')) return;
+                      if (splitZoom === 'fit') {
+                        const readableScale = Math.max(
+                          splitFitScale * 2.5,
+                          Math.min(1.0, (splitViewportSize.w - 48) / Math.max(1, totalW)),
+                        );
+                        splitZoomAroundPoint(readableScale, e.clientX, e.clientY);
+                      } else {
+                        setSplitZoom('fit');
+                        setSplitPanOffset({ x: 0, y: 0 });
+                      }
+                    }}
+                    style={{
+                      flex: 1,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      padding: 0,
+                      overflow: 'hidden',
+                      cursor: splitPanDrag?.moved ? 'grabbing' : splitZoom === 'fit' ? 'zoom-in' : 'grab',
+                    }}
                   >
                     <div
                       ref={splitBoxRef}
@@ -2333,6 +2442,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                         width: splitDisplayW,
                         height: splitDisplayH,
                         flexShrink: 0,
+                        transform: `translate(${splitPanOffset.x}px, ${splitPanOffset.y}px)`,
                         borderRadius: 6,
                         background: 'var(--sm-card-surface)',
                         border: '1px solid var(--sm-border-card)',
@@ -2344,7 +2454,7 @@ export const CaptureWorkbenchWindow: React.FC<{
                           src={imgUrl}
                           alt="split-base"
                           draggable={false}
-                          style={{ width: '100%', height: '100%', objectFit: 'fill', opacity: 0.82 }}
+                          style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', opacity: 0.92 }}
                         />
                       )}
                       {/* Tile index badges */}
@@ -2449,10 +2559,10 @@ export const CaptureWorkbenchWindow: React.FC<{
                     </div>
                   </div>
                   {/* 4-Button Floating Bottom Split Capsule */}
-                  <div className="sm-floating-bar" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
-                    <button type="button" className="sm-btn-26" disabled={splitUndoStack.length === 0} style={{ opacity: splitUndoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '撤销分割调整', 'Undo Split')} aria-label="Undo Split" onClick={handleSplitUndo}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" disabled={splitRedoStack.length === 0} style={{ opacity: splitRedoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '重做分割调整', 'Redo Split')} aria-label="Redo Split" onClick={handleSplitRedo}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
-                    <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '适配预览', 'Fit Preview')} aria-label="Fit Preview" onClick={() => setZoom('fit')}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
+                  <div data-sm-wheel-passthrough="true" className="sm-floating-bar" style={{ position: 'absolute', bottom: 14, left: '50%', transform: 'translateX(-50%)', height: 36, padding: '5px 8px', borderRadius: 10, gap: 4 }}>
+                    <button type="button" className="sm-btn-26" disabled={splitUndoStack.length === 0} style={{ opacity: splitUndoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '撤销分割调整', 'Undo Split')} data-sm-tip-pos="top" aria-label="Undo Split" onClick={handleSplitUndo}><SfIcon name="arrow.uturn.backward" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" disabled={splitRedoStack.length === 0} style={{ opacity: splitRedoStack.length === 0 ? 0.45 : 1 }} data-sm-tip={t(lang, '重做分割调整', 'Redo Split')} data-sm-tip-pos="top" aria-label="Redo Split" onClick={handleSplitRedo}><SfIcon name="arrow.uturn.forward" pt={12} /></button>
+                    <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '适配预览', 'Fit Preview')} data-sm-tip-pos="top" aria-label="Fit Preview" onClick={() => { setSplitZoom('fit'); setSplitPanOffset({ x: 0, y: 0 }); }}><SfIcon name="arrow.up.left.and.arrow.down.right" pt={12} /></button>
                     <button type="button" className="sm-btn-26" data-sm-tip={t(lang, '重置分割', 'Reset Split')} aria-label="Reset Split" onClick={() => { setSplitUndoStack((u) => [...u.slice(-29), { yCuts, xCuts }]); setSplitPieces(3); setGridRows(2); setGridCols(2); setOverlapPx(0); }}><SfIcon name="arrow.clockwise" pt={12} /></button>
                   </div>
                 </div>
