@@ -13,7 +13,6 @@ import {
   emitToast,
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
-  ThemedCheckbox,
   UnifiedExportPopover,
   useWindowMaximized,
   WindowCaptionControls,
@@ -94,7 +93,8 @@ export const SuperClipboardWindow: React.FC<{
   const [clearPopoverOpen, setClearPopoverOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
-  const [lastPastedId, setLastPastedId] = useState<string | null>(null);
+  const [flashBadge, setFlashBadge] = useState<{ id: string; mode: 'pasted' | 'copied' } | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [singleClickPaste, setSingleClickPaste] = useState(true);
   const [defaultExportDir, setDefaultExportDir] = useState('%USERPROFILE%\\Documents\\ScreenMind');
@@ -272,13 +272,15 @@ export const SuperClipboardWindow: React.FC<{
         mediaPath: !plainOnly && item.contentType === 'image' ? item.mediaPath ?? null : null,
         plainTextOnly: plainOnly,
       });
+      const wasDirectPaste = outcome !== 'copiedOnlyUipiFallback' && outcome !== 'copiedOnlyNoTarget';
+      setFlashBadge({ id: item.id, mode: wasDirectPaste ? 'pasted' : 'copied' });
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => setFlashBadge((cur) => (cur?.id === item.id ? null : cur)), 1800);
       if (outcome === 'copiedOnlyUipiFallback') {
         emitToast(t(lang, '目标为提权窗口，已复制到剪贴板', 'Elevated target; copied to clipboard'));
       } else if (outcome === 'copiedOnlyNoTarget') {
-        emitToast(t(lang, '未检测到可粘贴光标，已复制到剪贴板', 'No active paste target; copied to clipboard'));
+        emitToast(t(lang, '已复制到剪贴板', 'Copied to clipboard'));
       } else {
-        setLastPastedId(item.id);
-        setTimeout(() => setLastPastedId((cur) => (cur === item.id ? null : cur)), 2200);
         emitToast(plainOnly ? t(lang, '已纯文本粘贴', 'Pasted as plain text') : t(lang, '已直接粘贴至原光标处', 'Pasted at active cursor'));
       }
       refresh();
@@ -875,19 +877,20 @@ export const SuperClipboardWindow: React.FC<{
                 const appIconSrc = getAppIconUrl(item);
                 const isSelected = selectedId === item.id;
                 const isChecked = checkedIds.includes(item.id);
+                const hasAnyMultiSelection = multiSelectMode || checkedIds.length > 0;
                 const hasOcr = Boolean(item.ocrText);
                 const ocrHit = Boolean(query.trim() && item.ocrText && item.ocrText.toLowerCase().includes(query.trim().toLowerCase()));
-                const wasPasted = lastPastedId === item.id;
+                const rowFlash = flashBadge?.id === item.id ? flashBadge.mode : null;
                 return (
                   <div
                     key={item.id}
-                    className="sm-clip-row"
+                    className={`sm-clip-row${isSelected ? ' is-selected' : ''}`}
                     ref={(el) => {
                       itemRowRefs.current[item.id] = el;
                     }}
                     onClick={() => {
                       setSelectedId(item.id);
-                      if (singleClickPaste && !multiSelectMode && isTauriRuntime()) {
+                      if (singleClickPaste && isTauriRuntime()) {
                         const now = Date.now();
                         const prev = lastSingleClickPasteRef.current;
                         if (prev.id === item.id && now - prev.at < 350) return;
@@ -911,7 +914,7 @@ export const SuperClipboardWindow: React.FC<{
                       setMenuState({ x: e.clientX, y: e.clientY, item });
                     }}
                     style={{
-                      padding: '8px 9px',
+                      padding: '7.5px 9px',
                       borderRadius: 9,
                       border: isSelected ? '1.2px solid color-mix(in srgb,var(--sm-accent) 60%,transparent)' : '0.85px solid var(--sm-border-subtle)',
                       background: isSelected ? 'var(--sm-accent-soft)' : 'var(--sm-card-surface)',
@@ -922,19 +925,39 @@ export const SuperClipboardWindow: React.FC<{
                     }}
                   >
                     <div
-                      className={`sm-clip-check-slot${multiSelectMode || isChecked ? ' is-visible' : ''}`}
+                      className={`sm-clip-check-slot${hasAnyMultiSelection || isChecked ? ' is-visible' : ''}`}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <ThemedCheckbox
-                        checked={isChecked}
-                        stopPropagation
-                        ariaLabel={t(lang, '选择剪贴板条目', 'Select clipboard item')}
-                        onChange={(checked) => {
-                          setCheckedIds((prev) =>
-                            checked ? (prev.includes(item.id) ? prev : [...prev, item.id]) : prev.filter((id) => id !== item.id),
-                          );
+                      <button
+                        type="button"
+                        aria-label={t(lang, '选择剪贴板条目', 'Select clipboard item')}
+                        aria-pressed={isChecked}
+                        data-sm-tip={isChecked ? t(lang, '取消勾选', 'Deselect item') : t(lang, '勾选用于批量清理或多选送入 AI', 'Select for batch delete or Send to AI')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setCheckedIds((prev) => {
+                            const next = prev.includes(item.id)
+                              ? prev.filter((id) => id !== item.id)
+                              : [...prev, item.id];
+                            if (next.length === 0) setMultiSelectMode(false);
+                            return next;
+                          });
                         }}
-                      />
+                        style={{
+                          width: 18,
+                          height: 18,
+                          padding: 0,
+                          border: 0,
+                          background: 'transparent',
+                          color: isChecked ? 'var(--sm-accent-ink)' : 'var(--sm-text-secondary)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <SfIcon name={isChecked ? 'checkmark.square.fill' : 'square'} pt={12.5} />
+                      </button>
                     </div>
                     <span style={{ width: 20, height: 20, borderRadius: 4.5, background: 'var(--sm-control-fill)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
                       {appIconSrc ? (
@@ -960,11 +983,6 @@ export const SuperClipboardWindow: React.FC<{
                             OCR
                           </span>
                         ) : null}
-                        {wasPasted && (
-                          <span style={{ padding: '1.5px 5.5px', borderRadius: 999, background: 'color-mix(in srgb,var(--sm-status-success) 18%,transparent)', color: 'var(--sm-status-success)', fontSize: 9.2, fontWeight: 600, flexShrink: 0 }}>
-                            ✓ {t(lang, '已粘贴', 'Pasted')}
-                          </span>
-                        )}
                       </div>
                       <div style={{ fontSize: 10.2, color: 'var(--sm-text-secondary)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
                         <span style={{ fontSize: 10.4, fontWeight: 500 }}>{item.sourceAppName || 'System'}</span>
@@ -976,15 +994,44 @@ export const SuperClipboardWindow: React.FC<{
                         )}
                       </div>
                     </div>
-                    {item.isPinned && (
-                      <span style={{ width: 20, height: 20, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--sm-accent-ink)', flexShrink: 0 }}>
-                        <SfIcon name="pin.fill" pt={10.5} />
+                    {rowFlash ? (
+                      <span
+                        style={{
+                          padding: '3px 7px',
+                          borderRadius: 999,
+                          background: 'color-mix(in srgb,var(--sm-status-success) 13%,transparent)',
+                          color: 'var(--sm-status-success)',
+                          fontSize: 10.5,
+                          fontWeight: 600,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 3,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <SfIcon name="checkmark" pt={9.5} />
+                        {rowFlash === 'pasted' ? t(lang, '已粘贴', 'Pasted') : t(lang, '已复制', 'Copied')}
                       </span>
-                    )}
-                    {idx < 9 && (
-                      <span className="tabular" style={{ padding: '2px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
-                        Alt+{idx + 1}
-                      </span>
+                    ) : (
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className={`sm-clip-pin-btn${item.isPinned ? ' is-pinned' : ''}`}
+                          aria-label={item.isPinned ? t(lang, '取消置顶收藏', 'Unpin item') : t(lang, '置顶收藏', 'Pin item')}
+                          data-sm-tip={item.isPinned ? t(lang, '取消置顶收藏', 'Unpin item') : t(lang, '置顶收藏（免受自动清理）', 'Pin item (exempt from auto-cleanup)')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleTogglePin(item);
+                          }}
+                        >
+                          <SfIcon name={item.isPinned ? 'pin.fill' : 'pin'} pt={10.5} />
+                        </button>
+                        {idx < 9 && (
+                          <span className="tabular" style={{ padding: '2px 5px', borderRadius: 4.5, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--sm-text-secondary)', flexShrink: 0 }}>
+                            Alt+{idx + 1}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 );
@@ -998,15 +1045,18 @@ export const SuperClipboardWindow: React.FC<{
               <button
                 type="button"
                 onClick={() => {
-                  setMultiSelectMode(true);
-                  setCheckedIds(checkedIds.length === items.length ? [] : items.map((i) => i.id));
+                  const allChecked = checkedIds.length === items.length && items.length > 0;
+                  setCheckedIds(allChecked ? [] : items.map((i) => i.id));
+                  setMultiSelectMode(!allChecked);
                 }}
                 style={{ border: 0, background: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.2, color: 'var(--sm-text-primary)', cursor: 'pointer', padding: 0 }}
               >
                 <SfIcon name={checkedIds.length === items.length && items.length > 0 ? 'checkmark.square.fill' : 'square'} pt={11.5} /> {t(lang, '全选', 'Select All')}
               </button>
               <span className="tabular" style={{ fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
-                {t(lang, `共 ${items.length} 条`, `${items.length} items`)}
+                {checkedIds.length > 0
+                  ? t(lang, `已勾选 ${checkedIds.length} / ${items.length}`, `${checkedIds.length} / ${items.length} selected`)
+                  : t(lang, `共 ${items.length} 条`, `${items.length} items`)}
               </span>
             </div>
             {checkedIds.length > 0 ? (
