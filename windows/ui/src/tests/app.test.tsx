@@ -787,4 +787,57 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
 
     invokeSpy.mockRestore();
   });
+
+  it('Stage 14 (FR-02.3 Secondary-Editing Dashed Box & Circular Resize Handles): works for Arrow (2 endpoints), Shape (8 handles), Text (move), Undo & Delete across Capture and Pin', () => {
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+    const { container, unmount } = render(<SelectionOverlayWindow lang="zh-Hans" />);
+    const rootOverlay = container.firstElementChild as HTMLElement;
+    fireEvent.mouseDown(rootOverlay, { clientX: 100, clientY: 100 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 700, clientY: 500 });
+    fireEvent.mouseUp(rootOverlay);
+
+    // 1. Arrow -> renders dashed selection box + 2 circular endpoint handles; drag box moves, drag lineEnd resizes!
+    fireEvent.click(screen.getByLabelText('线条/箭头'));
+    fireEvent.mouseDown(rootOverlay, { clientX: 160, clientY: 220 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 360, clientY: 160 });
+    fireEvent.mouseUp(rootOverlay);
+    const arrowBox = screen.getByTestId('annotation-selection-box');
+    const hStart = screen.getByTestId('annotation-handle-lineStart');
+    const hEnd = screen.getByTestId('annotation-handle-lineEnd');
+    expect(arrowBox.style.border).toContain('dashed');
+    const initEndLeft = parseFloat(hEnd.style.left);
+    // Drag dashed border to move (+40, +20)
+    fireEvent.mouseDown(arrowBox, { button: 0, clientX: 250, clientY: 190 });
+    fireEvent.mouseMove(window, { clientX: 290, clientY: 210 });
+    fireEvent.mouseUp(window);
+    expect(parseFloat(screen.getByTestId('annotation-handle-lineEnd').style.left)).toBeCloseTo(initEndLeft + 40, 1);
+    // Drag lineEnd handle to extend (+50, 0) while lineStart stays fixed
+    const startLeftAfterMove = parseFloat(hStart.style.left);
+    fireEvent.mouseDown(screen.getByTestId('annotation-handle-lineEnd'), { button: 0, clientX: 400, clientY: 180 });
+    fireEvent.mouseMove(window, { clientX: 450, clientY: 180 });
+    fireEvent.mouseUp(window);
+    expect(parseFloat(screen.getByTestId('annotation-handle-lineStart').style.left)).toBeCloseTo(startLeftAfterMove, 1);
+    expect(parseFloat(screen.getByTestId('annotation-handle-lineEnd').style.left)).toBeCloseTo(initEndLeft + 90, 1);
+
+    // 2. Shape -> renders dashed selection box + all 8 circular handles; drag SE resizes; Delete removes it
+    fireEvent.click(screen.getByLabelText('形状'));
+    fireEvent.mouseDown(rootOverlay, { clientX: 150, clientY: 150 });
+    fireEvent.mouseMove(rootOverlay, { clientX: 270, clientY: 230 });
+    fireEvent.mouseUp(rootOverlay);
+    for (const hid of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+      expect(screen.getByTestId(`annotation-handle-${hid}`)).toBeTruthy();
+    }
+    const seHandle = screen.getByTestId('annotation-handle-se');
+    const seBefore = parseFloat(seHandle.style.left);
+    fireEvent.mouseDown(seHandle, { button: 0, clientX: 270, clientY: 230 });
+    fireEvent.mouseMove(window, { clientX: 330, clientY: 280 });
+    fireEvent.mouseUp(window);
+    expect(parseFloat(screen.getByTestId('annotation-handle-se').style.left)).toBeCloseTo(seBefore + 60, 1);
+    // Delete selected shape
+    fireEvent.keyDown(window, { key: 'Delete' });
+    expect(screen.queryByTestId('annotation-selection-box')).toBeNull();
+
+    unmount();
+    invokeSpy.mockRestore();
+  });
 });

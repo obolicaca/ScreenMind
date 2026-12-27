@@ -14,6 +14,7 @@ import {
   type AnnotationToolId,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
+import { AnnotationSelectionOverlay } from '../shared/AnnotationSelectionOverlay';
 import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
@@ -253,13 +254,23 @@ export const CaptureWorkbenchWindow: React.FC<{
     };
   }, []);
 
-  // Window-level Escape priority handling (exit text edit -> exit crop -> close export -> hide studio)
+  // Window-level Escape & Delete priority handling
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || ime.isComposing(e)) return;
+      if (e.defaultPrevented || ime.isComposing(e)) return;
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId && !editingTextId && stage === 'studio_edit') {
+        e.preventDefault();
+        pushHistory(annotations.filter((a) => a.id !== selectedAnnId));
+        setSelectedAnnId(null);
+        return;
+      }
+      if (e.key !== 'Escape') return;
       if (editingTextId) {
         e.preventDefault();
         setEditingTextId(null);
+      } else if (selectedAnnId) {
+        e.preventDefault();
+        setSelectedAnnId(null);
       } else if (cropMode) {
         e.preventDefault();
         setCropMode(false);
@@ -273,7 +284,7 @@ export const CaptureWorkbenchWindow: React.FC<{
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editingTextId, cropMode, exportOpen, ime]);
+  }, [editingTextId, selectedAnnId, cropMode, exportOpen, stage, annotations, ime]);
 
   // Window-level split cut-line dragging with neighbor clamping (prevents mid-drag index jump)
   useEffect(() => {
@@ -1186,6 +1197,13 @@ export const CaptureWorkbenchWindow: React.FC<{
                   if (cropMode) return;
                   if ((e.target as HTMLElement).tagName === 'TEXTAREA') return;
                   if (tool === null && editScrollRef.current) {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const hit = [...annotations].reverse().find((a) => hitTestAnnotation(a, e.clientX - rect.left, e.clientY - rect.top, 8));
+                    if (hit) {
+                      setSelectedAnnId(hit.id);
+                      return;
+                    }
+                    setSelectedAnnId(null);
                     setPanDrag({
                       ox: e.clientX,
                       oy: e.clientY,
@@ -1280,6 +1298,32 @@ export const CaptureWorkbenchWindow: React.FC<{
                   ref={editCanvasRef}
                   style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
                 />
+
+                {!cropMode && (
+                  <AnnotationSelectionOverlay
+                    annotation={
+                      selectedAnnId && selectedAnnId !== editingTextId
+                        ? annotations.find((a) => a.id === selectedAnnId) ?? null
+                        : null
+                    }
+                    canvasWidth={editDisplayW}
+                    canvasHeight={editDisplayH}
+                    onPreviewUpdate={(nextAnn) => {
+                      setAnnotations((prev) => prev.map((a) => (a.id === nextAnn.id ? nextAnn : a)));
+                    }}
+                    onCommitTransform={(beforeAnn, afterAnn) => {
+                      const beforeSnapshot = annotations.map((a) => (a.id === beforeAnn.id ? beforeAnn : a));
+                      setUndoStack((u) => pushAnnotationHistory(u, beforeSnapshot));
+                      setRedoStack([]);
+                      setAnnotations((prev) => prev.map((a) => (a.id === afterAnn.id ? afterAnn : a)));
+                    }}
+                    onDoubleClickText={(ann) => {
+                      setTool('text');
+                      setEditingTextId(ann.id);
+                      setSelectedAnnId(ann.id);
+                    }}
+                  />
+                )}
 
                 {annotations
                   .filter((a) => a.tool === 'text' && editingTextId === a.id)

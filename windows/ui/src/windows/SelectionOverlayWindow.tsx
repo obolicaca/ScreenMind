@@ -19,6 +19,7 @@ import {
   type ShapeKind,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
+import { AnnotationSelectionOverlay } from '../shared/AnnotationSelectionOverlay';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import { CompactPopover, DarkTooltip, emitToast, ThemedSelect, UnifiedExportPopover } from '../shared/Primitives';
@@ -753,6 +754,8 @@ export const SelectionOverlayWindow: React.FC<{
           setExportOpen(false);
         } else if (recCountdownVal !== null) {
           setRecCountdownVal(null);
+        } else if (selectedAnnId !== null) {
+          setSelectedAnnId(null);
         } else if (tool !== null && payload?.mode !== 'record' && isTauriRuntime()) {
           setTool(null);
         } else if (sel && payload?.mode !== 'record') {
@@ -765,6 +768,10 @@ export const SelectionOverlayWindow: React.FC<{
         } else {
           void hideOverlay(true);
         }
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedAnnId && !editingTextId && payload?.mode !== 'record') {
+        e.preventDefault();
+        pushHistory(annotations.filter((a) => a.id !== selectedAnnId));
+        setSelectedAnnId(null);
       } else if (e.code === 'Space' && payload?.mode === 'record' && recCountdownVal === null) {
         e.preventDefault();
         applyRecordPreset('full');
@@ -813,7 +820,7 @@ export const SelectionOverlayWindow: React.FC<{
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [pickedColor, hexMode, sel, tool, editingTextId, paletteOpen, pickingPaletteColor, exportOpen, recCountdownVal, undoStack, redoStack, annotations, lang, payload, ime]);
+  }, [pickedColor, hexMode, sel, tool, editingTextId, selectedAnnId, paletteOpen, pickingPaletteColor, exportOpen, recCountdownVal, undoStack, redoStack, annotations, lang, payload, ime]);
 
   // Unified scroll-wheel routing (macOS 5290b62 + FR-02.3): adjusts active tool & live-resizes the
   // currently active/most-recent annotation until the next annotation is placed (or tool changes).
@@ -2180,6 +2187,14 @@ export const SelectionOverlayWindow: React.FC<{
           if (inSel) {
             if (!tool) {
               finishEditingText(true);
+              const lx = e.clientX - sel.x;
+              const ly = e.clientY - sel.y;
+              const hit = [...annotations].reverse().find((a) => hitTestAnnotation(a, lx, ly, 8));
+              if (hit) {
+                setSelectedAnnId(hit.id);
+                return;
+              }
+              setSelectedAnnId(null);
               setSelAction({ kind: 'move', ox: e.clientX, oy: e.clientY, init: sel });
               return;
             }
@@ -2438,6 +2453,39 @@ export const SelectionOverlayWindow: React.FC<{
             }}
           />
 
+          {/* Shared macOS FR-02.3 Secondary-Editing Dashed Selection Frame + Circular Resize Handles */}
+          <AnnotationSelectionOverlay
+            annotation={
+              selectedAnnId && selectedAnnId !== editingTextId
+                ? annotations.find((a) => a.id === selectedAnnId) ?? null
+                : null
+            }
+            canvasWidth={sel.w}
+            canvasHeight={sel.h}
+            onPreviewUpdate={(nextAnn) => {
+              setAnnotations((prev) => prev.map((a) => (a.id === nextAnn.id ? nextAnn : a)));
+            }}
+            onCommitTransform={(beforeAnn, afterAnn) => {
+              const beforeSnapshot = annotations.map((a) => (a.id === beforeAnn.id ? beforeAnn : a));
+              setUndoStack((u) => pushAnnotationHistory(u, beforeSnapshot));
+              setRedoStack([]);
+              setAnnotations((prev) => prev.map((a) => (a.id === afterAnn.id ? afterAnn : a)));
+            }}
+            onDoubleClickText={(ann) => {
+              setTool('text');
+              if (ann.fontFamily) setFontFamily(ann.fontFamily);
+              if (ann.fontSize) setFontSize(ann.fontSize);
+              setTextBold(ann.bold ?? true);
+              setTextItalic(ann.italic ?? false);
+              setTextUnderline(ann.underline ?? false);
+              setOpacity(ann.opacity ?? 100);
+              setColor(ann.color);
+              setCustomHex(ann.color);
+              setEditingTextId(ann.id);
+              setSelectedAnnId(ann.id);
+            }}
+          />
+
           {/* Interactive In-Place Rich Text Layer (Moveable border, Enter commit, Shift+Enter newline, Double-click re-edit) */}
           {annotations
             .filter((ann) => ann.tool === 'text')
@@ -2482,7 +2530,7 @@ export const SelectionOverlayWindow: React.FC<{
                     top: isEditing ? ann.y - 4 : ann.y,
                     padding: isEditing ? '3px 6px' : '0',
                     border: isEditing ? '1px dashed rgba(56,189,248,0.85)' : '0',
-                    outline: !isEditing && selectedAnnId === ann.id ? '1px solid rgba(56,189,248,0.45)' : 'none',
+                    outline: 'none',
                     borderRadius: 4,
                     opacity: ann.opacity / 100,
                     cursor: 'move',

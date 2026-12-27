@@ -20,6 +20,32 @@ export type ShapeFill = 'outline' | 'dashed' | 'solid';
 export type LineKind = 'arrow' | 'dashedArrow' | 'line' | 'dashedLine' | 'biArrow';
 export type BlurMaskStyle = 'frosted_gaussian' | 'pixel_mosaic';
 
+export type AnnHandleId =
+  | 'nw'
+  | 'n'
+  | 'ne'
+  | 'e'
+  | 'se'
+  | 's'
+  | 'sw'
+  | 'w'
+  | 'lineStart'
+  | 'lineEnd';
+
+export interface AnnBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface AnnHandleSpec {
+  id: AnnHandleId;
+  x: number;
+  y: number;
+  cursor: string;
+}
+
 export interface VecPoint {
   x: number;
   y: number;
@@ -185,6 +211,180 @@ export function resolveAnnotationFontFamily(fontFamily?: string): string {
     return '"Inter", "Microsoft YaHei UI", "Segoe UI", sans-serif';
   }
   return `"${fontFamily}", "Microsoft YaHei UI", sans-serif`;
+}
+
+function estimateTextLineWidth(line: string, fontSize: number): number {
+  let w = 0;
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    // CJK / full-width glyphs are ~1.0em, ASCII ~0.62em
+    w += code > 0x2e80 ? fontSize * 1.0 : fontSize * 0.62;
+  }
+  return Math.max(fontSize * 0.8, Math.ceil(w));
+}
+
+/** Computes exact logical bounding rectangle for any vector annotation (used by FR-02.3 dashed selection frame). */
+export function getAnnotationBounds(ann: VectorAnnotation): AnnBox {
+  if (ann.tool === 'stepCounter') {
+    const r = stepBadgeRadius(ann.stepSize);
+    return { x: ann.x - r, y: ann.y - r, w: r * 2, h: r * 2 };
+  }
+  if (ann.tool === 'lineArrow') {
+    const x2 = ann.x2 ?? ann.x + ann.w;
+    const y2 = ann.y2 ?? ann.y + ann.h;
+    const minX = Math.min(ann.x, x2);
+    const minY = Math.min(ann.y, y2);
+    return { x: minX, y: minY, w: Math.max(4, Math.abs(x2 - ann.x)), h: Math.max(4, Math.abs(y2 - ann.y)) };
+  }
+  if ((ann.tool === 'pen' || ann.tool === 'highlighter') && ann.points && ann.points.length > 0) {
+    let minX = ann.points[0].x;
+    let maxX = ann.points[0].x;
+    let minY = ann.points[0].y;
+    let maxY = ann.points[0].y;
+    for (const p of ann.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return { x: minX, y: minY, w: Math.max(8, maxX - minX), h: Math.max(8, maxY - minY) };
+  }
+  if (ann.tool === 'text') {
+    const fs = ann.fontSize || 16;
+    const lines = (ann.text || ' ').split('\n');
+    const maxW = Math.max(24, ...lines.map((l) => estimateTextLineWidth(l, fs)));
+    const totalH = Math.max(fs * 1.32, lines.length * fs * 1.32);
+    return { x: ann.x, y: ann.y, w: maxW, h: totalH };
+  }
+  const left = Math.min(ann.x, ann.x + ann.w);
+  const top = Math.min(ann.y, ann.y + ann.h);
+  return { x: left, y: top, w: Math.max(8, Math.abs(ann.w)), h: Math.max(8, Math.abs(ann.h)) };
+}
+
+/** Returns interactive white/accent circular handles matching macOS `AnnotationElement.handles`. */
+export function getAnnotationHandles(ann: VectorAnnotation): AnnHandleSpec[] {
+  if (ann.tool === 'lineArrow') {
+    const x2 = ann.x2 ?? ann.x + ann.w;
+    const y2 = ann.y2 ?? ann.y + ann.h;
+    return [
+      { id: 'lineStart', x: ann.x, y: ann.y, cursor: 'grab' },
+      { id: 'lineEnd', x: x2, y: y2, cursor: 'grab' },
+    ];
+  }
+  if (ann.tool === 'shape' || ann.tool === 'gaussianBlur' || ann.tool === 'pen' || ann.tool === 'highlighter') {
+    const b = getAnnotationBounds(ann);
+    const mx = b.x + b.w / 2;
+    const my = b.y + b.h / 2;
+    return [
+      { id: 'nw', x: b.x, y: b.y, cursor: 'nwse-resize' },
+      { id: 'n', x: mx, y: b.y, cursor: 'ns-resize' },
+      { id: 'ne', x: b.x + b.w, y: b.y, cursor: 'nesw-resize' },
+      { id: 'e', x: b.x + b.w, y: my, cursor: 'ew-resize' },
+      { id: 'se', x: b.x + b.w, y: b.y + b.h, cursor: 'nwse-resize' },
+      { id: 's', x: mx, y: b.y + b.h, cursor: 'ns-resize' },
+      { id: 'sw', x: b.x, y: b.y + b.h, cursor: 'nesw-resize' },
+      { id: 'w', x: b.x, y: my, cursor: 'ew-resize' },
+    ];
+  }
+  return [];
+}
+
+/** Translates any vector annotation by `(dx, dy)` cleanly clamped inside `[0, maxW] × [0, maxH]`. */
+export function translateAnnotation(
+  ann: VectorAnnotation,
+  dx: number,
+  dy: number,
+  maxW?: number,
+  maxH?: number,
+): VectorAnnotation {
+  const b = getAnnotationBounds(ann);
+  let cdx = dx;
+  let cdy = dy;
+  if (typeof maxW === 'number' && maxW > 0) {
+    cdx = Math.max(-b.x, Math.min(maxW - (b.x + b.w), cdx));
+  }
+  if (typeof maxH === 'number' && maxH > 0) {
+    cdy = Math.max(-b.y, Math.min(maxH - (b.y + b.h), cdy));
+  }
+  if (ann.tool === 'lineArrow') {
+    const x2 = (ann.x2 ?? ann.x + ann.w) + cdx;
+    const y2 = (ann.y2 ?? ann.y + ann.h) + cdy;
+    return { ...ann, x: ann.x + cdx, y: ann.y + cdy, x2, y2 };
+  }
+  if ((ann.tool === 'pen' || ann.tool === 'highlighter') && ann.points) {
+    return {
+      ...ann,
+      x: ann.x + cdx,
+      y: ann.y + cdy,
+      points: ann.points.map((p) => ({ x: p.x + cdx, y: p.y + cdy })),
+    };
+  }
+  return { ...ann, x: ann.x + cdx, y: ann.y + cdy };
+}
+
+/** Resizes a selected annotation via one of its circular handles (matching macOS `updatingHandle`). */
+export function resizeAnnotationByHandle(
+  ann: VectorAnnotation,
+  handle: AnnHandleId,
+  ptX: number,
+  ptY: number,
+  shiftKey: boolean,
+): VectorAnnotation {
+  if (ann.tool === 'lineArrow') {
+    const curX2 = ann.x2 ?? ann.x + ann.w;
+    const curY2 = ann.y2 ?? ann.y + ann.h;
+    if (handle === 'lineStart') {
+      const snapped = snapLineEndpoint(curX2, curY2, ptX, ptY, shiftKey);
+      return { ...ann, x: snapped.x, y: snapped.y, x2: curX2, y2: curY2, w: curX2 - snapped.x, h: curY2 - snapped.y };
+    }
+    if (handle === 'lineEnd') {
+      const snapped = snapLineEndpoint(ann.x, ann.y, ptX, ptY, shiftKey);
+      return { ...ann, x2: snapped.x, y2: snapped.y, w: snapped.x - ann.x, h: snapped.y - ann.y };
+    }
+    return ann;
+  }
+
+  const orig = getAnnotationBounds(ann);
+  let minX = orig.x;
+  let maxX = orig.x + orig.w;
+  let minY = orig.y;
+  let maxY = orig.y + orig.h;
+
+  if (handle === 'nw' || handle === 'w' || handle === 'sw') minX = ptX;
+  if (handle === 'ne' || handle === 'e' || handle === 'se') maxX = ptX;
+  if (handle === 'nw' || handle === 'n' || handle === 'ne') minY = ptY;
+  if (handle === 'sw' || handle === 's' || handle === 'se') maxY = ptY;
+
+  let nx = Math.min(minX, maxX);
+  let ny = Math.min(minY, maxY);
+  let nw = Math.max(8, Math.abs(maxX - minX));
+  let nh = Math.max(8, Math.abs(maxY - minY));
+
+  if (shiftKey && (handle === 'nw' || handle === 'ne' || handle === 'sw' || handle === 'se')) {
+    const side = Math.max(nw, nh);
+    if (handle === 'nw' || handle === 'sw') nx = orig.x + orig.w - side;
+    if (handle === 'nw' || handle === 'ne') ny = orig.y + orig.h - side;
+    nw = side;
+    nh = side;
+  }
+
+  if ((ann.tool === 'pen' || ann.tool === 'highlighter') && ann.points && ann.points.length > 0) {
+    const sx = orig.w > 1 ? nw / orig.w : 1;
+    const sy = orig.h > 1 ? nh / orig.h : 1;
+    return {
+      ...ann,
+      x: nx,
+      y: ny,
+      w: nw,
+      h: nh,
+      points: ann.points.map((p) => ({
+        x: nx + (p.x - orig.x) * sx,
+        y: ny + (p.y - orig.y) * sy,
+      })),
+    };
+  }
+
+  return { ...ann, x: nx, y: ny, w: nw, h: nh };
 }
 
 /** Accurate hit test for whole-object eraser & interactive text selection/move. */

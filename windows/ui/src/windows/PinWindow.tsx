@@ -18,6 +18,7 @@ import {
   type ShapeKind,
   type VectorAnnotation,
 } from '../shared/AnnotationEngine';
+import { AnnotationSelectionOverlay } from '../shared/AnnotationSelectionOverlay';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { t } from '../shared/i18n';
 import {
@@ -623,6 +624,11 @@ export const PinWindow: React.FC<{
           setPaletteOpen(false);
           return;
         }
+        if (inlineEdit && selectedAnnId) {
+          e.preventDefault();
+          setSelectedAnnId(null);
+          return;
+        }
         if (inlineEdit && activeTool) {
           e.preventDefault();
           setActiveTool(null);
@@ -636,6 +642,10 @@ export const PinWindow: React.FC<{
           setSelectedAnnId(null);
           return;
         }
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && inlineEdit && selectedAnnId && !editingTextId) {
+        e.preventDefault();
+        pushHistory(annotations.filter((a) => a.id !== selectedAnnId));
+        setSelectedAnnId(null);
       } else if (e.code === 'Space' || e.key === ' ') {
         e.preventDefault();
         if (inlineEdit) {
@@ -681,6 +691,7 @@ export const PinWindow: React.FC<{
     paletteOpen,
     exportOpen,
     activeTool,
+    selectedAnnId,
     allowSpaceInlineEdit,
     annotations,
     undoStack,
@@ -1486,6 +1497,17 @@ export const PinWindow: React.FC<{
             beginPinAnnotate(e.clientX - rect.left, e.clientY - rect.top);
             return;
           }
+          if (inlineEdit && !activeTool) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const lx = e.clientX - rect.left;
+            const ly = e.clientY - rect.top;
+            const hit = [...annotations].reverse().find((a) => hitTestAnnotation(a, lx, ly, 8));
+            if (hit) {
+              setSelectedAnnId(hit.id);
+              return;
+            }
+            setSelectedAnnId(null);
+          }
           if (!inlineEdit) {
             // Detect double-click reliably on Windows WebView2 (startDragging on mouseDown previously swallowed 2nd click!)
             const now = Date.now();
@@ -1594,6 +1616,39 @@ export const PinWindow: React.FC<{
           }}
         />
 
+        {/* Shared macOS FR-02.3 Secondary-Editing Dashed Selection Frame + Circular Resize Handles */}
+        {inlineEdit && (
+          <AnnotationSelectionOverlay
+            annotation={
+              selectedAnnId && selectedAnnId !== editingTextId
+                ? annotations.find((a) => a.id === selectedAnnId) ?? null
+                : null
+            }
+            canvasWidth={displayW}
+            canvasHeight={displayH}
+            onPreviewUpdate={(nextAnn) => {
+              setAnnotations((prev) => prev.map((a) => (a.id === nextAnn.id ? nextAnn : a)));
+            }}
+            onCommitTransform={(beforeAnn, afterAnn) => {
+              const beforeSnapshot = annotations.map((a) => (a.id === beforeAnn.id ? beforeAnn : a));
+              setUndoStack((u) => pushAnnotationHistory(u, beforeSnapshot));
+              setRedoStack([]);
+              setAnnotations((prev) => prev.map((a) => (a.id === afterAnn.id ? afterAnn : a)));
+            }}
+            onDoubleClickText={(ann) => {
+              setActiveTool('text');
+              if (ann.fontFamily) setFontFamily(ann.fontFamily);
+              if (ann.fontSize) setFontSize(ann.fontSize);
+              setTextBold(ann.bold ?? true);
+              setTextItalic(ann.italic ?? false);
+              setTextUnderline(ann.underline ?? false);
+              setAnnColor(ann.color);
+              setEditingTextId(ann.id);
+              setSelectedAnnId(ann.id);
+            }}
+          />
+        )}
+
         {/* Interactive In-Place Text Annotations inside Pin (drag-move + double-click re-edit) */}
         {inlineEdit &&
           annotations
@@ -1630,7 +1685,7 @@ export const PinWindow: React.FC<{
                     top: isEd ? ann.y - 4 : ann.y,
                     padding: isEd ? '3px 6px' : '0',
                     border: isEd ? '1px dashed rgba(56,189,248,0.85)' : '0',
-                    outline: !isEd && selectedAnnId === ann.id ? '1px solid rgba(56,189,248,0.45)' : 'none',
+                    outline: 'none',
                     borderRadius: 4,
                     opacity: ann.opacity / 100,
                     zIndex: 25,
