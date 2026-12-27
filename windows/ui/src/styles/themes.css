@@ -291,8 +291,8 @@
   --sm-warning: #FDE047;
   --sm-status-danger: #FCA5A5;
   --sm-danger: #FCA5A5;
-  --sm-popover-surface: rgba(44, 58, 62, 0.88);
-  --sm-popover-bg: rgba(44, 58, 62, 0.88);
+  --sm-popover-surface: rgba(44, 58, 62, 0.92);
+  --sm-popover-bg: rgba(44, 58, 62, 0.92);
   --sm-popover-border: rgba(136, 172, 166, 0.24);
   --sm-tooltip-bg: rgba(17, 25, 24, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
@@ -380,8 +380,8 @@
   --sm-warning: #A14607;
   --sm-status-danger: #DC2626;
   --sm-danger: #DC2626;
-  --sm-popover-surface: rgba(236, 244, 252, 0.92);
-  --sm-popover-bg: rgba(236, 244, 252, 0.92);
+  --sm-popover-surface: rgba(236, 244, 252, 0.95);
+  --sm-popover-bg: rgba(236, 244, 252, 0.95);
   --sm-popover-border: rgba(148, 178, 206, 0.40);
   --sm-tooltip-bg: rgba(20, 26, 31, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
@@ -469,8 +469,8 @@
   --sm-warning: #FBBF24;
   --sm-status-danger: #F87171;
   --sm-danger: #F87171;
-  --sm-popover-surface: rgba(26, 35, 50, 0.90);
-  --sm-popover-bg: rgba(26, 35, 50, 0.90);
+  --sm-popover-surface: rgba(26, 35, 50, 0.93);
+  --sm-popover-bg: rgba(26, 35, 50, 0.93);
   --sm-popover-border: rgba(116, 140, 174, 0.24);
   --sm-tooltip-bg: rgba(10, 14, 20, 0.94);
   --sm-tooltip-fg: rgba(241, 245, 249, 0.96);
@@ -558,8 +558,8 @@
   --sm-warning: #A14607;
   --sm-status-danger: #DC2626;
   --sm-danger: #DC2626;
-  --sm-popover-surface: rgba(255, 236, 244, 0.92);
-  --sm-popover-bg: rgba(255, 236, 244, 0.92);
+  --sm-popover-surface: rgba(255, 236, 244, 0.95);
+  --sm-popover-bg: rgba(255, 236, 244, 0.95);
   --sm-popover-border: rgba(226, 148, 180, 0.40);
   --sm-tooltip-bg: rgba(36, 21, 28, 0.94);
   --sm-tooltip-fg: rgba(255, 255, 255, 0.96);
@@ -859,7 +859,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
 /* Shadow-free floating overlay panels (hasShadow = false in Swift) */
 .sm-floating-panel {
   color: var(--sm-text-primary);
-  background: var(--sm-chrome);
+  background: var(--sm-popover-surface);
   background-image: var(--sm-sheen);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
@@ -956,7 +956,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   padding: 5px 7px;
   height: 38px;
   border-radius: var(--sm-radius-card);
-  background: var(--sm-chrome-tint);
+  background: var(--sm-popover-surface);
   background-image: var(--sm-sheen);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);
@@ -981,7 +981,7 @@ input[type="range"].sm-range::-webkit-slider-thumb:hover {
   padding: 0 10px;
   height: 36px;
   border-radius: var(--sm-radius-prop-bar);
-  background: var(--sm-chrome-tint);
+  background: var(--sm-popover-surface);
   background-image: var(--sm-sheen);
   backdrop-filter: var(--sm-backdrop);
   -webkit-backdrop-filter: var(--sm-backdrop);

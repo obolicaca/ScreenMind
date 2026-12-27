@@ -1102,7 +1102,7 @@ pub fn update_pin_window(
         .ok_or_else(|| format!("pin window not found: {label}"))?;
     if let (Some(w), Some(h)) = (width, height) {
         let clamped_w = w.clamp(80, 2400) as f64;
-        let clamped_h = h.clamp(80, 1800) as f64;
+        let clamped_h = h.clamp(80, 2400) as f64;
         let scale = win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
         if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
             let new_pw = (clamped_w * scale).round() as i32;

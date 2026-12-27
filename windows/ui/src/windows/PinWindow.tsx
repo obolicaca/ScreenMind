@@ -181,16 +181,19 @@ export const PinWindow: React.FC<{
 
   const imgUrl = currentPath && isTauriRuntime() ? convertFileSrc(currentPath) : null;
 
-  // Compute physical display dimensions of the pin image with STRICT uniform aspect-ratio scaling
-  // so tall/wide scroll screenshots NEVER stretch horizontally or vertically when zooming!
+  // Compute physical display dimensions of the pin image with STRICT uniform aspect-ratio scaling:
+  // 1. First fit the full image uniformly into a comfortable initial box (`initFitScale` at zoom=1.0).
+  // 2. Then multiply that fitted base size by `zoom` (`0.25..2.5`) so even ultra-tall scroll screenshots
+  //    smoothly shrink AND enlarge on every mouse-wheel tick instead of getting stuck at a height cap!
   const swapped = rotation % 180 !== 0;
   const baseLogicalW = Math.max(1, (swapped ? naturalSize.h : naturalSize.w) / dpr);
   const baseLogicalH = Math.max(1, (swapped ? naturalSize.w : naturalSize.h) / dpr);
-  const maxBoxW = Math.min(1800, Math.max(640, (typeof window !== 'undefined' && window.screen?.availWidth ? window.screen.availWidth - 64 : 1600)));
-  const maxBoxH = Math.min(1200, Math.max(480, (typeof window !== 'undefined' && window.screen?.availHeight ? window.screen.availHeight - 64 : 960)));
-  const rawW = baseLogicalW * zoom;
-  const rawH = baseLogicalH * zoom;
-  const maxFit = Math.min(1, maxBoxW / rawW, maxBoxH / rawH);
+  const initMaxW = Math.min(1400, Math.max(640, (typeof window !== 'undefined' && window.screen?.availWidth ? window.screen.availWidth - 80 : 1400)));
+  const initMaxH = Math.min(900, Math.max(480, (typeof window !== 'undefined' && window.screen?.availHeight ? window.screen.availHeight - 80 : 900)));
+  const initFitScale = Math.min(1, initMaxW / baseLogicalW, initMaxH / baseLogicalH);
+  const rawW = baseLogicalW * initFitScale * zoom;
+  const rawH = baseLogicalH * initFitScale * zoom;
+  const maxFit = Math.min(1, 2200 / rawW, 2200 / rawH);
   const fittedW = rawW * maxFit;
   const fittedH = rawH * maxFit;
   const minFit = Math.max(1, 80 / Math.max(fittedW, 1), 80 / Math.max(fittedH, 1));
@@ -1546,7 +1549,7 @@ export const PinWindow: React.FC<{
           : e.deltaY < 0
             ? prev * 1.035
             : prev / 1.035;
-        const next = Math.max(0.35, Math.min(2.0, Number(rawNext.toFixed(4))));
+        const next = Math.max(0.25, Math.min(2.5, Number(rawNext.toFixed(4))));
         flashHud(`${Math.round(next * 100)}%`);
         return next;
       });
