@@ -2,6 +2,7 @@ pub mod hotkeys_win32;
 pub mod icon_renderer;
 pub mod recorder_hooks;
 pub mod web_search_worker;
+pub mod win32_pin_zoom;
 pub mod win32_shell;
 pub mod win32_window;
 pub mod windows_pool;
@@ -4283,7 +4284,62 @@ async fn set_pin_click_through(app: tauri::AppHandle, label: String, enabled: bo
 }
 
 #[tauri::command]
+fn prewarm_pin_native_zoom(
+    image_path: String,
+    rotation: i32,
+    flip_h: bool,
+    flip_v: bool,
+    grayscale: bool,
+) {
+    win32_pin_zoom::prewarm_pin_native_zoom(image_path, rotation, flip_h, flip_v, grayscale);
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn start_pin_native_zoom(
+    app: tauri::AppHandle,
+    label: String,
+    image_path: String,
+    rotation: i32,
+    flip_h: bool,
+    flip_v: bool,
+    grayscale: bool,
+    fit_w: f64,
+    fit_h: f64,
+    initial_zoom: f64,
+    delta_y: f64,
+    opacity: f64,
+    shadow_enabled: bool,
+) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || {
+        win32_pin_zoom::start_or_wheel_pin_native_zoom(
+            app,
+            label,
+            image_path,
+            rotation,
+            flip_h,
+            flip_v,
+            grayscale,
+            fit_w,
+            fit_h,
+            initial_zoom,
+            delta_y,
+            opacity,
+            shadow_enabled,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn finish_pin_native_zoom(label: String, force: Option<bool>) {
+    win32_pin_zoom::finish_pin_native_zoom(label, force.unwrap_or(false));
+}
+
+#[tauri::command]
 async fn close_pin_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+    win32_pin_zoom::finish_pin_native_zoom(label.clone(), true);
     windows_pool::close_pin_window(&app, &label)
 }
 
@@ -4715,6 +4771,7 @@ pub fn run() {
                 tauri::WindowEvent::Destroyed => {
                     let label = window.label();
                     if label.starts_with("pin-") && label != "pin-ct-exit" {
+                        win32_pin_zoom::finish_pin_native_zoom(label.to_string(), true);
                         windows_pool::cleanup_destroyed_pin(window.app_handle(), label);
                     }
                 }
@@ -4876,6 +4933,9 @@ pub fn run() {
             get_image_dimensions,
             create_pin_window,
             update_pin_window,
+            prewarm_pin_native_zoom,
+            start_pin_native_zoom,
+            finish_pin_native_zoom,
             set_pin_group_visibility,
             list_pin_groups,
             toggle_all_pins,

@@ -1,0 +1,987 @@
+//! Native Win32 `UpdateLayeredWindow` fixed-center zoom proxy for desktop `PinWindow`.
+//!
+//! Why this exists:
+//! On Windows 11, resizing an out-of-process WebView2 HWND on every mouse-wheel tick causes
+//! a 1-frame asynchronous mismatch between DWM's top-left `SetWindowPos` move and Chromium's
+//! DirectComposition swapchain resize, producing visible diagonal jitter.
+//!
+//! During an active wheel-zoom gesture, this module displays a frameless `WS_EX_LAYERED`
+//! topmost window directly over the Pin, locks its exact floating-point physical center
+//! `(center_x, center_y)`, handles `WM_MOUSEWHEEL` natively at 120 FPS via `UpdateLayeredWindow`
+//! (atomic position + size + premultiplied BGRA pixels in a single kernel DWM commit), and then
+//! seamlessly hands the final settled bounds back to the WebView2 `PinWindow` with zero flash.
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinZoomCommitPayload {
+    pub label: String,
+    pub zoom: f64,
+}
+
+/// Computes exact uniform Pin dimensions and top-left origin around a strictly fixed physical center.
+pub fn compute_centered_pin_bounds(
+    center_x: f64,
+    center_y: f64,
+    fit_w: f64,
+    fit_h: f64,
+    zoom: f64,
+    scale_factor: f64,
+    pad_logical: f64,
+) -> (i32, i32, i32, i32, i32, i32, i32) {
+    let z = zoom.clamp(0.25, 2.5);
+    let raw_w = (fit_w.max(1.0)) * z;
+    let raw_h = (fit_h.max(1.0)) * z;
+    let max_fit = (2200.0 / raw_w).min(2200.0 / raw_h).min(1.0);
+    let fitted_w = raw_w * max_fit;
+    let fitted_h = raw_h * max_fit;
+    let min_fit = (80.0 / fitted_w.max(1.0))
+        .max(80.0 / fitted_h.max(1.0))
+        .max(1.0);
+    let uniform = max_fit * min_fit;
+    let img_logical_w = (raw_w * uniform).round().max(1.0);
+    let img_logical_h = (raw_h * uniform).round().max(1.0);
+
+    let sf = scale_factor.clamp(1.0, 4.0);
+    let pad_px = (pad_logical * sf).round() as i32;
+    let img_pw = (img_logical_w * sf).round().max(1.0) as i32;
+    let img_ph = (img_logical_h * sf).round().max(1.0) as i32;
+    let win_pw = img_pw + pad_px * 2;
+    let win_ph = img_ph + pad_px * 2;
+    let win_x = (center_x - (win_pw as f64) * 0.5).round() as i32;
+    let win_y = (center_y - (win_ph as f64) * 0.5).round() as i32;
+    (win_x, win_y, win_pw, win_ph, img_pw, img_ph, pad_px)
+}
+
+#[cfg(windows)]
+mod imp {
+    use super::{compute_centered_pin_bounds, PinZoomCommitPayload};
+    use crate::win32_window;
+    use std::cell::RefCell;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Mutex, OnceLock};
+    use tauri::{AppHandle, Emitter, Manager};
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+        SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        BLENDFUNCTION, DIB_RGB_COLORS,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
+        PostMessageW, RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+        UpdateLayeredWindow, HWND_TOPMOST, IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA, WM_APP, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+        WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_POPUP,
+    };
+
+    const WM_PROXY_CMD: u32 = WM_APP + 41;
+    const TIMER_COMMIT: usize = 1;
+    const TIMER_SAFETY_HIDE: usize = 2;
+    const PIN_SHADOW_PAD_LOGICAL: f64 = 12.0;
+
+    enum ProxyCommand {
+        Prewarm {
+            image_path: String,
+            rotation: i32,
+            flip_h: bool,
+            flip_v: bool,
+            grayscale: bool,
+        },
+        StartOrWheel {
+            app: AppHandle,
+            label: String,
+            image_path: String,
+            rotation: i32,
+            flip_h: bool,
+            flip_v: bool,
+            grayscale: bool,
+            fit_w: f64,
+            fit_h: f64,
+            initial_zoom: f64,
+            delta_y: f64,
+            opacity: f64,
+            shadow_enabled: bool,
+            ack: Option<Sender<bool>>,
+        },
+        FinishHide {
+            label: String,
+            force: bool,
+        },
+    }
+
+    struct CachedSource {
+        key: (String, i32, bool, bool, bool),
+        w: u32,
+        h: u32,
+        rgba: Vec<u8>,
+    }
+
+    struct ActiveSession {
+        app: AppHandle,
+        label: String,
+        center_x: f64,
+        center_y: f64,
+        fit_w: f64,
+        fit_h: f64,
+        scale_factor: f64,
+        zoom: f64,
+        opacity: f64,
+        shadow_enabled: bool,
+        last_bounds: (i32, i32, i32, i32),
+        committed: bool,
+    }
+
+    struct ProxyThreadState {
+        rx: mpsc::Receiver<ProxyCommand>,
+        cache: Option<CachedSource>,
+        session: Option<ActiveSession>,
+    }
+
+    thread_local! {
+        static PROXY_STATE: RefCell<Option<ProxyThreadState>> = const { RefCell::new(None) };
+    }
+
+    struct ProxyHandle {
+        tx: Sender<ProxyCommand>,
+        hwnd_raw: isize,
+    }
+
+    static PROXY_HANDLE: OnceLock<Mutex<Option<ProxyHandle>>> = OnceLock::new();
+
+    fn ensure_proxy() -> Result<(Sender<ProxyCommand>, isize), String> {
+        let cell = PROXY_HANDLE.get_or_init(|| Mutex::new(None));
+        let mut guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref h) = *guard {
+            return Ok((h.tx.clone(), h.hwnd_raw));
+        }
+        let (tx, rx) = mpsc::channel::<ProxyCommand>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, String>>();
+        std::thread::Builder::new()
+            .name("screenmind-pin-zoom-proxy".into())
+            .spawn(move || unsafe {
+                let hinst = GetModuleHandleW(None).unwrap_or_default();
+                let class_name = w!("ScreenMindPinZoomProxy");
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(proxy_wnd_proc),
+                    hInstance: HINSTANCE(hinst.0),
+                    hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                    lpszClassName: class_name,
+                    ..Default::default()
+                };
+                let _ = RegisterClassW(&wc);
+                let hwnd = match CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                    class_name,
+                    PCWSTR::null(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    1,
+                    1,
+                    None,
+                    None,
+                    hinst,
+                    None,
+                ) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(e.to_string()));
+                        return;
+                    }
+                };
+                PROXY_STATE.with(|st| {
+                    *st.borrow_mut() = Some(ProxyThreadState {
+                        rx,
+                        cache: None,
+                        session: None,
+                    });
+                });
+                let _ = ready_tx.send(Ok(hwnd.0 as isize));
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+        let hwnd_raw = ready_rx
+            .recv()
+            .map_err(|_| "pin zoom proxy thread exited early".to_string())??;
+        *guard = Some(ProxyHandle {
+            tx: tx.clone(),
+            hwnd_raw,
+        });
+        Ok((tx, hwnd_raw))
+    }
+
+    pub fn prewarm(
+        image_path: String,
+        rotation: i32,
+        flip_h: bool,
+        flip_v: bool,
+        grayscale: bool,
+    ) {
+        if let Ok((tx, hwnd_raw)) = ensure_proxy() {
+            let _ = tx.send(ProxyCommand::Prewarm {
+                image_path,
+                rotation,
+                flip_h,
+                flip_v,
+                grayscale,
+            });
+            unsafe {
+                let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_PROXY_CMD, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_or_wheel(
+        app: AppHandle,
+        label: String,
+        image_path: String,
+        rotation: i32,
+        flip_h: bool,
+        flip_v: bool,
+        grayscale: bool,
+        fit_w: f64,
+        fit_h: f64,
+        initial_zoom: f64,
+        delta_y: f64,
+        opacity: f64,
+        shadow_enabled: bool,
+    ) -> Result<bool, String> {
+        let (tx, hwnd_raw) = ensure_proxy()?;
+        let (ack_tx, ack_rx) = mpsc::channel::<bool>();
+        tx.send(ProxyCommand::StartOrWheel {
+            app,
+            label,
+            image_path,
+            rotation,
+            flip_h,
+            flip_v,
+            grayscale,
+            fit_w,
+            fit_h,
+            initial_zoom,
+            delta_y,
+            opacity,
+            shadow_enabled,
+            ack: Some(ack_tx),
+        })
+        .map_err(|e| e.to_string())?;
+        unsafe {
+            let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_PROXY_CMD, WPARAM(0), LPARAM(0));
+        }
+        Ok(ack_rx
+            .recv_timeout(std::time::Duration::from_millis(600))
+            .unwrap_or(false))
+    }
+
+    pub fn finish_hide(label: String, force: bool) {
+        let Some(cell) = PROXY_HANDLE.get() else {
+            return;
+        };
+        let guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref h) = *guard {
+            let _ = h.tx.send(ProxyCommand::FinishHide { label, force });
+            unsafe {
+                let _ = PostMessageW(HWND(h.hwnd_raw as *mut _), WM_PROXY_CMD, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    fn decode_and_transform_source(
+        path: &str,
+        rotation: i32,
+        flip_h: bool,
+        flip_v: bool,
+        grayscale: bool,
+    ) -> Option<(u32, u32, Vec<u8>)> {
+        let bytes = std::fs::read(path).ok()?;
+        let img = screenmind_capture::capture_win32::decode_png_to_rgba(&bytes).ok()?;
+        let (w, h, mut rgba) = (img.width, img.height, img.data);
+        if w == 0 || h == 0 {
+            return None;
+        }
+        if grayscale {
+            for px in rgba.chunks_exact_mut(4) {
+                let lum = ((px[0] as u32 * 77 + px[1] as u32 * 150 + px[2] as u32 * 29) >> 8) as u8;
+                px[0] = lum;
+                px[1] = lum;
+                px[2] = lum;
+            }
+        }
+        let rot = ((rotation % 360) + 360) % 360;
+        if rot == 0 && !flip_h && !flip_v {
+            return Some((w, h, rgba));
+        }
+        let (out_w, out_h) = if rot == 90 || rot == 270 { (h, w) } else { (w, h) };
+        let mut out = vec![0u8; (out_w * out_h * 4) as usize];
+        for sy in 0..h {
+            for sx in 0..w {
+                let fx = if flip_h { w - 1 - sx } else { sx };
+                let fy = if flip_v { h - 1 - sy } else { sy };
+                let (dx, dy) = match rot {
+                    90 => (h - 1 - fy, fx),
+                    180 => (w - 1 - fx, h - 1 - fy),
+                    270 => (fy, w - 1 - fx),
+                    _ => (fx, fy),
+                };
+                let si = ((sy * w + sx) * 4) as usize;
+                let di = ((dy * out_w + dx) * 4) as usize;
+                out[di..di + 4].copy_from_slice(&rgba[si..si + 4]);
+            }
+        }
+        Some((out_w, out_h, out))
+    }
+
+    /// Tiny crisp 5×7 bitmap glyph masks for digits `0-9` and `%` so the centered zoom HUD pill
+    /// renders with exact premultiplied alpha directly into the layered DIB (zero GDI alpha bugs).
+    fn glyph_5x7(ch: char) -> [u8; 7] {
+        match ch {
+            '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+            '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+            '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+            '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+            '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+            '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+            '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+            '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+            '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+            '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+            '%' => [0b11001, 0b11010, 0b00010, 0b00100, 0b01000, 0b01011, 0b10011],
+            _ => [0; 7],
+        }
+    }
+
+    #[inline]
+    fn blend_over_premul_bgra(dst: &mut [u8], sr: f32, sg: f32, sb: f32, sa: f32) {
+        if sa <= 0.001 {
+            return;
+        }
+        let inv = 1.0 - sa;
+        let db = dst[0] as f32;
+        let dg = dst[1] as f32;
+        let dr = dst[2] as f32;
+        let da = dst[3] as f32;
+        dst[0] = (sb * sa + db * inv).clamp(0.0, 255.0) as u8;
+        dst[1] = (sg * sa + dg * inv).clamp(0.0, 255.0) as u8;
+        dst[2] = (sr * sa + dr * inv).clamp(0.0, 255.0) as u8;
+        dst[3] = (255.0 * sa + da * inv).clamp(0.0, 255.0) as u8;
+    }
+
+    #[inline]
+    fn rounded_rect_sdf(px: f32, py: f32, left: f32, top: f32, w: f32, h: f32, r: f32) -> f32 {
+        let cx = left + w * 0.5;
+        let cy = top + h * 0.5;
+        let hx = (w * 0.5 - r).max(0.0);
+        let hy = (h * 0.5 - r).max(0.0);
+        let dx = (px - cx).abs() - hx;
+        let dy = (py - cy).abs() - hy;
+        let outside = (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt();
+        let inside = dx.max(dy).min(0.0);
+        outside + inside - r
+    }
+
+    unsafe fn render_proxy_frame(hwnd: HWND, cache: &CachedSource, sess: &mut ActiveSession) {
+        let (win_x, win_y, win_pw, win_ph, img_pw, img_ph, pad_px) = compute_centered_pin_bounds(
+            sess.center_x,
+            sess.center_y,
+            sess.fit_w,
+            sess.fit_h,
+            sess.zoom,
+            sess.scale_factor,
+            PIN_SHADOW_PAD_LOGICAL,
+        );
+        sess.last_bounds = (win_x, win_y, win_pw, win_ph);
+
+        let hdc_screen = GetDC(None);
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: win_pw,
+                biHeight: -win_ph, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let Ok(hbmp) = CreateDIBSection(hdc_mem, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0) else {
+            let _ = DeleteDC(hdc_mem);
+            let _ = ReleaseDC(None, hdc_screen);
+            return;
+        };
+        if bits_ptr.is_null() {
+            let _ = DeleteObject(hbmp);
+            let _ = DeleteDC(hdc_mem);
+            let _ = ReleaseDC(None, hdc_screen);
+            return;
+        }
+        let old_obj = SelectObject(hdc_mem, hbmp);
+        let buf = std::slice::from_raw_parts_mut(bits_ptr as *mut u8, (win_pw * win_ph * 4) as usize);
+        buf.fill(0);
+
+        let sf = sess.scale_factor as f32;
+        let radius = 6.0 * sf;
+        let left = pad_px as f32;
+        let top = pad_px as f32;
+        let iw = img_pw as f32;
+        let ih = img_ph as f32;
+
+        // 1. Refined narrow macOS-style drop shadow inside the 12dp pad (skips interior O(perimeter))
+        if sess.shadow_enabled {
+            let shadow_y_off = 3.0 * sf;
+            let blur_span = (9.5 * sf).max(3.0);
+            let inner_l = (left + radius + 1.0).ceil() as i32;
+            let inner_r = (left + iw - radius - 1.0).floor() as i32;
+            let inner_t = (top + radius + 1.0).ceil() as i32;
+            let inner_b = (top + ih - radius - 1.0).floor() as i32;
+            for y in 0..win_ph {
+                let fy = y as f32 + 0.5;
+                let in_mid_y = y > inner_t && y < inner_b && inner_r > inner_l;
+                let mut x = 0;
+                while x < win_pw {
+                    if in_mid_y && x == inner_l {
+                        x = inner_r;
+                        continue;
+                    }
+                    let fx = x as f32 + 0.5;
+                    let d = rounded_rect_sdf(fx, fy - shadow_y_off, left, top, iw, ih, radius);
+                    if d > 0.0 && d < blur_span {
+                        let t = 1.0 - d / blur_span;
+                        let sa = t * t * 0.17;
+                        let idx = ((y * win_pw + x) * 4) as usize;
+                        buf[idx + 3] = (sa * 255.0) as u8;
+                    }
+                    x += 1;
+                }
+            }
+        }
+
+        // 2. Crisp bilinear-sampled image with anti-aliased rounded corners & subtle 1px border
+        let sw = cache.w as f32;
+        let sh = cache.h as f32;
+        let src = &cache.rgba;
+        let max_sx = cache.w.saturating_sub(1) as i32;
+        let max_sy = cache.h.saturating_sub(1) as i32;
+        let inv_iw = sw / iw.max(1.0);
+        let inv_ih = sh / ih.max(1.0);
+        let border_w = (1.0 * sf).max(1.0);
+
+        for iy in 0..img_ph {
+            let py = pad_px + iy;
+            let sy_f = ((iy as f32 + 0.5) * inv_ih - 0.5).clamp(0.0, max_sy as f32);
+            let sy0 = sy_f.floor() as i32;
+            let sy1 = (sy0 + 1).min(max_sy);
+            let ty = sy_f - sy0 as f32;
+            let row0 = (sy0 as u32 * cache.w) as usize;
+            let row1 = (sy1 as u32 * cache.w) as usize;
+
+            for ix in 0..img_pw {
+                let px = pad_px + ix;
+                let fx = px as f32 + 0.5;
+                let fy = py as f32 + 0.5;
+
+                // Corner anti-aliasing mask (only evaluate SDF near edges)
+                let near_edge = ix < (radius as i32 + 2)
+                    || ix >= img_pw - (radius as i32 + 2)
+                    || iy < (radius as i32 + 2)
+                    || iy >= img_ph - (radius as i32 + 2);
+                let mut cov = 1.0f32;
+                let mut is_border = false;
+                if near_edge {
+                    let d = rounded_rect_sdf(fx, fy, left, top, iw, ih, radius);
+                    if d >= 0.5 {
+                        continue;
+                    }
+                    if d > -0.5 {
+                        cov = (0.5 - d).clamp(0.0, 1.0);
+                    }
+                    if d > -border_w {
+                        is_border = true;
+                    }
+                }
+
+                let sx_f = ((ix as f32 + 0.5) * inv_iw - 0.5).clamp(0.0, max_sx as f32);
+                let sx0 = sx_f.floor() as i32;
+                let sx1 = (sx0 + 1).min(max_sx);
+                let tx = sx_f - sx0 as f32;
+
+                let i00 = (row0 + sx0 as usize) * 4;
+                let i10 = (row0 + sx1 as usize) * 4;
+                let i01 = (row1 + sx0 as usize) * 4;
+                let i11 = (row1 + sx1 as usize) * 4;
+
+                let w00 = (1.0 - tx) * (1.0 - ty);
+                let w10 = tx * (1.0 - ty);
+                let w01 = (1.0 - tx) * ty;
+                let w11 = tx * ty;
+
+                let r = src[i00] as f32 * w00
+                    + src[i10] as f32 * w10
+                    + src[i01] as f32 * w01
+                    + src[i11] as f32 * w11;
+                let g = src[i00 + 1] as f32 * w00
+                    + src[i10 + 1] as f32 * w10
+                    + src[i01 + 1] as f32 * w01
+                    + src[i11 + 1] as f32 * w11;
+                let b = src[i00 + 2] as f32 * w00
+                    + src[i10 + 2] as f32 * w10
+                    + src[i01 + 2] as f32 * w01
+                    + src[i11 + 2] as f32 * w11;
+                let a = (src[i00 + 3] as f32 * w00
+                    + src[i10 + 3] as f32 * w10
+                    + src[i01 + 3] as f32 * w01
+                    + src[i11 + 3] as f32 * w11)
+                    / 255.0
+                    * cov;
+
+                let di = ((py * win_pw + px) * 4) as usize;
+                blend_over_premul_bgra(&mut buf[di..di + 4], r, g, b, a);
+                if is_border {
+                    blend_over_premul_bgra(&mut buf[di..di + 4], 0.0, 0.0, 0.0, 0.10 * cov);
+                }
+            }
+        }
+
+        // 3. Crisp centered dark `%` HUD pill (`124%`) directly inside the layered bitmap
+        let pct_text = format!("{}%", (sess.zoom * 100.0).round() as i32);
+        let glyph_scale = (sf * 1.45).round().max(1.0) as i32;
+        let char_adv = 6 * glyph_scale;
+        let text_w = (pct_text.len() as i32) * char_adv - glyph_scale;
+        let text_h = 7 * glyph_scale;
+        let pill_pad_x = (10.0 * sf).round() as i32;
+        let pill_pad_y = (5.0 * sf).round() as i32;
+        let pill_w = text_w + pill_pad_x * 2;
+        let pill_h = text_h + pill_pad_y * 2;
+        if pill_w + 8 < img_pw && pill_h + 8 < img_ph {
+            let pill_l = (win_pw - pill_w) as f32 * 0.5;
+            let pill_t = (win_ph - pill_h) as f32 * 0.5;
+            let pill_r = pill_h as f32 * 0.5;
+            let y0 = (pill_t.floor() as i32 - 1).max(0);
+            let y1 = ((pill_t + pill_h as f32).ceil() as i32 + 1).min(win_ph);
+            let x0 = (pill_l.floor() as i32 - 1).max(0);
+            let x1 = ((pill_l + pill_w as f32).ceil() as i32 + 1).min(win_pw);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let d = rounded_rect_sdf(
+                        x as f32 + 0.5,
+                        y as f32 + 0.5,
+                        pill_l,
+                        pill_t,
+                        pill_w as f32,
+                        pill_h as f32,
+                        pill_r,
+                    );
+                    if d < 0.5 {
+                        let cov = (0.5 - d).clamp(0.0, 1.0);
+                        let di = ((y * win_pw + x) * 4) as usize;
+                        blend_over_premul_bgra(&mut buf[di..di + 4], 24.0, 24.0, 27.0, 0.86 * cov);
+                    }
+                }
+            }
+            let tx0 = pill_l.round() as i32 + pill_pad_x;
+            let ty0 = pill_t.round() as i32 + pill_pad_y;
+            for (ci, ch) in pct_text.chars().enumerate() {
+                let rows = glyph_5x7(ch);
+                let gx_base = tx0 + (ci as i32) * char_adv;
+                for (ry, bits) in rows.iter().enumerate() {
+                    for rx in 0..5 {
+                        if (bits >> (4 - rx)) & 1 != 0 {
+                            for sy in 0..glyph_scale {
+                                for sx in 0..glyph_scale {
+                                    let px = gx_base + rx * glyph_scale + sx;
+                                    let py = ty0 + (ry as i32) * glyph_scale + sy;
+                                    if px >= 0 && px < win_pw && py >= 0 && py < win_ph {
+                                        let di = ((py * win_pw + px) * 4) as usize;
+                                        blend_over_premul_bgra(
+                                            &mut buf[di..di + 4],
+                                            255.0,
+                                            255.0,
+                                            255.0,
+                                            0.96,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let pt_dst = POINT { x: win_x, y: win_y };
+        let sz = SIZE {
+            cx: win_pw,
+            cy: win_ph,
+        };
+        let pt_src = POINT { x: 0, y: 0 };
+        let alpha = (sess.opacity.clamp(0.2, 1.0) * 255.0).round() as u8;
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: alpha,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let _ = UpdateLayeredWindow(
+            hwnd,
+            hdc_screen,
+            Some(&pt_dst),
+            Some(&sz),
+            hdc_mem,
+            Some(&pt_src),
+            COLORREF(0),
+            Some(&blend),
+            ULW_ALPHA,
+        );
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+
+        let _ = SelectObject(hdc_mem, old_obj);
+        let _ = DeleteObject(hbmp);
+        let _ = DeleteDC(hdc_mem);
+        let _ = ReleaseDC(None, hdc_screen);
+    }
+
+    unsafe fn commit_session(hwnd: HWND, st: &mut ProxyThreadState) {
+        let _ = KillTimer(hwnd, TIMER_COMMIT);
+        let Some(ref mut sess) = st.session else {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            return;
+        };
+        if sess.committed {
+            return;
+        }
+        sess.committed = true;
+        let (x, y, w, h) = sess.last_bounds;
+        if let Some(pin_win) = sess.app.get_webview_window(&sess.label) {
+            if let Ok(pin_hwnd) = pin_win.hwnd() {
+                win32_window::set_window_bounds_atomic(pin_hwnd.0 as isize, x, y, w, h);
+            }
+            let _ = pin_win.emit(
+                "screenmind://pin-zoom-commit",
+                PinZoomCommitPayload {
+                    label: sess.label.clone(),
+                    zoom: sess.zoom,
+                },
+            );
+        }
+        // Keep proxy on top until PinWindow paints 2 RAF frames and calls `finish_hide`,
+        // with a 350ms safety fallback so the proxy can never get stuck visible.
+        let _ = SetTimer(hwnd, TIMER_SAFETY_HIDE, 350, None);
+    }
+
+    unsafe fn process_commands(hwnd: HWND, st: &mut ProxyThreadState) {
+        while let Ok(cmd) = st.rx.try_recv() {
+            match cmd {
+                ProxyCommand::Prewarm {
+                    image_path,
+                    rotation,
+                    flip_h,
+                    flip_v,
+                    grayscale,
+                } => {
+                    let key = (image_path.clone(), rotation, flip_h, flip_v, grayscale);
+                    let needs_decode = st.cache.as_ref().map(|c| c.key != key).unwrap_or(true);
+                    if needs_decode {
+                        if let Some((w, h, rgba)) =
+                            decode_and_transform_source(&image_path, rotation, flip_h, flip_v, grayscale)
+                        {
+                            st.cache = Some(CachedSource { key, w, h, rgba });
+                        }
+                    }
+                }
+                ProxyCommand::FinishHide { label, force } => {
+                    let should_hide = match st.session.as_ref() {
+                        Some(s) => s.label == label && (force || s.committed),
+                        None => true,
+                    };
+                    if should_hide {
+                        let _ = KillTimer(hwnd, TIMER_COMMIT);
+                        let _ = KillTimer(hwnd, TIMER_SAFETY_HIDE);
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        st.session = None;
+                    }
+                }
+                ProxyCommand::StartOrWheel {
+                    app,
+                    label,
+                    image_path,
+                    rotation,
+                    flip_h,
+                    flip_v,
+                    grayscale,
+                    fit_w,
+                    fit_h,
+                    initial_zoom,
+                    delta_y,
+                    opacity,
+                    shadow_enabled,
+                    ack,
+                } => {
+                    let key = (image_path.clone(), rotation, flip_h, flip_v, grayscale);
+                    let needs_decode = st.cache.as_ref().map(|c| c.key != key).unwrap_or(true);
+                    if needs_decode {
+                        if let Some((w, h, rgba)) =
+                            decode_and_transform_source(&image_path, rotation, flip_h, flip_v, grayscale)
+                        {
+                            st.cache = Some(CachedSource { key, w, h, rgba });
+                        } else {
+                            if let Some(tx) = ack {
+                                let _ = tx.send(false);
+                            }
+                            continue;
+                        }
+                    }
+
+                    let same_active = st
+                        .session
+                        .as_ref()
+                        .map(|s| s.label == label && !s.committed)
+                        .unwrap_or(false);
+                    if !same_active {
+                        let Some(pin_win) = app.get_webview_window(&label) else {
+                            if let Some(tx) = ack {
+                                let _ = tx.send(false);
+                            }
+                            continue;
+                        };
+                        let (Ok(pos), Ok(size)) = (pin_win.outer_position(), pin_win.outer_size()) else {
+                            if let Some(tx) = ack {
+                                let _ = tx.send(false);
+                            }
+                            continue;
+                        };
+                        let sf = pin_win.scale_factor().unwrap_or(1.0).clamp(1.0, 4.0);
+                        let cx = pos.x as f64 + (size.width as f64) * 0.5;
+                        let cy = pos.y as f64 + (size.height as f64) * 0.5;
+                        st.session = Some(ActiveSession {
+                            app,
+                            label,
+                            center_x: cx,
+                            center_y: cy,
+                            fit_w,
+                            fit_h,
+                            scale_factor: sf,
+                            zoom: initial_zoom.clamp(0.25, 2.5),
+                            opacity,
+                            shadow_enabled,
+                            last_bounds: (pos.x, pos.y, size.width as i32, size.height as i32),
+                            committed: false,
+                        });
+                    }
+
+                    if let (Some(cache), Some(sess)) = (st.cache.as_ref(), st.session.as_mut()) {
+                        // Browser wheel `deltaY < 0` means zoom IN (+); Chromium reports ±100px per notch
+                        let notches = (-delta_y) / 100.0;
+                        let clamped_notches = notches.clamp(-1.0, 1.0);
+                        let factor = 1.035_f64.powf(clamped_notches);
+                        sess.zoom = (sess.zoom * factor).clamp(0.25, 2.5);
+                        sess.opacity = opacity;
+                        sess.shadow_enabled = shadow_enabled;
+                        let _ = KillTimer(hwnd, TIMER_SAFETY_HIDE);
+                        render_proxy_frame(hwnd, cache, sess);
+                        let _ = SetTimer(hwnd, TIMER_COMMIT, 190, None);
+                        if let Some(tx) = ack {
+                            let _ = tx.send(true);
+                        }
+                    } else if let Some(tx) = ack {
+                        let _ = tx.send(false);
+                    }
+                }
+            }
+        }
+    }
+
+    unsafe extern "system" fn proxy_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_PROXY_CMD => {
+                PROXY_STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        process_commands(hwnd, st);
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_MOUSEWHEEL => {
+                // Direct native 120Hz wheel handling — 0ms IPC latency, exact fixed center!
+                let delta = ((wparam.0 >> 16) as u16) as i16 as f64;
+                PROXY_STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if let (Some(cache), Some(sess)) = (st.cache.as_ref(), st.session.as_mut()) {
+                            if !sess.committed {
+                                let notches = (delta / 120.0).clamp(-1.0, 1.0);
+                                let factor = 1.035_f64.powf(notches);
+                                sess.zoom = (sess.zoom * factor).clamp(0.25, 2.5);
+                                render_proxy_frame(hwnd, cache, sess);
+                                let _ = SetTimer(hwnd, TIMER_COMMIT, 190, None);
+                            }
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+                PROXY_STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        commit_session(hwnd, st);
+                    }
+                });
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                if wparam.0 == TIMER_COMMIT {
+                    PROXY_STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            commit_session(hwnd, st);
+                        }
+                    });
+                } else if wparam.0 == TIMER_SAFETY_HIDE {
+                    let _ = KillTimer(hwnd, TIMER_SAFETY_HIDE);
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    PROXY_STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            st.session = None;
+                        }
+                    });
+                }
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn prewarm_pin_native_zoom(
+    image_path: String,
+    rotation: i32,
+    flip_h: bool,
+    flip_v: bool,
+    grayscale: bool,
+) {
+    imp::prewarm(image_path, rotation, flip_h, flip_v, grayscale);
+}
+
+#[cfg(not(windows))]
+pub fn prewarm_pin_native_zoom(
+    _image_path: String,
+    _rotation: i32,
+    _flip_h: bool,
+    _flip_v: bool,
+    _grayscale: bool,
+) {}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+pub fn start_or_wheel_pin_native_zoom(
+    app: tauri::AppHandle,
+    label: String,
+    image_path: String,
+    rotation: i32,
+    flip_h: bool,
+    flip_v: bool,
+    grayscale: bool,
+    fit_w: f64,
+    fit_h: f64,
+    initial_zoom: f64,
+    delta_y: f64,
+    opacity: f64,
+    shadow_enabled: bool,
+) -> Result<bool, String> {
+    imp::start_or_wheel(
+        app,
+        label,
+        image_path,
+        rotation,
+        flip_h,
+        flip_v,
+        grayscale,
+        fit_w,
+        fit_h,
+        initial_zoom,
+        delta_y,
+        opacity,
+        shadow_enabled,
+    )
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
+pub fn start_or_wheel_pin_native_zoom(
+    _app: tauri::AppHandle,
+    _label: String,
+    _image_path: String,
+    _rotation: i32,
+    _flip_h: bool,
+    _flip_v: bool,
+    _grayscale: bool,
+    _fit_w: f64,
+    _fit_h: f64,
+    _initial_zoom: f64,
+    _delta_y: f64,
+    _opacity: f64,
+    _shadow_enabled: bool,
+) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(windows)]
+pub fn finish_pin_native_zoom(label: String, force: bool) {
+    imp::finish_hide(label, force);
+}
+
+#[cfg(not(windows))]
+pub fn finish_pin_native_zoom(_label: String, _force: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_centered_pin_bounds;
+
+    #[test]
+    fn centered_pin_bounds_preserves_exact_center_and_aspect_ratio_across_zooms() {
+        let cx = 960.0;
+        let cy = 540.0;
+        for &z in &[0.25, 0.5, 0.85, 1.0, 1.35, 2.0, 2.5] {
+            let (x, y, ww, wh, iw, ih, _pad) =
+                compute_centered_pin_bounds(cx, cy, 400.0, 800.0, z, 1.5, 12.0);
+            let actual_cx = x as f64 + ww as f64 * 0.5;
+            let actual_cy = y as f64 + wh as f64 * 0.5;
+            assert!(
+                (actual_cx - cx).abs() <= 0.51,
+                "center X drifted at zoom {z}: {actual_cx} vs {cx}"
+            );
+            assert!(
+                (actual_cy - cy).abs() <= 0.51,
+                "center Y drifted at zoom {z}: {actual_cy} vs {cy}"
+            );
+            let ratio = (iw as f64) / (ih as f64);
+            assert!(
+                (ratio - 0.5).abs() < 0.02,
+                "aspect ratio distorted at zoom {z}: {ratio}"
+            );
+        }
+    }
+}

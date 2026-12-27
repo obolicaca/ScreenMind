@@ -84,6 +84,9 @@ export const PinWindow: React.FC<{
   const [newGroupDraft, setNewGroupDraft] = useState('');
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [hudBadge, setHudBadge] = useState<string | null>(null);
+  const [nativeZooming, setNativeZooming] = useState(false);
+  const skipNextResizeRef = useRef(false);
+  const nativeZoomGenRef = useRef(0);
 
   // Offscreen physically transformed image URL for 100% WYSIWYG rotation/flip/grayscale
   const [transformedUrl, setTransformedUrl] = useState<string | null>(null);
@@ -282,10 +285,49 @@ export const PinWindow: React.FC<{
     };
   }, []);
 
+  // Pre-decode current Pin PNG on the native Win32 zoom proxy thread so tick-1 wheel zoom has 0ms decode latency
+  useEffect(() => {
+    if (!isTauriRuntime() || !currentPath) return;
+    void safeInvoke('prewarm_pin_native_zoom', {
+      imagePath: currentPath,
+      rotation,
+      flipH,
+      flipV,
+      grayscale,
+    });
+  }, [currentPath, rotation, flipH, flipV, grayscale]);
+
+  // Listen for native Win32 fixed-center zoom commit, reveal WebView2 cleanly, then hide the layered proxy
+  useEffect(() => {
+    const unsub = subscribeEvent<{ label: string; zoom: number }>('screenmind://pin-zoom-commit', (payload) => {
+      if (!payload || payload.label !== label) return;
+      nativeZoomGenRef.current += 1;
+      skipNextResizeRef.current = true;
+      setZoom(Number(payload.zoom.toFixed(4)));
+      setNativeZooming(false);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          void safeInvoke('finish_pin_native_zoom', { label, force: false });
+        });
+      });
+    });
+    return () => {
+      unsub();
+      if (isTauriRuntime()) {
+        void safeInvoke('finish_pin_native_zoom', { label, force: true });
+      }
+    };
+  }, [label]);
+
   useEffect(() => {
     const prev = prevGeomRef.current;
     prevGeomRef.current = { displayW, displayH, inlineEdit, needsMenuRoom };
     if (!isTauriRuntime()) return;
+    if (nativeZooming) return;
+    if (skipNextResizeRef.current) {
+      skipNextResizeRef.current = false;
+      return;
+    }
     const imageSizeChanged = !prev || prev.displayW !== displayW || prev.displayH !== displayH;
     const anchorMode = imageSizeChanged
       ? 'center'
@@ -294,7 +336,7 @@ export const PinWindow: React.FC<{
         : 'top_left';
     pendingResizeRef.current = { width: hwndW, height: hwndH, anchorMode };
     flushPinResize();
-  }, [label, hwndW, hwndH, displayW, displayH, inlineEdit, needsMenuRoom, flushPinResize]);
+  }, [label, hwndW, hwndH, displayW, displayH, inlineEdit, needsMenuRoom, nativeZooming, flushPinResize]);
 
   // Physically bake rotation / flip / grayscale onto an offscreen canvas so rotated pins fill 100% with zero letterboxing
   useEffect(() => {
@@ -662,6 +704,10 @@ export const PinWindow: React.FC<{
     if (!allowSpaceInlineEdit) {
       emitToast(t(lang, '已在设置中关闭「贴图按 Space 原地标注」', 'Pin Space inline edit is disabled in Settings'));
       return;
+    }
+    if (nativeZooming) {
+      setNativeZooming(false);
+      void safeInvoke('finish_pin_native_zoom', { label, force: true });
     }
     if (miniMode) setMiniMode(false);
     setActiveTool(null);
@@ -1563,15 +1609,55 @@ export const PinWindow: React.FC<{
         return next;
       });
     } else {
+      // Native Win32 UpdateLayeredWindow fixed-center zoom: 120Hz, 0ms IPC lag, strictly locked image center, 0 jitter!
+      if (!inlineEdit && !miniMode && !needsMenuRoom && isTauriRuntime() && currentPath) {
+        e.preventDefault();
+        const fitW = baseLogicalW * initFitScale;
+        const fitH = baseLogicalH * initFitScale;
+        const gen = nativeZoomGenRef.current;
+        void safeInvoke<boolean>('start_pin_native_zoom', {
+          label,
+          imagePath: currentPath,
+          rotation,
+          flipH,
+          flipV,
+          grayscale,
+          fitW,
+          fitH,
+          initialZoom: zoom,
+          deltaY: e.deltaY,
+          opacity,
+          shadowEnabled,
+        }).then((started) => {
+          if (started) {
+            if (nativeZoomGenRef.current === gen) {
+              setNativeZooming(true);
+            }
+          } else {
+            // Non-PNG fallback (e.g. replaced with JPEG/WebP): smooth JS zoom
+            const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
+            setZoom((prev) => {
+              const rawNext = precise
+                ? prev * (1.0 + Math.max(-0.02, Math.min(0.02, (-e.deltaY) * 0.001)))
+                : e.deltaY < 0
+                  ? prev * 1.035
+                  : prev / 1.035;
+              const next = Math.max(0.25, Math.min(2.5, Number(rawNext.toFixed(4))));
+              flashHud(`${Math.round(next * 100)}%`);
+              return next;
+            });
+          }
+        });
+        return;
+      }
       const precise = isPreciseWheelEvent(e.deltaY, e.deltaMode);
       if (miniMode) setMiniMode(false);
       setZoom((prev) => {
-        // Fine, ultra-smooth Pin zoom step (2% per discrete wheel notch; gentle 0.10% slope capped at ±2% on trackpad)
         const rawNext = precise
           ? prev * (1.0 + Math.max(-0.02, Math.min(0.02, (-e.deltaY) * 0.001)))
           : e.deltaY < 0
-            ? prev * 1.02
-            : prev / 1.02;
+            ? prev * 1.035
+            : prev / 1.035;
         const next = Math.max(0.25, Math.min(2.5, Number(rawNext.toFixed(4))));
         flashHud(`${Math.round(next * 100)}%`);
         return next;
@@ -1688,7 +1774,7 @@ export const PinWindow: React.FC<{
           // out-of-phase with Win32 SetWindowPos — eliminating the 2-frame zoom jitter completely!
           width: isTauriRuntime() && (inlineEdit || needsMenuRoom || miniMode) ? displayW : '100%',
           height: isTauriRuntime() && (inlineEdit || needsMenuRoom || miniMode) ? displayH : '100%',
-          opacity,
+          opacity: nativeZooming ? 0 : opacity,
           background: activeSrc ? 'transparent' : 'var(--sm-bg-window)',
           border: inlineEdit ? '1.8px solid var(--sm-selection)' : '1px solid rgba(0, 0, 0, 0.10)',
           borderRadius: miniMode ? 'var(--sm-radius-pill)' : inlineEdit ? 0 : 'var(--sm-radius-pin)',
