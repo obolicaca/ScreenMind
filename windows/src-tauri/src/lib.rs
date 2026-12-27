@@ -596,6 +596,7 @@ fn save_settings(
             "active-window-ai",
         ] {
             if let Some(win) = app.get_webview_window(label) {
+                let _ = win.set_shadow(false);
                 if let Ok(hwnd) = win.hwnd() {
                     win32_window::apply_window_backdrop(
                         hwnd.0 as isize,
@@ -4531,6 +4532,7 @@ pub fn run() {
 
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                let _ = win.set_shadow(false);
                 windows_pool::normalize_webview_zoom(&win);
                 let win_icon_img = Image::new_owned(
                     render_taskbar_icon_rgba(icon_theme, initial_settings.logo_style, 64),
