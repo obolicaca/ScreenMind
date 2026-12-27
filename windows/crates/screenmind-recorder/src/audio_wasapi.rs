@@ -177,6 +177,10 @@ impl WasapiLoopbackCapture {
         f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
     }
 
+    pub fn request_stop(&self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+    }
+
     pub fn stop(mut self) -> Vec<i16> {
         self.stop_flag.store(true, Ordering::Relaxed);
         if let Some(h) = self.join.take() {
@@ -234,6 +238,10 @@ impl WasapiMicStereoCapture {
 
     pub fn current_rms(&self) -> f32 {
         f32::from_bits(self.rms_bits.load(Ordering::Relaxed))
+    }
+
+    pub fn request_stop(&self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
     }
 
     pub fn stop(mut self) -> Vec<i16> {

@@ -187,9 +187,8 @@ export const RecorderHudWindow: React.FC<{ lang: AppLanguageId }> = ({ lang }) =
           onClick={async () => {
             setStopping(true);
             try {
+              // Rust immediately dismisses HUD/border and pops the pre-warmed Stage 3 Studio window.
               await safeInvoke('stop_and_export_recording', { format: 'mp4' });
-              await safeInvoke('close_recorder_hud');
-              await safeInvoke('open_recorder_studio_window');
             } finally {
               setStopping(false);
             }

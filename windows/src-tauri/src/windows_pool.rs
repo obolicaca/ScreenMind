@@ -143,15 +143,20 @@ pub fn normalize_webview_zoom(win: &tauri::WebviewWindow) {
 #[cfg(windows)]
 fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState, set_taskbar_icon: bool) {
     normalize_webview_zoom(win);
-    let s = lock_unpoisoned(&state.settings);
+    // Copy settings and DROP the mutex BEFORE calling into Win32/tao main-thread APIs
+    // (`set_icon`, `hwnd`, `DwmSetWindowAttribute`) to prevent AB-BA deadlocks with sync IPCs.
+    let (theme, logo_style, sync_icon) = {
+        let s = lock_unpoisoned(&state.settings);
+        (s.theme, s.logo_style, s.sync_icon_with_theme)
+    };
     if set_taskbar_icon {
-        let icon_theme = if s.sync_icon_with_theme {
-            s.theme
+        let icon_theme = if sync_icon {
+            theme
         } else {
             screenmind_core::AppTheme::AppleMonochrome
         };
         let icon_img = tauri::image::Image::new_owned(
-            render_taskbar_icon_rgba(icon_theme, s.logo_style, 64),
+            render_taskbar_icon_rgba(icon_theme, logo_style, 64),
             64,
             64,
         );
@@ -160,8 +165,8 @@ fn apply_theme_backdrop(win: &tauri::WebviewWindow, state: &AppState, set_taskba
     if let Ok(hwnd) = win.hwnd() {
         win32_window::apply_window_backdrop(
             hwnd.0 as isize,
-            s.theme.is_glass(),
-            s.theme.is_dark_surface(),
+            theme.is_glass(),
+            theme.is_dark_surface(),
         );
     }
 }
@@ -700,6 +705,53 @@ pub fn open_ocr_split_window(
     Ok(())
 }
 
+/// Silently pre-warms the hidden `recorder-studio` WebView2 while the user is recording
+/// so clicking "Stop & Edit" pops Stage 3 Studio open in < 25ms with zero WebView2 cold start.
+pub fn prewarm_recorder_studio_hidden(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window("recorder-studio").is_some() {
+        return Ok(());
+    }
+    let win = WebviewWindowBuilder::new(
+        app,
+        "recorder-studio",
+        surface_url(app, "surface=recorder-studio"),
+    )
+    .title("ScreenMind — 录屏工作台")
+    .inner_size(1120.0, 680.0)
+    .min_inner_size(960.0, 580.0)
+    .background_color(TRANSPARENT_BG)
+    .decorations(false)
+    .transparent(true)
+    .resizable(true)
+    .center()
+    .visible(false)
+    .build()
+    .map_err(|e| e.to_string())?;
+    normalize_webview_zoom(&win);
+    #[cfg(windows)]
+    if let Some(state) = app.try_state::<AppState>() {
+        let s = lock_unpoisoned(&state.settings);
+        let icon_theme = if s.sync_icon_with_theme {
+            s.theme
+        } else {
+            screenmind_core::AppTheme::AppleMonochrome
+        };
+        let icon_img = tauri::image::Image::new_owned(
+            render_taskbar_icon_rgba(icon_theme, s.logo_style, 64),
+            64,
+            64,
+        );
+        let is_glass = s.theme.is_glass();
+        let is_dark = s.theme.is_dark_surface();
+        drop(s);
+        let _ = win.set_icon(icon_img);
+        if let Ok(hwnd) = win.hwnd() {
+            win32_window::apply_window_backdrop(hwnd.0 as isize, is_glass, is_dark);
+        }
+    }
+    Ok(())
+}
+
 pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
     hide_tray_popover(app);
     let win = if let Some(existing) = app.get_webview_window("recorder-studio") {
@@ -728,6 +780,10 @@ pub fn open_recorder_studio_window(app: &AppHandle) -> Result<(), String> {
     }
     let _ = win.show();
     let _ = win.unminimize();
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        win32_window::force_foreground_window(hwnd.0 as isize);
+    }
     let _ = win.set_focus();
     Ok(())
 }

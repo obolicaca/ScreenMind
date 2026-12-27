@@ -42,7 +42,10 @@ const BACKDROP_STYLES: Record<'none' | 'soft_gray' | 'obsidian' | 'warm_apricot'
  *   - Right 50%: `40px` Quick Toolbar (`.sm-toolbar-40`) + Encoding Card + Beautification Card (`28×22` gradient swatches) + Pinned Export Card (`16.5pt` bold estimate, `copy_squares` Copy + `arrow.down.to.line` 36px Export CTA) + `268px` Delete Confirm Popover.
  */
 interface RecordingClipMeta {
+  recordingId?: number;
   path: string;
+  posterPath?: string | null;
+  previewReady?: boolean;
   width: number;
   height: number;
   fps: number;
@@ -203,7 +206,10 @@ export const RecorderStudioWindow: React.FC<{
     const applyMeta = (meta: RecordingClipMeta | null) => {
       if (!meta) return;
       setClipMeta(meta);
-      setStage('studio_video');
+      setStage((cur) => {
+        if (cur === 'studio_gif') return 'studio_gif';
+        return defaultRecordingFormat === 'gif' ? 'studio_gif' : 'studio_video';
+      });
       setRecState('idle');
       setLastExportedPath(null);
       setExportStatus('');
@@ -215,13 +221,27 @@ export const RecorderStudioWindow: React.FC<{
       if (meta.fps === 30 || meta.fps === 60) setFps(meta.fps);
     };
     safeInvoke<RecordingClipMeta | null>('get_last_recording_info').then(applyMeta);
-    const unsub = subscribeEvent<RecordingClipMeta>('screenmind://recording-finished', applyMeta);
+    const unsubFinished = subscribeEvent<RecordingClipMeta>('screenmind://recording-finished', applyMeta);
+    const unsubPreviewReady = subscribeEvent<{ recordingId?: number; path: string }>(
+      'screenmind://recording-preview-ready',
+      (data) => {
+        if (!data?.path) return;
+        setClipMeta((prev) => {
+          if (!prev) return prev;
+          if (data.recordingId && prev.recordingId && data.recordingId !== prev.recordingId) {
+            return prev;
+          }
+          return { ...prev, path: data.path, previewReady: true };
+        });
+      },
+    );
     return () => {
-      unsub();
+      unsubFinished();
+      unsubPreviewReady();
       countdownTimersRef.current.forEach((id) => window.clearTimeout(id));
       countdownTimersRef.current = [];
     };
-  }, []);
+  }, [defaultRecordingFormat]);
 
   useEffect(() => {
     const activeVideo = cinemaOpen ? cinemaVideoRef.current : videoRef.current;
@@ -944,16 +964,50 @@ export const RecorderStudioWindow: React.FC<{
           {/* Left 50%: Player + Scrubber + Playback Strip + Playhead Multi-Segment Timeline */}
           <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--sm-pane-bg)' }}>
             <div className="sm-card-10" style={{ flex: 1, padding: '14px 14px 8px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8, minHeight: 180 }}>
-              <div style={{ flex: 1, borderRadius: 6, padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(36, paddingPx), background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'padding 140ms ease', overflow: 'hidden' }}>
+              <div style={{ flex: 1, position: 'relative', borderRadius: 6, padding: backdrop === 'none' || !beautifyPreview ? 0 : Math.min(36, paddingPx), background: beautifyPreview ? BACKDROP_STYLES[backdrop] : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'padding 140ms ease', overflow: 'hidden' }}>
                 {clipMeta?.path && isTauriRuntime() ? (
                   <video
                     ref={videoRef}
                     src={convertFileSrc(clipMeta.path)}
+                    poster={clipMeta.posterPath ? convertFileSrc(clipMeta.posterPath) : undefined}
                     controls={false}
                     playsInline
+                    onLoadedData={(e) => {
+                      e.currentTarget.playbackRate = rate;
+                      e.currentTarget.loop = loopPreview;
+                      e.currentTarget.muted = mutePreview;
+                      if (playing) {
+                        e.currentTarget.play().catch(() => {});
+                      }
+                    }}
                     onTimeUpdate={(e) => handleVideoTimeUpdate(e.currentTarget)}
                     style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 5, background: '#0f172a', border: '1px solid var(--sm-border-subtle)' }}
                   />
+                ) : clipMeta?.posterPath && isTauriRuntime() ? (
+                  <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <img
+                      src={convertFileSrc(clipMeta.posterPath)}
+                      alt={t(lang, '录屏首帧预览', 'Recording First Frame')}
+                      style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 5, background: '#0f172a', border: '1px solid var(--sm-border-subtle)' }}
+                    />
+                    <span
+                      style={{
+                        position: 'absolute',
+                        right: 10,
+                        bottom: 10,
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        background: 'rgba(15, 23, 42, 0.72)',
+                        color: '#f8fafc',
+                        fontSize: 10.5,
+                        fontWeight: 500,
+                        border: '1px solid rgba(255,255,255,0.16)',
+                        pointerEvents: 'none',
+                      }}
+                    >
+                      {t(lang, '准备回放…', 'Preparing playback…')}
+                    </span>
+                  </div>
                 ) : (
                   <div style={{ width: '100%', height: '100%', borderRadius: 5, background: 'linear-gradient(135deg,#1e293b,#334155)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#e2e8f0', fontSize: 12.5 }}>
                     {recState === 'recording'
@@ -1681,10 +1735,17 @@ export const RecorderStudioWindow: React.FC<{
               <video
                 ref={cinemaVideoRef}
                 src={convertFileSrc(clipMeta.path)}
+                poster={clipMeta.posterPath ? convertFileSrc(clipMeta.posterPath) : undefined}
                 playsInline
                 controls={false}
                 onTimeUpdate={(e) => handleVideoTimeUpdate(e.currentTarget)}
                 style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 8 }}
+              />
+            ) : clipMeta?.posterPath && isTauriRuntime() ? (
+              <img
+                src={convertFileSrc(clipMeta.posterPath)}
+                alt={t(lang, '录屏首帧预览', 'Recording First Frame')}
+                style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 8 }}
               />
             ) : (
               <div style={{ width: '82%', height: '82%', borderRadius: 10, background: 'linear-gradient(135deg,#1e293b,#0f172a)', border: '1px solid rgba(255,255,255,0.16)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, color: '#CBD5E1' }}>

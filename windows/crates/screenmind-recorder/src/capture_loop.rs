@@ -167,6 +167,12 @@ impl RecordingSession {
         (self.width, self.height, self.fps)
     }
 
+    /// Signals the background capture loop to exit immediately without blocking yet,
+    /// allowing callers to stop video and audio capture threads in parallel.
+    pub fn request_stop(&self) {
+        self.stop_flag.store(true, Ordering::Relaxed);
+    }
+
     pub fn stop(mut self) -> RecordedClip {
         self.stop_flag.store(true, Ordering::Relaxed);
         if let Some(handle) = self.join.take() {

@@ -468,8 +468,6 @@ export const App: React.FC = () => {
           }
           onStopRecording={async () => {
             await safeInvoke('stop_and_export_recording', { format: 'mp4' });
-            await safeInvoke('close_recorder_hud');
-            await safeInvoke('open_recorder_studio_window');
           }}
           onExitClickThrough={() => safeInvoke('exit_all_click_through_pins')}
           onQuit={() => safeInvoke('quit_app')}
