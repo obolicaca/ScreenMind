@@ -1,0 +1,794 @@
+{
+  "product": "ScreenMind",
+  "version": "0.1.0",
+  "sourceTruth": "main branch SwiftUI/AppKit source (ScreenMindCore + ScreenMindApp)",
+  "scaleRule": "1pt macOS = 1dip (1px @ 100% DPI, 1.5px @ 150%, 2px @ 200% Windows)",
+  "iconAssets": {
+    "sfSymbolsExported3xPng": 178,
+    "customExactPathSvgs": 11,
+    "brandLogoSvgs": 14,
+    "win11RenderingRule": "Use bundled icons/sf/*.png via CSS mask-image / AlphaMask tinted with active theme color; never substitute Fluent/Material glyphs.",
+    "appKitSymbolNotes": {
+      "doc.badge.minus": "Referenced in RecordingExportPaneView.swift:163; unavailable in AppKit NSImage(systemSymbolName:) on this macOS build so blueprint renders doc.text with data-swift-symbol='doc.badge.minus'. On Windows use document-minus glyph."
+    }
+  },
+  "typography": {
+    "macOSSourceStack": "-apple-system (SF Pro Text/Display) + PingFang SC; Mono: SF Mono",
+    "windowsRecommendedBundledFonts": {
+      "latinUI": "Inter Variable (opsz 14-32, weights 400/500/600/700)",
+      "cjkUI": "HarmonyOS Sans SC / MiSans / Source Han Sans SC (matches PingFang SC roundness & stroke weight)",
+      "monospace": "JetBrains Mono / Cascadia Code",
+      "rendering": "DirectWrite Grayscale / ClearType with subpixel positioning; font-variant-numeric: tabular-nums on all counters, timers, dimensions & metrics"
+    },
+    "windowsSystemFallbackCompensation": {
+      "stack": "Segoe UI Variable, Microsoft YaHei UI, sans-serif",
+      "adjustments": [
+        "Increase CJK body weight from 400 -> 450 (or medium 500 on dark glass themes) to compensate for thinner YaHei strokes",
+        "Add +0.2px letter-spacing on CJK 11-12px labels and +0.5px line-height to align CJK/Latin baseline parity",
+        "Keep exact tabular-nums for timers (00:42), dimensions (804 x 338), latency (431ms), and counts"
+      ]
+    },
+    "exactScalePt": {
+      "settingsPaneTitle": {
+        "size": 14.5,
+        "weight": 600
+      },
+      "titlebarPrimary": {
+        "size": 13.5,
+        "weight": 600
+      },
+      "ocrBodyDefault": {
+        "size": 13.5,
+        "weight": 400,
+        "lineSpacing": 5.0,
+        "cycle": [
+          13.5,
+          15.0,
+          17.0
+        ]
+      },
+      "menuBarBrand": {
+        "size": 13.0,
+        "weight": 700
+      },
+      "composerInput": {
+        "size": 12.8,
+        "weight": 400
+      },
+      "settingsRowTitle": {
+        "size": 12.8,
+        "weight": 400
+      },
+      "chatBubbleBody": {
+        "size": 13.0,
+        "weight": 400,
+        "lineSpacing": 4.0
+      },
+      "clipboardRowTitle": {
+        "size": 12.2,
+        "weight": 500
+      },
+      "buttonLabel": {
+        "size": 12.0,
+        "weight": 600
+      },
+      "settingsSubtitle": {
+        "size": 11.8,
+        "weight": 400
+      },
+      "tooltipText": {
+        "size": 11.5,
+        "weight": 500
+      },
+      "statusBarMono": {
+        "size": 10.5,
+        "weight": 400,
+        "mono": true,
+        "tabular": true
+      },
+      "magnifierHint": {
+        "size": 9.2,
+        "weight": 400
+      }
+    },
+    "annotationTextFonts10": [
+      "System Default",
+      "Microsoft YaHei",
+      "Songti / SimSun",
+      "Heiti / SimHei",
+      "Kaiti / KaiTi",
+      "FangSong",
+      "Yuanti / YouYuan",
+      "Helvetica / Arial",
+      "Georgia",
+      "Menlo / Consolas Mono"
+    ]
+  },
+  "cornersAndElevation": {
+    "continuousCurvature": "Use continuous squircle rounding (WinUI CornerRadius / CSS smooth corners)",
+    "radiiPx": {
+      "window": 12,
+      "toolbar38": 12,
+      "card": 11,
+      "popover": 10,
+      "propBar36": 10,
+      "bubble": 10,
+      "composer": 10,
+      "segmentedOuter": 9,
+      "toolbarTile28": 8,
+      "primaryButton": 7,
+      "popoverRow": 6.5,
+      "tooltip": 7,
+      "dimPill": 6,
+      "pinWindow": 4
+    },
+    "shadows": {
+      "floatingAnnotationToolbar": "hasShadow = false (zero muddy dark bottom halo; relies on crisp 1px/1.25px outer refractive rim)",
+      "mainWindow": "0 24px 60px rgba(0,0,0,0.34)",
+      "dockIconHIG": "824/1024 (80.5%) squircle inside transparent canvas + subtle bottom drop shadow (offsetY 1.5% / 0.96px@64px, blur 3.0% / 1.92px@64px, black 24%)"
+    }
+  },
+  "motionPhysics": {
+    "themedSwitch38x22": "spring(response: 0.22, dampingFraction: 0.82)",
+    "segmentedControl": "ease-in-out 140ms",
+    "toolbarHoverTile": "ease-out 100ms",
+    "darkTooltip": "show delay 120ms, warm handoff 35ms between adjacent tooltips, hide 0ms, auto-flip bottom<->top with 6px anchor gap & 8px screen margin",
+    "toastHUD": "bottom +72px, stay 1800ms, fade-out 220ms",
+    "slimScrollbar": "overlay single-pill: 7.0px rest (r=3.5px) -> 8.5px hover/drag (r=4.25px), 15px hit corridor, +-4px grab tolerance, zero track/arrows"
+  },
+  "themes": {
+    "apple_monochrome": {
+      "kind": "solid",
+      "isDark": false,
+      "hasLuminousRim": false,
+      "bgCanvas": "#F5F5F7",
+      "bgWindow": "#FFFFFF",
+      "bgPaneAlt": "#FBFBFD",
+      "chrome": "#FFFFFF",
+      "card": "#FFFFFF",
+      "cardHover": "#F5F5F7",
+      "control": "#F2F2F5",
+      "controlActive": "#FFFFFF",
+      "surfaceRead": "#FFFFFF",
+      "codeBlock": "#F5F5F7",
+      "bubbleUser": "#F5F5F7",
+      "bubbleAI": "rgba(251,251,253,0.72)",
+      "text1": "#1D1D1F",
+      "text2": "#6E6E73",
+      "text3": "#8E8E93",
+      "accent": "#1D1D1F",
+      "accentInk": "#1D1D1F",
+      "accentFg": "#FFFFFF",
+      "accentSoft": "#EBEBEF",
+      "borderOuter": "rgba(0,0,0,0.10)",
+      "borderCard": "rgba(0,0,0,0.08)",
+      "borderSubtle": "rgba(0,0,0,0.08)",
+      "borderStrong": "rgba(0,0,0,0.14)",
+      "popoverBg": "rgba(245,245,247,0.985)",
+      "popoverBorder": "rgba(210,210,216,0.92)",
+      "win11Backdrop": "None (Opaque #FFFFFF)",
+      "liveBadgeDotColor": "#FFFFFF"
+    },
+    "citrus_frost": {
+      "kind": "solid",
+      "isDark": false,
+      "hasLuminousRim": false,
+      "bgCanvas": "#F5F5F3",
+      "bgWindow": "#FFFFFF",
+      "bgPaneAlt": "#FAF8F6",
+      "chrome": "#FFFFFF",
+      "card": "#FFFFFF",
+      "cardHover": "#FFF7F2",
+      "control": "#F4EFEA",
+      "controlActive": "#FFFFFF",
+      "surfaceRead": "#FFFFFF",
+      "codeBlock": "#F6F3EF",
+      "bubbleUser": "#F5F5F3",
+      "bubbleAI": "rgba(250,248,246,0.75)",
+      "text1": "#1C1917",
+      "text2": "#6B645C",
+      "text3": "#8A8178",
+      "accent": "#EA580C",
+      "accentInk": "#C2410C",
+      "accentFg": "#FFFFFF",
+      "accentSoft": "#FDECE2",
+      "borderOuter": "rgba(28,25,23,0.10)",
+      "borderCard": "rgba(28,25,23,0.09)",
+      "borderSubtle": "rgba(28,25,23,0.08)",
+      "borderStrong": "rgba(28,25,23,0.14)",
+      "popoverBg": "rgba(255,246,238,0.985)",
+      "popoverBorder": "rgba(238,208,184,0.92)",
+      "win11Backdrop": "None (Opaque #FFFFFF)"
+    },
+    "liquid_crystal": {
+      "kind": "glass",
+      "isDark": true,
+      "hasLuminousRim": true,
+      "bgCanvas": "#26302D",
+      "bgWindow": "rgba(46,56,53,0.50)",
+      "bgPaneAlt": "rgba(30,39,37,0.22)",
+      "chrome": "rgba(36,47,44,0.58)",
+      "card": "rgba(255,255,255,0.09)",
+      "cardHover": "rgba(255,255,255,0.17)",
+      "control": "rgba(26,35,33,0.30)",
+      "controlActive": "rgba(255,255,255,0.22)",
+      "surfaceRead": "rgba(26,35,33,0.30)",
+      "codeBlock": "rgba(16,24,22,0.44)",
+      "bubbleUser": "rgba(56,189,248,0.28)",
+      "bubbleAI": "rgba(26,35,33,0.32)",
+      "text1": "#FFFFFF",
+      "text2": "rgba(255,255,255,0.90)",
+      "text3": "rgba(255,255,255,0.78)",
+      "accent": "#38BDF8",
+      "accentInk": "#BAE6FD",
+      "accentFg": "#081824",
+      "accentSoft": "rgba(56,189,248,0.26)",
+      "borderOuter": "rgba(255,255,255,0.78)",
+      "borderOuterWidth": 1.25,
+      "borderCard": "rgba(255,255,255,0.34)",
+      "borderSubtle": "rgba(255,255,255,0.22)",
+      "borderStrong": "rgba(255,255,255,0.54)",
+      "popoverBg": "rgba(47,63,68,0.84)",
+      "popoverBorder": "rgba(255,255,255,0.26)",
+      "glassTextShadow": "0 1px 2px rgba(0,0,0,0.35)",
+      "dockIconRimWidth": 0,
+      "win11Backdrop": "DWMSBT_TRANSIENTWINDOW (Dark Acrylic) + Tint rgba(46,56,53,0.50) + Sheen + 1.25px Luminous Border",
+      "readText2": "rgba(255,255,255,0.88)",
+      "readAccent": "#38BDF8",
+      "floatingBarSheen": "linear-gradient(180deg, rgba(255,255,255,0.14) 0%, transparent 45%, rgba(255,255,255,0.06) 100%)"
+    },
+    "mist_frosted": {
+      "kind": "glass",
+      "isDark": false,
+      "hasLuminousRim": false,
+      "bgCanvas": "#EBF0F2",
+      "bgWindow": "rgba(242,246,245,0.62)",
+      "bgPaneAlt": "rgba(246,249,248,0.42)",
+      "chrome": "rgba(255,255,255,0.74)",
+      "card": "rgba(255,255,255,0.66)",
+      "cardHover": "rgba(255,255,255,0.86)",
+      "control": "rgba(15,23,42,0.065)",
+      "controlActive": "rgba(255,255,255,0.92)",
+      "surfaceRead": "rgba(255,255,255,0.66)",
+      "codeBlock": "rgba(238,244,250,0.76)",
+      "bubbleUser": "rgba(10,132,255,0.14)",
+      "bubbleAI": "rgba(245,250,255,0.68)",
+      "text1": "#141A1F",
+      "text2": "#4D5964",
+      "text3": "#6B7885",
+      "accent": "#0A84FF",
+      "accentInk": "#0066CC",
+      "accentFg": "#FFFFFF",
+      "accentSoft": "rgba(10,132,255,0.14)",
+      "borderOuter": "rgba(255,255,255,0.78)",
+      "borderCard": "rgba(15,23,42,0.10)",
+      "borderSubtle": "rgba(15,23,42,0.09)",
+      "borderStrong": "rgba(15,23,42,0.16)",
+      "popoverBg": "rgba(234,243,252,0.90)",
+      "popoverBorder": "rgba(184,212,240,0.80)",
+      "win11Backdrop": "DWMSBT_TRANSIENTWINDOW (Light Acrylic) + Tint rgba(242,246,245,0.62)"
+    },
+    "obsidian_smoked": {
+      "kind": "glass",
+      "isDark": true,
+      "hasLuminousRim": false,
+      "bgCanvas": "#0F131B",
+      "bgWindow": "rgba(20,25,34,0.72)",
+      "bgPaneAlt": "rgba(15,19,27,0.42)",
+      "chrome": "rgba(34,41,54,0.72)",
+      "card": "rgba(255,255,255,0.08)",
+      "cardHover": "rgba(255,255,255,0.14)",
+      "control": "rgba(255,255,255,0.09)",
+      "controlActive": "rgba(255,255,255,0.18)",
+      "surfaceRead": "rgba(255,255,255,0.08)",
+      "codeBlock": "rgba(11,15,23,0.44)",
+      "bubbleUser": "rgba(56,189,248,0.20)",
+      "bubbleAI": "rgba(255,255,255,0.09)",
+      "text1": "#F1F5F9",
+      "text2": "#A3B1C2",
+      "text3": "#7B899B",
+      "accent": "#38BDF8",
+      "accentInk": "#BAE6FD",
+      "accentFg": "#08131E",
+      "accentSoft": "rgba(56,189,248,0.18)",
+      "borderOuter": "rgba(255,255,255,0.24)",
+      "borderCard": "rgba(255,255,255,0.15)",
+      "borderSubtle": "rgba(255,255,255,0.11)",
+      "borderStrong": "rgba(255,255,255,0.24)",
+      "popoverBg": "rgba(30,41,59,0.88)",
+      "popoverBorder": "rgba(148,163,184,0.30)",
+      "win11Backdrop": "DWMSBT_TRANSIENTWINDOW (Dark Acrylic) + Tint rgba(20,25,34,0.72)",
+      "readAccent": "#38BDF8"
+    },
+    "sakura_mist": {
+      "kind": "glass",
+      "isDark": false,
+      "hasLuminousRim": false,
+      "bgCanvas": "#FDEBF2",
+      "bgWindow": "rgba(255,230,240,0.44)",
+      "bgPaneAlt": "rgba(255,240,246,0.16)",
+      "chrome": "rgba(255,236,244,0.56)",
+      "card": "rgba(255,255,255,0.48)",
+      "cardHover": "rgba(255,255,255,0.74)",
+      "control": "rgba(232,114,158,0.11)",
+      "controlActive": "rgba(255,255,255,0.88)",
+      "surfaceRead": "rgba(255,255,255,0.48)",
+      "codeBlock": "rgba(255,242,247,0.72)",
+      "bubbleUser": "rgba(242,139,176,0.24)",
+      "bubbleAI": "rgba(255,245,249,0.56)",
+      "text1": "#2B1821",
+      "text2": "#684857",
+      "text3": "#8F6B7D",
+      "accent": "#F28BB0",
+      "accentInk": "#B83264",
+      "accentFg": "#3D1627",
+      "accentSoft": "rgba(242,139,176,0.24)",
+      "borderOuter": "rgba(255,255,255,0.90)",
+      "borderCard": "rgba(219,112,152,0.16)",
+      "borderSubtle": "rgba(219,112,152,0.14)",
+      "borderStrong": "rgba(219,112,152,0.26)",
+      "popoverBg": "rgba(255,236,244,0.90)",
+      "popoverBorder": "rgba(240,178,202,0.80)",
+      "win11Backdrop": "DWMSBT_TRANSIENTWINDOW (Light Acrylic) + Tint rgba(255,230,240,0.44)"
+    }
+  },
+  "windows": {
+    "menuBarControlCenter": {
+      "width": 312,
+      "padding": 11,
+      "gridGap": 9,
+      "utilityGap": 6,
+      "shortcut": "Tray Click",
+      "shortcutBadgeRadius": 5.5,
+      "permissionDotSize": 6.5
+    },
+    "ocrAISplit": {
+      "defaultSize": [
+        1080,
+        700
+      ],
+      "minExpanded": [
+        920,
+        560
+      ],
+      "minCollapsed": [
+        460,
+        560
+      ],
+      "titlebarHeight": 44,
+      "centerSegmented": [
+        196,
+        30
+      ],
+      "toolbarHeight": 38,
+      "leftToolbarButtons": 17,
+      "rightToolbarButtons": 12,
+      "statusBarHeight": 23
+    },
+    "activeWindowAI": {
+      "initialSize": [
+        440,
+        370
+      ],
+      "minSize": [
+        400,
+        340
+      ],
+      "maxSize": [
+        540,
+        560
+      ],
+      "titlebarHeight": 40,
+      "thumbSize": [
+        78,
+        48
+      ]
+    },
+    "superClipboard": {
+      "compactWidth": 480,
+      "splitWidth": 960,
+      "defaultHeight": 600,
+      "minHeight": 460,
+      "titlebarHeight": 40,
+      "searchHeight": 32,
+      "footerHeight": 36,
+      "detailBottomBarHeight": 42,
+      "metadataRowHeight": 28,
+      "contextMenuItems": 13,
+      "splitHairlinePx": 1,
+      "defaultLayout": "slimList (480pt)",
+      "multiSelectBatchAskAI": true
+    },
+    "captureAndPin": {
+      "primaryToolbarHeight": 38,
+      "primaryTile": [
+        28,
+        28
+      ],
+      "completeCTA": [
+        30,
+        28
+      ],
+      "primaryButtons": 20,
+      "propertyBarHeight": 36,
+      "colorPaletteWidth": 198,
+      "magnifierSize": [
+        168,
+        170
+      ],
+      "magnifierGrid": "11x11",
+      "selectionStroke": 1.8,
+      "handleSize": 7,
+      "pinRadius": 4,
+      "pinContextGroups": 5,
+      "pinContextMenuTopLevelItems": 18,
+      "magnifierPixelCell": "True square 14.55x14.55px (160x160 grid clipped in 92px height) with 0.5px rgba(0,0,0,0.08) gridlines",
+      "imagePreviewLightbox": {
+        "minSize": [
+          540,
+          380
+        ],
+        "topToolbarHeight": 48,
+        "canvasPadding": 24,
+        "zoomRange": "25%-500%",
+        "zoomStep": 1.25
+      }
+    },
+    "scrollAndStudio": {
+      "sidePreviewWidth": 178,
+      "sidePreviewHeightRange": [
+        200,
+        460
+      ],
+      "hudHeight": 38,
+      "studioMinSize": [
+        920,
+        620
+      ],
+      "splitRuler": 28,
+      "splitInspectorWidth": 280,
+      "capturingHudGroup3": [
+        "arrow.counterclockwise",
+        "rectangle.split.2x1",
+        "slider.horizontal.below.rectangle"
+      ],
+      "completedHudRightOrder": [
+        "arrow.down.to.line",
+        "copy_squares (CTA 30x28)",
+        "xmark"
+      ],
+      "editBottomCapsuleButtons": "6 icon buttons + Fit/100% toggle (no 1.magnifyingglass)",
+      "splitFooterHeight": 50,
+      "splitDirections": [
+        "vertical",
+        "horizontal",
+        "grid"
+      ],
+      "splitTypes": [
+        "smart",
+        "equal",
+        "exact"
+      ]
+    },
+    "screenRecorder": {
+      "setupBarWidthRange": [
+        480,
+        660
+      ],
+      "countdownSize": [
+        112,
+        112
+      ],
+      "activeHudHeight": 42,
+      "studioSize": [
+        1120,
+        680
+      ],
+      "studioMinSize": [
+        960,
+        580
+      ],
+      "timelineTrackHeight": 46,
+      "exportCtaHeight": 36,
+      "setupAspectPresets8": [
+        "fullScreen",
+        "freeform",
+        "16:9",
+        "9:16",
+        "4:3",
+        "3:4",
+        "1:1",
+        "21:9"
+      ],
+      "defaultGifFps": 15,
+      "fullscreenCinemaOverlay": {
+        "backdrop": "rgba(11,11,14,0.96)",
+        "monoSliderColorGuard": "#FFFFFF when theme is apple_monochrome",
+        "shortcut": "F / Esc"
+      }
+    },
+    "preferences": {
+      "defaultSize": [
+        760,
+        540
+      ],
+      "minSize": [
+        720,
+        500
+      ],
+      "sidebarWidth": 192,
+      "contentMaxWidth": 540,
+      "tabsCount": 11,
+      "switchSize": [
+        38,
+        22
+      ]
+    }
+  },
+  "shortcutsMacToWin": [
+    {
+      "action": "Area Screenshot & Desktop Pin",
+      "mac": "⇧⌘A",
+      "win": "Ctrl+Shift+A"
+    },
+    {
+      "action": "OCR Capture & Split AI / Translate",
+      "mac": "⇧⌘O",
+      "win": "Ctrl+Shift+O"
+    },
+    {
+      "action": "Screen Recording & Trim Studio",
+      "mac": "⇧⌘R",
+      "win": "Ctrl+Shift+R"
+    },
+    {
+      "action": "Super Clipboard",
+      "mac": "⇧⌘V",
+      "win": "Ctrl+Shift+V"
+    },
+    {
+      "action": "Ask AI on Active Window",
+      "mac": "⌥⌘A",
+      "win": "Alt+Ctrl+A"
+    },
+    {
+      "action": "Toggle All Desktop Pins",
+      "mac": "⌥⌘P",
+      "win": "Alt+Ctrl+P"
+    },
+    {
+      "action": "Repeat Last Capture Region",
+      "mac": "⌃⇧⌘A",
+      "win": "Ctrl+Alt+Shift+A"
+    },
+    {
+      "action": "Screen Color Picker",
+      "mac": "⌃⌘C",
+      "win": "Ctrl+Alt+C"
+    },
+    {
+      "action": "Voice Dictation in AI Composer",
+      "mac": "⇧⌘M",
+      "win": "Ctrl+Shift+M"
+    },
+    {
+      "action": "Collapse / Expand Right Pane",
+      "mac": "⌘I",
+      "win": "Ctrl+I"
+    },
+    {
+      "action": "Find in OCR",
+      "mac": "⌘F",
+      "win": "Ctrl+F"
+    },
+    {
+      "action": "Preferences",
+      "mac": "⌘,",
+      "win": "Ctrl+,"
+    }
+  ],
+  "floatingCaptureToolbarExactMetrics": {
+    "primaryBarWidthPx": 657,
+    "primaryBarHeightPx": 38,
+    "primaryBarCornerRadiusPx": 12,
+    "outerEdgeToButtonPaddingPx": {
+      "top": 5,
+      "bottom": 5,
+      "left": 7,
+      "right": 7
+    },
+    "cssNote": "When using box-sizing:border-box with 1px inner border, use padding: 4px 6px so border(1px)+padding(4px)=exact 5px top/bottom and 7px left/right.",
+    "buttonTilePx": {
+      "standard": "28x28 (r=8)",
+      "confirmCTA": "30x28 (r=8)"
+    },
+    "buttonGapPx": 3,
+    "dividerPx": "1x18 with 2px horizontal padding each side (total 5px + 3px flex gap each side)",
+    "selectionBottomToToolbarTopGapPx": 8,
+    "selectionTopToDimPillBottomGapPx": 6,
+    "primaryBarToSecondaryPropertyBarGapPx": 6,
+    "secondaryPropertyBarHeightPx": 36,
+    "alignment": "Right-aligned to selection box right edge; flips above or inside near display edge (margin 10px)",
+    "iconOpticalSizes": {
+      "manifestFormat": "icons/sf-manifest.json stores {u: dataURI, w: nativeWidthAt13pt, h: nativeHeightAt13pt} directly from AppKit NSImage(systemSymbolName:) at 3x Retina (zero dead outer padding)",
+      "group1ToolsSwiftFont": "13pt regular/semibold (e.g. square.on.circle 18x17pt box / 13.5pt ink, aqi.medium 19x18pt box / 14pt ink)",
+      "group234ActionsSwiftFont": "12.5pt medium (e.g. scroll 20x14pt box / 16pt ink, pin 15x17pt, xmark 13.5x12.5pt)",
+      "customIcons": "SaveTrayIcon & CopySquaresIcon 14.5x14.5pt stroke 1.45pt",
+      "confirmCheckmarkSwiftFont": "12.5pt bold inside 30x28pt accent tile"
+    }
+  },
+  "auditVerifiedAgainstCommit": "a133925 (latest main)",
+  "iconAssetsSummary": {
+    "sfSymbolsCount": 178,
+    "sfManifestFormat": "{u: base64PNG, w: nativeWidthAt13pt, h: nativeHeightAt13pt}",
+    "customSwiftUIPathSVGsCount": 11,
+    "brandLogoAndTraySVGsCount": 14
+  },
+  "auditedExactCorrections": {
+    "accentInkVsReadAccent": {
+      "citrus_frost": {
+        "accentInkHex": "#EA580C",
+        "readAccentHex": "#C2410C"
+      },
+      "mist_frosted": {
+        "accentInkHex": "#0A84FF",
+        "readAccentHex": "#0066CC"
+      }
+    },
+    "liquidCrystalExactTokens": {
+      "bgCanvasHex": "#26302D",
+      "bgWindow": "rgba(46,56,53,0.50)",
+      "paneAlt": "rgba(30,39,37,0.22)",
+      "chrome": "rgba(36,47,44,0.58)",
+      "cardSurface": "rgba(255,255,255,0.09)",
+      "borderOuter": "1.25px rgba(255,255,255,0.78)",
+      "borderCard": "1px rgba(255,255,255,0.34)",
+      "statusSuccess": "#86EFAC",
+      "statusWarning": "#FDE047",
+      "glassTextShadow": "0 1px 1.5px rgba(10,18,16,0.34)"
+    },
+    "windowExactGeometries": {
+      "menuBarControlCenter": {
+        "width": 312,
+        "tilePad": 9,
+        "tileChip": "24x24 r=6.5",
+        "heroChip": "26x26 r=7",
+        "utilityPillPadV": 5
+      },
+      "splitOCRAI": {
+        "size": "1080x700",
+        "collapsedWidth": 460,
+        "splitDividerWidth": 5,
+        "leftControls": "16 icons + VLM (17 total, export=square.and.arrow.down)",
+        "rightControls": "ModelPill(<=162) + 12 icons (incl. plus.circle)",
+        "actionBarAndMCPCard": "Rendered OUTSIDE assistant bubble; timestamp left-aligned"
+      },
+      "activeWindowAI": {
+        "initialSize": "440x370",
+        "min": "400x340",
+        "max": "540x560",
+        "titlebarH": 40
+      },
+      "superClipboard": {
+        "compactW": 480,
+        "splitW": 960,
+        "height": 600,
+        "detailExportIcon": "square.and.arrow.down",
+        "imageSecondAction": "OCR / 翻译"
+      },
+      "captureToolbar": {
+        "primary": "657x38 (pad 5V/7H, overlay border 1.25px/1px)",
+        "gapBelowSelection": 8,
+        "gapToPropertyBar": 6,
+        "propertyBarH": 36,
+        "dotIndicator": "26x26 no text",
+        "opacitySlider": "58x22 no % text (present on Text tool too)",
+        "curatedColors18": [
+          "#E30000",
+          "#F84840",
+          "#EA580C",
+          "#F59E0B",
+          "#EAB308",
+          "#84CC16",
+          "#248A3D",
+          "#10B981",
+          "#06B6D4",
+          "#0EA5E9",
+          "#2563EB",
+          "#6366F1",
+          "#8B5CF6",
+          "#EC4899",
+          "#1D1D1F",
+          "#6E6E73",
+          "#D1D5DB",
+          "#FFFFFF"
+        ]
+      },
+      "scrollAndLongImageStudio": {
+        "sidePreviewW": 178,
+        "sidePreviewShadow": false,
+        "completedSaveIcon": "arrow.down.to.line",
+        "studioSize": "920x620",
+        "transformCapsulePosition": "bottom",
+        "studioToolbarButtons": 18,
+        "splitRulers": "28px top & left"
+      },
+      "recordingStudio": {
+        "size": "1120x680",
+        "centerSwitch": "316x30 (photo.on.rectangle / video)",
+        "rightQuickBarH": 40,
+        "exportPrimaryIcon": "arrow.down.to.line",
+        "setupStartIcon": "7x7 solid circle",
+        "activeStopIcon": "8x8 r=2 square"
+      },
+      "preferences": {
+        "idealSize": "760x540",
+        "minSize": "720x500",
+        "resizable": true,
+        "titlebarH": 28,
+        "sidebarW": 192,
+        "rightPanePad": "18V 22H",
+        "rightMaxW": 540
+      }
+    },
+    "exactGlobalShortcuts": [
+      {
+        "name": "Area Screenshot & Desktop Pin",
+        "mac": "⇧⌘A",
+        "win": "Ctrl+Shift+A"
+      },
+      {
+        "name": "OCR Capture & Split Translate / AI",
+        "mac": "⇧⌘O",
+        "win": "Ctrl+Shift+O"
+      },
+      {
+        "name": "Area / Fullscreen Recording",
+        "mac": "⇧⌘R",
+        "win": "Ctrl+Shift+R"
+      },
+      {
+        "name": "Open Super Clipboard",
+        "mac": "⇧⌘V",
+        "win": "Ctrl+Shift+V"
+      },
+      {
+        "name": "Ask AI About Active Window",
+        "mac": "⌥⌘A",
+        "win": "Ctrl+Alt+A"
+      },
+      {
+        "name": "Show / Hide All Desktop Pins",
+        "mac": "⌥⌘P",
+        "win": "Ctrl+Alt+P"
+      },
+      {
+        "name": "Repeat Last Capture Region",
+        "mac": "⌃⇧⌘A",
+        "win": "Ctrl+Alt+Shift+A"
+      },
+      {
+        "name": "Screen Color Picker",
+        "mac": "⌃⌘C",
+        "win": "Ctrl+Shift+C"
+      }
+    ],
+    "exact14SearchEnginesOrder": [
+      "Bing",
+      "Google",
+      "百度",
+      "DuckDuckGo",
+      "Brave",
+      "360 搜索",
+      "搜狗微信",
+      "知乎",
+      "今日头条",
+      "Tavily AI Search",
+      "Perplexity Sonar",
+      "Brave Search API",
+      "SearXNG",
+      "MCP 搜索工具"
+    ],
+    "full70FileAuditPass": "Verified against all 70 SwiftUI/AppKit files in Sources/ScreenMindApp + Core/Capture/Clipboard/AI/Recorder models at commit a133925"
+  }
+}
