@@ -599,6 +599,7 @@ export const SettingsWindow: React.FC<{
     return () => clearInterval(id);
   }, [testingMic]);
 
+  const SETTINGS_CONTROL_W = 228;
   const inputStyle: React.CSSProperties = {
     height: 28,
     padding: '0 9px',
@@ -608,6 +609,7 @@ export const SettingsWindow: React.FC<{
     border: '1px solid var(--sm-border-card)',
     fontSize: 12,
     outline: 'none',
+    boxSizing: 'border-box',
   };
 
   const handleRecordKeyDown = (specId: string, e: React.KeyboardEvent) => {
@@ -818,7 +820,7 @@ export const SettingsWindow: React.FC<{
                         providerDefaultModels: prevModels,
                       });
                     }}
-                    width={196}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: 'openAICompatible', label: t(lang, 'OpenAI 兼容（自定义端点）', 'OpenAI Compatible') },
@@ -848,7 +850,7 @@ export const SettingsWindow: React.FC<{
                     }
                     placeholder="claude-sonnet-4"
                     emptyText={t(lang, '暂无匹配模型，可直接回车使用当前输入', 'No matching model — press Enter to use typed ID')}
-                    width={196}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     mono
                   />
@@ -856,7 +858,7 @@ export const SettingsWindow: React.FC<{
               />
               <SettingsDivider />
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 0' }}>
-                <div>
+                <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 12.8, fontWeight: 500 }}>API Key</span>
                     {hasSavedKey && (
@@ -869,7 +871,7 @@ export const SettingsWindow: React.FC<{
                     {t(lang, '仅存 Windows 凭据管理器 / DPAPI，绝不落盘明文', 'Stored exclusively in Windows Credential Manager / DPAPI')}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                <div style={{ display: 'flex', gap: 5, alignItems: 'center', width: SETTINGS_CONTROL_W, flexShrink: 0 }}>
                   <input
                     type={showApiKey ? 'text' : 'password'}
                     autoComplete="off"
@@ -877,12 +879,12 @@ export const SettingsWindow: React.FC<{
                     value={apiKeyDraft}
                     onChange={(e) => setApiKeyDraft(e.target.value)}
                     placeholder={hasSavedKey ? 'sk-••••••••••••••••' : 'sk-...'}
-                    style={{ ...inputStyle, width: 174, fontFamily: 'var(--font-mono)' }}
+                    style={{ ...inputStyle, flex: 1, minWidth: 0, width: 0, fontFamily: 'var(--font-mono)' }}
                   />
                   <button
                     type="button"
                     className="sm-secondary-btn"
-                    style={{ width: 26, height: 26, padding: 0 }}
+                    style={{ width: 26, height: 26, padding: 0, flexShrink: 0 }}
                     aria-label="Toggle reveal"
                     onClick={() => setShowApiKey((v) => !v)}
                   >
@@ -892,7 +894,7 @@ export const SettingsWindow: React.FC<{
                     <button
                       type="button"
                       className="sm-secondary-btn is-danger"
-                      style={{ width: 26, height: 26, padding: 0 }}
+                      style={{ width: 26, height: 26, padding: 0, flexShrink: 0 }}
                       aria-label="Delete API key"
                       onClick={async () => {
                         await safeInvoke('delete_secret', { namespace: 'ai', id: state.aiProvider });
@@ -920,7 +922,7 @@ export const SettingsWindow: React.FC<{
                       });
                     }}
                     placeholder="https://api.example.com/v1"
-                    style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                    style={{ ...inputStyle, width: SETTINGS_CONTROL_W, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                   />
                 }
               />
@@ -1719,7 +1721,7 @@ export const SettingsWindow: React.FC<{
                     value={state.vlmModel ?? ''}
                     onChange={(e) => onChange({ vlmModel: e.target.value })}
                     placeholder={t(lang, '留空则沿用默认对话模型', 'Uses default chat model if blank')}
-                    style={{ ...inputStyle, width: 220, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                    style={{ ...inputStyle, width: SETTINGS_CONTROL_W, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                   />
                 }
               />
@@ -1732,12 +1734,12 @@ export const SettingsWindow: React.FC<{
                     : t(lang, '默认 Windows.Media.Ocr，可选按需下载 RapidOCR / ONNX 增强', 'Windows.Media.Ocr default; optional RapidOCR / ONNX')
                 }
                 right={
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', width: SETTINGS_CONTROL_W, flexShrink: 0 }}>
                     <ThemedSelect
                       ariaLabel={t(lang, '离线 OCR 引擎', 'Offline OCR Engine')}
                       value={state.ocrEngine}
                       onChange={(v) => onChange({ ocrEngine: v as SettingsState['ocrEngine'] })}
-                      width={168}
+                      width={148}
                       align="right"
                       options={[
                         { value: 'windows_media_ocr', label: 'Windows.Media.Ocr' },
@@ -1794,7 +1796,7 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '默认翻译目标语言', 'Default Target Language')}
                     value={state.translateTarget}
                     onChange={(v) => onChange({ translateTarget: v })}
-                    width={148}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: '简体中文', label: '简体中文' },
@@ -1813,7 +1815,7 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '默认翻译风格', 'Default Translation Style')}
                     value={state.translateStyle}
                     onChange={(v) => onChange({ translateStyle: v })}
-                    width={184}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: '技术文档 · 精准直白', label: t(lang, '技术文档 · 精准直白', 'Technical · Direct') },
@@ -2477,7 +2479,7 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '语音识别语种', 'Recognition Language')}
                     value={state.voiceLocale}
                     onChange={(v) => onChange({ voiceLocale: v })}
-                    width={174}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: 'zh-CN', label: t(lang, '简体中文（普通话）', 'Chinese (Mandarin)') },
@@ -2509,7 +2511,7 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '静音自动停止', 'Auto-Stop on Silence')}
                     value={String(state.voiceSilenceSecs)}
                     onChange={(v) => onChange({ voiceSilenceSecs: Number(v) })}
-                    width={142}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: '1.5', label: t(lang, '1.5 秒', '1.5s') },
@@ -2533,12 +2535,12 @@ export const SettingsWindow: React.FC<{
                 title={t(lang, '麦克风输入设备', 'Microphone Input Device')}
                 subtitle={t(lang, '可固定使用外接 USB 麦、蓝牙耳机或跟随系统默认输入', 'Choose a specific microphone or follow Windows default')}
                 right={
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, width: SETTINGS_CONTROL_W, flexShrink: 0 }}>
                     <ThemedSelect
                       ariaLabel={t(lang, '麦克风输入设备', 'Microphone Input Device')}
                       value={state.voiceMicId || 'default'}
                       onChange={(v) => onChange({ voiceMicId: v })}
-                      width={196}
+                      width={SETTINGS_CONTROL_W - 29}
                       align="right"
                       options={[
                         { value: 'default', label: t(lang, '跟随系统默认麦克风', 'System Default Microphone') },
@@ -2616,7 +2618,7 @@ export const SettingsWindow: React.FC<{
                         <input autoComplete="off"
                           value={whisperBaseUrl}
                           onChange={(e) => onChange({ voiceWhisperBaseUrl: e.target.value })}
-                          style={{ ...inputStyle, width: 224, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                          style={{ ...inputStyle, width: SETTINGS_CONTROL_W, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                         />
                       }
                     />
@@ -2629,13 +2631,13 @@ export const SettingsWindow: React.FC<{
                       }
                       subtitle={t(lang, '加密存储于 Windows 凭据管理器（本地端点可留空）', 'Stored exclusively in Windows Credential Manager')}
                       right={
-                        <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: 4, alignItems: 'center', width: SETTINGS_CONTROL_W, flexShrink: 0 }}>
                           <input autoComplete="off"
                             type={showWhisperKey ? 'text' : 'password'}
                             value={whisperKeyDraft}
                             onChange={(e) => setWhisperKeyDraft(e.target.value)}
                             placeholder={hasWhisperKey ? 'sk-••••••••' : 'sk-...'}
-                            style={{ ...inputStyle, width: 112, fontFamily: 'var(--font-mono)' }}
+                            style={{ ...inputStyle, flex: 1, minWidth: 0, width: 0, fontFamily: 'var(--font-mono)' }}
                           />
                           <button
                             type="button"
@@ -2687,7 +2689,7 @@ export const SettingsWindow: React.FC<{
                     <input autoComplete="off"
                       value={whisperModelId}
                       onChange={(e) => onChange({ voiceWhisperModel: e.target.value })}
-                      style={{ ...inputStyle, width: 196, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
+                      style={{ ...inputStyle, width: SETTINGS_CONTROL_W, fontFamily: 'var(--font-mono)', fontSize: 11.2 }}
                     />
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'flex-start', gap: 5, flexWrap: 'wrap' }}>
@@ -2740,7 +2742,7 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '默认保存方式', 'Default Save Mode')}
                     value={state.exportSaveMode}
                     onChange={(v) => onChange({ exportSaveMode: v as SettingsState['exportSaveMode'] })}
-                    width={220}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: 'default_directory', label: t(lang, '一键存至默认路径', 'Quick Save to Folder') },
@@ -2853,7 +2855,7 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '默认导出格式', 'Default Export Format')}
                     value={defaultExportFormat}
                     onChange={(v) => onChange({ defaultRecordingFormat: v })}
-                    width={214}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: 'mp4_h264', label: t(lang, 'MP4 · H.264（全平台兼容）', 'MP4 · H.264 (Universal)') },
@@ -2885,7 +2887,7 @@ export const SettingsWindow: React.FC<{
                     ariaLabel={t(lang, '默认窗口形态', 'Default Layout')}
                     value={state.clipboardInitialLayout}
                     onChange={(v) => onChange({ clipboardInitialLayout: v as SettingsState['clipboardInitialLayout'] })}
-                    width={214}
+                    width={SETTINGS_CONTROL_W}
                     align="right"
                     options={[
                       { value: 'slim_list', label: t(lang, '极简单栏列表（480px）', 'Compact List (480px)') },

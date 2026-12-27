@@ -99,7 +99,7 @@ struct SettingsModelsPaneView: View {
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
-                    .fixedSize()
+                    .frame(width: 224, alignment: .leading)
                 }
                 .padding(.vertical, 6)
 
@@ -233,7 +233,7 @@ struct SettingsModelsPaneView: View {
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12, design: .monospaced))
                         .foregroundStyle(palette.textPrimaryColor)
-                        .frame(width: hasStoredAPIKey ? 176 : 188)
+                        .frame(maxWidth: .infinity)
 
                         SettingsSecondaryButton(palette: palette, action: {
                             toggleRevealAPIKey()
@@ -254,6 +254,7 @@ struct SettingsModelsPaneView: View {
                             .darkTooltip(L10n.text("清除已存钥匙串密钥", "Clear Stored Keychain Key", language: lang), edge: .bottom)
                         }
                     }
+                    .frame(width: 224)
                 }
                 .padding(.vertical, 6)
 
