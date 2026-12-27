@@ -1858,3 +1858,34 @@ button:focus-visible,
 .sm-clip-pin-btn:hover {
   color: var(--sm-accent-ink);
 }
+
+/* OCR & SuperClipboard Image Preview Hover-Reveal Zoom Pill (1:1 macOS) */
+.sm-img-preview-box {
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.sm-img-preview-box:hover {
+  border-color: color-mix(in srgb, var(--sm-accent) 48%, transparent) !important;
+}
+.sm-img-zoom-pill {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sm-accent) 92%, transparent);
+  color: var(--sm-accent-fg);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  opacity: 0;
+  transform: translateY(3px) scale(0.96);
+  pointer-events: none;
+  transition: opacity 140ms ease-out, transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.sm-img-preview-box:hover .sm-img-zoom-pill {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}

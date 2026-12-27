@@ -1754,28 +1754,21 @@ export const OCRAISplitWindow: React.FC<{
                   <SfIcon name="photo" pt={11.5} /> {t(lang, '原始截图对照', 'Original Capture')}
                 </span>
                 <span style={{ display: 'inline-flex', gap: 4 }}>
-                  {capturedImagePath && (
-                    <button
-                      type="button"
-                      className="sm-btn-24"
-                      style={{ width: 20, height: 20 }}
-                      data-sm-tip={t(lang, '编辑原图', 'Edit Original')}
-                      aria-label={t(lang, '编辑原图', 'Edit Original')}
-                      onClick={() =>
-                        safeInvoke('open_long_image_studio_window', {
-                          context: { imagePath: capturedImagePath, sourceKind: 'ocr', sourceId: null, startScroll: false },
-                        })
-                      }
-                    >
-                      <SfIcon name="pencil" pt={10.5} />
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="sm-btn-24"
                     style={{ width: 20, height: 20 }}
-                    data-sm-tip={t(lang, '点击放大预览', 'Zoom Preview')} aria-label={t(lang, '点击放大预览', 'Zoom Preview')}
-                    onClick={() => setLightboxOpen(true)}
+                    data-sm-tip={t(lang, '放大预览与编辑', 'Preview & Edit')}
+                    aria-label={t(lang, '点击放大预览', 'Zoom Preview')}
+                    onClick={() => {
+                      if (capturedImagePath && isTauriRuntime()) {
+                        void safeInvoke('open_long_image_studio_window', {
+                          context: { imagePath: capturedImagePath, sourceKind: 'ocr', sourceId: null, startScroll: false },
+                        });
+                      } else if (imgUrl) {
+                        setLightboxOpen(true);
+                      }
+                    }}
                   >
                     <SfIcon name="arrow.up.left.and.arrow.down.right" pt={10.5} />
                   </button>
@@ -1785,14 +1778,26 @@ export const OCRAISplitWindow: React.FC<{
                 </span>
               </div>
               <div
-                onClick={() => imgUrl && setLightboxOpen(true)}
+                className="sm-img-preview-box"
+                data-sm-tip={imgUrl ? t(lang, '点击放大查看高清原图', 'Click to view & edit full image') : undefined}
+                data-sm-tip-pos="bottom"
+                onClick={() => {
+                  if (capturedImagePath && isTauriRuntime()) {
+                    void safeInvoke('open_long_image_studio_window', {
+                      context: { imagePath: capturedImagePath, sourceKind: 'ocr', sourceId: null, startScroll: false },
+                    });
+                  } else if (imgUrl) {
+                    setLightboxOpen(true);
+                  }
+                }}
                 style={{ height: 'clamp(132px, 24vh, 300px)', borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative', cursor: imgUrl ? 'zoom-in' : 'default' }}
               >
                 {imgUrl ? (
                   <>
                     <img src={imgUrl} alt="original-ocr" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                    <span style={{ position: 'absolute', right: 7, bottom: 7, padding: '2px 7px', borderRadius: 999, background: 'color-mix(in srgb,var(--sm-accent) 90%,transparent)', color: 'var(--sm-accent-fg)', fontSize: 10, fontWeight: 500 }}>
-                      {t(lang, '点击放大预览', 'Click to Zoom')}
+                    <span className="sm-img-zoom-pill">
+                      <SfIcon name="plus.magnifyingglass" pt={10.5} />
+                      {t(lang, '点击放大预览', 'Click to Preview')}
                     </span>
                   </>
                 ) : (

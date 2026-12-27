@@ -1199,29 +1199,23 @@ export const SuperClipboardWindow: React.FC<{
                 ) : detailTab === 'image' && selectedImgUrl ? (
                   <>
                     <div
-                      onClick={() => setLightboxOpen(true)}
-                      style={{ flex: 1, background: 'color-mix(in srgb,var(--sm-code-bg) 65%,transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden', cursor: 'zoom-in' }}
+                      className="sm-img-preview-box"
+                      data-sm-tip={t(lang, '点击放大查看高清原图', 'Click to view & edit full image')}
+                      data-sm-tip-pos="bottom"
+                      onClick={() => {
+                        if (selected?.mediaPath && isTauriRuntime()) {
+                          void handleEditOriginalImage(selected);
+                        } else {
+                          setLightboxOpen(true);
+                        }
+                      }}
+                      style={{ flex: 1, background: 'color-mix(in srgb,var(--sm-code-bg) 65%,transparent)', border: '1px solid transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', overflow: 'hidden', cursor: 'zoom-in' }}
                     >
                       <img src={selectedImgUrl} alt="preview" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                      <div style={{ position: 'absolute', right: 10, bottom: 10, display: 'inline-flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (selected) void handleEditOriginalImage(selected);
-                          }}
-                          style={{ border: '1px solid var(--sm-border-card)', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 999, background: 'var(--sm-card-surface)', color: 'var(--sm-text-primary)', fontSize: 10.5, fontWeight: 500, cursor: 'pointer' }}
-                        >
-                          <SfIcon name="pencil" pt={10} /> {t(lang, '编辑原图', 'Edit Image')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => { e.stopPropagation(); setLightboxOpen(true); }}
-                          style={{ border: 0, display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 8px', borderRadius: 999, background: 'color-mix(in srgb,var(--sm-accent) 92%,transparent)', color: 'var(--sm-accent-fg)', fontSize: 10.5, fontWeight: 500, cursor: 'pointer' }}
-                        >
-                          <SfIcon name="magnifyingglass" pt={10} /> {t(lang, '点击放大预览', 'Click to Preview')}
-                        </button>
-                      </div>
+                      <span className="sm-img-zoom-pill">
+                        <SfIcon name="plus.magnifyingglass" pt={10.5} />
+                        {t(lang, '点击放大预览', 'Click to Preview')}
+                      </span>
                     </div>
                     {selected.ocrText && (
                       <>
