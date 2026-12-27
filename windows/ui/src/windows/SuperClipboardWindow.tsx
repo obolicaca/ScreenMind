@@ -15,10 +15,11 @@ import {
   handleTitlebarMouseDown,
   ThemedCheckbox,
   UnifiedExportPopover,
+  useWindowMaximized,
   WindowCaptionControls,
   type ContextMenuEntry,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
@@ -62,6 +63,30 @@ export const SuperClipboardWindow: React.FC<{
   logo?: AppLogoStyleId;
 }> = ({ lang, theme = 'mist_frosted', logo = 's_flow_flame' }) => {
   const [expanded, setExpanded] = useState(true);
+  const isMaximized = useWindowMaximized();
+  const expandedBeforeMaxRef = useRef<boolean | null>(null);
+
+  // L1: Dynamically sync OS min_inner_size (820×480 split / 460×460 compact)
+  useEffect(() => {
+    void syncWindowMinSize(expanded ? 820 : 460, expanded ? 480 : 460, !isMaximized);
+  }, [expanded, isMaximized]);
+
+  // L3: Auto-expand compact clipboard to split view on Maximize, and restore compact on Unmaximize
+  useEffect(() => {
+    if (isMaximized) {
+      if (!expanded) {
+        expandedBeforeMaxRef.current = false;
+        setExpanded(true);
+      } else if (expandedBeforeMaxRef.current === null) {
+        expandedBeforeMaxRef.current = true;
+      }
+    } else if (expandedBeforeMaxRef.current === false) {
+      expandedBeforeMaxRef.current = null;
+      setExpanded(false);
+    } else {
+      expandedBeforeMaxRef.current = null;
+    }
+  }, [isMaximized]);
   const [windowPinned, setWindowPinned] = useState(true);
   const [detailTab, setDetailTab] = useState<'image' | 'ocr'>('image');
   const [sortOrder, setSortOrder] = useState<'added_time' | 'recent_used'>('added_time');
@@ -619,15 +644,18 @@ export const SuperClipboardWindow: React.FC<{
       </div>
 
       {/* Main Split Body */}
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-        {/* Left List Pane (480px in split, 100% in compact) */}
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, minWidth: 0 }}>
+        {/* Left List Pane (fluid clamp(340px, 44%, 560px) in split, 100% in compact) */}
         <div
+          data-testid="clipboard-list-pane"
           style={{
-            width: expanded ? 480 : '100%',
+            width: expanded ? 'clamp(340px, 44%, 560px)' : '100%',
             flexShrink: 0,
             display: 'flex',
             flexDirection: 'column',
             minHeight: 0,
+            minWidth: 0,
+            overflow: 'hidden',
             background: 'var(--sm-pane-bg)',
           }}
         >
@@ -650,7 +678,7 @@ export const SuperClipboardWindow: React.FC<{
               />
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, minWidth: 0 }}>
               {filterTabs.map((ft) => {
                 const active = filter === ft.id;
                 return (
@@ -996,7 +1024,7 @@ export const SuperClipboardWindow: React.FC<{
 
         {/* Right Detail Pane (960px Split — flush 1px hairline border) */}
         {expanded && (
-          <div style={{ flex: 1, minWidth: 320, borderLeft: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', background: 'var(--sm-pane-bg)' }}>
+          <div style={{ flex: 1, minWidth: 0, borderLeft: '1px solid var(--sm-border-subtle)', display: 'flex', flexDirection: 'column', background: 'var(--sm-pane-bg)' }}>
             {/* 40px Detail Header */}
             <div style={{ height: 40, padding: '0 12px', borderBottom: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>

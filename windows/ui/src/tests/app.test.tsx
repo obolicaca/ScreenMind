@@ -15,7 +15,7 @@ import {
 } from '../shared/i18n';
 import { ALL_LOGOS, ALL_THEMES } from '../shared/types';
 import { ImagePreviewLightbox } from '../shared/ImagePreviewLightbox';
-import { emitExportToast, ToastHUD } from '../shared/Primitives';
+import { emitExportToast, ResponsiveToolbar, ToastHUD } from '../shared/Primitives';
 import * as tauriBridge from '../shared/tauriBridge';
 import { ActiveWindowAI } from '../windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from '../windows/CaptureWorkbenchWindow';
@@ -1021,5 +1021,109 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
     // 3. Tauri v2 capability declares allow-start-resize-dragging
     const cap = fs.readFileSync(path.resolve('../src-tauri/capabilities/default.json'), 'utf8');
     expect(cap).toContain('"core:window:allow-start-resize-dragging"');
+  });
+
+  it('Stage 18 (Plan C Full Suite — Dynamic Min-Size, 3-Col Safe Grid Headers, ResponsiveToolbar, Maximize Locks & Wide Layouts): all 6 windows pass L1-L3 invariants', async () => {
+    const fsName = 'node:fs';
+    const pathName = 'node:path';
+    const fs = (await import(/* @vite-ignore */ fsName)) as { readFileSync: (p: string, enc: string) => string };
+    const path = (await import(/* @vite-ignore */ pathName)) as { resolve: (...p: string[]) => string };
+
+    // 1. Tauri v2 capability declares allow-set-min-size
+    const cap = fs.readFileSync(path.resolve('../src-tauri/capabilities/default.json'), 'utf8');
+    expect(cap).toContain('"core:window:allow-set-min-size"');
+
+    // Reset maximized state cleanly
+    tauriBridge.setWindowMaximizedState(false);
+    const invokeSpy = vi.spyOn(tauriBridge, 'safeInvoke').mockResolvedValue(null as never);
+    const minSizeSpy = vi.spyOn(tauriBridge, 'syncWindowMinSize').mockResolvedValue(undefined);
+
+    // 2. Dynamic min-size + 3-column safe Grid titlebar on OCRAISplitWindow (920×540 expanded -> 480×500 collapsed)
+    const ocr = render(<OCRAISplitWindow lang="zh-Hans" />);
+    const ocrBar = screen.getByTestId('ocr-split-titlebar');
+    expect(ocrBar.style.display).toBe('grid');
+    expect(ocrBar.style.gridTemplateColumns).toBe('minmax(0, 1fr) auto minmax(0, 1fr)');
+    expect(minSizeSpy).toHaveBeenCalledWith(920, 540, true);
+    fireEvent.click(screen.getByLabelText('Toggle Right Pane'));
+    expect(minSizeSpy).toHaveBeenCalledWith(480, 500, true);
+    ocr.unmount();
+
+    // 3. SuperClipboardWindow: dynamic min-size (820×480 <-> 460×460), fluid clamp(340px,44%,560px),
+    // and compact -> maximize auto-expands to split -> unmaximize restores compact!
+    minSizeSpy.mockClear();
+    const clip = render(<SuperClipboardWindow lang="zh-Hans" />);
+    expect(minSizeSpy).toHaveBeenCalledWith(820, 480, true);
+    expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('clamp(340px, 44%, 560px)');
+    // Collapse to compact single-column
+    fireEvent.click(screen.getByLabelText('切换双栏预览'));
+    expect(minSizeSpy).toHaveBeenCalledWith(460, 460, true);
+    expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('100%');
+    // Maximize atomically flips data-maximized="true", button tooltip to 还原, and auto-expands split preview
+    fireEvent.click(screen.getByTestId('window-maximize-btn'));
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute('data-maximized')).toBe('true');
+      expect(screen.getByTestId('window-maximize-btn').getAttribute('aria-label')).toBe('还原');
+      expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('clamp(340px, 44%, 560px)');
+    });
+    // Restore atomically flips back to data-maximized="false" and restores compact single-column
+    fireEvent.click(screen.getByTestId('window-maximize-btn'));
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute('data-maximized')).toBe('false');
+      expect(screen.getByTestId('clipboard-list-pane').style.width).toBe('100%');
+    });
+    clip.unmount();
+
+    // 4. RecorderStudioWindow & CaptureWorkbenchWindow: 3-column safe Grid titlebars + OS min-sizes (960×580, 820×540)
+    minSizeSpy.mockClear();
+    const rec = render(<RecorderStudioWindow lang="zh-Hans" />);
+    expect(screen.getByTestId('recorder-studio-titlebar').style.display).toBe('grid');
+    expect(minSizeSpy).toHaveBeenCalledWith(960, 580, false);
+    rec.unmount();
+
+    minSizeSpy.mockClear();
+    const longImg = render(<CaptureWorkbenchWindow lang="zh-Hans" />);
+    expect(screen.getByTestId('long-image-titlebar').style.display).toBe('grid');
+    expect(minSizeSpy).toHaveBeenCalledWith(820, 540, false);
+    longImg.unmount();
+
+    // 5. SettingsWindow centered max-width: 820px container + ActiveWindowAI 400×340 & maximize 820px stream
+    minSizeSpy.mockClear();
+    const appSet = render(<App />);
+    expect(screen.getByTestId('settings-content-inner').style.maxWidth).toBe('820px');
+    expect(minSizeSpy).toHaveBeenCalledWith(720, 500, false);
+    appSet.unmount();
+
+    minSizeSpy.mockClear();
+    tauriBridge.setWindowMaximizedState(true);
+    const actAi = render(<ActiveWindowAI lang="zh-Hans" onExpandToSplit={() => {}} />);
+    expect(minSizeSpy).toHaveBeenCalledWith(400, 340, false);
+    expect(screen.getByTestId('active-ai-stream-container').style.maxWidth).toBe('820px');
+    actAi.unmount();
+    tauriBridge.setWindowMaximizedState(false);
+
+    // 6. ResponsiveToolbar: wide -> 100% inline (0 overflow btn), narrow -> collapses trailing items into `···` while keeping pinned items visible
+    const clicked: string[] = [];
+    const items = [
+      { id: 'a', width: 40, render: () => <button type="button">A</button>, overflowLabel: 'Action A', onOverflowClick: () => clicked.push('a') },
+      { id: 'b', width: 40, render: () => <button type="button">B</button>, overflowLabel: 'Action B', onOverflowClick: () => clicked.push('b') },
+      { id: 'c', width: 40, render: () => <button type="button">C</button>, overflowLabel: 'Action C', onOverflowClick: () => clicked.push('c') },
+      { id: 'pin', pinned: true, width: 40, render: () => <button type="button">PIN</button>, overflowLabel: 'Pinned', onOverflowClick: () => clicked.push('pin') },
+    ];
+    const wideTb = render(<ResponsiveToolbar items={items} lang="zh-Hans" measuredWidthOverride={300} testId="rtb" />);
+    expect(screen.queryByTestId('rtb-overflow-btn')).toBeNull();
+    expect(screen.getByText('C')).toBeTruthy();
+    wideTb.unmount();
+
+    const narrowTb = render(<ResponsiveToolbar items={items} lang="zh-Hans" measuredWidthOverride={120} testId="rtb" />);
+    expect(screen.getByText('PIN')).toBeTruthy();
+    expect(screen.getByTestId('rtb-overflow-btn')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('rtb-overflow-btn'));
+    expect(screen.getByTestId('rtb-overflow-menu')).toBeTruthy();
+    fireEvent.click(screen.getByText('Action C'));
+    expect(clicked).toEqual(['c']);
+    narrowTb.unmount();
+
+    minSizeSpy.mockRestore();
+    invokeSpy.mockRestore();
   });
 });

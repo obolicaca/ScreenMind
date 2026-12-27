@@ -15,10 +15,11 @@ import {
   handleTitlebarMouseDown,
   ThemedSelect,
   UnifiedExportPopover,
+  useWindowMaximized,
   WindowCaptionControls,
   type ContextMenuEntry,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 import { SettingsWindow, type SettingsState } from './SettingsWindow';
@@ -603,16 +604,34 @@ export const OCRAISplitWindow: React.FC<{
     }
   }, [isStreaming, queuedPrompts]);
 
-  // Resize window width cleanly (1080px <-> 460px) when collapsing/expanding the right pane
+  const isMaximized = useWindowMaximized();
+
+  // L1: Dynamically sync OS min_inner_size across all 3 modes:
+  // expanded split (920×540), collapsed single-pane (480×500), embedded settings (740×520).
+  useEffect(() => {
+    const [minW, minH] = embeddedSettingsTab
+      ? [740, 520]
+      : rightOpen
+        ? [920, 540]
+        : [480, 500];
+    void syncWindowMinSize(minW, minH, !isMaximized);
+  }, [embeddedSettingsTab, rightOpen, isMaximized]);
+
+  // L3: Resize window width cleanly (1080px <-> 480px) when collapsing/expanding the right pane,
+  // with Maximize Protection Lock: NEVER call setSize when maximized!
   const toggleRightPane = () => {
     setRightOpen((prev) => {
       const next = !prev;
-      if (isTauriRuntime()) {
+      if (isTauriRuntime() && !isMaximized) {
         const win = getCurrentWindow();
         win
-          .innerSize()
-          .then((sz) => win.scaleFactor().then((sf) => ({ h: Math.round(sz.height / (sf || 1)) })))
-          .then(({ h }) => win.setSize(new LogicalSize(next ? 1080 : 460, Math.max(520, h))))
+          .isMaximized()
+          .then(async (max) => {
+            if (max) return;
+            const [sz, sf] = await Promise.all([win.innerSize(), win.scaleFactor()]);
+            const logicalH = Math.round(sz.height / (sf || 1));
+            await win.setSize(new LogicalSize(next ? 1080 : 480, Math.max(next ? 540 : 500, logicalH)));
+          })
           .catch(() => {});
       }
       return next;
@@ -1297,37 +1316,36 @@ export const OCRAISplitWindow: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* 44px Unified Single-Row Titlebar with 196×30 Center Switch & Theme-Adapted Caption Controls */}
+      {/* 44px Unified Single-Row 3-Column Safe Grid Titlebar (Zero Overlap) */}
       <div
         data-tauri-drag-region
+        data-testid="ocr-split-titlebar"
         onMouseDown={handleTitlebarMouseDown}
         onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 44,
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          gap: 10,
           padding: '0 10px 0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-titlebar-bg)',
-          position: 'relative',
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
           <WindowBrandBadge theme={theme} logo={logo} size={18} />
-          <strong style={{ fontSize: 13.2, fontWeight: 600 }}>
+          <strong style={{ fontSize: 13.2, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {t(lang, '识别结果', 'OCR Result')}
           </strong>
         </div>
 
-        {rightOpen && (
+        {rightOpen ? (
           <div
             className="sm-segmented"
             style={{
-              position: 'absolute',
-              left: `${Math.round(splitRatio * 100)}%`,
-              transform: 'translateX(-50%)',
+              justifySelf: 'center',
               width: 196,
               height: 30,
               padding: 2,
@@ -1352,9 +1370,11 @@ export const OCRAISplitWindow: React.FC<{
               <SfIcon name="character.book.closed" pt={11.5} /> {t(lang, '翻译对照', 'Translate')}
             </button>
           </div>
+        ) : (
+          <div />
         )}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, justifySelf: 'end', flexShrink: 0 }}>
           <DarkTooltip text={t(lang, '收起 / 展开右栏 (Ctrl+I)', 'Toggle Right Pane (Ctrl+I)')} align="right">
             <button
               type="button"
@@ -1398,8 +1418,12 @@ export const OCRAISplitWindow: React.FC<{
         onMouseMove={(e) => {
           if (!draggingSplit || !splitBodyRef.current) return;
           const rect = splitBodyRef.current.getBoundingClientRect();
-          const ratio = Math.max(0.32, Math.min(0.68, (e.clientX - rect.left) / Math.max(1, rect.width)));
-          setSplitRatio(ratio);
+          const usable = Math.max(1, rect.width - 5);
+          const dynMin = Math.min(0.48, 340 / usable);
+          const minR = Math.max(0.32, dynMin);
+          const maxR = Math.min(0.68, 1 - dynMin);
+          const raw = (e.clientX - rect.left) / usable;
+          setSplitRatio(Math.max(minR, Math.min(maxR, raw)));
         }}
         onMouseUp={() => {
           if (draggingSplit) {
@@ -1419,12 +1443,13 @@ export const OCRAISplitWindow: React.FC<{
         <section
           style={{
             flex: rightOpen ? `0 0 ${(splitRatio * 100).toFixed(2)}%` : 1,
-            minWidth: 320,
+            minWidth: 0,
             padding: '10px 12px 12px',
             display: 'flex',
             flexDirection: 'column',
             gap: 8,
             background: 'var(--sm-pane-bg)',
+            ...(isMaximized && !rightOpen ? { maxWidth: 960, margin: '0 auto', width: '100%' } : {}),
           }}
         >
           {/* Left OCR Toolbar: ALL 16 Icon Buttons + 28×26 VLM CTA = EXACT 17 Controls */}
@@ -1761,7 +1786,7 @@ export const OCRAISplitWindow: React.FC<{
               </div>
               <div
                 onClick={() => imgUrl && setLightboxOpen(true)}
-                style={{ height: 132, borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative', cursor: imgUrl ? 'zoom-in' : 'default' }}
+                style={{ height: 'clamp(132px, 24vh, 300px)', borderRadius: 7, background: 'var(--sm-control-fill)', border: '1px solid var(--sm-border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative', cursor: imgUrl ? 'zoom-in' : 'default' }}
               >
                 {imgUrl ? (
                   <>
@@ -1870,12 +1895,13 @@ export const OCRAISplitWindow: React.FC<{
           <section
             style={{
               flex: 1,
-              minWidth: 320,
+              minWidth: 0,
               padding: '10px 12px 12px',
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
               background: 'var(--sm-pane-bg)',
+              containerType: 'inline-size',
             }}
           >
             {rightMode === 'translate' ? (
@@ -2793,7 +2819,7 @@ export const OCRAISplitWindow: React.FC<{
                   style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}
                 >
                   {messages.length === 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 10 }}>
+                    <div className="sm-ai-stream-inner" style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 10 }}>
                       <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
                         <span style={{ width: 34, height: 34, borderRadius: 10, background: 'var(--sm-accent-soft)', color: 'var(--sm-accent-ink)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                           <SfIcon name="sparkles" pt={16} />
@@ -2803,7 +2829,7 @@ export const OCRAISplitWindow: React.FC<{
                           {t(lang, '直接基于左侧 OCR 原文与截图开展多模态问答、联网检索与 MCP 工具调用', 'Multi-modal Q&A grounded in your OCR capture, web search & MCP tools')}
                         </span>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div className="sm-quick-prompts-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                         {customPrompts.slice(0, 4).map((c) => (
                           <button
                             key={c.id}

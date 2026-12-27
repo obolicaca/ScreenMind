@@ -128,21 +128,24 @@ export const SettingsRow: React.FC<{
   right?: React.ReactNode;
 }> = ({ title, subtitle, right }) => (
   <div
+    className="sm-settings-row"
     style={{
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between',
-      gap: 12,
+      flexWrap: 'wrap',
+      gap: '8px 12px',
       padding: '8px 0',
+      minWidth: 0,
     }}
   >
-    <div style={{ minWidth: 0, flex: 1 }}>
+    <div style={{ minWidth: 160, flex: '1 1 200px' }}>
       <div style={{ fontSize: 12.8, fontWeight: 500, color: 'var(--sm-text-primary)' }}>{title}</div>
       {subtitle && (
         <div style={{ fontSize: 11.2, color: 'var(--sm-text-secondary)', marginTop: 2 }}>{subtitle}</div>
       )}
     </div>
-    {right && <div style={{ flexShrink: 0 }}>{right}</div>}
+    {right && <div style={{ flexShrink: 0, maxWidth: '100%', minWidth: 0 }}>{right}</div>}
   </div>
 );
 

@@ -490,7 +490,7 @@ pub fn open_long_image_studio_window(
         )
         .title("ScreenMind — 长图编辑与分割工作台")
         .inner_size(920.0, 620.0)
-        .min_inner_size(760.0, 520.0)
+        .min_inner_size(820.0, 540.0)
         .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
@@ -667,7 +667,7 @@ pub fn open_ocr_split_window(
         .map(|st| {
             let s = lock_unpoisoned(&st.settings);
             if s.remember_window_geometry {
-                (s.split_window_width.clamp(460.0, 2200.0), s.split_window_height.clamp(520.0, 1400.0))
+                (s.split_window_width.clamp(920.0, 2200.0), s.split_window_height.clamp(540.0, 1400.0))
             } else {
                 (1080.0, 700.0)
             }
@@ -683,7 +683,7 @@ pub fn open_ocr_split_window(
         )
         .title("ScreenMind — OCR & AI")
         .inner_size(init_w, init_h)
-        .min_inner_size(460.0, 520.0)
+        .min_inner_size(920.0, 540.0)
         .background_color(TRANSPARENT_BG)
         .decorations(false)
         .transparent(true)
@@ -938,16 +938,16 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
         let _ = win.emit("screenmind://clipboard-shown", true);
         return Ok(());
     }
-    let initial_width = app
+    let (initial_width, initial_min_width, initial_min_height) = app
         .try_state::<AppState>()
         .map(|st| {
             let s = lock_unpoisoned(&st.settings);
             match s.clipboard_initial_layout {
-                screenmind_core::ClipboardInitialLayout::SlimList => 480.0,
-                screenmind_core::ClipboardInitialLayout::SplitPreview => 960.0,
+                screenmind_core::ClipboardInitialLayout::SlimList => (480.0, 460.0, 460.0),
+                screenmind_core::ClipboardInitialLayout::SplitPreview => (960.0, 820.0, 480.0),
             }
         })
-        .unwrap_or(480.0);
+        .unwrap_or((480.0, 460.0, 460.0));
     let win = WebviewWindowBuilder::new(
         app,
         "clipboard-panel",
@@ -955,7 +955,7 @@ pub fn toggle_clipboard_panel(app: &AppHandle) -> Result<(), String> {
     )
     .title("ScreenMind 超级剪贴板")
     .inner_size(initial_width, 600.0)
-    .min_inner_size(480.0, 460.0)
+    .min_inner_size(initial_min_width, initial_min_height)
     .background_color(TRANSPARENT_BG)
     .decorations(false)
     .transparent(true)    .shadow(false)
@@ -1634,9 +1634,114 @@ pub fn expand_active_ai_to_split(app: &AppHandle, payload: SplitHandoffPayload) 
     open_ocr_split_window(app, Some(payload))
 }
 
+/// Canonical dynamic minimum logical inner dimensions `(min_w, min_h)` for all 6 resizable
+/// ScreenMind windows across their layout modes (1:1 aligned with macOS `SplitPaneLayoutMath`).
+pub fn window_min_size_for_state(label: &str, mode: Option<&str>) -> (f64, f64) {
+    match label {
+        "ocr-split" => match mode.unwrap_or("expanded") {
+            "collapsed" => (480.0, 500.0),
+            "settings" => (740.0, 520.0),
+            _ => (920.0, 540.0),
+        },
+        "clipboard-panel" => match mode.unwrap_or("split") {
+            "slim" | "compact" => (460.0, 460.0),
+            _ => (820.0, 480.0),
+        },
+        "main" | "settings" => (720.0, 500.0),
+        "long-image-studio" => (820.0, 540.0),
+        "recorder-studio" => (960.0, 580.0),
+        "active-window-ai" => (400.0, 340.0),
+        _ => (400.0, 340.0),
+    }
+}
+
+/// Synchronizes a window's OS-level `min_inner_size` in logical DIPs (DPI & TextScaleFactor safe).
+/// If `ensure_at_least` is true AND the window is NOT currently maximized, smoothly expands its
+/// current inner size up to at least `(min_w, min_h)` without ever breaking maximized state.
+pub fn sync_window_min_size(
+    win: &tauri::WebviewWindow,
+    min_w: f64,
+    min_h: f64,
+    ensure_at_least: bool,
+) -> Result<(), String> {
+    let min_w = min_w.clamp(320.0, 2400.0);
+    let min_h = min_h.clamp(280.0, 1600.0);
+    win.set_min_size(Some(LogicalSize::new(min_w, min_h)))
+        .map_err(|e| e.to_string())?;
+    let is_max = win.is_maximized().unwrap_or(false) || is_work_area_maximized(win.label());
+    if ensure_at_least && !is_max {
+        let scale = win.scale_factor().unwrap_or(1.0).clamp(0.5, 4.0);
+        if let Ok(phys) = win.inner_size() {
+            let cur_w = phys.width as f64 / scale;
+            let cur_h = phys.height as f64 / scale;
+            if cur_w + 1.0 < min_w || cur_h + 1.0 < min_h {
+                let target_w = cur_w.max(min_w).round();
+                let target_h = cur_h.max(min_h).round();
+                let _ = win.set_size(LogicalSize::new(target_w, target_h));
+            }
+        }
+    }
+    Ok(())
+}
+
+static WORK_AREA_RESTORE_RECTS: std::sync::OnceLock<
+    Mutex<std::collections::HashMap<String, (i32, i32, u32, u32)>>,
+> = std::sync::OnceLock::new();
+
+fn restore_rect_map() -> &'static Mutex<std::collections::HashMap<String, (i32, i32, u32, u32)>> {
+    WORK_AREA_RESTORE_RECTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn is_work_area_maximized(label: &str) -> bool {
+    lock_unpoisoned(restore_rect_map()).contains_key(label)
+}
+
+/// Work-area-exact maximize / restore for borderless transparent Win32 windows
+/// (including `WS_EX_NOACTIVATE` SuperClipboard):
+/// - Maximizes flush to the current monitor's `rcWork` (never covers taskbar, never drifts origin,
+///   never clips top-right caption buttons);
+/// - Restores back to the exact pre-maximized physical `(x, y, w, h)` rect.
+pub fn toggle_window_maximize_work_area(win: &tauri::WebviewWindow) -> Result<bool, String> {
+    let label = win.label().to_string();
+    if let Some((rx, ry, rw, rh)) = lock_unpoisoned(restore_rect_map()).remove(&label) {
+        if win.is_maximized().unwrap_or(false) {
+            let _ = win.unmaximize();
+        }
+        let _ = win.set_size(PhysicalSize::new(rw, rh));
+        let _ = win.set_position(PhysicalPosition::new(rx, ry));
+        return Ok(false);
+    }
+    if win.is_maximized().unwrap_or(false) {
+        let _ = win.unmaximize();
+        return Ok(false);
+    }
+    let pos = win.outer_position().unwrap_or(PhysicalPosition::new(100, 100));
+    let sz = win.outer_size().unwrap_or(PhysicalSize::new(960, 600));
+    let cx = pos.x + (sz.width as i32) / 2;
+    let cy = pos.y + (sz.height as i32) / 2;
+    let (wa, _) = work_area_and_scale_at(cx, cy);
+    lock_unpoisoned(restore_rect_map()).insert(label, (pos.x, pos.y, sz.width, sz.height));
+    let _ = win.set_position(PhysicalPosition::new(wa.x, wa.y));
+    let _ = win.set_size(PhysicalSize::new(wa.width.max(320) as u32, wa.height.max(240) as u32));
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_min_sizes_match_all_six_resizable_windows() {
+        assert_eq!(window_min_size_for_state("ocr-split", Some("expanded")), (920.0, 540.0));
+        assert_eq!(window_min_size_for_state("ocr-split", Some("collapsed")), (480.0, 500.0));
+        assert_eq!(window_min_size_for_state("ocr-split", Some("settings")), (740.0, 520.0));
+        assert_eq!(window_min_size_for_state("clipboard-panel", Some("split")), (820.0, 480.0));
+        assert_eq!(window_min_size_for_state("clipboard-panel", Some("slim")), (460.0, 460.0));
+        assert_eq!(window_min_size_for_state("main", None), (720.0, 500.0));
+        assert_eq!(window_min_size_for_state("long-image-studio", None), (820.0, 540.0));
+        assert_eq!(window_min_size_for_state("recorder-studio", None), (960.0, 580.0));
+        assert_eq!(window_min_size_for_state("active-window-ai", None), (400.0, 340.0));
+    }
 
     #[test]
     fn sanitize_tray_anchor_snaps_top_left_stray_coordinates_to_edge() {

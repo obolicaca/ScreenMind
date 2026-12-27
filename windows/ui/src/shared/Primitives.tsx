@@ -3,7 +3,13 @@ import { createPortal } from 'react-dom';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { SfIcon, SmIcon, type SmIconName } from './Icons';
 import { t } from './i18n';
-import { isTauriRuntime } from './tauriBridge';
+import {
+  getWindowMaximizedState,
+  isTauriRuntime,
+  refreshWindowMaximizedState,
+  subscribeWindowMaximized,
+  toggleCurrentWindowMaximize,
+} from './tauriBridge';
 import type { AppLanguageId } from './types';
 
 /* ==========================================================================
@@ -1411,14 +1417,21 @@ export function handleTitlebarMouseDown(e: React.MouseEvent) {
   }
 }
 
+export function useWindowMaximized(): boolean {
+  const [maximized, setMaximized] = useState<boolean>(() => getWindowMaximizedState());
+  useEffect(() => {
+    setMaximized(getWindowMaximizedState());
+    return subscribeWindowMaximized(setMaximized);
+  }, []);
+  return maximized;
+}
+
 export function handleTitlebarDoubleClick(e: React.MouseEvent) {
   const target = e.target as HTMLElement | null;
   if (target?.closest('button, input, select, textarea, a, [role="button"], [data-no-drag="true"]')) {
     return;
   }
-  if (isTauriRuntime()) {
-    getCurrentWindow().toggleMaximize().catch(() => {});
-  }
+  void toggleCurrentWindowMaximize();
 }
 
 export const WindowCaptionControls: React.FC<{
@@ -1426,25 +1439,11 @@ export const WindowCaptionControls: React.FC<{
   allowMaximize?: boolean;
   onClose?: () => void;
 }> = ({ lang, allowMaximize = true, onClose }) => {
-  const [maximized, setMaximized] = useState(false);
+  const maximized = useWindowMaximized();
 
   useEffect(() => {
     if (!isTauriRuntime() || !allowMaximize) return;
-    let alive = true;
-    const win = getCurrentWindow();
-    const sync = () => {
-      win.isMaximized().then((v) => { if (alive) setMaximized(v); }).catch(() => {});
-    };
-    sync();
-    let unlisten: (() => void) | undefined;
-    win.onResized(sync).then((fn) => {
-      if (!alive) fn();
-      else unlisten = fn;
-    }).catch(() => {});
-    return () => {
-      alive = false;
-      if (unlisten) unlisten();
-    };
+    void refreshWindowMaximizedState();
   }, [allowMaximize]);
 
   return (
@@ -1466,17 +1465,11 @@ export const WindowCaptionControls: React.FC<{
         <button
           type="button"
           className="sm-caption-btn"
+          data-testid="window-maximize-btn"
           aria-label={maximized ? t(lang, '还原', 'Restore') : t(lang, '最大化', 'Maximize')}
           data-sm-tip={maximized ? t(lang, '还原', 'Restore') : t(lang, '最大化', 'Maximize')}
           onClick={() => {
-            if (isTauriRuntime()) {
-              getCurrentWindow()
-                .toggleMaximize()
-                .then(() => getCurrentWindow().isMaximized().then(setMaximized))
-                .catch(() => {});
-            } else {
-              setMaximized((v) => !v);
-            }
+            void toggleCurrentWindowMaximize();
           }}
         >
           {maximized ? (
@@ -1566,5 +1559,200 @@ export const WindowResizeHandles: React.FC<{ enabled: boolean }> = ({ enabled })
         />
       ))}
     </>
+  );
+};
+
+/* ==========================================================================
+   ResponsiveToolbar — ResizeObserver-powered single-row toolbar with
+   blueprinted r=10px frosted-glass overflow `···` popover when narrow.
+   At default & maximized widths, 100% of items render flat inline (zero `···`).
+   ========================================================================== */
+
+export interface ResponsiveToolbarItem {
+  id: string;
+  /** Pinned items stay visible in the main toolbar even when narrow. */
+  pinned?: boolean;
+  /** Approximate inline pixel width (default 28px for standard icon button). */
+  width?: number;
+  /** Optional 1px vertical divider rendered before this item when inline. */
+  separatorBefore?: boolean;
+  /** Render the inline toolbar control. */
+  render: () => React.ReactNode;
+  /** Overflow menu metadata when collapsed into `···` popover. */
+  overflowLabel: string;
+  overflowIcon?: React.ReactNode;
+  overflowActive?: boolean;
+  overflowDisabled?: boolean;
+  onOverflowClick?: () => void;
+}
+
+export const ResponsiveToolbar: React.FC<{
+  items: ResponsiveToolbarItem[];
+  lang: AppLanguageId;
+  gap?: number;
+  className?: string;
+  style?: React.CSSProperties;
+  /** Optional override width (primarily for deterministic unit testing). */
+  measuredWidthOverride?: number;
+  testId?: string;
+}> = ({
+  items,
+  lang,
+  gap = 2,
+  className,
+  style,
+  measuredWidthOverride,
+  testId,
+}) => {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const [measuredWidth, setMeasuredWidth] = useState<number>(measuredWidthOverride ?? 9999);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+
+  useEffect(() => {
+    if (measuredWidthOverride !== undefined) {
+      setMeasuredWidth(measuredWidthOverride);
+      return;
+    }
+    const el = hostRef.current;
+    if (!el) return;
+    const readW = () => {
+      const w = el.clientWidth;
+      if (w > 0) setMeasuredWidth(w);
+    };
+    readW();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => readW());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measuredWidthOverride]);
+
+  const itemFootprint = (it: ResponsiveToolbarItem) =>
+    (it.width ?? 28) + (it.separatorBefore ? 10 : 0) + gap;
+
+  const totalWidth = items.reduce((acc, it) => acc + itemFootprint(it), 0);
+
+  let visibleIds: Set<string>;
+  let overflowItems: ResponsiveToolbarItem[] = [];
+
+  if (measuredWidth <= 0 || totalWidth <= measuredWidth + 2) {
+    visibleIds = new Set(items.map((it) => it.id));
+  } else {
+    const pinnedWidth = items
+      .filter((it) => it.pinned)
+      .reduce((acc, it) => acc + itemFootprint(it), 0);
+    // Reserve 30px for the `···` overflow trigger button
+    let remaining = Math.max(0, measuredWidth - pinnedWidth - 30);
+    visibleIds = new Set(items.filter((it) => it.pinned).map((it) => it.id));
+    for (const it of items) {
+      if (it.pinned) continue;
+      const cost = itemFootprint(it);
+      if (cost <= remaining) {
+        visibleIds.add(it.id);
+        remaining -= cost;
+      } else {
+        overflowItems.push(it);
+      }
+    }
+  }
+
+  // Close overflow popover automatically if window widens enough to show everything inline
+  useEffect(() => {
+    if (overflowItems.length === 0 && overflowOpen) {
+      setOverflowOpen(false);
+    }
+  }, [overflowItems.length, overflowOpen]);
+
+  return (
+    <div
+      ref={hostRef}
+      className={className}
+      data-testid={testId}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap,
+        minWidth: 0,
+        flex: 1,
+        overflow: 'hidden',
+        ...style,
+      }}
+    >
+      {items.map((it, idx) => {
+        if (!visibleIds.has(it.id)) return null;
+        return (
+          <React.Fragment key={it.id}>
+            {it.separatorBefore && idx > 0 && (
+              <div
+                style={{
+                  width: 1,
+                  height: 14,
+                  background: 'var(--sm-border-subtle)',
+                  margin: '0 2px',
+                  flexShrink: 0,
+                }}
+              />
+            )}
+            <div style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+              {it.render()}
+            </div>
+          </React.Fragment>
+        );
+      })}
+      {overflowItems.length > 0 && (
+        <div style={{ position: 'relative', display: 'inline-flex', flexShrink: 0 }}>
+          <button
+            ref={moreBtnRef}
+            type="button"
+            className={`sm-icon-btn ${overflowOpen ? 'is-active' : ''}`}
+            data-testid={testId ? `${testId}-overflow-btn` : 'responsive-toolbar-overflow-btn'}
+            aria-label={t(lang, '更多工具', 'More tools')}
+            data-sm-tip={t(lang, '更多工具', 'More tools')}
+            onClick={() => setOverflowOpen((v) => !v)}
+            style={{ width: 26, height: 26 }}
+          >
+            <SfIcon name="ellipsis" pt={12} />
+          </button>
+          <CompactPopover
+            open={overflowOpen}
+            onClose={() => setOverflowOpen(false)}
+            align="right"
+            width={200}
+          >
+            <div
+              data-testid={testId ? `${testId}-overflow-menu` : 'responsive-toolbar-overflow-menu'}
+              style={{ display: 'flex', flexDirection: 'column', gap: 2 }}
+            >
+              {overflowItems.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  disabled={it.overflowDisabled}
+                  className={`sm-pop-row ${it.overflowActive ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    it.onOverflowClick?.();
+                  }}
+                  style={{
+                    padding: '6px 9px',
+                    fontSize: 12,
+                    opacity: it.overflowDisabled ? 0.45 : 1,
+                    cursor: it.overflowDisabled ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {it.overflowIcon && (
+                    <span style={{ display: 'inline-flex', width: 16, justifyContent: 'center' }}>
+                      {it.overflowIcon}
+                    </span>
+                  )}
+                  <span style={{ flex: 1, textAlign: 'left' }}>{it.overflowLabel}</span>
+                  {it.overflowActive && <SfIcon name="checkmark" pt={11} />}
+                </button>
+              ))}
+            </div>
+          </CompactPopover>
+        </div>
+      )}
+    </div>
   );
 };

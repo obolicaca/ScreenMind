@@ -224,6 +224,15 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
     private func animateWindowWidth(forRightPaneVisible visible: Bool) {
         guard let window, !viewModel.isShowingInlineSettings else { return }
         FloatingDarkTooltipPresenter.shared.hideImmediately()
+        window.minSize = NSSize(
+            width: visible ? SplitPaneLayoutMath.expandedMinWidth : SplitPaneLayoutMath.collapsedLeftMinWidth,
+            height: 560
+        )
+        // Maximize / Full-Screen Protection Lock (1:1 synced with Windows L3):
+        // never shrink a zoomed or full-screen window when toggling the right pane.
+        if window.isZoomed || window.styleMask.contains(.fullScreen) {
+            return
+        }
         if !visible {
             savedSplitFrameSize = window.frame.size
         }
@@ -236,10 +245,6 @@ final class OCRAISplitWindowController: NSObject, NSWindowDelegate {
             splitRatio: viewModel.splitRatio,
             savedExpandedWidth: savedSplitFrameSize.width,
             visibleScreenFrame: visibleScreen
-        )
-        window.minSize = NSSize(
-            width: visible ? SplitPaneLayoutMath.expandedMinWidth : SplitPaneLayoutMath.collapsedLeftMinWidth,
-            height: 560
         )
         window.setFrame(targetFrame, display: true, animate: true)
     }

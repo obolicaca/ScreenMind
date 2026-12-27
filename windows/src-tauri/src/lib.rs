@@ -4233,6 +4233,32 @@ async fn open_settings_window(app: tauri::AppHandle, tab: Option<String>) -> Res
 }
 
 #[tauri::command]
+async fn sync_window_min_size(
+    window: tauri::WebviewWindow,
+    min_width: f64,
+    min_height: f64,
+    ensure_at_least: Option<bool>,
+) -> Result<(), String> {
+    windows_pool::sync_window_min_size(
+        &window,
+        min_width,
+        min_height,
+        ensure_at_least.unwrap_or(true),
+    )
+}
+
+#[tauri::command]
+async fn toggle_window_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    windows_pool::toggle_window_maximize_work_area(&window)
+}
+
+#[tauri::command]
+async fn is_window_maximized_state(window: tauri::WebviewWindow) -> Result<bool, String> {
+    Ok(window.is_maximized().unwrap_or(false)
+        || windows_pool::is_work_area_maximized(window.label()))
+}
+
+#[tauri::command]
 async fn open_ocr_split_window(
     app: tauri::AppHandle,
     payload: Option<SplitHandoffPayload>,
@@ -4767,6 +4793,9 @@ pub fn run() {
             close_scroll_overlay_windows,
             expand_active_ai_to_split,
             open_settings_window,
+            sync_window_min_size,
+            toggle_window_maximize,
+            is_window_maximized_state,
             open_ocr_split_window,
             open_recorder_studio_window,
             hide_tray_popover,

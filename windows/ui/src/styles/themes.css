@@ -1647,3 +1647,58 @@ button:focus-visible,
   background: #D9467A;
   color: #FFFFFF;
 }
+
+/* ==========================================================================
+   L2 / L3 Responsive Container Queries & Wide/Maximized Layout Adaptation
+   ========================================================================== */
+
+.sm-settings-sidebar {
+  width: 192px;
+  transition: width 140ms ease;
+}
+[data-maximized="true"] .sm-settings-sidebar {
+  width: 200px;
+}
+@container (max-width: 780px) {
+  .sm-settings-sidebar {
+    width: 168px;
+  }
+}
+@container (max-width: 460px) {
+  .sm-theme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+@container (max-width: 360px) {
+  .sm-quick-prompts-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+.sm-recorder-right-pane {
+  flex: 1 1 0%;
+}
+@container (min-width: 1360px) {
+  .sm-recorder-right-pane {
+    flex: 0 0 clamp(420px, 38%, 520px);
+  }
+}
+
+.sm-toolbar,
+.sm-toolbar-40 {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sm-toolbar::-webkit-scrollbar,
+.sm-toolbar-40::-webkit-scrollbar {
+  display: none;
+}
+
+[data-maximized="true"] .sm-ai-stream-inner {
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
+  width: 100%;
+}

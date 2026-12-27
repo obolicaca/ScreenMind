@@ -13,7 +13,7 @@ import {
   handleTitlebarMouseDown,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 
 interface TimelineSegment {
@@ -780,6 +780,11 @@ export const RecorderStudioWindow: React.FC<{
     .filter(Boolean)
     .join('+');
 
+  // L1: Enforce OS min_inner_size 960×580
+  useEffect(() => {
+    void syncWindowMinSize(960, 580, false);
+  }, []);
+
   return (
     <div
       className="sm-win"
@@ -792,27 +797,28 @@ export const RecorderStudioWindow: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* 44px Unified Single-Row Titlebar with exact 316×30 Mode Switch & Theme-Adapted Caption Controls */}
+      {/* 44px Unified Single-Row 3-Column Safe Grid Titlebar (Zero Overlap) */}
       <div
         data-tauri-drag-region
+        data-testid="recorder-studio-titlebar"
         onMouseDown={handleTitlebarMouseDown}
         onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 44,
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          gap: 10,
           padding: '0 10px 0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-titlebar-bg)',
-          position: 'relative',
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
           <WindowBrandBadge theme={theme} logo={logo} size={18} />
-          <strong style={{ fontSize: 13.2, fontWeight: 600 }}>{t(lang, '录屏回放与导出', 'Recording Studio')}</strong>
-          <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)' }}>
+          <strong style={{ fontSize: 13.2, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t(lang, '录屏回放与导出', 'Recording Studio')}</strong>
+          <span className="tabular" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--sm-text-secondary)', whiteSpace: 'nowrap', flexShrink: 0 }}>
             {clipMeta ? `${clipMeta.width}×${clipMeta.height}` : '1920×1080'} · {clipMeta?.fps || fps}fps
           </span>
         </div>
@@ -820,9 +826,7 @@ export const RecorderStudioWindow: React.FC<{
         {/* Exact 316×30 (ZH) / 296×30 (EN) Equal-Width Segmented Switch */}
         <div
           style={{
-            position: 'absolute',
-            left: '50%',
-            transform: 'translateX(-50%)',
+            justifySelf: 'center',
             width: lang === 'zh-Hans' ? 316 : 296,
             height: 30,
             padding: 2,
@@ -873,7 +877,7 @@ export const RecorderStudioWindow: React.FC<{
           </button>
         </div>
 
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', justifySelf: 'end', flexShrink: 0 }}>
           <button
             type="button"
             className="sm-secondary-btn"
@@ -1035,7 +1039,7 @@ export const RecorderStudioWindow: React.FC<{
         </div>
       ) : (
         /* Stage 3: 1120×680 1:1 Multi-Segment Trim & Export Studio */
-        <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+        <div className="sm-recorder-split-body" style={{ flex: 1, display: 'flex', minHeight: 0, minWidth: 0, containerType: 'inline-size' }}>
           {/* Left 50%: Player + Scrubber + Playback Strip + Playhead Multi-Segment Timeline */}
           <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--sm-pane-bg)' }}>
             <div className="sm-card-10" style={{ flex: 1, padding: '14px 14px 8px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 8, minHeight: 180 }}>
@@ -1368,8 +1372,8 @@ export const RecorderStudioWindow: React.FC<{
 
           <div className="sm-split-divider" />
 
-          {/* Right 50%: 40px Quick Toolbar + Encoding + Beautify + Pinned Export Card */}
-          <section style={{ flex: 1, minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', background: 'var(--sm-pane-bg)' }}>
+          {/* Right Pane: 50% at default, clamped 420..520px on wide/maximized screens so video preview breathes */}
+          <section className="sm-recorder-right-pane" style={{ minWidth: 0, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, overflowY: 'auto', background: 'var(--sm-pane-bg)' }}>
             {/* Exact 40px Quick Toolbar (all wired to real backend commands) */}
             <div className="sm-toolbar-40" style={{ position: 'relative' }}>
               <button

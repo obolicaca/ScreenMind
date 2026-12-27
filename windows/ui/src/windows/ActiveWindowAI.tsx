@@ -4,8 +4,14 @@ import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { WindowBrandBadge } from '../shared/BrandLogo';
 import { CustomIcon, SfIcon } from '../shared/Icons';
 import { SLASH_COMMANDS, t } from '../shared/i18n';
-import { emitToast } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
+import {
+  emitToast,
+  handleTitlebarDoubleClick,
+  handleTitlebarMouseDown,
+  useWindowMaximized,
+  WindowCaptionControls,
+} from '../shared/Primitives';
+import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 
@@ -89,7 +95,34 @@ export const ActiveWindowAI: React.FC<{
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const handleAskRef = useRef<(override?: string) => void>(() => {});
+  const userResizedRef = useRef(false);
+  const lastAutoSizeRef = useRef<{ w: number; h: number }>({ w: 440, h: 370 });
+  const isMaximized = useWindowMaximized();
   const ime = useImeGuard();
+
+  // Enforce OS-level min size 400×340 and track manual user resize so auto-height never overrides it
+  useEffect(() => {
+    void syncWindowMinSize(400, 340, false);
+    const onResize = () => {
+      if (isMaximized) return;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (Math.abs(w - lastAutoSizeRef.current.w) > 28 || Math.abs(h - lastAutoSizeRef.current.h) > 64) {
+        userResizedRef.current = true;
+      }
+    };
+    const onHandleDown = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.classList?.contains('sm-resize-handle')) {
+        userResizedRef.current = true;
+      }
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('mousedown', onHandleDown, true);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('mousedown', onHandleDown, true);
+    };
+  }, [isMaximized]);
 
   useEffect(() => {
     safeInvoke<{ id: string; name: string; icon: string; promptBody: string }[]>('list_ai_prompts').then((rows) => {
@@ -195,13 +228,15 @@ export const ActiveWindowAI: React.FC<{
     };
   }, [voiceAutoSend]);
 
-  // Auto-grow window height between 370px and 560px as conversation populates
+  // Auto-grow window height between 370px and 560px as conversation populates,
+  // strictly skipped whenever the window is maximized or manually resized by the user.
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || isMaximized || userResizedRef.current) return;
     const hasContent = messages.length > 0 || Boolean(streamingText) || Boolean(pendingApproval);
     const targetH = hasContent ? Math.min(560, 390 + messages.length * 48 + (pendingApproval ? 90 : 0)) : 370;
+    lastAutoSizeRef.current = { w: 440, h: targetH };
     getCurrentWindow().setSize(new LogicalSize(440, targetH)).catch(() => {});
-  }, [messages.length, Boolean(streamingText), Boolean(pendingApproval)]);
+  }, [messages.length, Boolean(streamingText), Boolean(pendingApproval), isMaximized]);
 
   // Auto-scroll to bottom on new messages / deltas
   useEffect(() => {
@@ -416,13 +451,11 @@ export const ActiveWindowAI: React.FC<{
       {/* 40px Draggable Titlebar */}
       <div
         data-tauri-drag-region
-        onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest('button')) return;
-          if (isTauriRuntime()) getCurrentWindow().startDragging().catch(() => {});
-        }}
+        onMouseDown={handleTitlebarMouseDown}
+        onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 40,
-          padding: '0 12px',
+          padding: '0 8px 0 12px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -469,14 +502,7 @@ export const ActiveWindowAI: React.FC<{
           >
             {t(lang, '展开至双栏问答', 'Expand to Split')} <SfIcon name="arrow.up.right" pt={9.5} />
           </button>
-          <button
-            type="button"
-            className="sm-btn-24"
-            aria-label={t(lang, '关闭', 'Close')}
-            onClick={() => isTauriRuntime() && getCurrentWindow().hide().catch(() => {})}
-          >
-            <SfIcon name="xmark" pt={11.5} />
-          </button>
+          <WindowCaptionControls lang={lang} />
         </div>
       </div>
 
@@ -554,8 +580,19 @@ export const ActiveWindowAI: React.FC<{
       {/* Conversation Body with Real Streaming, Reasoning, Citations, Tool Traces & MCP Write Approval */}
       <div
         ref={scrollRef}
-        style={{ flex: 1, padding: '12px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12, lineHeight: 1.56 }}
+        style={{ flex: 1, padding: '12px', overflowY: 'auto', fontSize: 12, lineHeight: 1.56 }}
       >
+        <div
+          data-testid="active-ai-stream-container"
+          style={{
+            width: '100%',
+            maxWidth: isMaximized ? 820 : undefined,
+            margin: isMaximized ? '0 auto' : undefined,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
         {messages.length === 0 && !streamingText && !pendingApproval ? (
           <div style={{ color: 'var(--sm-text-secondary)', paddingTop: 8 }}>
             {t(
@@ -740,10 +777,12 @@ export const ActiveWindowAI: React.FC<{
             )}
           </>
         )}
+        </div>
       </div>
 
       {/* Bottom Composer */}
-      <div style={{ borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-titlebar-bg)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+      <div style={{ borderTop: '1px solid var(--sm-border-subtle)', background: 'var(--sm-titlebar-bg)', padding: isMaximized ? '0 12px' : 0 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxWidth: isMaximized ? 820 : undefined, margin: isMaximized ? '0 auto' : undefined, width: '100%' }}>
         <textarea
           ref={promptRef}
           value={prompt}
@@ -826,6 +865,7 @@ export const ActiveWindowAI: React.FC<{
               <SfIcon name="arrow.up" pt={12.2} />
             </button>
           )}
+        </div>
         </div>
       </div>
     </div>

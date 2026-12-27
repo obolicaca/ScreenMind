@@ -100,8 +100,8 @@ export const ImagePreviewLightbox: React.FC<ImagePreviewLightboxProps> = ({
         style={{
           width: 'min(92vw, 760px)',
           height: 'min(88vh, 520px)',
-          minWidth: 540,
-          minHeight: 380,
+          minWidth: 'min(540px, calc(100vw - 32px))',
+          minHeight: 'min(380px, calc(100vh - 32px))',
           borderRadius: 'var(--sm-radius-window)',
           display: 'flex',
           flexDirection: 'column',

@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { GlobalDarkTooltipLayer, ToastHUD, WindowResizeHandles } from './shared/Primitives';
-import { isTauriRuntime, safeInvoke, subscribeEvent } from './shared/tauriBridge';
+import {
+  isTauriRuntime,
+  refreshWindowMaximizedState,
+  safeInvoke,
+  setWindowMaximizedState,
+  subscribeEvent,
+} from './shared/tauriBridge';
 import { ActiveWindowAI } from './windows/ActiveWindowAI';
 import { CaptureWorkbenchWindow } from './windows/CaptureWorkbenchWindow';
 import { OCRAISplitWindow } from './windows/OCRAISplitWindow';
@@ -264,20 +270,14 @@ export const App: React.FC = () => {
       surface === 'active-window-ai' ||
       surface === 'recorder-hud';
     document.documentElement.setAttribute('data-window-shadow', shadowedSurface ? 'true' : 'false');
-    document.documentElement.setAttribute('data-maximized', 'false');
+    setWindowMaximizedState(false);
     if (!isTauriRuntime()) return;
     let active = true;
     let unlisten: (() => void) | null = null;
     const win = getCurrentWindow();
     const sync = async () => {
-      try {
-        const max = await win.isMaximized();
-        if (active) {
-          document.documentElement.setAttribute('data-maximized', max ? 'true' : 'false');
-        }
-      } catch {
-        // ignore
-      }
+      if (!active) return;
+      await refreshWindowMaximizedState();
     };
     void sync();
     win.onResized(() => {

@@ -22,7 +22,7 @@ import {
   ThemedSelect,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { safeInvoke, subscribeEvent, type WindowsCapabilities } from '../shared/tauriBridge';
+import { safeInvoke, subscribeEvent, syncWindowMinSize, type WindowsCapabilities } from '../shared/tauriBridge';
 import {
   ALL_LOGOS,
   ALL_THEMES,
@@ -308,6 +308,12 @@ export const SettingsWindow: React.FC<{
   const [busyModels, setBusyModels] = useState<'fetch' | 'test' | 'save' | null>(null);
   const [mcpBusy, setMcpBusy] = useState<string | null>(null);
   const [busyOnnx, setBusyOnnx] = useState(false);
+
+  useEffect(() => {
+    if (!embedded && !onBack) {
+      void syncWindowMinSize(720, 500, false);
+    }
+  }, [embedded, onBack]);
   const [onnxInstalledLocal, setOnnxInstalledLocal] = useState(state.onnxInstalled);
   const [testingEngineId, setTestingEngineId] = useState<string | null>(null);
   const [pruningClipboard, setPruningClipboard] = useState(false);
@@ -652,7 +658,7 @@ export const SettingsWindow: React.FC<{
               subtitle={t(lang, '6 套内置主题与界面语言实时切换。', '6 built-in themes and live language switching.')}
             />
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 9 }}>
+            <div className="sm-theme-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 9 }}>
               {ALL_THEMES.map((meta) => (
                 <ThemeMiniCard
                   key={meta.id}
@@ -3450,11 +3456,11 @@ export const SettingsWindow: React.FC<{
         </div>
       )}
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-      {/* 192px Grouped Sidebar matching blueprint & macOS `SettingsWindowView.swift` */}
+      <div className="sm-settings-shell" style={{ flex: 1, display: 'flex', minHeight: 0, containerType: 'inline-size' }}>
+      {/* Responsive Grouped Sidebar matching blueprint & macOS `SettingsWindowView.swift` */}
       <aside
+        className="sm-settings-sidebar"
         style={{
-          width: 192,
           padding: '12px 10px',
           borderRight: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-bg-pane-alt)',
@@ -3499,8 +3505,14 @@ export const SettingsWindow: React.FC<{
           );
         })}
       </aside>
-      <main style={{ flex: 1, padding: '18px 22px', overflowY: 'auto', minWidth: 0, background: 'var(--sm-pane-bg)' }}>
-        <div style={{ width: '100%' }}>{renderContent()}</div>
+      <main style={{ flex: 1, padding: '18px 22px', overflowY: 'auto', minWidth: 0, background: 'var(--sm-pane-bg)', containerType: 'inline-size' }}>
+        <div
+          className="sm-settings-content-inner"
+          data-testid="settings-content-inner"
+          style={{ width: '100%', maxWidth: 820, margin: '0 auto' }}
+        >
+          {renderContent()}
+        </div>
       </main>
       </div>
     </div>

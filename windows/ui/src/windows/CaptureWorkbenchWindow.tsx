@@ -27,7 +27,7 @@ import {
   UnifiedExportPopover,
   WindowCaptionControls,
 } from '../shared/Primitives';
-import { isTauriRuntime, safeInvoke, subscribeEvent } from '../shared/tauriBridge';
+import { isTauriRuntime, safeInvoke, subscribeEvent, syncWindowMinSize } from '../shared/tauriBridge';
 import type { AppLanguageId, AppLogoStyleId, AppThemeId } from '../shared/types';
 import { useImeGuard } from '../shared/useImeGuard';
 import { SWATCHES_5 } from './SelectionOverlayWindow';
@@ -787,6 +787,11 @@ export const CaptureWorkbenchWindow: React.FC<{
 
   const splitCuts = splitDir === 'horizontal' ? xCuts : yCuts;
 
+  // L1: Enforce OS min_inner_size 820×540
+  useEffect(() => {
+    void syncWindowMinSize(820, 540, false);
+  }, []);
+
   return (
     <div
       className="sm-win"
@@ -799,26 +804,27 @@ export const CaptureWorkbenchWindow: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* 44px Unified Single-Row Titlebar with Theme-Adapted Caption Controls */}
+      {/* 44px Unified Single-Row 3-Column Safe Grid Titlebar (Zero Overlap) */}
       <div
         data-tauri-drag-region
+        data-testid="long-image-titlebar"
         onMouseDown={handleTitlebarMouseDown}
         onDoubleClick={handleTitlebarDoubleClick}
         style={{
           height: 44,
-          display: 'flex',
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          gap: 10,
           padding: '0 10px 0 14px',
           borderBottom: '1px solid var(--sm-border-subtle)',
           background: 'var(--sm-titlebar-bg)',
-          position: 'relative',
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
           <WindowBrandBadge theme={theme} logo={logo} size={18} />
-          <strong style={{ fontSize: 13, fontWeight: 600 }}>
+          <strong style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {stage === 'studio_split'
               ? t(lang, '图像分割', 'Image Split')
               : stage === 'capturing'
@@ -829,9 +835,7 @@ export const CaptureWorkbenchWindow: React.FC<{
 
         <div
           style={{
-            position: 'absolute',
-            left: '50%',
-            transform: 'translateX(-50%)',
+            justifySelf: 'center',
             display: 'inline-flex',
             gap: 3,
             padding: 2,
@@ -882,7 +886,7 @@ export const CaptureWorkbenchWindow: React.FC<{
           </button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifySelf: 'end', flexShrink: 0 }}>
           <span className="tabular" style={{ padding: '3px 7px', borderRadius: 6, background: 'var(--sm-control-fill)', fontFamily: 'var(--font-mono)', fontSize: 10.8, color: 'var(--sm-text-secondary)' }}>
             {totalW} × {totalH} px
           </span>
@@ -1746,7 +1750,7 @@ export const CaptureWorkbenchWindow: React.FC<{
               </div>
 
               {/* 280px Split Inspector */}
-              <div style={{ width: 280, borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
+              <div style={{ width: 'clamp(240px, 26%, 300px)', borderLeft: '1px solid var(--sm-border-subtle)', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, flexShrink: 0, overflowY: 'auto' }}>
                 <div>
                   <div style={{ fontSize: 12.2, fontWeight: 600, marginBottom: 7 }}>{t(lang, '分割方向', 'Split Direction')}</div>
                   <div className="sm-seg-clean" style={{ width: '100%', borderRadius: 8 }}>
