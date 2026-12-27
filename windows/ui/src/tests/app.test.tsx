@@ -1503,4 +1503,84 @@ describe('ScreenMind Windows 1:1 macOS Blueprint Parity (Stages 1–6)', () => {
 
     invokeSpy.mockRestore();
   });
+
+  it('OCRAISplitWindow exits embedded Settings immediately when a new OCR capture handoff arrives', async () => {
+    let splitHandler: ((payload: unknown) => void) | null = null;
+    const subSpy = vi.spyOn(tauriBridge, 'subscribeEvent').mockImplementation((event, cb) => {
+      if (event === 'screenmind://open-split-with-context') {
+        splitHandler = cb as (payload: unknown) => void;
+      }
+      return () => {};
+    });
+    const dummySettings: SettingsState = {
+      theme: 'obsidian_smoked',
+      logo: 's_flow_flame',
+      lang: 'zh-Hans',
+      syncIconWithTheme: true,
+      launchAtLogin: false,
+      rememberWindowGeometry: true,
+      aiProvider: 'openAICompatible',
+      aiBaseUrl: '',
+      aiModel: 'claude-sonnet-4',
+      aiStreaming: true,
+      activeWindowFrontmostOnly: true,
+      ocrEngine: 'windows_media_ocr',
+      onnxInstalled: false,
+      autoCopyAfterOcr: true,
+      mergeOcrLineBreaks: true,
+      translateStyle: 'tech',
+      translateTarget: '简体中文',
+      confirmBeforeWriteMcp: true,
+      chineseVerticalRouting: true,
+      includeCitations: true,
+      voiceEngine: 'windows_speech',
+      voiceLocale: 'zh-CN',
+      voiceSilenceSecs: 2.5,
+      voiceAutoSend: false,
+      completePinAndCopy: true,
+      maskStyle: 'frosted_gaussian',
+      pinSpaceInlineEdit: true,
+      clipboardInitialLayout: 'split_preview',
+      clipboardSingleClickPaste: true,
+      clipboardBgImageOcr: true,
+      clipboardSortOrder: 'added_time',
+      clipboardRetentionDays: 30,
+      clipboardMaxItems: 1000,
+      ignoredApps: [],
+      captureSystemAudio: true,
+      recordingFps: 60,
+      exportSaveMode: 'default_directory',
+    };
+
+    render(
+      <OCRAISplitWindow
+        lang="zh-Hans"
+        theme="obsidian_smoked"
+        settingsState={dummySettings}
+        onChangeSettings={() => {}}
+      />,
+    );
+
+    // Enter embedded Settings inside OCR Split (like Screenshot 1: "< 返回识别结果  偏好设置")
+    fireEvent.click(screen.getByLabelText('偏好设置'));
+    expect(screen.getByText('返回识别结果')).toBeTruthy();
+
+    // New OCR handoff arrives -> must exit embedded Settings and show the OCR & Translate split view!
+    expect(splitHandler).not.toBeNull();
+    act(() => {
+      splitHandler!({
+        imagePath: 'C:/tmp/ocr-fresh.png',
+        ocrText: 'Fresh OCR Result Line',
+        prompt: null,
+        messages: [],
+        focusAi: false,
+      });
+    });
+
+    expect(screen.queryByText('返回识别结果')).toBeNull();
+    expect(screen.getByTestId('ocr-split-titlebar')).toBeTruthy();
+    expect((screen.getByDisplayValue('Fresh OCR Result Line') as HTMLTextAreaElement).value).toBe('Fresh OCR Result Line');
+
+    subSpy.mockRestore();
+  });
 });

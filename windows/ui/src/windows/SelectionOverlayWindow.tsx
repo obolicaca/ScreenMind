@@ -289,6 +289,7 @@ export const SelectionOverlayWindow: React.FC<{
   const [movingText, setMovingText] = useState<{ id: string; ox: number; oy: number; initX: number; initY: number } | null>(null);
   const preMoveSnapshotRef = useRef<VectorAnnotation[] | null>(null);
   const hoveredWindowRef = useRef<DetectedWindowRect | undefined>(undefined);
+  const latestSelRef = useRef<Rect | null>(null);
   const [undoStack, setUndoStack] = useState<VectorAnnotation[][]>([]);
   const [redoStack, setRedoStack] = useState<VectorAnnotation[][]>([]);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
@@ -1932,7 +1933,9 @@ export const SelectionOverlayWindow: React.FC<{
         setStepNext(1);
         setUserCaptureBarPos(null);
         setSelAction({ kind: 'draw', sx: e.clientX, sy: e.clientY, moved: false });
-        setSel({ x: e.clientX, y: e.clientY, w: 0, h: 0 });
+        const initRect = { x: e.clientX, y: e.clientY, w: 0, h: 0 };
+        latestSelRef.current = initRect;
+        setSel(initRect);
       }}
       onMouseMove={(e) => {
         setCursor({ x: e.clientX, y: e.clientY });
@@ -1946,7 +1949,9 @@ export const SelectionOverlayWindow: React.FC<{
             const w = Math.abs(e.clientX - selAction.sx);
             const h = Math.abs(e.clientY - selAction.sy);
             setSelAction({ ...selAction, moved: selAction.moved || w > 4 || h > 4 });
-            setSel({ x, y, w, h });
+            const nextRect = { x, y, w, h };
+            latestSelRef.current = nextRect;
+            setSel(nextRect);
           } else if (selAction.kind === 'move') {
             const dx = e.clientX - selAction.ox;
             const dy = e.clientY - selAction.oy;
@@ -2012,12 +2017,14 @@ export const SelectionOverlayWindow: React.FC<{
             }
             return;
           }
-          if (action.kind === 'draw' && sel && (sel.w < 6 || sel.h < 6)) {
+          const activeSel = latestSelRef.current || sel;
+          if (action.kind === 'draw' && activeSel && (activeSel.w < 6 || activeSel.h < 6)) {
+            latestSelRef.current = null;
             setSel(null);
             return;
           }
-          if (payload?.mode === 'ocr' && sel && sel.w > 10 && sel.h > 10) {
-            await handleOcrOrAskAi(false, sel);
+          if (payload?.mode === 'ocr' && activeSel && activeSel.w > 10 && activeSel.h > 10) {
+            await handleOcrOrAskAi(false, activeSel);
           }
           return;
         }

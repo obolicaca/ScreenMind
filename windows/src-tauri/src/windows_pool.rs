@@ -662,6 +662,16 @@ pub fn open_ocr_split_window(
     payload: Option<SplitHandoffPayload>,
 ) -> Result<(), String> {
     hide_tray_popover(app);
+    // Hide any always-on-top Active Window AI floating card so it never blocks the OCR & Translate Split window.
+    if let Some(active_win) = app.get_webview_window("active-window-ai") {
+        let _ = active_win.hide();
+    }
+    // Store latest payload BEFORE building/showing so cold-start `get_last_split_payload` never races.
+    if let Some(ref ctx) = payload {
+        if let Some(state) = app.try_state::<AppState>() {
+            *lock_unpoisoned(&state.last_split_payload) = Some(ctx.clone());
+        }
+    }
     let (init_w, init_h) = app
         .try_state::<AppState>()
         .map(|st| {
@@ -703,17 +713,14 @@ pub fn open_ocr_split_window(
             .reopen_ocr_split_on_cancel
             .store(false, Ordering::SeqCst);
     }
-    let _ = win.show();
     let _ = win.unminimize();
+    let _ = win.show();
     #[cfg(windows)]
     if let Ok(hwnd) = win.hwnd() {
         win32_window::force_foreground_window(hwnd.0 as isize);
     }
     let _ = win.set_focus();
     if let Some(ctx) = payload {
-        if let Some(state) = app.try_state::<AppState>() {
-            *lock_unpoisoned(&state.last_split_payload) = Some(ctx.clone());
-        }
         let _ = app.emit("screenmind://open-split-with-context", &ctx);
     }
     Ok(())
@@ -819,12 +826,21 @@ pub fn open_selection_overlay_with_options(
         let _ = existing.hide();
     }
     let mut hid_split = false;
+    let mut hid_active_ai = false;
     let mut hid_studio = false;
     if hide_ocr_split {
         if let Some(split_win) = app.get_webview_window("ocr-split") {
             if split_win.is_visible().unwrap_or(false) {
                 let _ = split_win.hide();
                 hid_split = true;
+            }
+        }
+        // Also dismiss any always-on-top Active Window AI card so it neither pollutes the
+        // OCR screenshot nor remains floating above the resulting OCR Split window.
+        if let Some(active_win) = app.get_webview_window("active-window-ai") {
+            if active_win.is_visible().unwrap_or(false) {
+                let _ = active_win.hide();
+                hid_active_ai = true;
             }
         }
     }
@@ -845,7 +861,7 @@ pub fn open_selection_overlay_with_options(
     // Give Windows DWM enough time so hidden popups / OCR Split / Recorder Studio finish fade-out before snapping.
     let settle_ms = if hid_studio {
         180
-    } else if hid_split {
+    } else if hid_split || hid_active_ai {
         120
     } else {
         75
@@ -887,6 +903,7 @@ pub fn open_selection_overlay_with_options(
     };
 
     normalize_webview_zoom(&win);
+    let _ = app.emit("screenmind://selection-ready", &payload);
     let _ = win.set_position(PhysicalPosition::new(ox, oy));
     let _ = win.set_size(PhysicalSize::new(w, h));
     let _ = win.show();

@@ -666,6 +666,24 @@ export const OCRAISplitWindow: React.FC<{
       }[];
       focusAi?: boolean | null;
     }) => {
+      // Mirror macOS `OCRAISplitViewModel.loadCapture`: always exit embedded Settings so a new
+      // OCR capture immediately reveals the OCR & Translate / AI Split view instead of staying on Settings.
+      setEmbeddedSettingsTab((prevTab) => {
+        if (prevTab && isTauriRuntime()) {
+          const saved = preSettingsSizeRef.current;
+          preSettingsSizeRef.current = null;
+          if (saved) {
+            const win = getCurrentWindow();
+            safeInvoke<boolean>('is_window_maximized_state')
+              .then(async (max) => {
+                if (max) return;
+                await win.setSize(new LogicalSize(Math.max(920, saved.w), Math.max(540, saved.h)));
+              })
+              .catch(() => {});
+          }
+        }
+        return null;
+      });
       if (ctx.imagePath) {
         setCapturedImagePath(ctx.imagePath);
         setShowOriginalImage(true);
@@ -674,6 +692,9 @@ export const OCRAISplitWindow: React.FC<{
         setOcrHistory([]);
         setOcrRedoHistory([]);
         setOcrText(ctx.ocrText);
+        setTranslatedText('');
+        setShowFind(false);
+        setFindQuery('');
       }
       if (ctx.prompt) setComposer(ctx.prompt);
       if (ctx.messages && ctx.messages.length > 0) {
@@ -696,6 +717,8 @@ export const OCRAISplitWindow: React.FC<{
             modelId: m.modelId || selectedModelRef.current,
           })),
         );
+      } else if (ctx.imagePath) {
+        setMessages([]);
       }
       if (ctx.focusAi) {
         setRightOpen(true);
